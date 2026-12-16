@@ -22,6 +22,8 @@ Carlo runs **Haloy** (MIT, Go) today and it works well. Crabploy exists because 
 
 Crabploy is a **full Rust replacement**, not a layer on top of Haloy ([ADR 0009](adr/0009-replace-haloy-or-build-on-it.md)). Haloy's source is only a reference design. Until Crabploy passes its first milestone, Haloy stays in production.
 
+**First milestone ([ADR 0016](adr/0016-first-milestone-scope.md)):** built in three slices, each testable on a real VPS: 1) the deploy engine (zero downtime, broken-deploy rejection, rollback, TLS), 2) login and API keys, 3) previews with daemon-owned expiry.
+
 ## 📚 Where to look
 - Decisions: [`adr/`](adr/README.md)
 - User docs: built with gittydocs ([ADR 0019](adr/0019-user-docs-gittydocs.md))

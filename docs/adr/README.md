@@ -44,7 +44,7 @@ What we didn't pick, and why.
 | 0013 | Where the registry lives | 🟡 |
 | 0014 | Monitoring | 🟡 |
 | 0015 | Database backups | 🟡 |
-| 0016 | First milestone scope | 🟡 |
+| 0016 | First milestone scope (ambitious: engine, login, previews, in 3 slices) | ✅ |
 | 0017 | Product principle: Dokploy feel, CLI-first, no bloat | ✅ |
 | 0018 | Two-sided ergonomics: server and client | ✅ |
 | 0019 | User docs use gittydocs | ✅ |
@@ -65,6 +65,6 @@ Facts about other tools that these ADRs lean on. Source: `haloydev/haloy` at com
 **Kamal / kamal-proxy (from docs)**
 - kamal-proxy is written in Go. It does automatic TLS via Let's Encrypt, host-based routing (one proxy, many apps), and health checks (default `GET /up`).
 - Kamal can run a local registry (`registry: server: localhost:5555`). The claim "no registry needed as of Rails 8.1.2" is **unverified**.
-- kamal-proxy license: **not checked**.
+- kamal-proxy license: **MIT** (verified 2026-12-17 via the GitHub API).
 
-**Update 2026-12-17:** 0009 settled as a full Rust replacement. The Haloy facts above are now *reference-design notes*, not dependencies. Unverified items (single binary, previews, Kamal registry, kamal-proxy license) are still unverified; check kamal-proxy's license before 0012 settles.
+**Update 2026-12-17:** 0009 settled as a full Rust replacement. The Haloy facts above are now *reference-design notes*, not dependencies. Unverified items (single binary, previews, Kamal registry, kamal-proxy license) are still unverified; kamal-proxy's license is now verified (MIT).
