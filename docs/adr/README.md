@@ -40,7 +40,7 @@ What we didn't pick, and why.
 | 0009 | Full Rust replacement of Haloy | ✅ |
 | 0010 | Access and login | ✅ login design, 🟡 roles, rotation, audit, exposure |
 | 0011 | Env integration | 🟡 |
-| 0012 | Proxy | 🟡 |
+| 0012 | Proxy: our own Rust proxy in the daemon, kamal-proxy as fallback | ✅ |
 | 0013 | Where the registry lives | 🟡 |
 | 0014 | Monitoring | 🟡 |
 | 0015 | Database backups | 🟡 |
@@ -49,6 +49,7 @@ What we didn't pick, and why.
 | 0018 | Two-sided ergonomics: server and client | ✅ |
 | 0019 | User docs use gittydocs | ✅ |
 | 0020 | Resource footprint: low RAM is a first-class goal | ✅ |
+| 0021 | Conformance tests from existing proxies (kamal-proxy, Haloy) | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 
@@ -65,6 +66,7 @@ Facts about other tools that these ADRs lean on. Source: `haloydev/haloy` at com
 **Kamal / kamal-proxy (from docs)**
 - kamal-proxy is written in Go. It does automatic TLS via Let's Encrypt, host-based routing (one proxy, many apps), and health checks (default `GET /up`).
 - Kamal can run a local registry (`registry: server: localhost:5555`). The claim "no registry needed as of Rails 8.1.2" is **unverified**.
-- kamal-proxy license: **MIT** (verified 2026-12-17 via the GitHub API).
+- kamal-proxy license: **MIT**, Copyright 37signals, LLC (verified 2026-12-17 from its `MIT-LICENSE` file).
+- Haloy license: **MIT**, Copyright 2025 Andreas Meistad (verified from its `LICENSE` file). Caddy and Pingora: Apache-2.0; Traefik: MIT (GitHub license API).
 
 **Update 2026-12-17:** 0009 settled as a full Rust replacement. The Haloy facts above are now *reference-design notes*, not dependencies. Unverified items (single binary, previews, Kamal registry, kamal-proxy license) are still unverified; kamal-proxy's license is now verified (MIT).
