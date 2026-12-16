@@ -1,0 +1,68 @@
+# 🛠️ Milestone 1: task breakdown
+
+Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and has a **done check** you can run or see. Do them top to bottom; a slice is only "done" when its real-VPS test passes.
+
+**Legend:** 🧑 = needs Carlo (his VPS, a DNS name, or a decision) · 🦀 = pure code
+
+## 🧱 Foundation
+
+| # | Task | Done when |
+|---|---|---|
+| **F1** | 🦀 **Proxy spike** (ADR 0012). Throwaway prototype in `spike/proxy/`, not the main crate. Prove: (1) real Let's Encrypt cert (staging first) issued and renewed without restart, (2) two hosts on one port reach two backends, unknown host gets a clean error, (3) health-checked swap with drain and a `curl` loop showing **zero failed requests**, (4) a failing target is never swapped in, (5) a rough idle RAM reading. Time-box: about two focused days. | The 5 proofs are observed and the result (own proxy confirmed, **or** the kamal-proxy fallback triggered) is written into ADR 0012. 🧑 needs a public host + DNS name for proof 1. |
+| **F2** | 🦀 **Cargo workspace skeleton.** Crates: `crabploy` (the one binary: CLI + `server run`), `crabploy-proxy`, `crabploy-types` (API types shared by client and server). Release profile tuned for size. CI: fmt, clippy, test. | `cargo test` is green locally and in CI; `crabploy --version` and `crabploy server run --help` work. (Pushing a CI workflow file may need the `workflow` scope on Blankeos's token.) |
+| **F3** | 🦀 **Verify the outside facts** the spec leans on, and write them in `docs/spec/verified.md`: varlock's `.env.schema` syntax; current Let's Encrypt rate limits; the Docker API crate, the ACME crate and the keychain crate (maintained, license, size, async or not). | Each fact has a source link and a date. Spec items marked 🟡/unverified are updated. |
+
+## 1️⃣ Slice 1: the engine
+
+| # | Task | Done when |
+|---|---|---|
+| **S1.1** | 🦀 **Store.** Embedded SQLite with migrations: apps, deploys (last 5 kept), env, routes. | Unit tests: create, read, prune to 5, migrate from empty. |
+| **S1.2** | 🦀 **Docker client.** Ensure network `crabploy`; pull; create/start/stop/remove; inspect container IP; stream logs; labels (`crabploy.app`, `crabploy.deploy`, `crabploy.kind`). | Integration test against local Docker starts, inspects, logs and removes a container. |
+| **S1.3** | 🦀 **Daemon skeleton.** Load `server.toml`, one listener, `GET /v1/health`, bearer-token middleware with the hashed bootstrap key, the JSON error shape. | Calls with a good token succeed; a bad or missing one returns `401` in the agreed shape. |
+| **S1.4** | 🦀 **Proxy core.** Host routing, forwarding correctness (`X-Forwarded-*`, hop-by-hop headers, body streaming, no unrequested compression), WebSockets/SSE, client cancel. | Our own Rust tests for the ADR 0021 🟢 rows *Host routing, Forwarding, Client cancels, WebSockets/SSE* pass. |
+| **S1.5** | 🦀 **TLS and ACME.** Certs on disk, HTTP to HTTPS redirect, issue **only for hosts we serve**, renewal without restart, safe SNI handling. | Rows *TLS: certs / redirects / Let's Encrypt* of ADR 0021 pass; a staging cert is issued for a real host. |
+| **S1.6** | 🦀 **Deploy engine.** Pull, start new, health check (2 consecutive 2xx, 60 s timeout), atomic swap, drain (30 s), stop old; one deploy per app at a time; streamed events. | Local test: curl loop during a deploy shows **0 failures**; a broken image is rejected and the old version keeps serving; rows *Zero-downtime swap, Draining, Health checks* pass. |
+| **S1.7** | 🦀 **Rollback.** Re-run the deploy flow with an older deploy record (image, config, stored env). | Rollback to the previous version has 0 failed curl requests. |
+| **S1.8** | 🦀 **`status`, `logs`, `destroy`** (+ `protected`). | Protected app refuses destroy without `--force-protected`; `status --json` matches the spec. |
+| **S1.9** | 🦀 **Restart safety.** Routes restored on start; leftover containers from an interrupted deploy removed (by label); deploy marked `interrupted`. | `kill -9` the daemon mid-deploy and mid-traffic: after restart, old version still serves and nothing is orphaned. |
+| **S1.10** | 🦀 **CLI.** Client config and contexts, `context add/ls/use`, global flags, exit codes 0 to 5, JSON event stream, commands `deploy status rollback logs destroy`. | Golden-file tests of `--json` output for success and for each failure in the spec's table. |
+| **S1.11** | 🦀 **Env forwarding** (spec Choice 2, needs F3). `deploy` sends the chosen names from its environment. | `varlock run -- crabploy deploy` delivers the right variables to the container and nothing else. |
+| **S1.12** | 🧑 **`server install / run / upgrade`.** Checks Docker and DNS, creates the `crabploy` user, systemd unit, data dirs, network; prints the bootstrap key and the `context add` command. | On a fresh VPS, one command leaves a running daemon with a valid cert. Needs Carlo's VPS and a DNS name. |
+| **S1.13** | 🦀 **Conformance sweep.** Every 🟢 row in ADR 0021 maps to a passing test; adapted material is credited in `THIRD_PARTY_NOTICES.md`. | The checklist table has a test name next to each 🟢 row. |
+| **S1.14** | 🧑 **Slice 1 real-VPS test.** Spec "done test" items 1 to 3. | All pass on a real VPS. Slice 1 is now a usable deploy tool. 🎉 |
+
+## 2️⃣ Slice 2: login and API keys
+
+| # | Task | Done when |
+|---|---|---|
+| **S2.1** | 🦀 **Users.** Table, Argon2id hashing, per-account and per-IP rate limiting. | Tests: right/wrong password, lockout window. |
+| **S2.2** | 🦀 **Tokens and roles.** Hash-only storage, session tokens (30 d sliding), revoke, role check (admin, member) in the middleware. | A member gets `403` on user/key/destroy; a revoked token fails on its next call. |
+| **S2.3** | 🦀 **`login`, `logout`, `whoami`** and client token storage (keychain, else `0600` file; says which). | Login from a second machine, then `status` works. |
+| **S2.4** | 🦀 **User and key commands** plus the root-only `admin.sock`; retire the bootstrap key once an admin exists. | First admin created on the server with no token; the bootstrap key then stops working. |
+| **S2.5** | 🦀 **Audit log.** Every write recorded (who, what, when, result); `audit` command. | Deploy, key creation and a failed login all show up. |
+| **S2.6** | 🧑 **Slice 2 real-VPS test.** Spec "done test" item 4. | Passes from a different machine with a CI-style API key. |
+
+## 3️⃣ Slice 3: previews
+
+| # | Task | Done when |
+|---|---|---|
+| **S3.1** | 🦀 **Preview model.** Label rule, `preview` kind, expiry column, host `<label>.<domain>`, never protected. | Unit tests; production apps can't carry an expiry. |
+| **S3.2** | 🦀 **`deploy --preview <label> [--ttl]`**; redeploying the label resets the expiry. | A second push moves the expiry forward. |
+| **S3.3** | 🦀 **Expiry scheduler.** Sleep until the earliest expiry, re-arm on change; deletes container, route, records. | With a 2-minute test expiry the preview disappears on its own; no polling loop. |
+| **S3.4** | 🦀 **`cleanup` and `--dry-run`** through the **same code path** as the timer. | Dry-run output equals what the timer then deletes. |
+| **S3.5** | 🦀 **Preview TLS.** Cert per preview host; check real Let's Encrypt limits (from F3) and document the behavior when blocked. | A preview gets HTTPS; the blocked case gives a clear error. |
+| **S3.6** | 🧑 **Slice 3 real-VPS test.** Spec "done test" item 5. | Passes on the real VPS. |
+
+## 🏁 Finish
+
+| # | Task | Done when |
+|---|---|---|
+| **Z1** | 🧑 **Footprint measurement** (ADR 0020). Take **one idle reading from Carlo's current Haloy install**, then measure ours the same way (daemon + proxy, ~10 min idle, one small app; proxy separately). | Numbers in `docs/spec/footprint.md`; bar met or the gap is explained. |
+| **Z2** | 🧑 **Release builds and install script.** Static Linux (musl) and macOS binaries on GitHub releases; the one-line installers. | `curl … \| sh` installs the CLI on a clean machine. Needs the install script's home (no domain chosen yet). |
+| **Z3** | 🦀 **Docs.** Replace the "Planned" markers in the gittydocs site (PR #1) with real commands; remove the placeholder install lines. | Every command shown in the docs runs. |
+
+## 🧑 What I need from Carlo, and when
+- **Before F1 proof 1:** a public machine (a cheap VPS is fine) and a DNS name pointing to it.
+- **Before S1.12 / S1.14:** the VPS to install on and the API hostname.
+- **Before Z1:** one idle RAM reading from the current Haloy install.
+- **Two small choices** (spec, Choice 1 and 2). Defaults are recommended; the build starts with F1 to F3, which don't depend on them.

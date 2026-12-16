@@ -21,9 +21,9 @@ Design both sides on purpose.
 - 🔑 **Routine work never needs SSH into the server**: deploy, logs, status, rollback, previews, create CI keys all go through the CLI/API.
 
 ### 🟡 Open (decide later, don't over-design now)
-- One binary with server/client subcommands, or two binaries?
+- ✅ ~~One binary or two?~~ **One `crabploy` binary** with server and client subcommands (Carlo, 2026-12-17). One install, one thing to upgrade.
 - Where the client config lives and its format.
-- How the very first login to a brand-new server is bootstrapped (first admin).
+- ~~How the very first login to a brand-new server is bootstrapped (first admin).~~ ✅ Proposed in the milestone-1 spec: `server install` prints a one-time **bootstrap key** (slice 1); in slice 2 the first admin account is created on the server over a root-only local socket, and the bootstrap key is revoked.
 - Secrets on the client (see 0010 token storage).
 
 ## Consequences

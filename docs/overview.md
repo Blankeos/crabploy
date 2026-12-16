@@ -17,6 +17,9 @@
 - Not an automatic-failover system (not for v1).
 - Not a Dokploy/Coolify clone with a big feature list, and **no UI in v1**.
 
+## 🚀 What `crabploy deploy` does
+You run it in your app's repo (usually as `varlock run -- crabploy deploy`, so your env vars come along). The server pulls your image, starts it **next to** the running version, and waits until the new one passes its health check. Only then does it move traffic over, let old requests finish, and stop the old version. If the new version never gets healthy, nothing changes and you get a clear error. `crabploy rollback` is the same swap with an older version.
+
 ## 🔗 Relation to Haloy
 Carlo runs **Haloy** (MIT, Go) today and it works well. Crabploy exists because of gaps: one all-or-nothing API token, no audit log, no cross-server registry, no previews that expire, no env-schema integration.
 
@@ -27,4 +30,5 @@ Crabploy is a **full Rust replacement**, not a layer on top of Haloy ([ADR 0009]
 ## 📚 Where to look
 - Decisions: [`adr/`](adr/README.md)
 - User docs: built with gittydocs ([ADR 0019](adr/0019-user-docs-gittydocs.md))
+- Milestone 1 spec and build tasks: [`spec/`](spec/milestone-1.md)
 

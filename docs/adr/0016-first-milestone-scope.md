@@ -38,11 +38,14 @@ Run on a **real VPS**, not a local mock:
 3. Create a preview, see it expire (use a short test expiry), and confirm `cleanup --dry-run` matches what the timer does.
 4. 🪶 **Footprint measured** (0020).
 
-### 🪶 Footprint target (proposal, Carlo to confirm)
+### 🪶 Footprint target (✅ confirmed by Carlo, 2026-12-17)
 - Measure **idle RAM of the daemon + proxy together** (resident memory, after the system has been idle for about 10 minutes, with one small app deployed), and measure the proxy separately.
 - **Bar:** at or below the Haloy idle number Carlo already measured on his VPS. No new Haloy benchmark. If he no longer has that number, take **one** idle reading from his current Haloy install, not a comparison test.
 - **Stretch:** 20% lower than that bar. This is a guess at "better if possible", not a measured claim; change it freely.
 - We deliberately do not write an absolute MB number until we have the Haloy figure.
+
+## 📐 Spec and tasks
+The concrete spec is [`../spec/milestone-1.md`](../spec/milestone-1.md) and the build order is [`../spec/milestone-1-tasks.md`](../spec/milestone-1-tasks.md). The task list includes taking **one idle RAM reading from Carlo's current Haloy install on his VPS** at measurement time.
 
 ## What the ambition costs (said plainly)
 - 💸 This is the biggest possible first milestone: our own proxy path, our own deploy engine, auth, a store, a scheduler, TLS, and previews, before anything is "done".

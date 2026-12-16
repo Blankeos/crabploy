@@ -4,6 +4,8 @@ An ADR (Architecture Decision Record) is one short page: *what we decided and wh
 
 **Status key:** ✅ Accepted · 🟡 Proposed (open, needs Carlo) · ⛔ Superseded
 
+**Build plan:** [`../spec/milestone-1.md`](../spec/milestone-1.md) (spec) and [`../spec/milestone-1-tasks.md`](../spec/milestone-1-tasks.md) (ordered tasks).
+
 ## Template
 
 ```md
@@ -38,12 +40,12 @@ What we didn't pick, and why.
 | 0007 | Failover vs. recovery | ✅ |
 | 0008 | Philosophy | ✅ |
 | 0009 | Full Rust replacement of Haloy | ✅ |
-| 0010 | Access and login | ✅ login design, 🟡 roles, rotation, audit, exposure |
-| 0011 | Env integration | 🟡 |
+| 0010 | Access and login | ✅ login design and roles (admin + member), 🟡 rotation, audit export |
+| 0011 | Env integration: wrap the deploy with varlock | ✅ (🟡 which names `deploy` sends, see spec) |
 | 0012 | Proxy: our own Rust proxy in the daemon, kamal-proxy as fallback | ✅ |
-| 0013 | Where the registry lives | 🟡 |
-| 0014 | Monitoring | 🟡 |
-| 0015 | Database backups | 🟡 |
+| 0013 | Where the registry lives: git for intent + daemon for reality, after milestone 1 | ✅ |
+| 0014 | Monitoring: link to Beszel, no always-on collector | ✅ |
+| 0015 | Database backups: pg_dump + rclone to R2, tested restore, right after milestone 1 | ✅ |
 | 0016 | First milestone scope (ambitious: engine, login, previews, in 3 slices) | ✅ |
 | 0017 | Product principle: Dokploy feel, CLI-first, no bloat | ✅ |
 | 0018 | Two-sided ergonomics: server and client | ✅ |

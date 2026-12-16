@@ -1,6 +1,6 @@
 # 0010. Access and login
 
-- Status: ✅ Accepted (login design); roles and the rest are 🟡 open (listed below)
+- Status: ✅ Accepted (login design and roles: admin + member); the rest is 🟡 open (listed below)
 - Date: 2026-12-17
 
 ## Context
@@ -57,7 +57,10 @@ Honest cost: it needs a tiny **approval page served by the daemon**. That is the
 - Token hashes live in the embedded store, so moving or exporting them is a normal data task.
 
 ## Still open 🟡 (not decided yet)
-1. **Roles model:** one admin only at first, or `admin` / `deployer` / `read-only` from the start? Per-person or per-role?
+1. ~~**Roles model**~~ ✅ Settled (Carlo, 2026-12-17: "go with your recommendations"): **admin and member only in v1**. Read-only comes later.
+   - **admin:** everything, including users, API keys, the audit log, and destroying protected apps.
+   - **member:** deploy, roll back, status, logs, previews and cleanup. Cannot manage users or keys, and cannot destroy.
+   - An API key carries a role (default **member**).
 2. **Rotation:** exact session lifetime, whether sessions refresh silently, how a leaked key is rotated.
 3. **Audit log destination:** the daemon's store only, an exportable file, or shipped elsewhere.
 4. **Network exposure:** the API must not be a wide-open internet surface (TLS only, optional IP allowlist, port choice). Likely settles together with the proxy ([ADR 0012](0012-proxy.md)).

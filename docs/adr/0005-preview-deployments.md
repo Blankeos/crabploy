@@ -15,6 +15,11 @@ Carlo wants a preview app per PR. Previews that depend on CI to clean up get orp
 - CI calling `destroy` is **optional**: it just tidies up sooner.
 - ✅ **Only items labeled as previews can ever expire.** Production apps and databases never do.
 
+## Confirmed details (Carlo, 2026-12-17)
+- ⏳ Default expiry **7 days**, reset on every push to the same preview.
+- 🌐 Each preview gets its **own subdomain** of the app's domain (`<label>.<domain>`, for example `pr-42.myapp.example.com`). The exact naming rule is in the milestone-1 spec.
+- ⚠️ One TLS certificate per preview host can run into Let's Encrypt rate limits if many PRs are open. The spec treats this as a known risk (limits unverified, check the current Let's Encrypt docs).
+
 ## Consequences
 - ➕ No orphaned previews eating RAM on a 10 GB box.
 - ➕ Safe by construction: no label, no expiry.

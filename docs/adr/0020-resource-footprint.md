@@ -9,6 +9,7 @@ Carlo runs everything on one ~10 GB VPS. Moving from Dokploy to Haloy saved ~1.2
 ## Decision
 - 🪶 **Goal: the idle daemon (including the proxy) uses RAM at or below Haloy's idle footprint.** Better is welcome.
 - The **CLI** is a short-lived process and should stay small and quick to start.
+- ✅ The target in 0016 is confirmed by Carlo (2026-12-17): at or below Haloy's idle footprint, stretch 20% lower. The Haloy reading itself is taken once from his VPS at measurement time.
 - 📏 No exact numbers are invented here. A **concrete, measurable target** (e.g. idle MB on a fresh VPS) is set when the first milestone is defined (0016) and checked against Haloy then.
 
 ### What this implies for the Rust design
