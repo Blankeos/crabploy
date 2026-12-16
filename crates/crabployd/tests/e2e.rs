@@ -253,7 +253,7 @@ async fn the_whole_flow_with_the_real_binaries() {
     let (code, out, _) = blocking(&cli, vec![], s(&["rollback", &app, "--json"])).await;
     assert_eq!(code, 0, "{out}");
     assert_eq!(get(proxy, &host, "/").await.unwrap().1, "v1");
-    let (code, out, _) = blocking(&cli, vec![], s(&["logs", &app, "--lines", "20"])).await;
+    let (code, _, _) = blocking(&cli, vec![], s(&["logs", &app, "--lines", "20"])).await;
     assert_eq!(code, 0);
 
     // protected app: destroy refuses, then works with the flag
