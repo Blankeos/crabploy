@@ -5,7 +5,7 @@
 ## ✅ What it is
 - A **CLI-first** tool to put containerized apps on your own VPS, with zero-downtime deploys, HTTPS, and rollbacks.
 - Built to be **driven by agents**: `--json` output and non-interactive flags. It should feel like Dokploy, but CLI-first ([ADR 0017](adr/0017-product-principle.md)).
-- Easy on **both sides**: a one-line install for the server daemon and for the CLI on any machine, then `crabploy login` ([ADR 0018](adr/0018-two-sided-ergonomics.md), [0010](adr/0010-access-and-login.md)).
+- Easy on **both sides**: two binaries, `crabployd` (server) and `crabploy` (client), each with its own **one-paste installer**. The server installer is seamless and hands you the line to paste on your laptop ([ADR 0018](adr/0018-two-sided-ergonomics.md), [0010](adr/0010-access-and-login.md)).
 - A small **per-server daemon**, one per VPS, tied together by a light registry. No clustering.
 - **Light on RAM**: idle footprint at or below Haloy's ([ADR 0020](adr/0020-resource-footprint.md)).
 - Safe by default: **protected apps** can't be destroyed by accident, and **previews expire** on their own.

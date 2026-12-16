@@ -7,11 +7,11 @@ Status: 🟡 Draft for Carlo's review. Everything here follows the accepted ADRs
 **What you can do when milestone 1 is done**
 
 ```sh
-# on the VPS, once
-sudo crabploy server install --host deploy.example.com --email you@example.com
+# on the VPS: ONE paste (daemon + proxy + first admin; prints the next line for you)
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh -s -- --host deploy.example.com
 
-# on your laptop, once
-crabploy login https://deploy.example.com          # slice 2 (slice 1 uses a bootstrap key)
+# on your laptop: ONE paste (the server prints this exact line at the end)
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh | sh -s -- --server https://deploy.example.com --code 7KQ2-M9XD
 
 # in an app repo, every deploy
 varlock run -- crabploy deploy                     # build is yours, ship + swap is ours
@@ -25,12 +25,64 @@ crabploy deploy --preview pr-42                    # slice 3: temp copy that exp
 **Three slices** (ADR 0016): 1) engine, 2) login + API keys, 3) previews. Slice 1 alone is a usable deploy tool.
 
 ## 🧭 Ground rules (from the ADRs)
-- One binary: `crabploy` (client and server subcommands) (0018).
+- **Two binaries** (0018): `crabploy` (client CLI, small, no server code) and `crabployd` (daemon + proxy, server side). Two separate one-paste installers.
 - Rust, all in one daemon process including the proxy (0001, 0012).
 - Embedded store, no extra database process (0020).
-- Docker is the container runtime. It must already be installed on the VPS; `server install` checks and says what to do if it is missing.
+- Docker is the container runtime. It must already be installed on the VPS; the server installer checks and says what to do if it is missing.
 - `--json` everywhere, no prompts with `--yes` or in CI (0017).
 - No reconcile engine: Crabploy acts only on the target you name (0004).
+
+---
+
+## 🧰 Installers: seamless, one paste each (ADR 0018)
+
+Two binaries, two installers: `crabployd` on the server, `crabploy` on the client. The server installer is a **first-class feature**, not an afterthought.
+
+**Server (as root, on a fresh VPS):**
+```sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh -s -- --host deploy.example.com
+```
+Optional flags: `--email` (contact for Let's Encrypt), `--version v0.1.0` (pin), `--install-docker` (opt in), and `uninstall` / `--purge`. The URL shape assumes the repo's releases are public; until then a hosted URL is needed.
+
+**What it checks and does, in order** (each failure says what is wrong and the next step):
+1. Linux (amd64 or arm64) with systemd, running as root.
+2. Docker is installed and running. If not: stop with the exact one-line fix (or install it with `--install-docker`).
+3. Ports 80 and 443 are free, or already held by `crabployd` (a re-run). If not: name the process using them and how to stop it.
+4. DNS: does `--host` point at this machine? A mismatch is a **warning, not a stop** (cloud machines often hide their public IP). TLS is issued as soon as DNS points here, and re-running is safe.
+5. Download `crabployd` for this CPU, **verify its checksum**, install to `/usr/local/bin`.
+6. Create the `crabploy` system user, data directories, the Docker network, `server.toml` and the systemd unit. Open 80/443 in `ufw` only if `ufw` is active, and say so.
+7. Start the daemon, wait for `/v1/health`, then wait (up to about 2 minutes) for the API host's certificate.
+8. Print the result and the exact line for the laptop.
+
+```
+✔ crabployd 0.1.0 is running at https://deploy.example.com (TLS ready)
+
+  Paste this on your laptop (one-time code, valid 1 hour):
+  curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh | sh -s -- --server https://deploy.example.com --code 7KQ2-M9XD
+```
+(Slice 1 has no login yet, so the line carries `--token <bootstrap-key>` instead of `--code`.)
+
+**Idempotent:** re-running is safe and **is the upgrade** (it reads the existing `server.toml`, so `--host` is optional the second time; data is kept; the daemon restarts, with the short blip from 1.7). The setup code is only printed while no admin exists yet.
+**Uninstall:** `... | sudo sh -s -- uninstall` stops and removes the daemon, binary and unit, and **keeps your data**. App containers keep running but have no proxy in front until a daemon is back. `--purge` also deletes the data, the Crabploy-labeled containers and the network (with a confirmation unless `--yes`).
+
+**Client (any laptop or CI box, no sudo):**
+```sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh | sh -s -- --server https://deploy.example.com --code 7KQ2-M9XD
+```
+Installs `crabploy` into `~/.local/bin` (macOS and Linux), says how to fix `PATH` if needed, and, because `--server` is present, logs in (the first login lets you choose the admin username and password, then the code is spent). Without flags it only installs. Re-running upgrades; `uninstall` removes the binary and keeps your config and tokens unless `--purge`.
+
+**Trust, briefly:** `curl | sh` means trusting the script. Ours is short and readable, and pasting is not the only way: download it first (`curl -fsSLO <url>`), read it, then `sh install-server.sh`. You can pin a version, and every release ships a checksums file that the script verifies before installing. (Signed releases are a later idea.)
+
+### ⏱️ The first 5 minutes (fresh VPS to first deployed app)
+
+| Time | What you do | What you see |
+|---|---|---|
+| 0:00 | You have: a VPS with Docker, a DNS name (`deploy.example.com`) pointing at it, an image in a registry. | |
+| 0:30 | `ssh` in and **paste the server line**. | Checks scroll by, then `✔ crabployd … running (TLS ready)` and the laptop line. |
+| 2:00 | **Paste the laptop line** on your laptop. | `crabploy` installed and logged in (slice 2: you choose the admin password; slice 1: the bootstrap key is saved). |
+| 3:00 | In your app repo, add `crabploy.toml` (4 lines: name, image, domain, port). Point `myapp.example.com` at the VPS. | |
+| 3:30 | `varlock run -- crabploy deploy` | Pull, health check, swap, then `https://myapp.example.com` is live. If the domain's DNS isn't pointing here yet, `deploy` says so instead of failing silently. |
+| 4:30 | `crabploy status` | Your app, its version and health. |
 
 ---
 
@@ -61,10 +113,7 @@ Defaults that are not in the file: health timeout 60 s (2 consecutive successes,
 
 | Command | Where | What it does |
 |---|---|---|
-| `crabploy server install --host <domain> --email <acme-email>` | VPS (root) | Installs the daemon as a systemd service, creates data dir and the Docker network `crabploy`, starts it, waits for its own TLS cert, prints the bootstrap key and the exact `context add` command. |
-| `crabploy server run` | VPS | Runs the daemon in the foreground (systemd calls this). |
-| `crabploy server upgrade` | VPS (root) | Replaces the binary and restarts the daemon (a short blip, see 1.7). |
-| `crabploy context add <name> --server <url> --token <key>` | client | Saves a server in the client config. Slice 2 adds `login` as the normal way. |
+| `crabploy login <url> [--name <ctx>] --token <key>` | client | Saves a server (a *context*) and its token. Slice 1 takes the bootstrap key via `--token`; slice 2 adds username and password and `--code`. The client installer can run this for you. |
 | `crabploy context ls / use <name>` | client | List or switch servers. |
 | `crabploy deploy [--tag <tag>] [--yes] [--json]` | client | The deploy described above. Default tag `latest`. |
 | `crabploy status [<app>] [--json]` | client | What runs on the server: apps, versions, health. |
@@ -123,10 +172,11 @@ Tokens are **not** in this file: they go to the OS keychain, or if there is none
 
 ### 1.6 Server layout
 ```
-/etc/crabploy/server.toml       host, ACME email, listen ports, drain time (small, human-edited)
+/usr/local/bin/crabployd         the daemon + proxy (the installer puts it here)
+/etc/crabploy/server.toml       host, ACME email, listen ports, drain time (written by the installer; you should never need to edit it)
 /var/lib/crabploy/crabploy.db   embedded SQLite: apps, deploys, env, routes, (later) users, tokens, audit
 /var/lib/crabploy/certs/        ACME account key and certificates (0600)
-/run/crabploy/admin.sock        root-only local socket (slice 2)
+/run/crabploy/admin.sock        root-only local socket, for recovery only (slice 2)
 ```
 Daemon logs go to journald. The daemon runs as a dedicated `crabploy` user with the `docker` group and permission to bind 80/443 (honest note: docker group access is root-equivalent on that machine).
 
@@ -185,7 +235,7 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 - **Accounts:** `crabploy user add <name> --role admin|member`, `user ls`, `user rm`, `user passwd`. Passwords hashed with Argon2id, failed logins rate limited per account and per IP.
 - **API keys for CI:** `crabploy key add --label github-ci [--role member] [--expires 90d]` prints the key once. `key ls`, `key revoke`. CI sets `CRABPLOY_TOKEN`.
 - **Roles:** admin and member as defined in 0010.
-- **First admin:** user and key commands work from any machine with an admin token. **On the server itself** they also work with no token through the root-only socket `/run/crabploy/admin.sock`: that is how the first admin is created. Once an admin exists, the **bootstrap key from slice 1 is revoked** (it is not kept as a second way in).
+- **First admin:** the server installer prints a **one-time setup code**; the first `crabploy login --code ...` lets you choose the admin username and password, and the code is spent. After that, user and key commands work from any machine with an admin token. The **bootstrap key from slice 1 is revoked** once an admin exists (it is not kept as a second way in). The root-only socket `/run/crabploy/admin.sock` stays for **recovery** only (for example a lost admin password).
 - **Audit:** every write is recorded (who, what, when, result) in the store. `crabploy audit [--since 1d] [--json]`, admin only. 🟡 Export destination is open (ADR 0010).
 - 🟡 Token rotation tooling and the exact session lifetime stay open (default 30 days sliding, as in 0010).
 
@@ -203,7 +253,7 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 
 ## ✅ The done test (on a real VPS, not a mock)
 
-1. Fresh VPS: `server install`, TLS cert issued for the API host.
+1. Fresh VPS: the **one-paste server installer** gives a running daemon with a valid cert, prints the laptop line, and re-running it is a clean no-op/upgrade. The failure paths (no Docker, port 80 busy, DNS not pointing yet) each print the right next step. The "first 5 minutes" table above works end to end on a clean laptop.
 2. **Slice 1:** deploy a small app; run a `curl` loop against it **during** a second deploy: zero failed requests. Deploy a deliberately broken image: rejected, curl loop unaffected, exit code 4. Roll back: works with zero failed requests. Restart the daemon: routes come back.
 3. The conformance checklist in ADR 0021 (🟢 rows) passes as our own Rust tests.
 4. **Slice 2:** from a different machine: `login`, deploy, `status`. A CI-style call with an API key. A member cannot create users or destroy; revoking a key makes its next call fail.
@@ -215,4 +265,4 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 2. **Env names:** list in `crabploy.toml` (A) or read from the `.env.schema` names (B, recommended).
 
 ## 🟡 Still open (not blocking the start)
-Encryption at rest of stored env values · audit log export · token rotation tooling · IP allowlist · DR key location (0011) · the install script's home (no domain chosen yet) · wildcard certs for previews.
+Encryption at rest of stored env values · audit log export · token rotation tooling · IP allowlist · DR key location (0011) · where the installer scripts are hosted (GitHub release URLs need a public repo; no domain chosen) · whether the installer may install Docker by default · wildcard certs for previews.

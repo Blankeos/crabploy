@@ -9,7 +9,7 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 | # | Task | Done when |
 |---|---|---|
 | **F1** | 🦀 **Proxy spike** (ADR 0012). Throwaway prototype in `spike/proxy/`, not the main crate. Prove: (1) real Let's Encrypt cert (staging first) issued and renewed without restart, (2) two hosts on one port reach two backends, unknown host gets a clean error, (3) health-checked swap with drain and a `curl` loop showing **zero failed requests**, (4) a failing target is never swapped in, (5) a rough idle RAM reading. Time-box: about two focused days. | The 5 proofs are observed and the result (own proxy confirmed, **or** the kamal-proxy fallback triggered) is written into ADR 0012. 🧑 needs a public host + DNS name for proof 1. |
-| **F2** | 🦀 **Cargo workspace skeleton.** Crates: `crabploy` (the one binary: CLI + `server run`), `crabploy-proxy`, `crabploy-types` (API types shared by client and server). Release profile tuned for size. CI: fmt, clippy, test. | `cargo test` is green locally and in CI; `crabploy --version` and `crabploy server run --help` work. (Pushing a CI workflow file may need the `workflow` scope on Blankeos's token.) |
+| **F2** | 🦀 **Cargo workspace skeleton.** Crates: `crabploy` (client CLI binary), `crabployd` (daemon + proxy binary), `crabploy-proxy` (used by the daemon), `crabploy-types` (API types shared by both). The client crate must not depend on Docker, proxy, ACME or store crates; the daemon must not depend on keychain or prompt crates. Release profile tuned for size. CI: fmt, clippy, test. | `cargo test` is green locally and in CI; `crabploy --version` and `crabployd --version` work; a dependency check shows the two binaries don't carry each other's code. (Pushing a CI workflow file may need the `workflow` scope on Blankeos's token.) |
 | **F3** | 🦀 **Verify the outside facts** the spec leans on, and write them in `docs/spec/verified.md`: varlock's `.env.schema` syntax; current Let's Encrypt rate limits; the Docker API crate, the ACME crate and the keychain crate (maintained, license, size, async or not). | Each fact has a source link and a date. Spec items marked 🟡/unverified are updated. |
 
 ## 1️⃣ Slice 1: the engine
@@ -25,11 +25,14 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 | **S1.7** | 🦀 **Rollback.** Re-run the deploy flow with an older deploy record (image, config, stored env). | Rollback to the previous version has 0 failed curl requests. |
 | **S1.8** | 🦀 **`status`, `logs`, `destroy`** (+ `protected`). | Protected app refuses destroy without `--force-protected`; `status --json` matches the spec. |
 | **S1.9** | 🦀 **Restart safety.** Routes restored on start; leftover containers from an interrupted deploy removed (by label); deploy marked `interrupted`. | `kill -9` the daemon mid-deploy and mid-traffic: after restart, old version still serves and nothing is orphaned. |
-| **S1.10** | 🦀 **CLI.** Client config and contexts, `context add/ls/use`, global flags, exit codes 0 to 5, JSON event stream, commands `deploy status rollback logs destroy`. | Golden-file tests of `--json` output for success and for each failure in the spec's table. |
+| **S1.10** | 🦀 **CLI.** Client config and contexts, `login <url> --token` (slice 1), `context ls/use`, global flags, exit codes 0 to 5, JSON event stream, commands `deploy status rollback logs destroy`. | Golden-file tests of `--json` output for success and for each failure in the spec's table. |
 | **S1.11** | 🦀 **Env forwarding** (spec Choice 2, needs F3). `deploy` sends the chosen names from its environment. | `varlock run -- crabploy deploy` delivers the right variables to the container and nothing else. |
-| **S1.12** | 🧑 **`server install / run / upgrade`.** Checks Docker and DNS, creates the `crabploy` user, systemd unit, data dirs, network; prints the bootstrap key and the `context add` command. | On a fresh VPS, one command leaves a running daemon with a valid cert. Needs Carlo's VPS and a DNS name. |
-| **S1.13** | 🦀 **Conformance sweep.** Every 🟢 row in ADR 0021 maps to a passing test; adapted material is credited in `THIRD_PARTY_NOTICES.md`. | The checklist table has a test name next to each 🟢 row. |
-| **S1.14** | 🧑 **Slice 1 real-VPS test.** Spec "done test" items 1 to 3. | All pass on a real VPS. Slice 1 is now a usable deploy tool. 🎉 |
+| **S1.12** | 🧑 **Server installer** `install-server.sh` (spec "Installers"). Does the 8 steps in order: OS and root check, Docker, ports 80/443, DNS warning, checksum-verified download of `crabployd`, user/dirs/network/`server.toml`/systemd (+ `ufw` only if active), start and wait for health and the API cert, print the laptop line. Flags: `--host --email --version --install-docker`. | On a **fresh VPS** one pasted command leaves a running daemon with a valid cert and prints the client line. Each failure (no Docker, port busy, unsupported OS) prints a clear next step. Needs Carlo's VPS and a DNS name. |
+| **S1.13** | 🧑 **Installer lifecycle.** Idempotent re-run (= upgrade; `--host` optional the second time; data kept), `uninstall` (keeps data), `--purge` (with confirmation), setup code/bootstrap key printed only when needed. | Re-run on a running server is a clean upgrade; uninstall then install restores service with data intact; `--purge` leaves nothing behind. |
+| **S1.14** | 🦀 **Client installer** `install-client.sh`: installs `crabploy` to `~/.local/bin` (macOS and Linux, no sudo), checksum-verified, `PATH` hint, optional `--server`/`--token` to log in, `uninstall`. | On a clean laptop one paste gives a working `crabploy` and (with the server line) a saved context. |
+| **S1.15** | 🦀 **Conformance sweep.** Every 🟢 row in ADR 0021 maps to a passing test; adapted material is credited in `THIRD_PARTY_NOTICES.md`. | The checklist table has a test name next to each 🟢 row. |
+| **S1.16** | 🧑 **Slice 1 real-VPS test.** Spec "done test" items 1 to 3. | All pass on a real VPS. Slice 1 is now a usable deploy tool. 🎉 |
+| **S1.17** | 🧑 **"First 5 minutes" rehearsal.** Fresh VPS to first deployed app from a clean laptop, following the spec's table, timed. | It works as written in about 5 minutes; anything that needed a second step is fixed in the installer, not the docs. |
 
 ## 2️⃣ Slice 2: login and API keys
 
@@ -38,7 +41,7 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 | **S2.1** | 🦀 **Users.** Table, Argon2id hashing, per-account and per-IP rate limiting. | Tests: right/wrong password, lockout window. |
 | **S2.2** | 🦀 **Tokens and roles.** Hash-only storage, session tokens (30 d sliding), revoke, role check (admin, member) in the middleware. | A member gets `403` on user/key/destroy; a revoked token fails on its next call. |
 | **S2.3** | 🦀 **`login`, `logout`, `whoami`** and client token storage (keychain, else `0600` file; says which). | Login from a second machine, then `status` works. |
-| **S2.4** | 🦀 **User and key commands** plus the root-only `admin.sock`; retire the bootstrap key once an admin exists. | First admin created on the server with no token; the bootstrap key then stops working. |
+| **S2.4** | 🦀 **First admin and user/key commands.** One-time setup code printed by the installer and spent by the first `login --code`; `user add/ls/rm/passwd` and `key add/ls/revoke` through the API; root-only `admin.sock` for recovery (`crabployd reset-admin`); retire the bootstrap key once an admin exists. | A new server gets its first admin from the pasted client line alone; the bootstrap key then stops working; a lost admin password is recoverable on the server. |
 | **S2.5** | 🦀 **Audit log.** Every write recorded (who, what, when, result); `audit` command. | Deploy, key creation and a failed login all show up. |
 | **S2.6** | 🧑 **Slice 2 real-VPS test.** Spec "done test" item 4. | Passes from a different machine with a CI-style API key. |
 
@@ -58,7 +61,7 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 | # | Task | Done when |
 |---|---|---|
 | **Z1** | 🧑 **Footprint measurement** (ADR 0020). Take **one idle reading from Carlo's current Haloy install**, then measure ours the same way (daemon + proxy, ~10 min idle, one small app; proxy separately). | Numbers in `docs/spec/footprint.md`; bar met or the gap is explained. |
-| **Z2** | 🧑 **Release builds and install script.** Static Linux (musl) and macOS binaries on GitHub releases; the one-line installers. | `curl … \| sh` installs the CLI on a clean machine. Needs the install script's home (no domain chosen yet). |
+| **Z2** | 🧑 **Release builds and hosting.** Static Linux (musl, amd64 and arm64) and macOS binaries, a checksums file, and the two installer scripts published as release assets. | Both one-liners work on clean machines. **Needs the repo public or another URL** (no domain chosen yet); the placeholder install lines in the docs PR #1 then get the real URLs. |
 | **Z3** | 🦀 **Docs.** Replace the "Planned" markers in the gittydocs site (PR #1) with real commands; remove the placeholder install lines. | Every command shown in the docs runs. |
 
 ## 🧑 What I need from Carlo, and when

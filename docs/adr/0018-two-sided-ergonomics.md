@@ -1,35 +1,56 @@
 # 0018. Two-sided ergonomics: server and client
 
-- Status: ✅ Accepted (Carlo, 2026-12-17); details marked 🟡 are open
+- Status: ✅ Accepted (Carlo, 2026-12-17); revised the same day: **two binaries, two one-paste installers, seamless server install**
 - Date: 2026-12-17
 
 ## Context
-Crabploy has two homes: the **server** (a VPS running the daemon) and the **client** (Carlo's laptop or any machine, where the CLI runs). Both must be pleasant, not just one.
+Crabploy has two homes: the **server** (a VPS running the daemon) and the **client** (Carlo's laptop or any machine, where the CLI runs). Both must be pleasant, not just one. Carlo's words: "there should just be a server cli installer and a client cli installer separately", "ideally the server installer experience is seamless", "just one paste install typething".
 
 ## Decision
-Design both sides on purpose.
 
-### 🖥️ Server side (install, upgrade, recovery)
-- One-line install of the daemon on a fresh VPS; one-line upgrade.
+### 📦 Two binaries, two installers
+| | Client | Server |
+|---|---|---|
+| Binary | `crabploy` | `crabployd` (daemon **and** proxy, one process, 0012) |
+| Install | one paste, no sudo | one paste, as root |
+| Runs on | any laptop or CI box | the VPS |
+| Carries | CLI, token storage, prompts | Docker client, proxy, ACME, store, API |
+
+Neither side carries the other's code, so each stays small (fits 0020), and the naming matches the `haloy` / `haloyd` pair Carlo knows. **The client talks to the daemon only over its API.** There are no `crabploy server ...` commands: server lifecycle (install, upgrade, uninstall) belongs to the server installer, and everything routine goes through the API (below).
+
+### 🖥️ Server side: the installer is a first-class feature
+**Goal: seamless.** One pasted command on a fresh VPS gives a working daemon with a TLS-ready proxy and the first admin, and hands over the exact line to paste on the laptop.
+- **One paste, no config editing, no questions** unless something is truly needed (the API hostname is passed in the pasted line).
+- **Sensible defaults** for everything else.
+- **Idempotent:** safe to re-run. Re-running is also the **upgrade**.
+- **Uninstall** is part of the same installer (`... | sudo sh -s -- uninstall`; keeps data unless `--purge`).
+- **Clear failure messages with the next step** (port busy, no Docker, DNS not pointing yet, unsupported OS).
+- What it checks and does, in order, is in the milestone-1 spec ("Installers").
 - Recovery is a first-class path: a fresh VPS can be rebuilt from git + off-server backups (0007).
 - The server shell is for **setup and disaster only**.
 
 ### 💻 Client side (any machine)
-- One-line install of the CLI; then `crabploy login` (0010) and deploy.
-- A small **client config file** lists the servers (contexts) you can talk to; pick one by name or a flag.
-- **Multiple servers/contexts** work from one machine (0002).
-- 🔑 **Routine work never needs SSH into the server**: deploy, logs, status, rollback, previews, create CI keys all go through the CLI/API.
+- **One paste, no sudo:** installs `crabploy` into the user's bin directory, then logs in if the pasted line includes the server details (the server installer prints that line).
+- A small **client config file** lists the servers (contexts); pick one by name or a flag.
+- **Multiple servers/contexts** work from one machine (0002). In milestone 1 there is no cross-server overview (0013).
+- 🔑 **Routine work never needs SSH into the server**: deploy, logs, status, rollback, previews, users and CI keys all go through the CLI/API.
 
-### 🟡 Open (decide later, don't over-design now)
-- ✅ ~~One binary or two?~~ **One `crabploy` binary** with server and client subcommands (Carlo, 2026-12-17). One install, one thing to upgrade.
-- Where the client config lives and its format.
-- ~~How the very first login to a brand-new server is bootstrapped (first admin).~~ ✅ Proposed in the milestone-1 spec: `server install` prints a one-time **bootstrap key** (slice 1); in slice 2 the first admin account is created on the server over a root-only local socket, and the bootstrap key is revoked.
+### 🔓 First admin on a new server
+The server installer prints a **one-time setup code**. Pasting the client line uses it: the first login lets you choose the admin username and password, and the code is then spent. (In slice 1, before login exists, the printed line carries a **bootstrap key** instead; it is revoked when slice 2 lands.) A root-only local socket on the server remains for **recovery** (for example, a lost admin password).
+
+### 🟡 Still open (decide later, don't over-design now)
+- Where the installer scripts are hosted. A GitHub release asset URL works only if the repo is **public**; otherwise a hosted URL is needed (no domain chosen yet).
+- Whether the installer may install Docker itself (default: no, it prints the exact fix; an opt-in flag is possible).
 - Secrets on the client (see 0010 token storage).
 
 ## Consequences
 - ➕ A laptop with only the CLI is enough to run everything day to day.
 - ➕ Agents on any machine work the same way.
+- ➕ Smaller binaries on each side and no dependency leakage (the client has no Docker or proxy code; the daemon has no keychain code).
+- ➖ Two things to release, version and keep compatible (the shared API types crate and a version check on connect mitigate this).
 - ➖ Every routine action must be available over the API, so the API surface has to be complete early.
+- ➖ `curl | sh` needs trust: see the spec's short note (small readable script, checksum, pinned version).
 
 ## Alternatives considered
+- One `crabploy` binary with server and client subcommands (the first default): one install, but each side then carries the other's code and the server install is a command rather than a paste.
 - SSH-driven deploys (run things on the server over SSH): simple, but ties every client to shell access and breaks per-user access control.

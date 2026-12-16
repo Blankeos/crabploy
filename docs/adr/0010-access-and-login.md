@@ -21,7 +21,7 @@ API key (CI)  ─────────────┘  same kind of token, mi
 Think of a **wristband at a festival**: you can get it at the front gate with a ticket, or from the VIP desk, or staff can hand you one. Once it's on your wrist, every door only checks the wristband.
 
 ### 🔑 v1: username and password
-- 👤 An **admin creates accounts on the server** (`crabploy user add <name>` on the server). No public sign-up.
+- 👤 The **first admin** is created with the one-time setup code the server installer prints (0018). After that, an **admin creates accounts** with `crabploy user add <name>` (through the API, from any machine). No public sign-up.
 - 💻 **`crabploy login`** asks for server, username and password once. The server checks the password and returns a session token.
 - 🧂 Passwords are hashed with **Argon2id** and never stored or logged in plain text.
 - 🛑 Failed logins are **rate limited** per account and per IP.

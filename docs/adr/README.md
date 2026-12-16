@@ -48,7 +48,7 @@ What we didn't pick, and why.
 | 0015 | Database backups: pg_dump + rclone to R2, tested restore, right after milestone 1 | ✅ |
 | 0016 | First milestone scope (ambitious: engine, login, previews, in 3 slices) | ✅ |
 | 0017 | Product principle: Dokploy feel, CLI-first, no bloat | ✅ |
-| 0018 | Two-sided ergonomics: server and client | ✅ |
+| 0018 | Two-sided ergonomics: two binaries (`crabploy`, `crabployd`), two one-paste installers, seamless server install | ✅ |
 | 0019 | User docs use gittydocs | ✅ |
 | 0020 | Resource footprint: low RAM is a first-class goal | ✅ |
 | 0021 | Conformance tests from existing proxies (kamal-proxy, Haloy) | ✅ |

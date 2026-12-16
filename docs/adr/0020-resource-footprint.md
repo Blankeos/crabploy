@@ -13,7 +13,7 @@ Carlo runs everything on one ~10 GB VPS. Moving from Dokploy to Haloy saved ~1.2
 - 📏 No exact numbers are invented here. A **concrete, measurable target** (e.g. idle MB on a fresh VPS) is set when the first milestone is defined (0016) and checked against Haloy then.
 
 ### What this implies for the Rust design
-- 📦 **One small static binary** for the daemon and one for the CLI (see 0018 for one-vs-two).
+- 📦 **Two small static binaries**, `crabployd` (daemon + proxy) and `crabploy` (client), so neither side carries the other's code (0018).
 - 🚫 No heavy runtimes (no JVM/Node/Python in the daemon) and no always-on helper containers just for Crabploy itself.
 - 🧩 Be picky with dependencies and features: every crate and every built-in feature has to earn its RAM.
 - 🔀 **The proxy is part of the footprint.** It runs all day, so its memory counts as much as the daemon's (0012).
