@@ -58,10 +58,17 @@ async fn two_hosts_one_port_reach_two_backends_and_unknown_host_is_a_clean_404()
 // (kamal-proxy: TestTarget_XForwardedHeaders*; Haloy: TestForwardHTTP_*,
 //  TestProxyToBackend_DoesNotNegotiateCompression)
 
-#[tokio::test]
-async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression() {
+async fn echo_headers_with(router_opts: crabploy_proxy::router::RouterOpts) -> String {
     let a = backend("A").await;
-    let p = proxy().await;
+    let p = proxy_full(
+        crabploy_proxy::server::HttpOpts {
+            redirect_to_https: false,
+            https_port: 443,
+        },
+        router_opts,
+        Default::default(),
+    )
+    .await;
     p.router
         .swap("a.test", a.addr, &fast_health(), DRAIN)
         .await
@@ -73,6 +80,10 @@ async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression()
         .header("connection", "x-secret, keep-alive")
         .header("x-secret", "must-not-arrive")
         .header("x-forwarded-for", "203.0.113.9")
+        .header("x-forwarded-proto", "https")
+        .header("x-forwarded-host", "evil.test")
+        .header("x-real-ip", "203.0.113.9")
+        .header("forwarded", "for=203.0.113.9")
         .body(http_body_util::Empty::<bytes::Bytes>::new())
         .unwrap();
     let resp = client().request(req).await.unwrap();
@@ -80,14 +91,22 @@ async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression()
         .await
         .unwrap()
         .to_bytes();
-    let echoed = String::from_utf8_lossy(&body).to_lowercase();
+    String::from_utf8_lossy(&body).to_lowercase()
+}
 
+#[tokio::test]
+async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression() {
+    let echoed = echo_headers_with(Default::default()).await;
+
+    // At the edge a client cannot forge its own address: what it sent is replaced.
+    assert!(echoed.contains("x-forwarded-for: 127.0.0.1\n"), "{echoed}");
     assert!(
-        echoed.contains("x-forwarded-for: 203.0.113.9, 127.0.0.1"),
-        "{echoed}"
+        !echoed.contains("203.0.113.9"),
+        "forged address leaked: {echoed}"
     );
-    assert!(echoed.contains("x-forwarded-proto: http"), "{echoed}");
-    assert!(echoed.contains("x-forwarded-host: a.test"), "{echoed}");
+    assert!(echoed.contains("x-forwarded-proto: http\n"), "{echoed}");
+    assert!(echoed.contains("x-forwarded-host: a.test\n"), "{echoed}");
+    assert!(!echoed.contains("evil.test"), "{echoed}");
     assert!(echoed.contains("host: a.test"), "{echoed}");
     assert!(
         !echoed.contains("x-secret"),
@@ -97,6 +116,22 @@ async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression()
         !echoed.contains("accept-encoding"),
         "proxy must not negotiate compression: {echoed}"
     );
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_earlier_hops_are_kept() {
+    let echoed = echo_headers_with(crabploy_proxy::router::RouterOpts {
+        trust_forwarded_headers: true,
+        ..Default::default()
+    })
+    .await;
+    assert!(
+        echoed.contains("x-forwarded-for: 203.0.113.9, 127.0.0.1"),
+        "{echoed}"
+    );
+    // The scheme and host are always what this proxy saw, trusted chain or not.
+    assert!(echoed.contains("x-forwarded-proto: http\n"), "{echoed}");
+    assert!(echoed.contains("x-forwarded-host: a.test\n"), "{echoed}");
 }
 
 #[tokio::test]

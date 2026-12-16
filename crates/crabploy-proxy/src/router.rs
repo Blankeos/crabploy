@@ -15,7 +15,7 @@ use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::body::{Body, Frame, Incoming};
 use hyper::header::{HeaderName, HeaderValue, CONNECTION, HOST, UPGRADE};
-use hyper::{HeaderMap, Method, Request, Response, StatusCode, Uri};
+use hyper::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::sync::Notify;
@@ -146,9 +146,30 @@ pub struct SwapReport {
     pub had_previous: bool,
 }
 
+/// Behavior knobs that are safe to leave at their defaults.
+#[derive(Debug, Clone)]
+pub struct RouterOpts {
+    /// Believe the `X-Forwarded-*`, `Forwarded` and `X-Real-IP` headers a client sends.
+    /// Off by default: the proxy is the edge, so a client must not be able to forge its own
+    /// address. Turn it on only when another trusted proxy (a CDN or tunnel) sits in front.
+    pub trust_forwarded_headers: bool,
+    /// How long a backend has to start answering (response head). Slower gets a 504.
+    pub response_header_timeout: Duration,
+}
+
+impl Default for RouterOpts {
+    fn default() -> Self {
+        Self {
+            trust_forwarded_headers: false,
+            response_header_timeout: Duration::from_secs(60),
+        }
+    }
+}
+
 pub struct Router {
     routes: ArcSwap<HashMap<String, Arc<Target>>>,
     client: Client<HttpConnector, Incoming>,
+    opts: RouterOpts,
 }
 
 impl Default for Router {
@@ -159,11 +180,19 @@ impl Default for Router {
 
 impl Router {
     pub fn new() -> Self {
+        Self::with_opts(RouterOpts::default())
+    }
+
+    pub fn with_opts(opts: RouterOpts) -> Self {
         let mut http = HttpConnector::new();
         http.set_nodelay(true);
+        // Establishing a connection to a local backend should be instant; a backend that
+        // does not accept within this time is down.
+        http.set_connect_timeout(Some(Duration::from_secs(10)));
         Self {
             routes: ArcSwap::from_pointee(HashMap::new()),
             client: Client::builder(TokioExecutor::new()).build(http),
+            opts,
         }
     }
 
@@ -302,7 +331,9 @@ impl Router {
             }
         };
 
-        let wants_upgrade = req.headers().contains_key(UPGRADE);
+        // Upgrades (WebSocket) are an HTTP/1.1 feature; an HTTP/2 stream cannot carry one.
+        let wants_upgrade =
+            req.version() <= Version::HTTP_11 && req.headers().contains_key(UPGRADE);
         let client_upgrade = wants_upgrade.then(|| hyper::upgrade::on(&mut req));
 
         let (mut parts, body) = req.into_parts();
@@ -315,17 +346,34 @@ impl Router {
         parts.uri = format!("http://{}{}", target.addr, path)
             .parse::<Uri>()
             .expect("valid uri");
+        // Backends are always spoken to over HTTP/1.1, whatever the client used.
+        parts.version = Version::HTTP_11;
         strip_hop_by_hop(&mut parts.headers, wants_upgrade);
-        add_forwarded(&mut parts.headers, &host, scheme, peer);
+        add_forwarded(
+            &mut parts.headers,
+            &host,
+            scheme,
+            peer,
+            self.opts.trust_forwarded_headers,
+        );
         parts
             .headers
             .insert(HOST, HeaderValue::from_str(&host).expect("host is ascii"));
         let out = Request::from_parts(parts, body);
 
-        let mut resp = match self.client.request(out).await {
-            Ok(r) => r,
-            Err(_) => return Ok(full(StatusCode::BAD_GATEWAY, "the app did not answer\n")),
-        };
+        let mut resp =
+            match tokio::time::timeout(self.opts.response_header_timeout, self.client.request(out))
+                .await
+            {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => return Ok(full(StatusCode::BAD_GATEWAY, "the app did not answer\n")),
+                Err(_) => {
+                    return Ok(full(
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "the app took too long to answer\n",
+                    ))
+                }
+            };
 
         if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
             if let Some(client_upgrade) = client_upgrade {
@@ -420,9 +468,22 @@ fn strip_hop_by_hop(headers: &mut HeaderMap, keep_upgrade: bool) {
     }
 }
 
-fn add_forwarded(headers: &mut HeaderMap, host: &str, scheme: &str, peer: SocketAddr) {
+/// Set the headers that tell the app who really connected. At the edge (the default) anything
+/// the client sent in these headers is discarded, so it cannot forge its address. Behind a
+/// trusted proxy, `trust` keeps the earlier hops and appends ours.
+fn add_forwarded(headers: &mut HeaderMap, host: &str, scheme: &str, peer: SocketAddr, trust: bool) {
     let ip = peer.ip().to_string();
-    let xff = match headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+    let previous = if trust {
+        headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    } else {
+        headers.remove("forwarded");
+        headers.remove("x-real-ip");
+        None
+    };
+    let xff = match previous {
         Some(prev) => format!("{prev}, {ip}"),
         None => ip,
     };

@@ -8,8 +8,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
-use crabploy_proxy::router::Router;
-use crabploy_proxy::server::{serve_http, HttpOpts};
+use crabploy_proxy::router::{Router, RouterOpts};
+use crabploy_proxy::server::{serve_http_with, HttpOpts, Limits};
 use crabploy_proxy::tls::CertStore;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Incoming;
@@ -158,16 +158,21 @@ pub async fn proxy() -> Proxy {
 }
 
 pub async fn proxy_with(opts: HttpOpts) -> Proxy {
-    let router = Arc::new(Router::new());
+    proxy_full(opts, RouterOpts::default(), Limits::default()).await
+}
+
+pub async fn proxy_full(opts: HttpOpts, router_opts: RouterOpts, limits: Limits) -> Proxy {
+    let router = Arc::new(Router::with_opts(router_opts));
     let store = CertStore::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http = listener.local_addr().unwrap();
-    tokio::spawn(serve_http(
+    tokio::spawn(serve_http_with(
         listener,
         router.clone(),
         store.clone(),
         Arc::new(RwLock::new(Default::default())),
         Arc::new(opts),
+        Arc::new(limits),
     ));
     Proxy {
         router,

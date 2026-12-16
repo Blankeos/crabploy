@@ -180,7 +180,8 @@ impl CertStore {
             .expect("tls versions")
             .with_no_client_auth()
             .with_cert_resolver(self.clone());
-        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        // HTTP/2 first, HTTP/1.1 for everything else (ADR 0012, task P2).
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Arc::new(cfg)
     }
 }
