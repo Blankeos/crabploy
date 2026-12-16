@@ -119,12 +119,8 @@ impl AppFile {
                 format!("cannot read {}: {e}", path.display())
             }
         })?;
-        let file: AppFile =
-            toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        file.raw_spec()
-            .validate()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(file)
+        // Shape only. Values may still contain ${VAR}, so the full check runs in `spec()`.
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// The definition as written, with `${...}` left in place (used for validation of shape).

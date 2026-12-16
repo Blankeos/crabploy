@@ -1,0 +1,7 @@
+# The smallest useful app: one image, one domain.
+#   crabploy deploy --tag latest
+name = "hello"
+image = "traefik/whoami"
+domain = "hello.example.com"
+port = 80
+health = "tcp"

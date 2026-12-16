@@ -105,6 +105,10 @@ pub struct DeployArgs {
     /// The app definition file.
     #[arg(long, short = 'f', default_value = "crabploy.toml")]
     pub file: PathBuf,
+    /// Check the file and the environment, print what would be sent (variable names only, never
+    /// values), and send nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// Parse `args` (including the program name) and run. Returns the process exit code.
@@ -149,6 +153,13 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
                 app_file = Some(f);
             }
             Err(m) => return out.fail("usage", m, None),
+        }
+    }
+    // `deploy --dry-run` only reads files and the environment: no server needed.
+    if let (Command::Deploy(a), Some(file)) = (&cli.command, app_file.clone()) {
+        if a.dry_run {
+            let api = Api::new("http://127.0.0.1:0", "");
+            return deploy(out, &api, a, file).await;
         }
     }
     let target = match cfg::resolve(
@@ -407,6 +418,19 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         }
         _ => None,
     };
+    if a.dry_run {
+        let names: Vec<&String> = env.values.keys().collect();
+        out.json_value(&serde_json::json!({
+            "ok": true,
+            "dry_run": true,
+            "app": spec,
+            "tag": a.tag,
+            "env_names": names,
+            "env_not_set": env.missing_optional,
+            "registry_auth": registry.is_some(),
+        }));
+        return exit::OK;
+    }
     let req = DeployRequest {
         app: spec,
         tag: a.tag.clone(),

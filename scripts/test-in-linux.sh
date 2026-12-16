@@ -12,4 +12,5 @@ exec docker run --rm --network host \
   -v crabploy-linux-target:/target \
   -e CARGO_TARGET_DIR=/target \
   -e CRABPLOY_REQUIRE_DOCKER=1 \
-  crabploy-linux-test cargo test "${@:---workspace}"
+  -e CRABPLOY_TEST_REAL_IMAGES \
+  crabploy-linux-test sh -c 'cargo build --workspace --bins -q && cargo test "$@"' sh "${@:---workspace}"
