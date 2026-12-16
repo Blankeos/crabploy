@@ -1,0 +1,191 @@
+//! A small HTTP client for the daemon API: https (rustls with built-in roots) or plain http.
+
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use crabploy_types::{code, ErrorBody, ErrorResponse};
+use http_body_util::{BodyExt, Full};
+use hyper::{Method, Request, Response};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_util::rt::TokioExecutor;
+
+#[derive(Debug)]
+pub enum ApiError {
+    /// Could not connect, or the connection broke: exit code 5.
+    Unreachable(String),
+    /// The daemon answered with an error body.
+    Server { status: u16, error: ErrorBody },
+    /// Something else, e.g. an answer we cannot read.
+    Other(String),
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ApiError::Unreachable(m) => write!(f, "cannot reach the server: {m}"),
+            ApiError::Server { error, .. } => write!(f, "{}", error.message),
+            ApiError::Other(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+pub struct Api {
+    base: String,
+    token: String,
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+}
+
+impl Api {
+    pub fn new(base: &str, token: &str) -> Self {
+        let mut http = HttpConnector::new();
+        http.enforce_http(false);
+        http.set_connect_timeout(Some(Duration::from_secs(10)));
+        http.set_nodelay(true);
+        // ring's default provider is flagged "no post-quantum"; we accept that to stay small.
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
+        let https = HttpsConnectorBuilder::new()
+            .with_provider_and_webpki_roots(provider)
+            .expect("built-in root certificates are valid")
+            .https_or_http()
+            .enable_http1()
+            .wrap_connector(http);
+        Self {
+            base: base.trim_end_matches('/').to_owned(),
+            token: token.to_owned(),
+            client: Client::builder(TokioExecutor::new()).build(https),
+        }
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Response<hyper::body::Incoming>, ApiError> {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.base))
+            .header("authorization", format!("Bearer {}", self.token))
+            .header(
+                "user-agent",
+                concat!("crabploy/", env!("CARGO_PKG_VERSION")),
+            );
+        if body.is_some() {
+            req = req.header("content-type", "application/json");
+        }
+        let req = req
+            .body(Full::new(Bytes::from(body.unwrap_or_default())))
+            .map_err(|e| ApiError::Other(format!("bad request: {e}")))?;
+        self.client
+            .request(req)
+            .await
+            .map_err(|e| ApiError::Unreachable(error_chain(&e)))
+    }
+
+    async fn error_from(resp: Response<hyper::body::Incoming>) -> ApiError {
+        let status = resp.status().as_u16();
+        let body = resp
+            .into_body()
+            .collect()
+            .await
+            .map(|b| b.to_bytes())
+            .unwrap_or_default();
+        match serde_json::from_slice::<ErrorResponse>(&body) {
+            Ok(e) => ApiError::Server {
+                status,
+                error: e.error,
+            },
+            Err(_) => ApiError::Server {
+                status,
+                error: ErrorBody::new(
+                    if status == 401 {
+                        code::UNAUTHORIZED
+                    } else {
+                        code::INTERNAL
+                    },
+                    format!(
+                        "the server answered {status}: {}",
+                        String::from_utf8_lossy(&body).trim()
+                    ),
+                ),
+            },
+        }
+    }
+
+    /// A JSON request with a JSON answer, with a 30 s overall limit.
+    pub async fn json<T: serde::de::DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+    ) -> Result<T, ApiError> {
+        let body = body.map(|b| serde_json::to_vec(b).expect("serializable"));
+        let fut = async {
+            let resp = self.send(method, path, body).await?;
+            if !resp.status().is_success() {
+                return Err(Self::error_from(resp).await);
+            }
+            let bytes = resp
+                .into_body()
+                .collect()
+                .await
+                .map_err(|e| ApiError::Unreachable(e.to_string()))?
+                .to_bytes();
+            serde_json::from_slice(&bytes)
+                .map_err(|e| ApiError::Other(format!("unreadable answer from the server: {e}")))
+        };
+        tokio::time::timeout(Duration::from_secs(30), fut)
+            .await
+            .map_err(|_| {
+                ApiError::Unreachable("the server did not answer within 30 seconds".into())
+            })?
+    }
+
+    /// A request whose answer is a stream of lines (deploy progress, logs). `on_line` gets each
+    /// complete line, without the newline. Ends when the server closes the stream.
+    pub async fn stream_lines(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+        mut on_line: impl FnMut(&str),
+    ) -> Result<(), ApiError> {
+        let body = body.map(|b| serde_json::to_vec(b).expect("serializable"));
+        let resp = self.send(method, path, body).await?;
+        if !resp.status().is_success() {
+            return Err(Self::error_from(resp).await);
+        }
+        let mut stream = resp.into_body();
+        let mut buf = BytesMut::new();
+        while let Some(frame) = stream.frame().await {
+            let frame = frame.map_err(|e| ApiError::Unreachable(error_chain(&e)))?;
+            if let Some(data) = frame.data_ref() {
+                buf.extend_from_slice(data);
+                while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+                    let line = buf.split_to(pos + 1);
+                    on_line(String::from_utf8_lossy(&line[..pos]).trim_end_matches('\r'));
+                }
+            }
+        }
+        if !buf.is_empty() {
+            on_line(&String::from_utf8_lossy(&buf));
+        }
+        Ok(())
+    }
+}
+
+fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut s = e.to_string();
+    let mut src = e.source();
+    while let Some(inner) = src {
+        let t = inner.to_string();
+        if !s.contains(&t) {
+            s.push_str(": ");
+            s.push_str(&t);
+        }
+        src = inner.source();
+    }
+    s
+}

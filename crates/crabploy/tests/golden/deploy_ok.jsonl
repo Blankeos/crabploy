@@ -1,0 +1,8 @@
+{"event":"pull","status":"started","message":"ghcr.io/x/myapp:1.4.2"}
+{"event":"pull","status":"ok"}
+{"event":"start","status":"ok"}
+{"event":"health","status":"waiting","attempt":1}
+{"event":"health","status":"ok"}
+{"event":"swap","status":"ok"}
+{"event":"drain","status":"ok"}
+{"ok":true,"app":"myapp","deploy_id":"d_01HZ","image":"ghcr.io/x/myapp:1.4.2","url":"https://myapp.example.com","previous":"d_01HY"}

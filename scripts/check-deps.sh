@@ -14,6 +14,6 @@ check() { # <package> <forbidden regex> <why>
     echo "ok:   $1 has no $3"
   fi
 }
-check crabploy  '^(crabploy-proxy|crabployd|rusqlite|libsqlite3-sys|instant-acme|x509-parser|bollard|tokio-rustls|rcgen)$' "server-side crates"
+check crabploy  '^(crabploy-proxy|crabployd|rusqlite|libsqlite3-sys|instant-acme|x509-parser|bollard|rcgen|arc-swap)$' "server-side crates"
 check crabployd '^(crabploy|keyring|keyring-core|rpassword|dialoguer|inquire|clap|clap_builder)$' "client-side crates (keychain, prompts, clap)"
 exit $fail

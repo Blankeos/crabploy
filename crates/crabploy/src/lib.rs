@@ -1,0 +1,10 @@
+//! The `crabploy` client CLI. The binary is a thin wrapper around [`run`].
+//!
+//! Rule (ADR 0018, 0020): no Docker, proxy, ACME or store code in here. The client only talks
+//! to the daemon's API.
+
+pub mod appfile;
+pub mod cfg;
+pub mod cli;
+pub mod http;
+pub mod output;

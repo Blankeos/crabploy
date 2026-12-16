@@ -1,0 +1,91 @@
+//! What the CLI prints. With `--json`, stdout carries machine output only (one JSON value per
+//! line); human text goes to stdout/stderr otherwise. Errors in JSON mode use the same
+//! `{"ok":false,"error":{...}}` shape as the daemon, so agents parse one format.
+
+use crabploy_types::{code, exit, ErrorBody, ErrorResponse, Event};
+
+#[derive(Clone, Copy)]
+pub struct Out {
+    pub json: bool,
+}
+
+/// The exit code for an error code the daemon (or the CLI itself) reported.
+pub fn exit_code_for(code_str: &str) -> i32 {
+    match code_str {
+        code::UNAUTHORIZED | code::FORBIDDEN | code::PROTECTED => exit::NOT_ALLOWED,
+        c if code::is_deploy_rejection(c) => exit::DEPLOY_REJECTED,
+        code::CONFLICT => exit::DEPLOY_REJECTED,
+        code::BAD_REQUEST | "usage" => exit::USAGE,
+        _ => exit::UNEXPECTED,
+    }
+}
+
+impl Out {
+    pub fn error(&self, err: &ErrorBody) {
+        if self.json {
+            println!(
+                "{}",
+                serde_json::to_string(&ErrorResponse::new(err.clone())).expect("serializable")
+            );
+        } else {
+            eprintln!("error: {}", err.message);
+            for l in &err.last_logs {
+                eprintln!("  | {l}");
+            }
+            if let Some(h) = &err.hint {
+                eprintln!("hint: {h}");
+            }
+        }
+    }
+
+    /// A client-side problem (usage error, missing file, unreachable server).
+    pub fn fail(&self, code_str: &str, message: impl Into<String>, hint: Option<&str>) -> i32 {
+        let mut e = ErrorBody::new(code_str, message);
+        if let Some(h) = hint {
+            e = e.hint(h);
+        }
+        self.error(&e);
+        match code_str {
+            "unreachable" => exit::UNREACHABLE,
+            c => exit_code_for(c),
+        }
+    }
+
+    pub fn json_value(&self, v: &impl serde::Serialize) {
+        println!("{}", serde_json::to_string(v).expect("serializable"));
+    }
+
+    pub fn info(&self, text: impl AsRef<str>) {
+        if !self.json {
+            println!("{}", text.as_ref());
+        }
+    }
+
+    pub fn progress(&self, e: &Event) {
+        if self.json {
+            return;
+        }
+        let msg = e.message.as_deref().unwrap_or("");
+        let line = match (e.event.as_str(), e.status.as_str()) {
+            ("pull", "started") => format!("-> pulling {msg}"),
+            ("pull", "skipped") => "-> image already on the server".to_owned(),
+            ("start", "ok") => "-> started the new version".to_owned(),
+            ("health", "waiting") => match e.attempt {
+                Some(n) if n == 1 || n % 5 == 0 => {
+                    format!("-> waiting for the health check (try {n})")
+                }
+                _ => return,
+            },
+            ("health", "ok") => "-> healthy".to_owned(),
+            ("swap", "ok") => "-> traffic switched to the new version".to_owned(),
+            ("drain", "timeout") => format!("-> old version drained with a warning: {msg}"),
+            ("rollback", "started") => format!("-> rolling back {msg}"),
+            _ => return,
+        };
+        println!("{line}");
+    }
+}
+
+pub fn color_off(no_color: bool) -> bool {
+    no_color || std::env::var_os("NO_COLOR").is_some()
+}

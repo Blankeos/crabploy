@@ -7,4 +7,20 @@ publish = false
 description = "The Crabploy client CLI."
 
 [dependencies]
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive", "env"] }
 crabploy-types = { path = "../crabploy-types" }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "client"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["http1", "ring", "webpki-tokio"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "io-util", "fs"] }
+toml = "1.2.3"
+
+[dev-dependencies]
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["server", "tokio", "http1"] }
+tokio = { version = "1.54.2", features = ["full"] }

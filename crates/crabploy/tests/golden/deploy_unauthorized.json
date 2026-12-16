@@ -1,0 +1,1 @@
+{"ok":false,"error":{"code":"unauthorized","message":"missing or invalid token","hint":"Run `crabploy login <server-url> --token <key>`."}}

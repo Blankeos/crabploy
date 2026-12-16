@@ -1,0 +1,1 @@
+{"server":"env","apps":[{"name":"myapp","kind":"app","protected":false,"domain":"myapp.example.com","deploy_id":"d_01HZ","image":"ghcr.io/x/myapp:1.4.2","health":"healthy","since":"2026-12-17T10:02:11Z"},{"name":"db","kind":"app","protected":true,"domain":"db.example.com","deploy_id":"d_02","image":"postgres:17","health":"unhealthy","since":"2026-12-16T09:00:00Z"}]}

@@ -1,0 +1,530 @@
+//! Task S1.10: golden-file tests of `crabploy --json` output and exit codes, for success and for
+//! each failure in the spec's table (1.9), against a mock daemon.
+//! Set UPDATE_GOLDEN=1 to rewrite the golden files, then review the diff.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+
+/// What the mock daemon saw.
+#[derive(Default, Clone)]
+struct Seen {
+    requests: Arc<Mutex<Vec<(String, String, String, String)>>>, // method, path, authorization, body
+}
+
+type Handler = Arc<dyn Fn(&str, &str) -> (u16, String) + Send + Sync>;
+
+async fn mock(handler: Handler) -> (SocketAddr, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Seen::default();
+    let seen2 = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (handler, seen) = (handler.clone(), seen2.clone());
+            tokio::spawn(async move {
+                let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
+                    let (handler, seen) = (handler.clone(), seen.clone());
+                    async move {
+                        let (parts, body) = req.into_parts();
+                        let body =
+                            String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes())
+                                .into_owned();
+                        let auth = parts
+                            .headers
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        let path = parts
+                            .uri
+                            .path_and_query()
+                            .map(|p| p.as_str().to_owned())
+                            .unwrap_or_default();
+                        let (status, out) = handler(parts.method.as_str(), &path);
+                        seen.requests.lock().unwrap().push((
+                            parts.method.to_string(),
+                            path,
+                            auth,
+                            body,
+                        ));
+                        Ok::<_, std::convert::Infallible>(
+                            Response::builder()
+                                .status(status)
+                                .body(Full::new(Bytes::from(out)))
+                                .unwrap(),
+                        )
+                    }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+    (addr, seen)
+}
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn crabploy(
+    addr: Option<SocketAddr>,
+    token: &str,
+    cwd: &std::path::Path,
+    envs: &[(&str, &str)],
+    args: &[&str],
+) -> Run {
+    let cfg_dir = cwd.join("cfg");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_crabploy"));
+    cmd.current_dir(cwd)
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("CRABPLOY_CONFIG_DIR", &cfg_dir)
+        .env("CRABPLOY_TOKEN", token);
+    if let Some(a) = addr {
+        cmd.env("CRABPLOY_SERVER", format!("http://{a}"));
+    }
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().unwrap();
+    Run {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+fn workdir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "crabploy-golden-{name}-{}-{}",
+        std::process::id(),
+        nanos()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join("crabploy.toml"),
+        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\n",
+    )
+    .unwrap();
+    d
+}
+
+fn nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+fn golden(name: &str, actual: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name);
+    if std::env::var("UPDATE_GOLDEN").is_ok() {
+        std::fs::write(&path, actual).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("missing golden file {name}; run with UPDATE_GOLDEN=1"));
+    assert_eq!(actual, expected, "golden file {name} differs");
+}
+
+fn fixed(status: u16, body: &str) -> Handler {
+    let body = body.to_owned();
+    Arc::new(move |_, _| (status, body.clone()))
+}
+
+const OK_STREAM: &str = concat!(
+    "{\"event\":\"pull\",\"status\":\"started\",\"message\":\"ghcr.io/x/myapp:1.4.2\"}\n",
+    "{\"event\":\"pull\",\"status\":\"ok\"}\n",
+    "{\"event\":\"start\",\"status\":\"ok\"}\n",
+    "{\"event\":\"health\",\"status\":\"waiting\",\"attempt\":1}\n",
+    "{\"event\":\"health\",\"status\":\"ok\"}\n",
+    "{\"event\":\"swap\",\"status\":\"ok\"}\n",
+    "{\"event\":\"drain\",\"status\":\"ok\"}\n",
+    "{\"ok\":true,\"app\":\"myapp\",\"deploy_id\":\"d_01HZ\",\"image\":\"ghcr.io/x/myapp:1.4.2\",\"url\":\"https://myapp.example.com\",\"previous\":\"d_01HY\"}\n",
+);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deploy_success_passes_the_stream_through_and_exits_0() {
+    let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
+    let dir = workdir("ok");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "cb_key",
+            &dir,
+            &[],
+            &["deploy", "--tag", "1.4.2", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("deploy_ok.jsonl", &r.stdout);
+    let (method, path, auth, body) = seen.requests.lock().unwrap()[0].clone();
+    assert_eq!(
+        (method.as_str(), path.as_str(), auth.as_str()),
+        ("POST", "/v1/apps/myapp/deploys", "Bearer cb_key")
+    );
+    let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sent["tag"], "1.4.2");
+    assert_eq!(sent["app"]["domain"], "myapp.example.com");
+    assert_eq!(sent["env"], serde_json::json!({}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_rejection_in_the_failure_table_has_its_exit_code_and_json() {
+    let cases: [(&str, u16, &str, i32, &str); 5] = [
+        ("deploy_pull_failed.jsonl", 200, "{\"event\":\"pull\",\"status\":\"started\"}\n{\"ok\":false,\"error\":{\"code\":\"pull_failed\",\"message\":\"could not pull ghcr.io/x/myapp:nope: not found\",\"hint\":\"Check the image name and tag. The previous version is still serving.\"}}\n", 4, "pull fails"),
+        ("deploy_health_failed.jsonl", 200, "{\"event\":\"health\",\"status\":\"waiting\",\"attempt\":1}\n{\"ok\":false,\"error\":{\"code\":\"health_check_failed\",\"message\":\"the new version never returned 2xx on /up within 60s. The previous version is still serving.\",\"hint\":\"Check `crabploy logs myapp`.\",\"last_logs\":[\"listening on 8080\"]}}\n", 4, "never healthy"),
+        ("deploy_conflict.jsonl", 200, "{\"ok\":false,\"error\":{\"code\":\"deploy_in_progress\",\"message\":\"another deploy of myapp is already running\"}}\n", 4, "concurrent deploy"),
+        ("deploy_unauthorized.json", 401, "{\"ok\":false,\"error\":{\"code\":\"unauthorized\",\"message\":\"missing or invalid token\",\"hint\":\"Run `crabploy login <server-url> --token <key>`.\"}}", 3, "bad token"),
+        ("deploy_docker_down.json", 503, "{\"ok\":false,\"error\":{\"code\":\"docker_unavailable\",\"message\":\"cannot reach Docker: /var/run/docker.sock\"}}", 1, "docker down"),
+    ];
+    for (file, status, body, want_code, what) in cases {
+        let (addr, _) = mock(fixed(status, body)).await;
+        let dir = workdir("fail");
+        let r = tokio::task::spawn_blocking(move || {
+            crabploy(Some(addr), "cb_key", &dir, &[], &["deploy", "--json"])
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            r.code, want_code,
+            "{what}: stdout {} stderr {}",
+            r.stdout, r.stderr
+        );
+        golden(file, &r.stdout);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_output_is_short_and_says_what_to_do_next() {
+    let body = "{\"event\":\"health\",\"status\":\"waiting\",\"attempt\":1}\n{\"ok\":false,\"error\":{\"code\":\"health_check_failed\",\"message\":\"the new version never returned 2xx on /up.\",\"hint\":\"Check `crabploy logs myapp`.\",\"last_logs\":[\"boom\"]}}\n";
+    let (addr, _) = mock(fixed(200, body)).await;
+    let dir = workdir("human");
+    let r = tokio::task::spawn_blocking(move || crabploy(Some(addr), "k", &dir, &[], &["deploy"]))
+        .await
+        .unwrap();
+    assert_eq!(r.code, 4);
+    assert!(
+        r.stderr
+            .contains("error: the new version never returned 2xx"),
+        "{}",
+        r.stderr
+    );
+    assert!(r.stderr.contains("  | boom"), "{}", r.stderr);
+    assert!(
+        r.stderr.contains("hint: Check `crabploy logs myapp`."),
+        "{}",
+        r.stderr
+    );
+    assert!(
+        r.stdout.contains("waiting for the health check"),
+        "{}",
+        r.stdout
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreachable_server_is_exit_5_with_a_json_error() {
+    let free = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    }; // nothing listens here any more
+    let dir = workdir("down");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(free), "k", &dir, &[], &["status", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 5, "{}", r.stderr);
+    let v: serde_json::Value = serde_json::from_str(r.stdout.trim()).unwrap();
+    assert_eq!(
+        (v["ok"].as_bool(), v["error"]["code"].as_str()),
+        (Some(false), Some("unreachable"))
+    );
+    assert!(v["error"]["hint"].is_string());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_that_ends_without_a_result_is_exit_5_not_success() {
+    let (addr, _) = mock(fixed(200, "{\"event\":\"pull\",\"status\":\"started\"}\n")).await;
+    let dir = workdir("cut");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(addr), "k", &dir, &[], &["deploy", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 5);
+    assert!(r
+        .stdout
+        .contains("before the server said whether the deploy finished"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_json_shape_and_filtering() {
+    let body = "{\"apps\":[{\"name\":\"myapp\",\"kind\":\"app\",\"protected\":false,\"domain\":\"myapp.example.com\",\"deploy_id\":\"d_01HZ\",\"image\":\"ghcr.io/x/myapp:1.4.2\",\"health\":\"healthy\",\"since\":\"2026-12-17T10:02:11Z\"},{\"name\":\"db\",\"kind\":\"app\",\"protected\":true,\"domain\":\"db.example.com\",\"deploy_id\":\"d_02\",\"image\":\"postgres:17\",\"health\":\"unhealthy\",\"since\":\"2026-12-16T09:00:00Z\"}]}";
+    let (addr, _) = mock(fixed(200, body)).await;
+    let dir = workdir("status");
+    let d2 = dir.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(addr), "k", &dir, &[], &["status", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0);
+    golden("status.json", &r.stdout);
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(addr), "k", &d2, &[], &["status", "nope", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 1);
+    assert!(r.stdout.contains("\"code\":\"not_found\""), "{}", r.stdout);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rollback_and_destroy_exit_codes() {
+    let (addr, seen) = mock(Arc::new(|m, p| match (m, p) {
+        ("POST", "/v1/apps/myapp/rollback") => (200, "{\"ok\":true,\"app\":\"myapp\",\"deploy_id\":\"d_3\",\"image\":\"i:1\",\"url\":\"https://x\",\"previous\":\"d_2\"}\n".into()),
+        ("POST", "/v1/apps/other/rollback") => (200, "{\"ok\":false,\"error\":{\"code\":\"no_previous_deploy\",\"message\":\"other has no earlier version to go back to\"}}\n".into()),
+        ("DELETE", "/v1/apps/db") => (403, "{\"ok\":false,\"error\":{\"code\":\"protected\",\"message\":\"db is protected and will not be destroyed\",\"hint\":\"If you really mean it, run the command again with --force-protected.\"}}".into()),
+        ("DELETE", "/v1/apps/db?force_protected=1") => (200, "{\"ok\":true,\"app\":\"db\"}".into()),
+        _ => (404, "{\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"no such route\"}}".into()),
+    }))
+    .await;
+    let run = |args: Vec<&'static str>| {
+        let dir = workdir("rd");
+        tokio::task::spawn_blocking(move || crabploy(Some(addr), "k", &dir, &[], &args))
+    };
+    assert_eq!(
+        run(vec!["rollback", "myapp", "--json"]).await.unwrap().code,
+        0
+    );
+    assert_eq!(
+        run(vec!["rollback", "other", "--json"]).await.unwrap().code,
+        1
+    );
+    assert_eq!(
+        run(vec!["destroy", "db", "--yes", "--json"])
+            .await
+            .unwrap()
+            .code,
+        3,
+        "protected is 'not allowed'"
+    );
+    assert_eq!(
+        run(vec![
+            "destroy",
+            "db",
+            "--yes",
+            "--force-protected",
+            "--json"
+        ])
+        .await
+        .unwrap()
+        .code,
+        0
+    );
+    // without --yes and without a terminal it refuses instead of guessing
+    let r = run(vec!["destroy", "db", "--json"]).await.unwrap();
+    assert_eq!(r.code, 2);
+    assert!(r.stdout.contains("without --yes"));
+    let reqs = seen.requests.lock().unwrap();
+    let destroys: Vec<&str> = reqs
+        .iter()
+        .filter(|r| r.0 == "DELETE")
+        .map(|r| r.1.as_str())
+        .collect();
+    assert_eq!(
+        destroys,
+        ["/v1/apps/db", "/v1/apps/db?force_protected=1"],
+        "the flag is sent only when asked for"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn usage_errors_are_exit_2_and_json_when_asked() {
+    let dir = workdir("usage");
+    std::fs::remove_file(dir.join("crabploy.toml")).unwrap();
+    let r =
+        tokio::task::spawn_blocking(move || crabploy(None, "k", &dir, &[], &["deploy", "--json"]))
+            .await
+            .unwrap();
+    assert_eq!(r.code, 2);
+    golden("usage_missing_file.json", &r.stdout);
+
+    let dir = workdir("usage2");
+    let r =
+        tokio::task::spawn_blocking(move || crabploy(None, "", &dir, &[], &["status", "--json"]))
+            .await
+            .unwrap();
+    assert_eq!(r.code, 3, "not logged in is exit 3: {}", r.stdout);
+    golden("not_logged_in.json", &r.stdout);
+
+    let dir = workdir("usage3");
+    let r = tokio::task::spawn_blocking(move || crabploy(None, "k", &dir, &[], &["frobnicate"]))
+        .await
+        .unwrap();
+    assert_eq!(r.code, 2);
+}
+
+// S1.11: only the named variables are sent, nothing else from the environment.
+#[tokio::test(flavor = "multi_thread")]
+async fn env_forwarding_sends_only_the_named_variables() {
+    let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
+    let dir = workdir("env");
+    std::fs::write(
+        dir.join(".env.schema"),
+        "# @required\nFROM_SCHEMA=\nOPTIONAL_UNSET=\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("crabploy.toml"),
+        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nenv = [\"EXPLICIT\"]\nenv_names_from = \".env.schema\"\n",
+    )
+    .unwrap();
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "k",
+            &dir,
+            &[
+                ("EXPLICIT", "two words"),
+                ("FROM_SCHEMA", "1"),
+                ("UNLISTED_SECRET", "must-not-leave-the-laptop"),
+            ],
+            &["deploy", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let body = seen.requests.lock().unwrap()[0].3.clone();
+    let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let env: BTreeMap<String, String> = serde_json::from_value(sent["env"].clone()).unwrap();
+    assert_eq!(env.keys().collect::<Vec<_>>(), ["EXPLICIT", "FROM_SCHEMA"]);
+    assert_eq!(env["EXPLICIT"], "two words");
+    assert!(!body.contains("must-not-leave-the-laptop") && !body.contains("PATH"));
+
+    // a name listed in crabploy.toml but not set is an error, before anything is sent
+    let (addr2, seen2) = mock(fixed(200, OK_STREAM)).await;
+    let dir = workdir("env2");
+    std::fs::write(
+        dir.join("crabploy.toml"),
+        "name = \"myapp\"\nimage = \"i\"\ndomain = \"a.b\"\nenv = [\"NEEDED\"]\n",
+    )
+    .unwrap();
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(addr2), "k", &dir, &[], &["deploy", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 2);
+    assert!(r.stdout.contains("NEEDED"), "{}", r.stdout);
+    assert!(
+        seen2.requests.lock().unwrap().is_empty(),
+        "nothing may be sent when a required variable is missing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_checks_the_key_then_saves_the_context_and_context_commands_work() {
+    let (addr, _) = mock(Arc::new(|_, _| (200, "{\"apps\":[]}".into()))).await;
+    let dir = workdir("login");
+    let url = format!("http://{addr}");
+    let (d1, u1) = (dir.clone(), url.clone());
+    let r = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_crabploy"))
+            .current_dir(&d1)
+            .env_clear()
+            .env("CRABPLOY_CONFIG_DIR", d1.join("cfg"))
+            .args([
+                "login", &u1, "--name", "prod", "--token", "cb_saved", "--json",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let cfg_text = std::fs::read_to_string(dir.join("cfg/config.toml")).unwrap();
+    assert!(cfg_text.contains("current = \"prod\"") && !cfg_text.contains("cb_saved"));
+    assert!(std::fs::read_to_string(dir.join("cfg/tokens.toml"))
+        .unwrap()
+        .contains("cb_saved"));
+
+    // later commands work with no env at all
+    let d2 = dir.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_crabploy"))
+            .current_dir(&d2)
+            .env_clear()
+            .env("CRABPLOY_CONFIG_DIR", d2.join("cfg"))
+            .args(["status", "--json"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(r.status.success());
+    assert!(String::from_utf8_lossy(&r.stdout).contains("\"server\":\"prod\""));
+
+    // a wrong key is rejected and nothing is saved
+    let (bad, _) = mock(fixed(401, "{\"ok\":false,\"error\":{\"code\":\"unauthorized\",\"message\":\"missing or invalid token\"}}")).await;
+    let dir2 = workdir("login2");
+    let d3 = dir2.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_crabploy"))
+            .current_dir(&d3)
+            .env_clear()
+            .env("CRABPLOY_CONFIG_DIR", d3.join("cfg"))
+            .args(["login", &format!("http://{bad}"), "--token", "cb_wrong"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.status.code(), Some(3));
+    assert!(
+        !dir2.join("cfg/config.toml").exists(),
+        "a failed login must not save anything"
+    );
+
+    // context ls / use
+    let d4 = dir.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_crabploy"))
+            .env_clear()
+            .env("CRABPLOY_CONFIG_DIR", d4.join("cfg"))
+            .args(["context", "ls", "--json"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(
+        (v["current"].as_str(), v["contexts"][0]["name"].as_str()),
+        (Some("prod"), Some("prod"))
+    );
+}
