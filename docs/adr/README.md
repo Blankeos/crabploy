@@ -38,7 +38,7 @@ What we didn't pick, and why.
 | 0007 | Failover vs. recovery | ✅ |
 | 0008 | Philosophy | ✅ |
 | 0009 | Full Rust replacement of Haloy | ✅ |
-| 0010 | Access and login | ✅ direction, 🟡 details |
+| 0010 | Access and login | ✅ login design, 🟡 roles, rotation, audit, exposure |
 | 0011 | Env integration | 🟡 |
 | 0012 | Proxy | 🟡 |
 | 0013 | Where the registry lives | 🟡 |
