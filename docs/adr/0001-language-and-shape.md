@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 
 ## Context
-Carlo wants a self-hosted deploy tool as simple as Haloy. His sister project, crabcode, is Rust. Agents will drive this tool a lot.
+The goal is a self-hosted deploy tool as simple as Haloy. The sister project, crabcode, is written in Rust. Agents will drive this tool a lot.
 
 ## Decision
 - 🦀 **Rust.**
@@ -13,11 +13,11 @@ Carlo wants a self-hosted deploy tool as simple as Haloy. His sister project, cr
 - Naming and style follow crabcode.
 
 ## Consequences
-- ➕ One language across his tools. Small, fast binaries.
+- ➕ One language across the owner's tools. Small, fast binaries.
 - ➕ Scripts and agents can parse output safely.
 - ➖ Haloy's Go code can't be reused directly. It is a reference, not a dependency (0009).
 - ➖ We build the engine ourselves, no wrapper (0009).
 
 ## Alternatives considered
-- Go, like Haloy: easier to borrow code, but not Carlo's direction.
+- Go, like Haloy: easier to borrow code, but not the direction of the project.
 - Shell scripts around Docker: too fragile for the multi-server features.

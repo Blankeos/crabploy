@@ -1,6 +1,6 @@
 # 🦀 Milestone 1 spec
 
-Status: 🟢 Slice 1 is built and tested (see `milestone-1-tasks.md` for what is done and what is left, and the section **As built** at the end of this file for where the code differs from this text). Slices 2 and 3 are not started. Items marked 🟡 are open; items marked ❓ are real choices for Carlo.
+Status: 🟢 Slice 1 is built and tested (see `milestone-1-tasks.md` for what is done and what is left, and the section **As built** at the end of this file for where the code differs from this text). Slices 2 and 3 are not started. Items marked 🟡 are open; items marked ❓ are real choices for the owner.
 
 ## 🔭 One-screen summary
 
@@ -258,9 +258,9 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 3. The conformance checklist in ADR 0021 (🟢 rows) passes as our own Rust tests.
 4. **Slice 2:** from a different machine: `login`, deploy, `status`. A CI-style call with an API key. A member cannot create users or destroy; revoking a key makes its next call fail.
 5. **Slice 3:** create a preview with a short test expiry; see it expire by itself; `cleanup --dry-run` matched what the timer did. Production app untouched.
-6. 🪶 **Footprint (ADR 0020):** idle RAM of daemon + proxy together after ~10 minutes idle with one small app, proxy measured separately, compared with **one idle reading from Carlo's current Haloy install**. Bar: at or below it. Stretch: 20% lower (a guess).
+6. 🪶 **Footprint (ADR 0020):** idle RAM of daemon + proxy together after ~10 minutes idle with one small app, proxy measured separately, compared with **one idle reading from the current Haloy install**. Bar: at or below it. Stretch: 20% lower (a guess).
 
-## ❓ Choices for Carlo (everything else is decided)
+## ❓ Open choices (everything else is decided)
 1. **Image source:** registry only (A, recommended) or also build-and-upload from the laptop (B).
 2. **Env names:** list in `crabploy.toml` (A) or read from the `.env.schema` names (B, recommended).
 

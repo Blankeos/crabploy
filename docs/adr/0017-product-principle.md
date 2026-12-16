@@ -1,10 +1,10 @@
 # 0017. Product principle: Dokploy feel, CLI-first, no bloat
 
-- Status: ✅ Accepted (Carlo, 2026-12-17)
+- Status: ✅ Accepted (2026-12-17)
 - Date: 2026-12-17
 
 ## Context
-Carlo likes how Dokploy feels to use, but not its weight. He wants agents to be able to drive deploys "magically", and he wants to keep the tool simple with good developer UX.
+Dokploy is a good model for how a deploy tool should feel, but not for its weight. Agents should be able to drive deploys with predictable output, and the tool should stay simple with good developer UX.
 
 ## Decision
 🎯 **It should feel like Dokploy, but CLI-first.**
@@ -21,7 +21,7 @@ Carlo likes how Dokploy feels to use, but not its weight. He wants agents to be 
 
 ## Consequences
 - ➕ A small surface that is easy to document, test and keep correct.
-- ➕ Agents (and Carlo) can use it without learning a UI.
+- ➕ Agents and people can use it without learning a UI.
 - ➖ People who want a clicky dashboard won't get one in v1.
 - ➖ Saying no will keep being necessary. New features must beat this list.
 

@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 
 ## Context
-Carlo runs one VPS today and wants to manage several. He doesn't want cluster complexity.
+The current setup is one VPS, and several should become manageable without cluster complexity.
 
 ## Decision
 - 🖧 **Every server runs its own independent daemon.**

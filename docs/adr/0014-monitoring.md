@@ -1,10 +1,10 @@
 # 0014. Monitoring
 
-- Status: ✅ Accepted (Carlo, 2026-12-17: "go with your recommendations")
+- Status: ✅ Accepted (2026-12-17)
 - Date: 2026-12-17
 
 ## Context
-Carlo runs Beszel, deployed through Haloy. It showed that his RAM goes mostly to Rybbit's ClickHouse and Chatwoot, not the deploy tool. Haloy has no resource monitoring of its own, and a dashboard is not a v1 goal (0017).
+The current setup runs Beszel, deployed through Haloy. It showed that the RAM goes mostly to Rybbit's ClickHouse and Chatwoot, not the deploy tool. Haloy has no resource monitoring of its own, and a dashboard is not a v1 goal (0017).
 
 ## Decision
 🅐 **Link to Beszel.** Crabploy has **no always-on collector** (0020).

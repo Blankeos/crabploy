@@ -1,6 +1,6 @@
 # 0012. Proxy
 
-- Status: ✅ Accepted (Carlo, 2026-12-17: option B, our own Rust proxy. No fallback: "kamal fallback sounds weird, just do it ourselves man")
+- Status: ✅ Accepted (2026-12-17: our own Rust proxy, with no external fallback)
 - Date: 2026-12-17
 
 ## Context
@@ -36,7 +36,7 @@ Code and evidence: `spike/proxy/` (PR "Crabploy: proxy spike"). Verdict per proo
 | 4 | Broken target never swapped in | ✅ Proved | 503 target and dead port rejected; old version served with 0 failures. |
 | 5 | Idle RAM | ✅ Rough reading is small | **About 7.5 MB RSS** idle (HTTP only, 2 routes) and **about 7.7 MB** with HTTPS + ACME + 2 certs, release build, 1.9 MB binary. Measured on macOS arm64, not Linux; `ps` RSS after 60 s idle. The spike has no Docker client, store, API or auth, so the finished daemon will be larger. No Haloy figure was available to compare; that comparison is task Z1. |
 
-**Decision:** the spike held up, and there is no fallback anyway (Carlo's call). Proof 1 stays 🟡 until a real Let's Encrypt staging order passes on a public host (needs Carlo: a VPS and a DNS name). If it fails, we fix it in our own proxy.
+**Decision:** the spike held up, and no external fallback is planned: a second proxy would be a second process and a second set of behaviors to keep in step. Proof 1 stays 🟡 until a real Let's Encrypt staging order passes on a public host (needs a public VPS and a DNS name). If it fails, we fix it in our own proxy.
 
 **Still unproven, each is an explicit task in `docs/spec/milestone-1-tasks.md`:**
 - 🟡 A real Let's Encrypt (staging) order on a public host with a DNS name; a restart reusing the saved ACME account; behavior under Let's Encrypt rate limits.
@@ -50,7 +50,7 @@ Code and evidence: `spike/proxy/` (PR "Crabploy: proxy spike"). Verdict per proo
 The proxy runs all day, so its RAM counts toward the footprint goal (idle at or below Haloy's). In one process there is no second runtime and no extra binary. Proxy RAM is still measured separately at milestone time (0016).
 
 ## Consequences
-- ➕ Smallest footprint and one binary. Fits "our own Rust, immediately" (0009).
+- ➕ Smallest footprint and one binary. Fits the decision to build our own Rust implementation from the start (0009).
 - ➕ We control the behavior exactly (previews, expiry, labels) with no second tool to configure.
 - ➖ We own TLS issuing, routing and the zero-downtime swap. Slice 1 takes longest because of this.
 - ➖ Security-sensitive code (TLS, request parsing) is ours to get right. Mitigation: lean on mature crates, and port the conformance behaviors from 0021.
@@ -60,7 +60,7 @@ The proxy runs all day, so its RAM counts toward the footprint goal (idle at or 
 | | Written in | Verdict |
 |---|---|---|
 | 🅑 **Own proxy in Rust** | Rust | ✅ **Chosen** |
-| 🅐 kamal-proxy as a helper process | Go (MIT) | ❌ Rejected, also as a fallback. Carlo: "kamal fallback sounds weird, just do it ourselves man." It would be a second process (more RAM) and not our own Rust. It stays a reference design and a source of behavior tests (0021). |
+| 🅐 kamal-proxy as a helper process | Go (MIT) | ❌ Rejected, also as a fallback: it would be a second process (more RAM) and not our own Rust. It stays a reference design and a source of behavior tests (0021). |
 | 🅒 Pingora | Rust (Apache-2.0) | ❌ Rejected. A big framework to learn, you still build routing, TLS issuing and the swap yourself, and it likely costs more RAM than a lean hyper-based proxy. (The RAM point is an expectation, not measured.) |
 | Caddy | Go (Apache-2.0) | ❌ Great TLS, but heavier and has its own config model. |
 | Traefik | Go (MIT) | ❌ Too heavy for this job. |

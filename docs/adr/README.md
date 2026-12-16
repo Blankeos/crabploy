@@ -2,7 +2,7 @@
 
 An ADR (Architecture Decision Record) is one short page: *what we decided and why*.
 
-**Status key:** ✅ Accepted · 🟡 Proposed (open, needs Carlo) · ⛔ Superseded
+**Status key:** ✅ Accepted · 🟡 Proposed (open, needs a decision) · ⛔ Superseded
 
 **Build plan:** [`../spec/milestone-1.md`](../spec/milestone-1.md) (spec) and [`../spec/milestone-1-tasks.md`](../spec/milestone-1-tasks.md) (ordered tasks).
 

@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 
 ## Context
-Haloy has one API token per server: all or nothing, no read-only, no audit log (verified in source). Carlo does not want a raw shared API key as the first thing. He wants "nice and simple auth" that feels natural from a laptop, and that does not "hinder us too hard" later.
+Haloy has one API token per server: all or nothing, no read-only, no audit log (verified in source). A raw shared API key is not the starting point. Authentication should be simple, feel natural from a laptop, and not constrain later additions (other login methods, roles, audit).
 
 ## Decision
 
@@ -57,7 +57,7 @@ Honest cost: it needs a tiny **approval page served by the daemon**. That is the
 - Token hashes live in the embedded store, so moving or exporting them is a normal data task.
 
 ## Still open 🟡 (not decided yet)
-1. ~~**Roles model**~~ ✅ Settled (Carlo, 2026-12-17: "go with your recommendations"): **admin and member only in v1**. Read-only comes later.
+1. ~~**Roles model**~~ ✅ Settled (2026-12-17): **admin and member only in v1**. Read-only comes later.
    - **admin:** everything, including users, API keys, the audit log, and destroying protected apps.
    - **member:** deploy, roll back, status, logs, previews and cleanup. Cannot manage users or keys, and cannot destroy.
    - An API key carries a role (default **member**).
@@ -72,7 +72,7 @@ Honest cost: it needs a tiny **approval page served by the daemon**. That is the
 - ➖ Passwords mean we hold password hashes. Argon2id plus rate limiting is the mitigation.
 
 ## Alternatives considered
-- **Raw per-server API token** (Haloy's model): rejected by Carlo as the starting point. It is still available, in a better form, as an API key.
+- **Raw per-server API token** (Haloy's model): rejected as the starting point. It is still available, in a better form, as an API key.
 - **SSH-key challenge:** secure with no passwords, but hard for a non-technical teammate or client. Could be added later as another login method.
 - **Device code first:** needs a web page, which conflicts with no-UI-in-v1 and the RAM goal. Allowed later (see above).
 - **mTLS / full SSO:** powerful but heavy. Revisit if clients get access.

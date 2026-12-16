@@ -1,10 +1,10 @@
 # 0016. First milestone scope
 
-- Status: ✅ Accepted (Carlo, 2026-12-17: "go all out and ambitious")
+- Status: ✅ Accepted (2026-12-17)
 - Date: 2026-12-17
 
 ## Context
-We need a first version Carlo can actually use on his own VPS. We offered three sizes: engine only, engine + login, or engine + previews. Carlo chose the **ambitious** one: everything above, in the first milestone.
+We need a first version that can actually be used on a real VPS. Three sizes were considered: engine only, engine + login, or engine + previews. The **ambitious** one was chosen: everything above, in the first milestone.
 
 ## Decision
 Milestone 1 contains **three layers**, built **in this order**. Each layer is a checkpoint that works on its own, so something real exists early even though the total is big.
@@ -38,14 +38,14 @@ Run on a **real VPS**, not a local mock:
 3. Create a preview, see it expire (use a short test expiry), and confirm `cleanup --dry-run` matches what the timer does.
 4. 🪶 **Footprint measured** (0020).
 
-### 🪶 Footprint target (✅ confirmed by Carlo, 2026-12-17)
+### 🪶 Footprint target (✅ confirmed 2026-12-17)
 - Measure **idle RAM of the daemon + proxy together** (resident memory, after the system has been idle for about 10 minutes, with one small app deployed), and measure the proxy separately.
-- **Bar:** at or below the Haloy idle number Carlo already measured on his VPS. No new Haloy benchmark. If he no longer has that number, take **one** idle reading from his current Haloy install, not a comparison test.
-- **Stretch:** 20% lower than that bar. This is a guess at "better if possible", not a measured claim; change it freely.
+- **Bar:** at or below the Haloy idle number that was already measured on the target VPS. No new Haloy benchmark. If that number is no longer available, take **one** idle reading from the current Haloy install, not a comparison test.
+- **Stretch:** 20% lower than that bar. This is an aspiration, not a measured claim; change it freely.
 - We deliberately do not write an absolute MB number until we have the Haloy figure.
 
 ## 📐 Spec and tasks
-The concrete spec is [`../spec/milestone-1.md`](../spec/milestone-1.md) and the build order is [`../spec/milestone-1-tasks.md`](../spec/milestone-1-tasks.md). The task list includes taking **one idle RAM reading from Carlo's current Haloy install on his VPS** at measurement time.
+The concrete spec is [`../spec/milestone-1.md`](../spec/milestone-1.md) and the build order is [`../spec/milestone-1-tasks.md`](../spec/milestone-1-tasks.md). The task list includes taking **one idle RAM reading from the current Haloy install on the VPS** at measurement time.
 
 ## What the ambition costs (said plainly)
 - 💸 This is the biggest possible first milestone: our own proxy path, our own deploy engine, auth, a store, a scheduler, TLS, and previews, before anything is "done".
@@ -64,7 +64,7 @@ The concrete spec is [`../spec/milestone-1.md`](../spec/milestone-1.md) and the 
 
 ## Consequences
 - ➕ A clear pass/fail test for "is this real?".
-- ➕ Carlo gets the full feel (laptop login, CI keys, previews) in one milestone.
+- ➕ The full feel (laptop login, CI keys, previews) arrives in one milestone.
 - ➖ Large scope: slower to the first working deploy than engine-only. Mitigated by the slice order.
 - ➖ Backups arrive after milestone 1, so milestone 1 is not yet a full disaster-recovery story.
 
@@ -73,4 +73,4 @@ The concrete spec is [`../spec/milestone-1.md`](../spec/milestone-1.md) and the 
 - 🅑 Engine + login and API keys: the same, minus previews.
 - 🅒 Engine + previews, no login: the most visible feature, but no real auth on a reachable daemon.
 
-Carlo picked the union of all three.
+The union of all three was chosen.

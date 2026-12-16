@@ -1,10 +1,10 @@
 # 0018. Two-sided ergonomics: server and client
 
-- Status: ✅ Accepted (Carlo, 2026-12-17); revised the same day: **two binaries, two one-paste installers, seamless server install**
+- Status: ✅ Accepted (2026-12-17); revised the same day: **two binaries, two one-paste installers, seamless server install**
 - Date: 2026-12-17
 
 ## Context
-Crabploy has two homes: the **server** (a VPS running the daemon) and the **client** (Carlo's laptop or any machine, where the CLI runs). Both must be pleasant, not just one. Carlo's words: "there should just be a server cli installer and a client cli installer separately", "ideally the server installer experience is seamless", "just one paste install typething".
+Crabploy has two homes: the **server** (a VPS running the daemon) and the **client** (a laptop or any machine, where the CLI runs). Both must be pleasant, not just one. Requirements: a separate installer for each side, a seamless server installer, and one pasteable command for each.
 
 ## Decision
 
@@ -16,7 +16,7 @@ Crabploy has two homes: the **server** (a VPS running the daemon) and the **clie
 | Runs on | any laptop or CI box | the VPS |
 | Carries | CLI, token storage, prompts | Docker client, proxy, ACME, store, API |
 
-Neither side carries the other's code, so each stays small (fits 0020), and the naming matches the `haloy` / `haloyd` pair Carlo knows. **The client talks to the daemon only over its API.** There are no `crabploy server ...` commands: server lifecycle (install, upgrade, uninstall) belongs to the server installer, and everything routine goes through the API (below).
+Neither side carries the other's code, so each stays small (fits 0020), and the naming matches the familiar `haloy` / `haloyd` pair. **The client talks to the daemon only over its API.** There are no `crabploy server ...` commands: server lifecycle (install, upgrade, uninstall) belongs to the server installer, and everything routine goes through the API (below).
 
 ### 🖥️ Server side: the installer is a first-class feature
 **Goal: seamless.** One pasted command on a fresh VPS gives a working daemon with a TLS-ready proxy and the first admin, and hands over the exact line to paste on the laptop.

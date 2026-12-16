@@ -1,10 +1,10 @@
 # 0011. Env integration
 
-- Status: ✅ Accepted (Carlo, 2026-12-17: "go with your recommendations"); one detail is 🟡 open (below)
+- Status: ✅ Accepted (2026-12-17); one detail is 🟡 open (below)
 - Date: 2026-12-17
 
 ## Context
-Haloy (the tool Crabploy replaces) needs each env var listed by hand in the `env:` block. Carlo wants to write names once, in **varlock** (`.env.schema`) or **secretspec**. Haloy already supports 1Password and SOPS as secret sources (verified in source), so values can come from a provider; the *names* are the duplicated part.
+Haloy (the tool Crabploy replaces) needs each env var listed by hand in the `env:` block. Variable names should be written once, in **varlock** (`.env.schema`) or **secretspec**. Haloy already supports 1Password and SOPS as secret sources (verified in source), so values can come from a provider; the *names* are the duplicated part.
 
 ## Decision
 🎁 **Wrap the deploy:** `varlock run -- crabploy deploy` (or the secretspec equivalent).

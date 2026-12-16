@@ -13,7 +13,7 @@ Two questions get mixed up: "what is running?" and "what should be running?"
 
 ## Consequences
 - ➕ No stale "what's deployed" file pretending to be reality.
-- ➕ Carlo's agent-kept GitHub list becomes the *intended* side, which is what it's good at.
+- ➕ The existing agent-kept GitHub list becomes the *intended* side, which is what it's good at.
 - ➖ Showing the difference needs both sides reachable.
 
 ## Alternatives considered

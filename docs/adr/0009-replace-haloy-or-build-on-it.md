@@ -1,10 +1,10 @@
 # 0009. Full Rust replacement of Haloy
 
-- Status: ✅ Accepted (Carlo, 2026-12-17)
+- Status: ✅ Accepted (2026-12-17)
 - Date: 2026-12-17
 
 ## Context
-Haloy works for Carlo and saved him ~1.2-1.5 GB RAM vs. Dokploy. The gaps (access control, audit log, registry, previews with expiry, env integration) are mostly about *control and visibility*, so a layer on top of Haloy was a real option (Carlo leaned that way on Nov 8).
+Haloy works well in the current setup and saved ~1.2-1.5 GB RAM versus Dokploy. The gaps (access control, audit log, registry, previews with expiry, env integration) are mostly about *control and visibility*, so a layer on top of Haloy was a real option (that was the leaning on Nov 8).
 
 What we verified in Haloy's source (see README fact log): MIT, Go, its own reverse proxy, SQLite state, a **single bearer token** with no roles or audit, 1Password/SOPS secret sources.
 
@@ -16,12 +16,12 @@ What we verified in Haloy's source (see README fact log): MIT, Go, its own rever
 
 ## Consequences
 - ➕ Everything fits one design. No ceiling from Haloy's one-token API.
-- ➕ One language across Carlo's tools (matches crabcode).
+- ➕ One language across the owner's tools (matches crabcode).
 - ➕ Preview expiry lives in our daemon, so 0005 holds as written.
 - ➖ Biggest job: the proxy, TLS, zero-downtime switching and rollback all have to be built and tested (see 0012, 0016).
-- ➖ Carlo carries the whole maintenance load.
-- ➖ Haloy stays Carlo's production tool until Crabploy passes the milestone (0016). Nothing breaks in the meantime.
+- ➖ The whole maintenance load is ours.
+- ➖ Haloy stays the production tool until Crabploy passes the milestone (0016). Nothing breaks in the meantime.
 
 ## Alternatives considered (rejected)
 - 🅑 **Control layer over Haloy.** Fastest, but Haloy's single token is a hard ceiling (anyone with it bypasses our roles), preview expiry would live outside the daemon, and we'd depend on Haloy's API staying stable.
-- 🅒 **B first, then swap Haloy's parts over time.** Quick win, but two systems for a while and a real risk the swaps never finish. Carlo chose to go straight to Rust.
+- 🅒 **B first, then swap Haloy's parts over time.** Quick win, but two systems for a while and a real risk the swaps never finish. The decision was to go straight to Rust.

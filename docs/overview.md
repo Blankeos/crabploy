@@ -1,6 +1,6 @@
 # 🦀 Crabploy overview
 
-**Crabploy** (crab + deploy) is a self-hosted deployment tool written in Rust, by Carlo ([@Blankeos](https://github.com/Blankeos)). It is a sister project to **crabcode**.
+**Crabploy** (crab + deploy) is a self-hosted deployment tool written in Rust, by [@Blankeos](https://github.com/Blankeos)). It is a sister project to **crabcode**.
 
 ## ✅ What it is
 - A **CLI-first** tool to put containerized apps on your own VPS, with zero-downtime deploys, HTTPS, and rollbacks.
@@ -21,7 +21,7 @@
 You run it in your app's repo (usually as `varlock run -- crabploy deploy`, so your env vars come along). The server pulls your image, starts it **next to** the running version, and waits until the new one passes its health check. Only then does it move traffic over, let old requests finish, and stop the old version. If the new version never gets healthy, nothing changes and you get a clear error. `crabploy rollback` is the same swap with an older version.
 
 ## 🔗 Relation to Haloy
-Carlo runs **Haloy** (MIT, Go) today and it works well. Crabploy exists because of gaps: one all-or-nothing API token, no audit log, no cross-server registry, no previews that expire, no env-schema integration.
+**Haloy** (MIT, Go) is the tool in use today and it works well. Crabploy exists because of gaps: one all-or-nothing API token, no audit log, no cross-server registry, no previews that expire, no env-schema integration.
 
 Crabploy is a **full Rust replacement**, not a layer on top of Haloy ([ADR 0009](adr/0009-replace-haloy-or-build-on-it.md)). Haloy's source is only a reference design. Until Crabploy passes its first milestone, Haloy stays in production.
 

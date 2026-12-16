@@ -1,10 +1,10 @@
 # 0015. Database backups
 
-- Status: ✅ Accepted (Carlo, 2026-12-17: "go with your recommendations"); built **right after** milestone 1
+- Status: ✅ Accepted (2026-12-17); built **right after** milestone 1
 - Date: 2026-12-17
 
 ## Context
-Data is the hard part (0008) and backups are required for rebuild (0007). Dokploy gave a schedule + dump + S3 pattern. Carlo uses R2 for blob storage.
+Data is the hard part (0008) and backups are required for rebuild (0007). Dokploy gave a schedule + dump + S3 pattern. Blob storage is on Cloudflare R2.
 
 ## Decision
 - 🗓️ Per-database **schedule** in config.

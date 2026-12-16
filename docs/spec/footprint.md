@@ -11,7 +11,7 @@ Method: release build (`opt-level = "z"`, LTO, `panic = "abort"`), static musl, 
 What this does and does not tell you:
 - It is the **daemon including the proxy**. It does not include the app containers or Docker itself.
 - It is mostly **idle**: one deploy done and a short burst of 2,000 requests. A longer or heavier load was not measured.
-- ADR 0020's bar is "at or below Haloy's idle footprint". **There is no Haloy number here yet.** That needs one idle reading from Carlo's current Haloy install, taken the same way (`ps -o rss` of `haloyd` plus its proxy process, after it has been idle for a while).
+- ADR 0020's bar is "at or below Haloy's idle footprint". **There is no Haloy number here yet.** That needs one idle reading from the current Haloy install, taken the same way (`ps -o rss` of `haloyd` plus its proxy process, after it has been idle for a while).
 - The earlier spike read about 7.5 MB on macOS arm64 with a different accounting (`ps` RSS on macOS); the two numbers are not comparable.
 
 Still to do: a reading after a full 10 minutes idle (these were taken at about 3 minutes), readings with several apps and real certificates, and the Haloy comparison.

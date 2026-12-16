@@ -1,10 +1,10 @@
 # 0021. Conformance tests from existing proxies
 
-- Status: ✅ Accepted (Carlo asked 2026-12-17: "try to copy tests over from existing solutions, i.e. Kamal proxy, is that dangerous territory?")
+- Status: ✅ Accepted (2026-12-17: reuse of existing proxies' tests was considered, and the licensing question was checked)
 - Date: 2026-12-17
 
 ## Context
-Our own proxy (0012) has to behave correctly in a lot of small ways: drain old connections, reject broken targets, route hosts, handle WebSockets, and so on. kamal-proxy and Haloy already have test suites that encode those behaviors. Reusing their ideas is the cheapest way to avoid rediscovering the same bugs. Carlo asked whether that is dangerous.
+Our own proxy (0012) has to behave correctly in a lot of small ways: drain old connections, reject broken targets, route hosts, handle WebSockets, and so on. kamal-proxy and Haloy already have test suites that encode those behaviors. Reusing their ideas is the cheapest way to avoid rediscovering the same bugs. Whether that is legally safe depends on the licenses, which are checked below.
 
 ## Is it dangerous? (short answer: no, if we stay on permissive licenses and keep credit)
 Licenses read from the actual repos on 2026-12-17 (not legal advice, just what the files say):
@@ -24,7 +24,7 @@ Licenses read from the actual repos on 2026-12-17 (not legal advice, just what t
 ## Decision
 1. **Use the upstream tests as a behavior specification, not as files to paste.** For each behavior worth keeping, we write our **own Rust test** (mostly black-box: start the proxy, send requests, observe). The idea and the scenario come from upstream, the code is ours.
 2. **Where we literally adapt a test, fixture or table**, we keep attribution: a `THIRD_PARTY_NOTICES.md` at the repo root lists the upstream project, license and copyright line, plus the full license text. The adapted test also carries a short comment pointing to the upstream test name.
-3. **Only MIT/Apache-2.0/BSD-style sources.** Anything else needs Carlo's OK first.
+3. **Only MIT/Apache-2.0/BSD-style sources.** Anything else needs the owner's explicit approval first.
 4. **Don't inherit upstream design assumptions.** Their tests encode *their* design (for example kamal-proxy's writer-affinity or rollout-percentage features, or Haloy's Docker/API assumptions). We port a behavior only if it matches a decision we made. The table below marks each group *port*, *maybe later* or *skip*.
 5. **The checklist below is the slice 1 conformance list** for 0016. A group counts as done when we have our own passing test for it on the real proxy.
 

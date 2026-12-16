@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 
 ## Context
-Carlo once had a VPS outage of about **5 days** with no way to move off it. The lesson: being able to *rebuild* matters more than being able to *fail over*.
+A past VPS outage lasted about **5 days** with no way to move off it. The lesson: being able to *rebuild* matters more than being able to *fail over*.
 
 ## Decision
 - 🔁 **Automatic failover:** optional, **not a goal for v1**.
@@ -18,4 +18,4 @@ Carlo once had a VPS outage of about **5 days** with no way to move off it. The 
 
 ## Alternatives considered
 - Hot standby with automatic failover: expensive and complex for one person.
-- Nothing (hope the provider stays up): what burned Carlo.
+- Nothing (hope the provider stays up): what caused the past outage to hurt so much.

@@ -1,10 +1,10 @@
 # 0013. Where the registry lives
 
-- Status: ✅ Accepted (Carlo, 2026-12-17: "go with your recommendations"); built **after** milestone 1
+- Status: ✅ Accepted (2026-12-17); built **after** milestone 1
 - Date: 2026-12-17
 
 ## Context
-Carlo's makeshift registry today is a GitHub repo an agent keeps up to date. By 0003: daemons know what *runs*, git knows what's *intended*. The registry answers "which app is on which server, in which project?"
+The makeshift registry today is a GitHub repo that an agent keeps up to date. By 0003: daemons know what *runs*, git knows what's *intended*. The registry answers "which app is on which server, in which project?"
 
 ## Decision
 🅒 **Both, joined by the CLI.**
