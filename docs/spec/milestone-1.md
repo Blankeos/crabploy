@@ -1,6 +1,6 @@
 # 🦀 Milestone 1 spec
 
-Status: 🟡 Draft for Carlo's review. Everything here follows the accepted ADRs (0001 to 0021). Items marked 🟡 are open; items marked ❓ are real choices for Carlo.
+Status: 🟢 Slice 1 is built and tested (see `milestone-1-tasks.md` for what is done and what is left, and the section **As built** at the end of this file for where the code differs from this text). Slices 2 and 3 are not started. Items marked 🟡 are open; items marked ❓ are real choices for Carlo.
 
 ## 🔭 One-screen summary
 
@@ -266,3 +266,23 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 
 ## 🟡 Still open (not blocking the start)
 Encryption at rest of stored env values · audit log export · token rotation tooling · IP allowlist · DR key location (0011) · where the installer scripts are hosted (GitHub release URLs need a public repo; no domain chosen) · whether the installer may install Docker by default · wildcard certs for previews.
+
+---
+
+## 🧱 As built (slice 1): where the code differs from the text above
+
+Written 2026-12-18. Everything not listed here was built as described.
+
+- **Routes table:** there is no separate `routes` table in SQLite. The live route of an app is derived from its live deploy (container name and address). One source of truth for "what is running".
+- **Daemon commands:** `crabployd run`, `crabployd init` (writes `server.toml`, prints the bootstrap key once; `--force` replaces it), `crabployd --version`. The installer calls `init`; nobody edits `server.toml` by hand. The installer also has `--new-key`, `--install-docker`, `--no-tls-wait`, `uninstall` and `uninstall --purge`.
+- **Extra config key:** `health_interval_ms` (default 2000, as the spec's "every 2 s"); tests use a smaller value. `tls = false` serves plain HTTP only, for local development and tests.
+- **Where the proxy sends traffic:** to the container's address on the `crabploy` Docker network (`ip:port`), never a published host port. On Linux the host reaches that address directly. **On macOS (Docker Desktop and OrbStack) host-to-container traffic stalls for about 5 s whenever another container starts or stops** (reproduced with plain `curl` and `docker run`, no Crabploy), so the Docker tests run in Linux through `scripts/test-in-linux.sh` and skip on macOS. This only affects developing on a Mac, not servers.
+- **Exit codes:** `deploy_in_progress` (a second deploy of the same app) is exit 4 (rejected, previous version still serving). `docker_unavailable` is exit 1. A destroy refused because the app is protected is exit 3. A server-side input error is exit 2.
+- **Client:** `--no-color` is accepted and does nothing (nothing is colored). `destroy` without `--yes` in a non-interactive session refuses (exit 2) instead of guessing. With a terminal it asks you to type the app name. Tokens live in `~/.config/crabploy/tokens.toml` (0600), not the keychain (task N2).
+- **Env names:** a name listed in `crabploy.toml` `env` that is not set is an error (exit 2, nothing is sent). A name that only the schema file lists and is not set is skipped with a note.
+- **Rollback target:** "previous" means the most recent deploy that was live and is not the live one, so rolling back twice goes forward again. Rollback creates a new deploy record with the old image, config and env; the old image is reused if it is still on the server, otherwise pulled.
+- **A crash during startup counts as a rejection:** the engine treats any container exit or restart before the health check passes as `health_check_failed`, without waiting for the 60 s deadline, and returns the last 20 log lines.
+- **WebSockets during a swap** keep their slot until they close or the drain time ends (kamal-proxy closes them at once).
+- **Certificates:** saved to `/var/lib/crabploy/certs/<host>.crt|.key` (0600) the moment they are issued, and loaded at start, so a restart does not ask Let's Encrypt again. The ACME account key is also 0600. After a failed order the daemon waits 15 minutes before asking for that host again.
+- **Release assets:** `crabployd-linux-<arch>`, `crabploy-linux-<arch>`, `crabploy-darwin-<arch>`, `checksums.txt`, `install-server.sh`, `install-client.sh`. `CRABPLOY_BASE_URL` points the installers at another location (a local folder with `file://` works, which is how they were tested).
+- **Not done in slice 1:** HTTP/2 (P2), a real Let's Encrypt order (P1), amd64 and Ubuntu installer runs (N5), refreshing a container's address if Docker changes it (N1).
