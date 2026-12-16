@@ -1,0 +1,64 @@
+# 📚 Crabploy ADRs
+
+An ADR (Architecture Decision Record) is one short page: *what we decided and why*.
+
+**Status key:** ✅ Accepted · 🟡 Proposed (open, needs Carlo) · ⛔ Superseded
+
+## Template
+
+```md
+# NNNN. Title
+
+- Status: Accepted | Proposed | Superseded by NNNN
+- Date: YYYY-MM-DD
+
+## Context
+Why this decision exists.
+
+## Decision
+What we do. (For Proposed: our recommendation.)
+
+## Consequences
+What gets easier, what gets harder.
+
+## Alternatives considered
+What we didn't pick, and why.
+```
+
+## Index
+
+| # | Title | Status |
+|---|-------|--------|
+| 0001 | Language and shape | ✅ |
+| 0002 | Multi-server model | ✅ |
+| 0003 | Source of truth | ✅ |
+| 0004 | No reconcile engine | ✅ |
+| 0005 | Preview deployments | ✅ |
+| 0006 | Protected apps | ✅ |
+| 0007 | Failover vs. recovery | ✅ |
+| 0008 | Philosophy | ✅ |
+| 0009 | Replace Haloy or build on it? | 🟡 (settle first) |
+| 0010 | Access roles | 🟡 |
+| 0011 | Env integration | 🟡 |
+| 0012 | Proxy | 🟡 |
+| 0013 | Where the registry lives | 🟡 |
+| 0014 | Monitoring | 🟡 |
+| 0015 | Database backups | 🟡 |
+| 0016 | First milestone scope | 🟡 |
+
+## 🔎 Fact check log (verified 2026-12-17)
+
+Facts about other tools that these ADRs lean on. Source: `haloydev/haloy` at commit `b73c78e` (2026-12-13), and Kamal docs via Context7.
+
+**Haloy (verified in source)**
+- MIT license, Go. Three entry points: `cmd/haloy` (CLI), `cmd/haloyd` (daemon), `cmd/haloy-proxy` (its own reverse proxy in `internal/proxy`). The handoff said "single binary". Whether the installer ships them as one file is **unverified**.
+- API auth is **one bearer token**, compared in constant time (`internal/api/middleware.go`). No role or audit-log code anywhere. ✅ matches gap 1.
+- Daemon stores state in SQLite (`modernc.org/sqlite`, `internal/storage`).
+- Config supports **1Password and SOPS** secret sources (`internal/config/secret_providers.go`). No varlock or secretspec. So gap 5 is only partly true: secrets can come from providers, but names are still listed by hand.
+- Rollback exists (`internal/deploy/rollback.go`) and multi-target config exists (`targets`).
+- README lists "Preview environments", but grep finds **no preview/TTL/expiry code** in source. Docs site not checked. So "no daemon-owned expiring previews" holds, but "no previews at all" is **unverified**.
+
+**Kamal / kamal-proxy (from docs)**
+- kamal-proxy is written in Go. It does automatic TLS via Let's Encrypt, host-based routing (one proxy, many apps), and health checks (default `GET /up`).
+- Kamal can run a local registry (`registry: server: localhost:5555`). The claim "no registry needed as of Rails 8.1.2" is **unverified**.
+- kamal-proxy license: **not checked**.

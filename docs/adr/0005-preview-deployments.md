@@ -1,0 +1,28 @@
+# 0005. Preview deployments
+
+- Status: ✅ Accepted
+- Date: 2026-12-17
+
+## Context
+Carlo wants a preview app per PR. Previews that depend on CI to clean up get orphaned when CI breaks or disappears.
+
+## Decision
+- 🔖 Previews are **first-class**. Each gets a **label** (it is a preview) and an **expiry time** when created.
+- 🏠 The **daemon owns expiry**, not CI.
+- 🔁 Every push to the PR **resets the expiry** (default ~7 days).
+- ⏰ A **daemon timer** deletes expired previews.
+- 🧹 `crabploy cleanup` runs the same cleanup by hand; `--dry-run` shows what would go.
+- CI calling `destroy` is **optional**: it just tidies up sooner.
+- ✅ **Only items labeled as previews can ever expire.** Production apps and databases never do.
+
+## Consequences
+- ➕ No orphaned previews eating RAM on a 10 GB box.
+- ➕ Safe by construction: no label, no expiry.
+- ➖ The daemon needs a small scheduler and a label store.
+
+## Alternatives considered
+- CI-only cleanup (`on: pull_request closed`): breaks silently when CI misses an event.
+- Manual cleanup: gets forgotten.
+
+## Note
+Haloy's README lists "Preview environments", but no expiry code was found in its source (see README fact log). Docs site not checked.
