@@ -1,0 +1,43 @@
+[package]
+name = "crabploy-proxy-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Throwaway spike for ADR 0012: can our own Rust proxy do TLS+ACME, host routing, zero-downtime swap?"
+
+# Standalone on purpose: not part of the future Cargo workspace (task F2).
+[workspace]
+
+[lib]
+name = "spike_proxy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spike-proxy"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "signal"] }
+hyper = { version = "1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1", "server", "server-auto", "server-graceful"] }
+http-body-util = "0.1"
+bytes = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "rcgen", "hyper-rustls"] }
+x509-parser = "0.18"
+arc-swap = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

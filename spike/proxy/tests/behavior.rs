@@ -1,0 +1,483 @@
+//! ADR 0012 proofs 2, 3, 4 plus the slice 1 rows of ADR 0021 that fit a spike.
+//! Scenarios are ours, inspired by what kamal-proxy's and Haloy's suites check
+//! (named in comments); no upstream code is copied.
+
+mod common;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::*;
+use hyper::StatusCode;
+use spike_proxy::health::HealthOpts;
+
+fn fast_health() -> HealthOpts {
+    HealthOpts {
+        deadline: Duration::from_secs(3),
+        interval: Duration::from_millis(50),
+        ..HealthOpts::default()
+    }
+}
+const DRAIN: Duration = Duration::from_secs(5);
+
+// ---- proof 2: host routing -------------------------------------------------
+// (kamal-proxy: TestRouter_RoutingMultipleHosts, ...DeployServiceUnknownHost)
+
+#[tokio::test]
+async fn two_hosts_one_port_reach_two_backends_and_unknown_host_is_a_clean_404() {
+    let (a, b) = (backend("A").await, backend("B").await);
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    p.router
+        .swap("b.test", b.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    let c = client();
+
+    assert_eq!(
+        get(&c, p.http, "a.test", "/").await.unwrap(),
+        (StatusCode::OK, "A".into())
+    );
+    assert_eq!(
+        get(&c, p.http, "b.test", "/").await.unwrap(),
+        (StatusCode::OK, "B".into())
+    );
+    // Case and port in the Host header do not matter.
+    assert_eq!(get(&c, p.http, "A.TEST:8080", "/").await.unwrap().1, "A");
+
+    let (status, body) = get(&c, p.http, "nope.test", "/").await.unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("no app is configured"), "{body}");
+}
+
+// ---- forwarding correctness ------------------------------------------------
+// (kamal-proxy: TestTarget_XForwardedHeaders*; Haloy: TestForwardHTTP_*,
+//  TestProxyToBackend_DoesNotNegotiateCompression)
+
+#[tokio::test]
+async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression() {
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let req = hyper::Request::builder()
+        .uri(format!("http://{}/echo", p.http))
+        .header("host", "a.test")
+        .header("connection", "x-secret, keep-alive")
+        .header("x-secret", "must-not-arrive")
+        .header("x-forwarded-for", "203.0.113.9")
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .unwrap();
+    let resp = client().request(req).await.unwrap();
+    let body = http_body_util::BodyExt::collect(resp.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let echoed = String::from_utf8_lossy(&body).to_lowercase();
+
+    assert!(
+        echoed.contains("x-forwarded-for: 203.0.113.9, 127.0.0.1"),
+        "{echoed}"
+    );
+    assert!(echoed.contains("x-forwarded-proto: http"), "{echoed}");
+    assert!(echoed.contains("x-forwarded-host: a.test"), "{echoed}");
+    assert!(echoed.contains("host: a.test"), "{echoed}");
+    assert!(
+        !echoed.contains("x-secret"),
+        "hop-by-hop header leaked: {echoed}"
+    );
+    assert!(
+        !echoed.contains("accept-encoding"),
+        "proxy must not negotiate compression: {echoed}"
+    );
+}
+
+#[tokio::test]
+async fn large_request_body_streams_through_unchanged() {
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let payload = vec![7u8; 5 * 1024 * 1024];
+    let c: hyper_util::client::legacy::Client<_, http_body_util::Full<bytes::Bytes>> =
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build(hyper_util::client::legacy::connect::HttpConnector::new());
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(format!("http://{}/echo-body", p.http))
+        .header("host", "a.test")
+        .body(http_body_util::Full::new(bytes::Bytes::from(payload)))
+        .unwrap();
+    let resp = c.request(req).await.unwrap();
+    let body = http_body_util::BodyExt::collect(resp.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    assert_eq!(&body[..], b"5242880");
+}
+
+#[tokio::test]
+async fn connect_method_is_rejected() {
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(p.http).await.unwrap();
+    s.write_all(b"CONNECT a.test:443 HTTP/1.1\r\nHost: a.test:443\r\n\r\n")
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 512];
+    let n = s.read(&mut buf).await.unwrap();
+    assert!(
+        String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 405"),
+        "{}",
+        String::from_utf8_lossy(&buf[..n])
+    );
+}
+
+#[tokio::test]
+async fn bad_gateway_when_the_app_dies_after_it_was_accepted() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // A fake app that answers /up exactly twice (enough to pass the health check),
+    // then stops listening altogether.
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nup")
+                .await;
+        }
+        drop(l);
+    });
+    let p = proxy().await;
+    p.router
+        .swap("a.test", addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (status, body) = get(&client(), p.http, "a.test", "/").await.unwrap();
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+}
+
+// ---- WebSockets / upgrades -------------------------------------------------
+// (kamal-proxy: TestTarget_ServeWebSocket; Haloy: websocket_test.go)
+
+#[tokio::test]
+async fn upgrade_connections_are_spliced_both_ways() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let mut s = tokio::net::TcpStream::connect(p.http).await.unwrap();
+    s.write_all(
+        b"GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut buf = vec![0u8; 1024];
+    let n = s.read(&mut buf).await.unwrap();
+    assert!(
+        String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 101"),
+        "{}",
+        String::from_utf8_lossy(&buf[..n])
+    );
+    s.write_all(b"hello through the proxy").await.unwrap();
+    let n = s.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], b"hello through the proxy");
+}
+
+// ---- proof 3: zero-downtime swap -------------------------------------------
+// (kamal-proxy: TestRouter_DeployService, TestTarget_DrainWhenEmpty)
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swap_under_continuous_load_has_zero_failed_requests() {
+    let (v1, v2) = (backend("v1").await, backend("v2").await);
+    let p = proxy().await;
+    p.router
+        .swap("app.test", v1.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ok, failed, saw_v2) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let mut workers = Vec::new();
+    for i in 0..16 {
+        let (stop, ok, failed, saw_v2, addr) = (
+            stop.clone(),
+            ok.clone(),
+            failed.clone(),
+            saw_v2.clone(),
+            p.http,
+        );
+        // Two workers send slow (1.5 s) requests so some are in flight when the swap happens.
+        let path = if i < 2 { "/slow" } else { "/" };
+        workers.push(tokio::spawn(async move {
+            let c = client();
+            while !stop.load(Ordering::SeqCst) {
+                match get(&c, addr, "app.test", path).await {
+                    Ok((StatusCode::OK, body)) => {
+                        ok.fetch_add(1, Ordering::SeqCst);
+                        if body == "v2" {
+                            saw_v2.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                    other => {
+                        eprintln!("FAILED request: {other:?}");
+                        failed.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let report = p
+        .router
+        .swap("app.test", v2.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    v1.kill(); // the deploy engine would stop the old container now: that is only safe after the drain
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stop.store(true, Ordering::SeqCst);
+    for w in workers {
+        w.await.unwrap();
+    }
+
+    assert_eq!(
+        failed.load(Ordering::SeqCst),
+        0,
+        "no request may fail during a swap"
+    );
+    assert!(
+        ok.load(Ordering::SeqCst) > 1000,
+        "load too small to mean anything: {}",
+        ok.load(Ordering::SeqCst)
+    );
+    assert!(
+        saw_v2.load(Ordering::SeqCst) > 0,
+        "traffic never reached v2"
+    );
+    assert!(report.had_previous && report.abandoned == 0, "{report:?}");
+    // After the swap everything goes to v2.
+    assert_eq!(
+        get(&client(), p.http, "app.test", "/").await.unwrap().1,
+        "v2"
+    );
+    assert!(v1.hits.load(Ordering::SeqCst) > 0 && v2.hits.load(Ordering::SeqCst) > 0);
+    eprintln!(
+        "swap test: {} ok requests, 0 failed, {} served by v2",
+        ok.load(Ordering::SeqCst),
+        saw_v2.load(Ordering::SeqCst)
+    );
+}
+
+// ---- draining --------------------------------------------------------------
+// (kamal-proxy: TestTarget_DrainWhenEmpty, ...RequestsThatCompleteWithinTimeout,
+//  ...RequestsThatNeedToBeCancelled)
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn drain_lets_an_inflight_request_finish_before_the_swap_returns() {
+    let (v1, v2) = (backend("v1").await, backend("v2").await);
+    let p = proxy().await;
+    p.router
+        .swap("app.test", v1.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let addr = p.http;
+    let slow = tokio::spawn(async move { get(&client(), addr, "app.test", "/slow").await });
+    tokio::time::sleep(Duration::from_millis(200)).await; // let it get in flight
+    assert_eq!(p.router.inflight("app.test"), Some(1));
+
+    let t0 = Instant::now();
+    let report = p
+        .router
+        .swap("app.test", v2.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    let took = t0.elapsed();
+
+    v1.kill(); // stop the old container the moment swap() returns
+    assert_eq!(report.abandoned, 0);
+    assert!(
+        took >= Duration::from_millis(1000),
+        "swap returned before the slow request ended: {took:?}"
+    );
+    // The slow request completed on the OLD version, untouched.
+    assert_eq!(slow.await.unwrap().unwrap(), (StatusCode::OK, "v1".into()));
+    // New requests during/after went to v2.
+    assert_eq!(
+        get(&client(), p.http, "app.test", "/").await.unwrap().1,
+        "v2"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn drain_gives_up_after_the_timeout_and_reports_what_it_abandoned() {
+    let (v1, v2) = (backend("v1").await, backend("v2").await);
+    let p = proxy().await;
+    p.router
+        .swap("app.test", v1.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    let addr = p.http;
+    let slow = tokio::spawn(async move { get(&client(), addr, "app.test", "/slow").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let t0 = Instant::now();
+    let report = p
+        .router
+        .swap(
+            "app.test",
+            v2.addr,
+            &fast_health(),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.abandoned, 1);
+    assert!(t0.elapsed() < Duration::from_millis(1200));
+    let _ = slow.await; // spike: we report it; cancelling it is a product decision (see README)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn client_cancel_releases_the_inflight_slot() {
+    // (kamal-proxy: TestTarget_CancelledRequestsHaveStatus499)
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    let addr = p.http;
+    let t = tokio::spawn(async move { get(&client(), addr, "a.test", "/slow").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.router.inflight("a.test"), Some(1));
+    t.abort(); // client goes away mid-request
+    let _ = t.await;
+    // The in-flight count must come back down (hyper drops the handler when the client leaves).
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while p.router.inflight("a.test") != Some(0) {
+        assert!(Instant::now() < deadline, "slot leaked after client cancel");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+// ---- proof 4: a broken target is never swapped in ---------------------------
+// (kamal-proxy: TestRouter_DeploymentsWithErrorsDoNotUpdateService,
+//  TestRouter_ServiceFailingToBecomeHealthy; Haloy: checker_test AllRetriesFail)
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unhealthy_target_is_rejected_and_the_old_one_keeps_serving() {
+    let (v1, bad) = (backend("v1").await, backend("bad").await);
+    bad.healthy.store(false, Ordering::SeqCst); // answers /up with 503
+    let p = proxy().await;
+    p.router
+        .swap("app.test", v1.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (served_old, other) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let worker = {
+        let (stop, so, ot, addr) = (stop.clone(), served_old.clone(), other.clone(), p.http);
+        tokio::spawn(async move {
+            let c = client();
+            while !stop.load(Ordering::SeqCst) {
+                match get(&c, addr, "app.test", "/").await {
+                    Ok((StatusCode::OK, b)) if b == "v1" => so.fetch_add(1, Ordering::SeqCst),
+                    _ => ot.fetch_add(1, Ordering::SeqCst),
+                };
+            }
+        })
+    };
+
+    let err = p
+        .router
+        .swap("app.test", bad.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("503"), "{err}");
+
+    // A target that is not even listening is rejected the same way.
+    let dead = {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap()
+    };
+    assert!(p
+        .router
+        .swap("app.test", dead, &fast_health(), DRAIN)
+        .await
+        .is_err());
+
+    stop.store(true, Ordering::SeqCst);
+    worker.await.unwrap();
+    assert_eq!(
+        other.load(Ordering::SeqCst),
+        0,
+        "old version stopped serving during a failed deploy"
+    );
+    assert!(served_old.load(Ordering::SeqCst) > 100);
+    assert_eq!(p.router.snapshot(), vec![("app.test".to_string(), v1.addr)]);
+    assert_eq!(
+        bad.hits.load(Ordering::SeqCst),
+        0,
+        "the broken target got real traffic"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn target_that_becomes_healthy_after_a_few_retries_is_swapped_in() {
+    // (kamal-proxy: TestLoadBalancer_WaitUntilHealthy; Haloy: ...SuccessAfterRetries)
+    let (v1, v2) = (backend("v1").await, backend("v2").await);
+    v2.healthy.store(false, Ordering::SeqCst);
+    let p = proxy().await;
+    p.router
+        .swap("app.test", v1.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+
+    let flip = v2.healthy.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        flip.store(true, Ordering::SeqCst);
+    });
+    // During the wait the old version must keep serving.
+    let router = p.router.clone();
+    let (addr2, health) = (v2.addr, fast_health());
+    let swap = tokio::spawn(async move { router.swap("app.test", addr2, &health, DRAIN).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        get(&client(), p.http, "app.test", "/").await.unwrap().1,
+        "v1"
+    );
+    swap.await.unwrap().unwrap();
+    assert_eq!(
+        get(&client(), p.http, "app.test", "/").await.unwrap().1,
+        "v2"
+    );
+}

@@ -24,6 +24,21 @@ A throwaway prototype in a scratch folder (not the main crate) that must prove, 
 
 **Fallback trigger:** if after the spike (time-boxed; suggested about two focused days) any of 1, 3 or 4 is not working, or needs a lot of custom code we don't want to own, we use 🅐 **kamal-proxy as a helper process** for slice 1, behind the same interface, and revisit our own proxy later. The result and the decision get written into this ADR.
 
+## 🧪 Spike result (2026-12-17): ✅ continue with our own proxy
+Code and evidence: `spike/proxy/` (PR "Crabploy: proxy spike"). Verdict per proof:
+
+| # | Proof | Verdict | Evidence |
+|---|---|---|---|
+| 1 | TLS issuing + renewal | 🟡 **Proved against Pebble, not against real Let's Encrypt** | Full ACME flow (account, order, HTTP-01, finalize, certificate) and two renewals with hot-swap, no restart, 0 failed requests in a loop; unknown/no SNI gets no cert. **Not proved:** a real Let's Encrypt (staging) order, which needs a public host and DNS name; restart reusing the saved account; behavior when Let's Encrypt rate limits us. |
+| 2 | Host routing | ✅ Proved | Local tests. |
+| 3 | Zero-downtime swap with drain | ✅ Proved locally | 16 workers under load, old backend killed the moment `swap()` returns, 0 failed requests. **Not proved:** with real Docker containers (S1.6), under TLS, or with HTTP/2 (the spike is HTTP/1.1 only). |
+| 4 | Broken target never swapped in | ✅ Proved | 503 target and dead port rejected; old version served with 0 failures. |
+| 5 | Idle RAM | ✅ Rough reading is small | **About 7.5 MB RSS** idle (HTTP only, 2 routes) and **about 7.7 MB** with HTTPS + ACME + 2 certs, release build, 1.9 MB binary. Measured on macOS arm64, not Linux; `ps` RSS after 60 s idle. The spike has no Docker client, store, API or auth, so the finished daemon will be larger. No Haloy figure was available to compare; that comparison is task Z1. |
+
+**Decision:** the fallback trigger (proofs 1, 3 or 4 failing, or needing lots of custom code) did **not** fire. Proof 1 stays 🟡 until a real Let's Encrypt staging order passes on a public host (needs Carlo: a VPS and a DNS name). If that fails for a reason we can't fix in a day or two, kamal-proxy remains the fallback for slice 1.
+
+**Crates picked:** `hyper` 1 + `hyper-util` (small, no framework, upgrades supported), `tokio-rustls` on `rustls` 0.23 with `ring`, `instant-acme` 0.8.6 with `ring` + `rcgen` (we answer HTTP-01 ourselves on the port-80 listener we need anyway), `x509-parser` (read notAfter), `arc-swap` (lock-free route and cert tables). `rustls-acme` was considered (TLS-ALPN-01 by default, wraps the accept loop) but we want per-host issuance driven by our route table; not tested. **Doc gap found:** the Context7 docs for `instant-acme` describe a newer API than the published 0.8.6 (`Account::builder(http, provider)` does not exist there); we followed the crate's own source.
+
 ## Footprint (0020)
 The proxy runs all day, so its RAM counts toward the footprint goal (idle at or below Haloy's). In one process there is no second runtime and no extra binary. Proxy RAM is still measured separately at milestone time (0016).
 
