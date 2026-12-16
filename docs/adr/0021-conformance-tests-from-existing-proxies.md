@@ -52,6 +52,27 @@ Survey method: test names and groupings only. I did not read every test body, so
 | **State survives restart** | Saved routes restore after a restart | kamal-proxy `TestRouter_RestoreLastSavedState`, `TestService_MarshallingState`; Haloy `TestStartAndShutdown` | 🟢 Port (daemon restart must not drop routes) |
 | **Start/stop errors** | Port already bound returns a clear error; clean shutdown | Haloy `TestStart_BindErrorIsReturned`, `TestStartAndShutdown` | 🟢 Port |
 
+## ✅ Conformance sweep for slice 1 (task S1.15, 2026-12-18)
+Every 🟢 row now maps to our own passing tests. Names are in `crates/crabploy-proxy/tests/` (proxy, runs anywhere), `crates/crabployd/tests/` (daemon with real Docker, run in Linux: `scripts/test-in-linux.sh`) and `crates/crabploy/tests/` (client). No upstream test code was copied, so nothing needed adding to `THIRD_PARTY_NOTICES.md`.
+
+| Group | Our tests | Notes |
+|---|---|---|
+| Zero-downtime swap | proxy: `swap_under_continuous_load_has_zero_failed_requests`, `unhealthy_target_is_rejected_and_the_old_one_keeps_serving`, `target_that_becomes_healthy_after_a_few_retries_is_swapped_in`; daemon: `deploy_during_a_curl_loop_has_zero_failures`, `broken_image_is_rejected_and_the_old_version_keeps_serving`, `crashing_image_is_rejected_fast_with_its_last_logs`, `unpullable_image_is_rejected_as_pull_failed` | ✅ with real containers and a real registry |
+| Draining | proxy: `drain_lets_an_inflight_request_finish_before_the_swap_returns`, `drain_gives_up_after_the_timeout_and_reports_what_it_abandoned` | ✅. **Differs from kamal-proxy:** a WebSocket is not closed at once on a swap; it keeps its slot until it closes or the drain timeout (30 s) ends |
+| Health checks | proxy: `probe_succeeds_on_2xx`, `probe_reports_error_status_refused_connection_and_timeout`, `target_that_becomes_healthy_after_a_few_retries_is_swapped_in`; daemon: `crashing_image_...` (container exit is noticed in one probe interval) | ✅. Cancelled-context and custom-Host-header cases do not apply to our design |
+| Health monitoring over time (simple) | daemon: `status_notices_an_app_that_stops_and_one_that_comes_back` | ✅ simple version: `status` probes on request. No background monitor (by design, ADR 0020) |
+| Host routing (basics) | proxy: `two_hosts_one_port_reach_two_backends_and_unknown_host_is_a_clean_404`, `sni_picks_the_right_cert_and_routes_by_host`; daemon: every deploy test (re-deploying a host swaps it) | ✅. Wildcards and aliases are later |
+| Forwarding correctness | proxy: `forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression`, `large_request_body_streams_through_unchanged`, `connect_method_is_rejected`, `bad_gateway_when_the_app_dies_after_it_was_accepted` | ✅. Early hints and trailers are not tested |
+| Client cancels | proxy: `client_cancel_releases_the_inflight_slot` | ✅ the slot is freed; we do not report a 499 status |
+| WebSockets and SSE | proxy: `upgrade_connections_are_spliced_both_ways`, `server_sent_events_reach_the_client_as_they_are_produced` | ✅ |
+| TLS: certs | proxy: `sni_picks_the_right_cert_and_routes_by_host`, `unknown_sni_and_missing_sni_never_get_a_certificate`, `a_renewed_cert_is_served_to_new_connections_without_a_restart`, `certificates_survive_a_restart_and_broken_files_are_skipped`; daemon: `certificates_are_issued_served_redirected_and_reused_after_a_crash` (Pebble) | ✅. Wildcard SNI later |
+| TLS: redirects and policy | proxy: `http_redirects_to_https_only_once_a_cert_exists`; daemon (Pebble test) checks the 308 | ✅. AEAD-only ciphers hold **by construction**: rustls does not implement CBC suites, so there is nothing to test |
+| TLS: Let's Encrypt, known hosts only | proxy: `acme_challenges_are_answered_only_for_hosts_we_serve`; daemon (Pebble): no certificate for an unknown name; the renewal loop only orders for routed hosts | ✅ against Pebble. 🟡 A real Let's Encrypt order is task P1 |
+| State survives restart | daemon: `kill_9_mid_deploy_leaves_the_old_version_serving_and_nothing_orphaned`, `certificates_are_issued_served_redirected_and_reused_after_a_crash` | ✅ with a real `kill -9` |
+| Start/stop errors | daemon: `a_port_that_is_already_bound_is_a_clear_error_not_a_hang`, `sigterm_stops_the_daemon_cleanly` | ✅ |
+
+Rows left 🟡 or 🔴 above are unchanged.
+
 ## Consequences
 - ➕ We start from years of discovered edge cases instead of rediscovering them.
 - ➕ Clear, honest attribution, and a license-safe rule: permissive sources only.

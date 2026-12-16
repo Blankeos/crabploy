@@ -1,0 +1,111 @@
+#!/bin/sh
+# Crabploy client installer. One paste:
+#   curl -fsSL <release-url>/install-client.sh | sh -s -- --server https://deploy.example.com --token <key>
+# Installs `crabploy` into ~/.local/bin (no sudo), verifies its checksum, and, when --server is
+# given, logs in. Re-running upgrades. `uninstall` removes the binary and keeps your config
+# (add --purge to remove that too).
+#
+# Flags: --server URL  --token KEY  --name CONTEXT  --version vX.Y.Z  --prefix DIR  --yes
+#        uninstall  --purge
+# Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
+
+# Everything lives in main() and runs on the last line, so a download cut short in the middle
+# of a `curl | sh` can never run half a script.
+main() {
+  set -eu
+  repo="Blankeos/crabploy"
+  server="" token="" name="" version="" prefix="${HOME:-}/.local/bin" action="install" purge=0
+
+  say() { printf '%s\n' "$*"; }
+  fail() { printf 'error: %s\n' "$1" >&2; [ -n "${2:-}" ] && printf 'hint: %s\n' "$2" >&2; exit 1; }
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --server) server="${2:-}"; shift 2 ;;
+      --token) token="${2:-}"; shift 2 ;;
+      --code) fail "login with a one-time code is not available yet" "Use --token <key>, the key the server installer printed." ;;
+      --name) name="${2:-}"; shift 2 ;;
+      --version) version="${2:-}"; shift 2 ;;
+      --prefix) prefix="${2:-}"; shift 2 ;;
+      --yes|-y) shift ;;
+      --purge) purge=1; shift ;;
+      uninstall) action="uninstall"; shift ;;
+      -h|--help) sed -n '2,12p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+      *) fail "unknown option: $1" "Run with --help." ;;
+    esac
+  done
+  [ -n "${HOME:-}" ] || fail "HOME is not set" "Set HOME, or pass --prefix."
+
+  if [ "$action" = "uninstall" ]; then
+    if [ -e "$prefix/crabploy" ]; then rm -f "$prefix/crabploy"; say "Removed $prefix/crabploy"; else say "Nothing to remove at $prefix/crabploy"; fi
+    if [ "$purge" = 1 ]; then
+      cfg="${CRABPLOY_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/crabploy}"
+      rm -rf "$cfg"; say "Removed $cfg"
+    else
+      say "Your saved servers and keys are kept (use --purge to remove them)."
+    fi
+    exit 0
+  fi
+
+  # what machine is this?
+  case "$(uname -s)" in
+    Darwin) os=darwin ;;
+    Linux) os=linux ;;
+    *) fail "unsupported system: $(uname -s)" "The client supports macOS and Linux." ;;
+  esac
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    arm64|aarch64) arch=arm64 ;;
+    *) fail "unsupported CPU: $(uname -m)" "The client supports amd64 and arm64." ;;
+  esac
+
+  if [ -n "${CRABPLOY_BASE_URL:-}" ]; then
+    base="${CRABPLOY_BASE_URL%/}"
+  elif [ -n "$version" ]; then
+    base="https://github.com/$repo/releases/download/$version"
+  else
+    base="https://github.com/$repo/releases/latest/download"
+  fi
+
+  command -v curl >/dev/null 2>&1 || fail "curl is needed to download Crabploy" "Install curl and run this again."
+  if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum "$1" | cut -d' ' -f1; }
+  elif command -v shasum >/dev/null 2>&1; then sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+  else fail "no sha256 tool found (sha256sum or shasum)" "Install coreutils or perl's shasum."; fi
+
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/crabploy-install.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT INT TERM
+  asset="crabploy-$os-$arch"
+  say "Downloading $asset ..."
+  curl -fsSL "$base/$asset" -o "$tmp/$asset" || fail "could not download $base/$asset" "Check your connection. If the repository is private, releases are not public yet."
+  curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt" || fail "could not download $base/checksums.txt"
+  want="$(grep " $asset\$" "$tmp/checksums.txt" | cut -d' ' -f1 | head -n1)"
+  [ -n "$want" ] || fail "no checksum listed for $asset" "The release may be incomplete."
+  [ "$(sum "$tmp/$asset")" = "$want" ] || fail "checksum mismatch for $asset: not installing" "Try again; if it keeps happening, do not run this binary."
+
+  mkdir -p "$prefix"
+  old=""
+  [ -x "$prefix/crabploy" ] && old="$("$prefix/crabploy" --version 2>/dev/null || true)"
+  chmod +x "$tmp/$asset"
+  mv -f "$tmp/$asset" "$prefix/crabploy"
+  new="$("$prefix/crabploy" --version 2>/dev/null || echo crabploy)"
+  if [ -n "$old" ] && [ "$old" != "$new" ]; then say "Upgraded: $old -> $new"
+  elif [ -n "$old" ]; then say "Already up to date: $new"
+  else say "Installed $new into $prefix"; fi
+
+  case ":$PATH:" in
+    *":$prefix:"*) ;;
+    *) say ""; say "$prefix is not on your PATH. Add this to your shell profile:"; say "  export PATH=\"$prefix:\$PATH\"" ;;
+  esac
+
+  if [ -n "$server" ]; then
+    [ -n "$token" ] || fail "--server needs --token <key>" "The server installer printed the exact line to paste."
+    say ""
+    set -- login "$server" --token "$token"
+    [ -n "$name" ] && set -- "$@" --name "$name"
+    "$prefix/crabploy" "$@" || fail "installed, but logging in failed" "Check the server URL and key, then run: crabploy login $server --token <key>"
+  else
+    say ""; say "Next: crabploy login <server-url> --token <key>"
+  fi
+}
+
+main "$@"

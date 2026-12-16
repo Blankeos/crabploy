@@ -9,7 +9,7 @@ check() { # <package> <forbidden regex> <why>
   tree=$(cargo tree -p "$1" -e normal --prefix none --no-dedupe 2>/dev/null | awk '{print $1}' | sort -u)
   hit=$(printf '%s\n' "$tree" | grep -E "$2" || true)
   if [ -n "$hit" ]; then
-    echo "FAIL: $1 depends on: $(echo $hit) ($3)"; fail=1
+    echo "FAIL: $1 depends on: $(echo "$hit" | tr "\n" " ") ($3)"; fail=1
   else
     echo "ok:   $1 has no $3"
   fi

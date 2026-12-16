@@ -465,6 +465,46 @@ async fn status_logs_and_protected_destroy() {
     assert_eq!(r.status, 404);
 }
 
+// ADR 0021 row "Health monitoring over time" (simple version): `status` probes the live app each
+// time it is asked, so a stopped app shows as unhealthy and a restarted one as healthy again.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_notices_an_app_that_stops_and_one_that_comes_back() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("mon"), format!("{}.test", unique("mon")));
+    ok(&deploy(&d, &spec(&app, &host), "v1", &[]).await);
+    let health = |d: &Daemon, app: String| {
+        let api = d.api;
+        async move {
+            let r = call(api, Method::GET, "/v1/status", Some(KEY), None).await;
+            let st: StatusResponse = serde_json::from_str(&r.body).unwrap();
+            st.apps.into_iter().find(|a| a.name == app).unwrap().health
+        }
+    };
+    assert_eq!(health(&d, app.clone()).await, Health::Healthy);
+    let container = containers_of(&d, &app).await.remove(0);
+    d.state.docker.stop(&container, 1).await.unwrap();
+    assert_eq!(
+        health(&d, app.clone()).await,
+        Health::Unhealthy,
+        "a stopped app is reported"
+    );
+    d.state.docker.start(&container).await.unwrap();
+    let mut back = false;
+    for _ in 0..30 {
+        if health(&d, app.clone()).await == Health::Healthy {
+            back = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(
+        back,
+        "the app came back but status never saw it (did its address change?)"
+    );
+    cleanup(&d, &app).await;
+}
+
 #[tokio::test]
 async fn deploy_requests_are_validated_before_anything_runs() {
     need_docker!();

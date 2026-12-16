@@ -226,3 +226,69 @@ fn certificates_survive_a_restart_and_broken_files_are_skipped() {
     assert!(!store2.has("a.test") && !dir.join("a.test.crt").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// Task P3: the zero-downtime swap, but over HTTPS. Workers do a full TLS handshake per request
+// while a.test is switched to a new backend; none may fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn swap_over_https_under_load_has_zero_failures() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let (p, addr, _a, _b) = https_proxy().await;
+    let (ca, ca_der) = self_signed("a.test");
+    p.store.put("a.test", ca);
+    let new_backend = backend("NEW").await;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ok, failed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let workers: Vec<_> = (0..6)
+        .map(|_| {
+            let (stop, ok, failed) = (stop.clone(), ok.clone(), failed.clone());
+            let trusted = [ca_der.clone()];
+            tokio::spawn(async move {
+                while !stop.load(Ordering::SeqCst) {
+                    match https_get(addr, "a.test", "a.test", &trusted).await {
+                        Ok(r) if r.starts_with("HTTP/1.1 200") => {
+                            ok.fetch_add(1, Ordering::SeqCst);
+                        }
+                        other => {
+                            eprintln!("failure: {other:?}");
+                            failed.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                }
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let report = p
+        .router
+        .swap(
+            "a.test",
+            new_backend.addr,
+            &fast_health(),
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+    // like a real deploy: the old container is stopped right after the drain
+    _a.kill();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    stop.store(true, Ordering::SeqCst);
+    for w in workers {
+        let _ = w.await;
+    }
+    assert_eq!(report.abandoned, 0);
+    assert_eq!(
+        failed.load(Ordering::SeqCst),
+        0,
+        "requests failed over TLS during the swap"
+    );
+    assert!(
+        ok.load(Ordering::SeqCst) > 30,
+        "the loop barely ran: {}",
+        ok.load(Ordering::SeqCst)
+    );
+    assert!(
+        new_backend.hits.load(Ordering::SeqCst) > 0,
+        "the new backend never got a request"
+    );
+}
