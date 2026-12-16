@@ -220,7 +220,7 @@ pub fn ensure_test_images() {
                     "crabploy-test-registry",
                     "-p",
                     "5055:5000",
-                    "registry:2",
+                    &registry_image(),
                 ])
                 .output()
                 .expect("run docker");
