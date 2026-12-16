@@ -142,8 +142,59 @@ fn dockerfile(version: &str, cmd: &str) -> String {
     )
 }
 
+/// Test binaries run as separate processes at the same time (`cargo test --workspace`), so the
+/// registry and image setup is guarded by a lock directory that only one process can create.
+struct SetupLock(std::path::PathBuf);
+impl SetupLock {
+    fn take() -> Self {
+        let path = std::env::temp_dir().join("crabploy-test-images.lock");
+        let started = std::time::Instant::now();
+        loop {
+            if std::fs::create_dir(&path).is_ok() {
+                return Self(path);
+            }
+            // a lock older than 10 minutes belongs to a crashed run
+            let stale = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(600));
+            if stale || started.elapsed() > std::time::Duration::from_secs(660) {
+                let _ = std::fs::remove_dir(&path);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+}
+impl Drop for SetupLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+fn images_ready() -> bool {
+    let out = Command::new("curl")
+        .args([
+            "-s",
+            "--max-time",
+            "3",
+            &format!("http://{REGISTRY}/v2/crabploy-test/app/tags/list"),
+        ])
+        .output();
+    let text = out
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    ["v1", "v2", "v3", "broken", "crash", "slow"]
+        .iter()
+        .all(|t| text.contains(&format!("\"{t}\"")))
+}
+
 pub fn ensure_test_images() {
     IMAGES.call_once(|| {
+        let _lock = SetupLock::take();
+        if images_ready() {
+            return;
+        }
         let running = Command::new("docker")
             .args(["ps", "-q", "-f", "name=crabploy-test-registry"])
             .output()
