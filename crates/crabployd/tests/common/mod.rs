@@ -202,17 +202,22 @@ pub fn ensure_test_images() {
             .unwrap_or(false);
         if !running {
             docker_cli(&["rm", "-f", "crabploy-test-registry"]);
-            assert!(
-                docker_cli(&[
+            let out = Command::new("docker")
+                .args([
                     "run",
                     "-d",
                     "--name",
                     "crabploy-test-registry",
                     "-p",
                     "5055:5000",
-                    "registry:2"
-                ]),
-                "could not start the local test registry"
+                    "registry:2",
+                ])
+                .output()
+                .expect("run docker");
+            assert!(
+                out.status.success(),
+                "could not start the local test registry: {}",
+                String::from_utf8_lossy(&out.stderr)
             );
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
