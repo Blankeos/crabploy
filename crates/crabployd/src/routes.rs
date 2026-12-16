@@ -7,7 +7,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use crabploy_proxy::health::probe;
+use crabploy_proxy::health::probe_mode;
 use crabploy_types::{
     code, AppStatus, DeployInfo, DeployOk, DeployRequest, DeploysResponse, ErrorBody,
     ErrorResponse, Health, RollbackRequest, StatusResponse, StreamLine,
@@ -149,10 +149,12 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
         set.spawn(async move {
             let health = match deploy.as_ref().and_then(|d| d.upstream.as_ref()) {
                 Some(up) => match up.parse() {
-                    Ok(addr) => match probe(addr, &health_path, Duration::from_secs(2)).await {
-                        Ok(()) => Health::Healthy,
-                        Err(_) => Health::Unhealthy,
-                    },
+                    Ok(addr) => {
+                        match probe_mode(addr, &health_path, Duration::from_secs(2)).await {
+                            Ok(()) => Health::Healthy,
+                            Err(_) => Health::Unhealthy,
+                        }
+                    }
                     Err(_) => Health::Unknown,
                 },
                 None => Health::Unknown,
@@ -321,8 +323,10 @@ async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response
             format!("a deploy of {app} is running; try again when it is done"),
         ));
     };
-    state.router.remove(&row.spec.domain);
-    state.certs.remove(&row.spec.domain);
+    if !row.spec.is_internal() {
+        state.router.remove(&row.spec.domain);
+        state.certs.remove(&row.spec.domain);
+    }
     if let Ok(list) = state
         .docker
         .list_by_label(crate::docker::LABEL_APP, Some(app))
@@ -331,6 +335,15 @@ async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response
         for c in list {
             let _ = state.docker.stop(&c.id, 5).await;
             let _ = state.docker.remove(&c.id).await;
+        }
+    }
+    // volumes go with the app: this is the only place that removes them
+    for v in &row.spec.volumes {
+        if let Ok((name, _, _)) = crabploy_types::parse_volume(v) {
+            let _ = state
+                .docker
+                .remove_volume(&crabploy_types::volume_name(app, &name))
+                .await;
         }
     }
     match state.store.delete_app(app) {

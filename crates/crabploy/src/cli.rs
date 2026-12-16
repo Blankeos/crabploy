@@ -12,7 +12,7 @@ use crabploy_types::{
 use hyper::Method;
 use serde::Serialize;
 
-use crate::appfile::{collect_env, AppFile};
+use crate::appfile::{collect_env, AppFile, SpecError};
 use crate::cfg::{self, Config, Context, ResolveError, Store};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
@@ -314,10 +314,16 @@ async fn stream_job(out: &Out, api: &Api, path: &str, body: &impl Serialize) -> 
     match (r, result) {
         (Err(e), _) => api_failure(out, e),
         (Ok(()), Some(StreamLine::Ok(ok))) => {
-            out.info(format!(
-                "done: {} is live at {} (deploy {})",
-                ok.app, ok.url, ok.deploy_id
-            ));
+            match &ok.url {
+                Some(url) => out.info(format!(
+                    "done: {} is live at {url} (deploy {})",
+                    ok.app, ok.deploy_id
+                )),
+                None => out.info(format!(
+                    "done: {} is running (internal, deploy {})",
+                    ok.app, ok.deploy_id
+                )),
+            }
             exit::OK
         }
         (Ok(()), Some(StreamLine::Err(ErrorResponse { error, .. }))) => {
@@ -345,15 +351,41 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         .filter(|p| !p.as_os_str().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let env = match collect_env(&file, &base, |n| std::env::var(n).ok()) {
+    let lookup = |n: &str| std::env::var(n).ok();
+    let env = match collect_env(&file, &base, &lookup) {
         Ok(e) => e,
         Err(m) => return out.fail("usage", m, None),
+    };
+    let spec = match file.spec(&lookup) {
+        Ok(s) => s,
+        Err(SpecError::Syntax(m)) => {
+            return out.fail("usage", format!("{}: {m}", a.file.display()), None)
+        }
+        Err(SpecError::Missing(names)) => {
+            let mut all = env.missing_required.clone();
+            for n in names {
+                if !all.contains(&n) {
+                    all.push(n);
+                }
+            }
+            return out.fail(
+                "usage",
+                format!(
+                    "these variables are needed by {} but not set: {}",
+                    a.file.display(),
+                    all.join(", ")
+                ),
+                Some(
+                    "Run the deploy through your env tool, e.g. `varlock run -- crabploy deploy`.",
+                ),
+            );
+        }
     };
     if !env.missing_required.is_empty() {
         return out.fail(
             "usage",
             format!(
-                "these variables are listed in {} but not set: {}",
+                "these variables are needed by {} but not set: {}",
                 a.file.display(),
                 env.missing_required.join(", ")
             ),
@@ -376,7 +408,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         _ => None,
     };
     let req = DeployRequest {
-        app: file.spec(),
+        app: spec,
         tag: a.tag.clone(),
         env: env.values,
         registry,

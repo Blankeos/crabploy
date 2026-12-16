@@ -147,7 +147,8 @@ fn dockerfile(version: &str, cmd: &str) -> String {
         "FROM {busybox}\n\
          RUN mkdir -p /www/cgi-bin && echo ok > /www/up && echo {version} > /www/index.html \
          && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nenv\\n' > /www/cgi-bin/env \
-         && chmod +x /www/cgi-bin/env\n\
+         && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nwget -qO- -T 3 \"http://$UPSTREAM\" 2>&1\\n' > /www/cgi-bin/fetch \
+         && chmod +x /www/cgi-bin/env /www/cgi-bin/fetch\n\
          CMD {cmd}\n"
     )
 }
@@ -328,6 +329,10 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         port: 3000,
         health: "/up".into(),
         protected: false,
+        command: None,
+        entrypoint: None,
+        volumes: Vec::new(),
+        strategy: Default::default(),
     }
 }
 

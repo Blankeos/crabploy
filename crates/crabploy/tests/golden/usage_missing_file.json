@@ -1,1 +1,1 @@
-{"ok":false,"error":{"code":"usage","message":"crabploy.toml not found. Create it with at least: name, image, domain."}}
+{"ok":false,"error":{"code":"usage","message":"crabploy.toml not found. Create it with at least: name, image (and domain for a public app)."}}

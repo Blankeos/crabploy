@@ -79,7 +79,8 @@ pub struct Store {
 }
 
 /// Migrations are append-only; `PRAGMA user_version` records how many have run.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE apps (
     name        TEXT PRIMARY KEY,
     kind        TEXT NOT NULL DEFAULT 'app',
@@ -105,7 +106,31 @@ CREATE TABLE deploys (
     error      TEXT
 );
 CREATE INDEX deploys_app ON deploys(app, created_at);
-"];
+",
+    "
+-- The full app definition (command, volumes, strategy, ...) as JSON; the plain columns stay for
+-- older rows and for simple queries.
+ALTER TABLE apps ADD COLUMN spec_json TEXT NOT NULL DEFAULT '';
+",
+];
+
+/// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
+/// name that no valid domain can have (`:` is not allowed in one).
+fn encode_domain(spec: &AppSpec) -> String {
+    if spec.domain.is_empty() {
+        format!("internal:{}", spec.name)
+    } else {
+        spec.domain.clone()
+    }
+}
+
+fn decode_domain(stored: String) -> String {
+    if stored.starts_with("internal:") {
+        String::new()
+    } else {
+        stored
+    }
+}
 
 const DEPLOY_COLS: &str =
     "id, app, image, spec_json, env_json, status, container, upstream, created_at, live_since, error";
@@ -132,15 +157,24 @@ fn deploy_from_row(r: &Row) -> rusqlite::Result<DeployRow> {
 }
 
 fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
-    Ok(AppRow {
-        spec: AppSpec {
+    let spec_json: String = r.get(9)?;
+    let spec = match serde_json::from_str::<AppSpec>(&spec_json) {
+        Ok(s) if !spec_json.is_empty() => s,
+        _ => AppSpec {
             name: r.get(0)?,
             image: r.get(2)?,
-            domain: r.get(3)?,
+            domain: decode_domain(r.get(3)?),
             port: r.get::<_, i64>(4)? as u16,
             health: r.get(5)?,
             protected: r.get::<_, i64>(6)? != 0,
+            command: None,
+            entrypoint: None,
+            volumes: Vec::new(),
+            strategy: Default::default(),
         },
+    };
+    Ok(AppRow {
+        spec,
         kind: r.get(1)?,
         live_deploy: r.get(7)?,
         created_at: r.get(8)?,
@@ -148,7 +182,7 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
 }
 
 const APP_COLS: &str =
-    "name, kind, image, domain, port, health, protected, live_deploy, created_at";
+    "name, kind, image, domain, port, health, protected, live_deploy, created_at, spec_json";
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -208,10 +242,11 @@ impl Store {
     /// Create the app, or update its definition. A domain can belong to one app only.
     pub fn upsert_app(&self, spec: &AppSpec) -> Result<()> {
         let conn = self.conn.lock().expect("store lock");
+        let stored_domain = encode_domain(spec);
         let other: Option<String> = conn
             .query_row(
                 "SELECT name FROM apps WHERE domain = ?1 AND name != ?2",
-                params![spec.domain, spec.name],
+                params![stored_domain, spec.name],
                 |r| r.get(0),
             )
             .optional()?;
@@ -221,19 +256,23 @@ impl Store {
                 app,
             });
         }
+        let spec_json =
+            serde_json::to_string(spec).map_err(|e| StoreError::Corrupt(e.to_string()))?;
         conn.execute(
-            "INSERT INTO apps (name, image, domain, port, health, protected, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO apps (name, image, domain, port, health, protected, created_at, spec_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(name) DO UPDATE SET image=excluded.image, domain=excluded.domain,
-               port=excluded.port, health=excluded.health, protected=excluded.protected",
+               port=excluded.port, health=excluded.health, protected=excluded.protected,
+               spec_json=excluded.spec_json",
             params![
                 spec.name,
                 spec.image,
-                spec.domain,
+                stored_domain,
                 spec.port as i64,
                 spec.health,
                 spec.protected as i64,
-                now_secs()
+                now_secs(),
+                spec_json
             ],
         )?;
         Ok(())
@@ -429,6 +468,10 @@ mod tests {
             port: 3000,
             health: "/up".into(),
             protected: false,
+            command: None,
+            entrypoint: None,
+            volumes: Vec::new(),
+            strategy: Default::default(),
         }
     }
 

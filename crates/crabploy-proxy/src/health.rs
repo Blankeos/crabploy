@@ -60,7 +60,8 @@ pub async fn wait_until_healthy(addr: SocketAddr, opts: &HealthOpts) -> Result<(
         match tokio::time::timeout(opts.request_timeout, client.request(req)).await {
             Ok(Ok(resp)) if resp.status().is_success() => {
                 // Drain so the connection can be reused.
-                let _ = resp.into_body().collect().await;
+                let _ =
+                    tokio::time::timeout(opts.request_timeout, resp.into_body().collect()).await;
                 ok_in_a_row += 1;
                 if ok_in_a_row >= opts.consecutive_ok {
                     return Ok(());
@@ -96,11 +97,31 @@ pub async fn probe(addr: SocketAddr, path: &str, timeout: Duration) -> Result<()
         .map_err(|e| e.to_string())?;
     match tokio::time::timeout(timeout, client.request(req)).await {
         Ok(Ok(resp)) if resp.status().is_success() => {
-            let _ = resp.into_body().collect().await;
+            // Headers are enough to call it healthy; do not let a stalled body hang the check.
+            let _ = tokio::time::timeout(timeout, resp.into_body().collect()).await;
             Ok(())
         }
         Ok(Ok(resp)) => Err(format!("status {}", resp.status())),
         Ok(Err(e)) => Err(format!("connect/request error: {e}")),
         Err(_) => Err("request timed out".into()),
+    }
+}
+
+/// A TCP health check: the port accepts a connection. For services with no HTTP path to ask
+/// (databases, caches, most third-party images).
+pub async fn probe_tcp(addr: SocketAddr, timeout: Duration) -> Result<(), String> {
+    match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(format!("connect error: {e}")),
+        Err(_) => Err("connect timed out".into()),
+    }
+}
+
+/// `tcp` means a TCP check; anything else is an HTTP path.
+pub async fn probe_mode(addr: SocketAddr, health: &str, timeout: Duration) -> Result<(), String> {
+    if health == "tcp" {
+        probe_tcp(addr, timeout).await
+    } else {
+        probe(addr, health, timeout).await
     }
 }

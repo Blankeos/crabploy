@@ -7,8 +7,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crabploy_proxy::health::probe;
-use crabploy_types::{code, AppSpec, DeployOk, ErrorBody, Event, RegistryAuth, StreamLine};
+use crabploy_proxy::health::probe_mode;
+use crabploy_types::{
+    code, parse_volume, volume_name, AppSpec, DeployOk, ErrorBody, Event, RegistryAuth, Strategy,
+    StreamLine,
+};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::docker::{ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_KIND};
@@ -147,7 +150,45 @@ async fn attempt(
         );
     }
 
-    // 2. start the new version next to the old one
+    // 2a. recreate: an app that owns a volume cannot run two copies, so the old one goes first
+    if spec.strategy == Strategy::Recreate {
+        if let Some(old) = state
+            .store
+            .get_app(&spec.name)
+            .ok()
+            .flatten()
+            .and_then(|a| a.live_deploy)
+            .and_then(|d| state.store.get_deploy(&d).ok().flatten())
+            .and_then(|d| d.container)
+        {
+            if !spec.is_internal() {
+                state.router.remove(&spec.domain);
+            }
+            emit(
+                tx,
+                Event::new("stop", "started")
+                    .message("strategy recreate: the old version stops first"),
+            );
+            let _ = state.docker.stop(&old, 30).await;
+            let _ = state.docker.remove(&old).await;
+            emit(tx, Event::new("stop", "ok"));
+        }
+    }
+
+    // 2. start the new version (next to the old one, unless the strategy is recreate)
+    let binds: Vec<String> = spec
+        .volumes
+        .iter()
+        .filter_map(|v| parse_volume(v).ok())
+        .map(|(name, path, ro)| {
+            format!(
+                "{}:{}{}",
+                volume_name(&spec.name, &name),
+                path,
+                if ro { ":ro" } else { "" }
+            )
+        })
+        .collect();
     let mut labels = BTreeMap::new();
     labels.insert(LABEL_APP.to_owned(), spec.name.clone());
     labels.insert(LABEL_DEPLOY.to_owned(), id.to_owned());
@@ -161,7 +202,10 @@ async fn attempt(
             env: input.env.clone(),
             labels,
             port: spec.port,
-            cmd: None,
+            cmd: spec.command.clone(),
+            entrypoint: spec.entrypoint.clone(),
+            binds,
+            aliases: vec![spec.name.clone()],
         })
         .await
         .map_err(|e| match e {
@@ -213,7 +257,7 @@ async fn attempt(
             let addr: SocketAddr = format!("{ip}:{}", spec.port).parse().map_err(|_| {
                 ErrorBody::new(code::INTERNAL, format!("bad container address {ip}"))
             })?;
-            match probe(addr, &spec.health, Duration::from_secs(5)).await {
+            match probe_mode(addr, &spec.health, Duration::from_secs(5)).await {
                 Ok(()) => {
                     ok_in_a_row += 1;
                     if ok_in_a_row >= 2 {
@@ -229,8 +273,13 @@ async fn attempt(
         }
         if tokio::time::Instant::now() >= deadline {
             let why = format!(
-                "the new version never returned 2xx on {} within {}s (last: {last_reason})",
-                spec.health, state.cfg.health_deadline_secs
+                "the new version never became healthy ({}) within {}s (last: {last_reason})",
+                if spec.health == "tcp" {
+                    "tcp connect".to_string()
+                } else {
+                    format!("2xx on {}", spec.health)
+                },
+                state.cfg.health_deadline_secs
             );
             return Err(unhealthy(state, &cid, &why, spec).await);
         }
@@ -243,7 +292,11 @@ async fn attempt(
         .map_err(store_err)?;
 
     // 4. the switch: traffic moves in one atomic step, then we record it, then the old drains.
-    let old_target = state.router.switch(&spec.domain, addr);
+    let old_target = if spec.is_internal() {
+        None
+    } else {
+        state.router.switch(&spec.domain, addr)
+    };
     emit(tx, Event::new("swap", "ok"));
     let previous = state.store.mark_live(id).map_err(store_err)?;
     let old_container = previous
@@ -273,7 +326,7 @@ async fn attempt(
         app: spec.name.clone(),
         deploy_id: id.to_owned(),
         image: input.image_ref.clone(),
-        url: state.url_for(&spec.domain),
+        url: (!spec.is_internal()).then(|| state.url_for(&spec.domain)),
         previous,
     })
 }
@@ -282,7 +335,11 @@ async fn unhealthy(state: &Arc<State>, cid: &str, why: &str, spec: &AppSpec) -> 
     let logs = state.docker.logs_tail(cid, 20).await.unwrap_or_default();
     ErrorBody::new(
         code::HEALTH_CHECK_FAILED,
-        format!("{why}. The previous version is still serving."),
+        if spec.strategy == Strategy::Recreate {
+            format!("{why}. The previous version was stopped first (strategy recreate), so the app is down until a version is healthy.")
+        } else {
+            format!("{why}. The previous version is still serving.")
+        },
     )
     .hint(format!(
         "Check `crabploy logs {}` and that the app listens on port {}.",
@@ -419,8 +476,13 @@ pub async fn restore_on_start(state: &Arc<State>) -> Vec<String> {
                 {
                     Some(addr) => {
                         let _ = state.store.set_deploy_upstream(id, &addr.to_string());
-                        state.router.restore(&app.spec.domain, addr);
-                        notes.push(format!("restored {} -> {addr}", app.spec.domain));
+                        if app.spec.is_internal() {
+                            notes
+                                .push(format!("restored internal app {} at {addr}", app.spec.name));
+                        } else {
+                            state.router.restore(&app.spec.domain, addr);
+                            notes.push(format!("restored {} -> {addr}", app.spec.domain));
+                        }
                     }
                     None => notes.push(format!(
                         "app {} has a container but no address yet",

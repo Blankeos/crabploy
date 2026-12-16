@@ -121,19 +121,48 @@ pub fn validate_domain(domain: &str) -> Result<(), String> {
     }
 }
 
+/// How a new version replaces the old one.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Strategy {
+    /// Start the new version next to the old one, switch traffic when it is healthy, then
+    /// remove the old one. The default, and what gives zero downtime.
+    #[default]
+    BlueGreen,
+    /// Stop the old version first, then start the new one. For anything that owns a volume (a
+    /// database): two copies cannot share one volume. There is a short gap by nature.
+    Recreate,
+}
+
 /// The app definition (`crabploy.toml` without the client-only keys), sent with every deploy.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSpec {
     pub name: String,
     /// Image name without a tag, e.g. `ghcr.io/blankeos/myapp`.
     pub image: String,
+    /// Public hostname. Empty means an internal app: no route, no certificate; other apps on
+    /// the server reach it by its name (`<name>:<port>`).
+    #[serde(default)]
     pub domain: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// A path that must answer 2xx (default `/up`), or `tcp`: the port accepts connections.
     #[serde(default = "default_health")]
     pub health: String,
     #[serde(default)]
     pub protected: bool,
+    /// Replace the image's command (argv, no shell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// Replace the image's entrypoint (argv, no shell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrypoint: Option<Vec<String>>,
+    /// Named volumes: `name:/path/in/container[:ro]`. The volume is created on first use and kept
+    /// across deploys; only `destroy` removes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<String>,
+    #[serde(default)]
+    pub strategy: Strategy,
 }
 
 pub fn default_port() -> u16 {
@@ -144,20 +173,81 @@ pub fn default_health() -> String {
 }
 
 impl AppSpec {
+    pub fn is_internal(&self) -> bool {
+        self.domain.is_empty()
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         validate_app_name(&self.name)?;
-        validate_domain(&self.domain)?;
+        if !self.domain.is_empty() {
+            validate_domain(&self.domain)?;
+        }
         if self.image.trim().is_empty() || self.image.contains(char::is_whitespace) {
             return Err("image must be a non-empty image name".into());
         }
         if self.port == 0 {
             return Err("port must be 1 to 65535".into());
         }
-        if !self.health.starts_with('/') {
-            return Err("health must be a path starting with /".into());
+        if self.health != "tcp" && !self.health.starts_with('/') {
+            return Err("health must be a path starting with / or the word tcp".into());
+        }
+        for v in &self.volumes {
+            parse_volume(v)?;
+        }
+        for (what, argv) in [("command", &self.command), ("entrypoint", &self.entrypoint)] {
+            if let Some(a) = argv {
+                if a.is_empty() || a.iter().any(|x| x.is_empty()) {
+                    return Err(format!(
+                        "{what} must be a non-empty list of non-empty strings"
+                    ));
+                }
+            }
         }
         Ok(())
     }
+}
+
+/// `name:/path[:ro]` -> (name, path, read_only). Only named volumes: a host path as the source
+/// (`/srv/x:/data` or `./x:/data`) is refused, because it gives an app access to the server's
+/// files; that policy can be loosened later on purpose.
+pub fn parse_volume(v: &str) -> Result<(String, String, bool), String> {
+    let parts: Vec<&str> = v.split(':').collect();
+    let (name, path, mode) = match parts.as_slice() {
+        [n, p] => (*n, *p, ""),
+        [n, p, m] => (*n, *p, *m),
+        _ => return Err(format!("volume {v:?}: use name:/path/in/container[:ro]")),
+    };
+    let name_ok = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !name_ok {
+        return Err(format!(
+            "volume {v:?}: the source must be a volume name (letters, digits, - _ .), not a host path"
+        ));
+    }
+    if !path.starts_with('/') || path.len() < 2 {
+        return Err(format!(
+            "volume {v:?}: the container path must be absolute and not /"
+        ));
+    }
+    match mode {
+        "" | "rw" => Ok((name.into(), path.into(), false)),
+        "ro" => Ok((name.into(), path.into(), true)),
+        other => Err(format!(
+            "volume {v:?}: unknown mode {other:?} (use ro or rw)"
+        )),
+    }
+}
+
+/// The Docker volume name for an app's volume. Namespaced, so two apps can use the same name.
+pub fn volume_name(app: &str, volume: &str) -> String {
+    format!("crabploy_{app}_{volume}")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -232,7 +322,9 @@ pub struct DeployOk {
     pub app: String,
     pub deploy_id: String,
     pub image: String,
-    pub url: String,
+    /// Where the app is served. Absent for internal apps (no domain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
 }
@@ -331,6 +423,55 @@ mod tests {
         let mut bad = s.clone();
         bad.health = "up".into();
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn volumes_are_named_not_host_paths() {
+        assert_eq!(
+            parse_volume("pgdata:/var/lib/postgresql/data").unwrap(),
+            ("pgdata".into(), "/var/lib/postgresql/data".into(), false)
+        );
+        assert!(parse_volume("cfg:/etc/app:ro").unwrap().2);
+        for bad in [
+            "/srv/data:/data",
+            "./data:/data",
+            "../x:/data",
+            "data",
+            "data:relative",
+            "data:/",
+            "data:/x:wat",
+            "a b:/x",
+            ":/x",
+        ] {
+            assert!(parse_volume(bad).is_err(), "{bad}");
+        }
+        assert_eq!(volume_name("db", "pgdata"), "crabploy_db_pgdata");
+    }
+
+    #[test]
+    fn internal_apps_and_health_modes() {
+        let mut s: AppSpec = serde_json::from_str(
+            r#"{"name":"db","image":"postgres:17","port":5432,"health":"tcp"}"#,
+        )
+        .unwrap();
+        assert!(s.is_internal() && s.validate().is_ok());
+        assert_eq!(s.strategy, Strategy::BlueGreen);
+        s.health = "nonsense".into();
+        assert!(s.validate().is_err());
+        s.health = "tcp".into();
+        s.command = Some(vec![]);
+        assert!(s.validate().is_err());
+        s.command = Some(vec![
+            "postgres".into(),
+            "-c".into(),
+            "wal_level=logical".into(),
+        ]);
+        s.volumes = vec!["pgdata:/var/lib/postgresql/data".into()];
+        s.strategy = Strategy::Recreate;
+        assert!(s.validate().is_ok());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"strategy\":\"recreate\""));
+        assert_eq!(serde_json::from_str::<AppSpec>(&json).unwrap(), s);
     }
 
     #[test]

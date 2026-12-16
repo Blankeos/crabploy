@@ -55,6 +55,9 @@ async fn container_lifecycle_inspect_logs_labels() {
         env,
         labels,
         port: 3000,
+        entrypoint: None,
+        binds: vec![],
+        aliases: vec![],
         cmd: Some(vec![
             "sh".into(),
             "-c".into(),

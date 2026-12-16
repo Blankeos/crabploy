@@ -56,8 +56,10 @@ async fn first_deploy_serves_the_app_and_streams_progress() {
     let o = ok(&lines);
     assert_eq!((o.app.as_str(), o.previous.clone()), (app.as_str(), None));
     assert!(
-        o.url.starts_with("http://") && o.url.contains(&host),
-        "{}",
+        o.url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("http://") && u.contains(&host)),
+        "{:?}",
         o.url
     );
     let ev = events(&lines);
@@ -586,4 +588,129 @@ async fn deploy_requests_are_validated_before_anything_runs() {
     )
     .await;
     assert_eq!(err(&parse_stream(&r.body)).code, code::BAD_REQUEST);
+}
+
+// ---- apps that talk to each other (what a database next to an app needs) -----------------------
+
+async fn http_get(d: &Daemon, host: &str, path: &str) -> String {
+    get(d.proxy, host, path)
+        .await
+        .map(|(_, b)| b)
+        .unwrap_or_default()
+}
+
+// Internal app (no domain), tcp health, `command` as argv, a named volume that survives a
+// redeploy, the `recreate` strategy, and another app reaching it by name on the shared network.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_internal_app_with_a_volume_is_reachable_by_name_and_keeps_its_data() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (db, web) = (unique("db"), unique("web"));
+    let web_host = format!("{web}.test");
+
+    let mut dbspec = spec(&db, "");
+    dbspec.port = 5432;
+    dbspec.health = "tcp".into();
+    dbspec.volumes = vec!["data:/data".into()];
+    dbspec.strategy = crabploy_types::Strategy::Recreate;
+    dbspec.command = Some(vec![
+        "sh".into(),
+        "-c".into(),
+        "mkdir -p /data; [ -f /data/first ] || echo first-run > /data/first; echo run >> /data/runs; exec httpd -f -p 5432 -h /data".into(),
+    ]);
+
+    let lines = deploy(&d, &dbspec, "v1", &[]).await;
+    let o = ok(&lines);
+    assert_eq!(o.url, None, "an internal app has no public URL");
+    assert_eq!(
+        get(d.proxy, &format!("{db}.test"), "/").await.unwrap().0,
+        404,
+        "no route for an internal app"
+    );
+
+    // the web app finds the database by its name
+    let upstream = format!("{db}:5432/runs");
+    ok(&deploy(&d, &spec(&web, &web_host), "v1", &[("UPSTREAM", &upstream)]).await);
+    let runs = http_get(&d, &web_host, "/cgi-bin/fetch").await;
+    assert_eq!(
+        runs.lines().filter(|l| l.trim() == "run").count(),
+        1,
+        "first run: {runs:?}"
+    );
+
+    // redeploy the database: the old one stops first, the volume (and its data) stays
+    let lines = deploy(&d, &dbspec, "v2", &[]).await;
+    ok(&lines);
+    let ev = events(&lines);
+    assert!(
+        ev.contains(&"stop:ok".to_string()),
+        "recreate stops the old version first: {ev:?}"
+    );
+    assert_eq!(
+        containers_of(&d, &db).await.len(),
+        1,
+        "one database container, not two"
+    );
+    let runs = http_get(&d, &web_host, "/cgi-bin/fetch").await;
+    assert_eq!(
+        runs.lines().filter(|l| l.trim() == "run").count(),
+        2,
+        "data survived the redeploy: {runs:?}"
+    );
+    let first_url = format!("{db}:5432/first");
+    ok(&deploy(
+        &d,
+        &spec(&web, &web_host),
+        "v1",
+        &[("UPSTREAM", &first_url)],
+    )
+    .await);
+    assert_eq!(
+        http_get(&d, &web_host, "/cgi-bin/fetch").await.trim(),
+        "first-run"
+    );
+
+    // status shows both; the database is healthy through the tcp check
+    let r = call(d.api, Method::GET, "/v1/status", Some(KEY), None).await;
+    let st: StatusResponse = serde_json::from_str(&r.body).unwrap();
+    let a = st.apps.iter().find(|a| a.name == db).unwrap();
+    assert_eq!((a.health, a.domain.as_str()), (Health::Healthy, ""));
+
+    // destroy removes the app's volume too, and only then
+    let vol = crabploy_types::volume_name(&db, "data");
+    let volumes = || {
+        std::process::Command::new("docker")
+            .args(["volume", "ls", "-q"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    assert!(
+        volumes().lines().any(|l| l == vol),
+        "the volume exists while the app does"
+    );
+    cleanup(&d, &db).await;
+    assert!(
+        !volumes().lines().any(|l| l == vol),
+        "destroy removed the volume"
+    );
+    cleanup(&d, &web).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tcp_health_rejects_an_app_that_never_listens() {
+    need_docker!();
+    let mut cfg = test_config(18080);
+    cfg.health_deadline_secs = 5;
+    let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
+    let app = unique("tcp");
+    let mut s = spec(&app, "");
+    s.health = "tcp".into();
+    s.port = 5432;
+    let lines = deploy(&d, &s, "broken", &[]).await;
+    let e = err(&lines);
+    assert_eq!(e.code, code::HEALTH_CHECK_FAILED);
+    assert!(e.message.contains("tcp connect"), "{}", e.message);
+    assert!(containers_of(&d, &app).await.is_empty());
+    cleanup(&d, &app).await;
 }

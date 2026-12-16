@@ -56,8 +56,14 @@ pub struct ContainerSpec {
     pub labels: BTreeMap<String, String>,
     /// Port inside the container (not published on the host).
     pub port: u16,
-    /// Override the image command. Used by tests; normal deploys leave it unset.
+    /// Override the image command (argv).
     pub cmd: Option<Vec<String>>,
+    /// Override the image entrypoint (argv).
+    pub entrypoint: Option<Vec<String>>,
+    /// Docker bind strings for named volumes, e.g. `crabploy_db_data:/var/lib/data:ro`.
+    pub binds: Vec<String>,
+    /// Extra names other containers on the network can use to reach this one.
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -252,10 +258,17 @@ impl Docker {
             "HostConfig": {
                 "NetworkMode": NETWORK,
                 "RestartPolicy": {"Name": "unless-stopped"},
+                "Binds": spec.binds,
+            },
+            "NetworkingConfig": {
+                "EndpointsConfig": { NETWORK: { "Aliases": spec.aliases } }
             },
         });
         if let Some(cmd) = &spec.cmd {
             body["Cmd"] = json!(cmd);
+        }
+        if let Some(ep) = &spec.entrypoint {
+            body["Entrypoint"] = json!(ep);
         }
         let out = self
             .call(
@@ -305,6 +318,21 @@ impl Docker {
             .call(
                 Method::DELETE,
                 &format!("/containers/{id}?force=true&v=true"),
+                None,
+            )
+            .await
+        {
+            Ok(_) | Err(DockerError::Api { status: 404, .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Remove a named volume. A missing volume counts as removed.
+    pub async fn remove_volume(&self, name: &str) -> Result<()> {
+        match self
+            .call(
+                Method::DELETE,
+                &format!("/volumes/{}?force=true", urlencode(name)),
                 None,
             )
             .await
