@@ -34,6 +34,9 @@ pub struct Config {
     /// Seconds a new version gets to become healthy.
     #[serde(default = "d_health_deadline")]
     pub health_deadline_secs: u64,
+    /// Milliseconds between health probes of a new version (spec 1.1: every 2 s).
+    #[serde(default = "d_health_interval")]
+    pub health_interval_ms: u64,
     #[serde(default = "d_acme_dir")]
     pub acme_directory: String,
     /// Extra trusted root for the ACME server (only for a test CA such as Pebble).
@@ -66,6 +69,9 @@ fn d_drain() -> u64 {
 }
 fn d_health_deadline() -> u64 {
     60
+}
+fn d_health_interval() -> u64 {
+    2000
 }
 fn d_acme_dir() -> String {
     "https://acme-v02.api.letsencrypt.org/directory".into()

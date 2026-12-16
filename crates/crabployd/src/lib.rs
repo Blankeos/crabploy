@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod daemon;
 pub mod docker;
+pub mod engine;
 pub mod routes;
 pub mod state;
 pub mod store;

@@ -25,6 +25,11 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         eprintln!("crabployd: warning: {e}. Deploys will fail until Docker is reachable.");
     }
 
+    // Put the apps that were live before a restart back behind the proxy, and clean up after a crash.
+    for note in crate::engine::restore_on_start(&state).await {
+        eprintln!("crabployd: {note}");
+    }
+
     // The API listens on loopback; the proxy forwards the API hostname to it.
     let api = TcpListener::bind(cfg.api_listen)
         .await

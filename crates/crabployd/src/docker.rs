@@ -66,6 +66,8 @@ pub struct Inspect {
     pub running: bool,
     pub restarting: bool,
     pub exit_code: i64,
+    /// How many times Docker restarted it (our restart policy brings crashed apps back).
+    pub restart_count: i64,
     pub status: String,
     /// IP on the `crabploy` network, when the container is attached and running.
     pub ip: Option<String>,
@@ -227,6 +229,18 @@ impl Docker {
         Ok(())
     }
 
+    /// Is this image reference already on the machine?
+    pub async fn image_exists(&self, image_ref: &str) -> Result<bool> {
+        match self
+            .call(Method::GET, &format!("/images/{image_ref}/json"), None)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(DockerError::Api { status: 404, .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub async fn create(&self, spec: &ContainerSpec) -> Result<String> {
         let env: Vec<String> = spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let port_key = format!("{}/tcp", spec.port);
@@ -320,6 +334,7 @@ impl Docker {
             running: v["State"]["Running"].as_bool().unwrap_or(false),
             restarting: v["State"]["Restarting"].as_bool().unwrap_or(false),
             exit_code: v["State"]["ExitCode"].as_i64().unwrap_or(0),
+            restart_count: v["RestartCount"].as_i64().unwrap_or(0),
             status: v["State"]["Status"].as_str().unwrap_or("").to_owned(),
             ip,
         }))

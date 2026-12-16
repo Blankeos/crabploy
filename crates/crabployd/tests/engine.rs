@@ -1,0 +1,549 @@
+//! Tasks S1.6 (deploy engine), S1.7 (rollback), S1.8 (status, logs, destroy), S1.9 (restart
+//! safety), and the env part of S1.11, all against real Docker and a real (local) registry.
+//!
+//! Without Docker these tests pass trivially and say so; CI sets CRABPLOY_REQUIRE_DOCKER=1.
+
+mod common;
+
+use common::*;
+use crabploy_types::{
+    code, AppStatus, DeploysResponse, Health, RollbackRequest, StatusResponse, StreamLine,
+};
+use hyper::Method;
+
+macro_rules! need_docker {
+    () => {
+        if let Some(why) = skip_reason() {
+            eprintln!("SKIPPED: {why}");
+            return;
+        }
+        ensure_test_images();
+    };
+}
+
+fn ok(lines: &[StreamLine]) -> &crabploy_types::DeployOk {
+    match result_of(lines) {
+        StreamLine::Ok(o) => o,
+        other => panic!("expected a successful deploy, got {other:?}\nall lines: {lines:#?}"),
+    }
+}
+
+fn err(lines: &[StreamLine]) -> &crabploy_types::ErrorBody {
+    match result_of(lines) {
+        StreamLine::Err(e) => &e.error,
+        other => panic!("expected a rejected deploy, got {other:?}"),
+    }
+}
+
+fn events(lines: &[StreamLine]) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|l| match l {
+            StreamLine::Event(e) => Some(format!("{}:{}", e.event, e.status)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn first_deploy_serves_the_app_and_streams_progress() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("first"), format!("{}.test", unique("first")));
+    let s = spec(&app, &host);
+
+    let lines = deploy(&d, &s, "v1", &[]).await;
+    let o = ok(&lines);
+    assert_eq!((o.app.as_str(), o.previous.clone()), (app.as_str(), None));
+    assert!(
+        o.url.starts_with("http://") && o.url.contains(&host),
+        "{}",
+        o.url
+    );
+    let ev = events(&lines);
+    for expected in [
+        "pull:started",
+        "pull:ok",
+        "start:ok",
+        "health:ok",
+        "swap:ok",
+    ] {
+        assert!(
+            ev.contains(&expected.to_string()),
+            "missing {expected} in {ev:?}"
+        );
+    }
+    assert!(ev.iter().any(|e| e == "health:waiting"), "{ev:?}");
+
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap(), (200, "v1".into()));
+    assert_eq!(containers_of(&d, &app).await.len(), 1);
+    cleanup(&d, &app).await;
+}
+
+// ADR 0021 rows: Zero-downtime swap, Draining.
+#[tokio::test(flavor = "multi_thread")]
+async fn deploy_during_a_curl_loop_has_zero_failures() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("zdt"), format!("{}.test", unique("zdt")));
+    let s = spec(&app, &host);
+    ok(&deploy(&d, &s, "v1", &[]).await);
+
+    let curl_loop = Loop::start(d.proxy, &host, "/", 8);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let lines = deploy(&d, &s, "v2", &[]).await;
+    let o = ok(&lines).clone();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let result = curl_loop.stop().await;
+
+    assert_eq!(
+        result.failed,
+        0,
+        "requests failed during the swap: {result:?}",
+        result = (result.ok, result.failed, &result.bodies)
+    );
+    assert!(
+        result.ok > 50,
+        "the loop barely ran ({} requests)",
+        result.ok
+    );
+    assert!(
+        result.bodies.contains_key("v1") && result.bodies.contains_key("v2"),
+        "saw {:?}",
+        result.bodies
+    );
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v2");
+    assert!(o.previous.is_some());
+    assert!(events(&lines).contains(&"drain:ok".to_string()));
+    // the old container is gone, only the new one is left
+    assert_eq!(containers_of(&d, &app).await.len(), 1);
+    cleanup(&d, &app).await;
+}
+
+// ADR 0021 rows: Health checks, A failing target is never swapped in.
+#[tokio::test(flavor = "multi_thread")]
+async fn broken_image_is_rejected_and_the_old_version_keeps_serving() {
+    need_docker!();
+    let mut cfg = test_config(18080);
+    cfg.health_deadline_secs = 6; // a never-listening app should not make the test wait a minute
+    let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
+    let (app, host) = (unique("broken"), format!("{}.test", unique("broken")));
+    let s = spec(&app, &host);
+    ok(&deploy(&d, &s, "v1", &[]).await);
+
+    let curl_loop = Loop::start(d.proxy, &host, "/", 6);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let lines = deploy(&d, &s, "broken", &[]).await;
+    let e = err(&lines);
+    assert_eq!(e.code, code::HEALTH_CHECK_FAILED);
+    assert!(
+        e.message.contains("previous version is still serving"),
+        "{}",
+        e.message
+    );
+    assert!(e.hint.is_some());
+    let result = curl_loop.stop().await;
+
+    assert_eq!(
+        result.failed, 0,
+        "the loop saw failures: {:?}",
+        result.bodies
+    );
+    assert_eq!(
+        result.bodies.keys().collect::<Vec<_>>(),
+        ["v1"],
+        "the broken version must never answer"
+    );
+    assert_eq!(
+        containers_of(&d, &app).await.len(),
+        1,
+        "the failed container must be removed"
+    );
+
+    // and the record shows what happened
+    let r = call(
+        d.api,
+        Method::GET,
+        &format!("/v1/apps/{app}/deploys"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    let history: DeploysResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(history.deploys[0].status, "failed");
+    assert_eq!(history.deploys[1].status, "live");
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crashing_image_is_rejected_fast_with_its_last_logs() {
+    need_docker!();
+    let d = start_daemon().await; // default 20s deadline: the crash must be noticed far sooner
+    let (app, host) = (unique("crash"), format!("{}.test", unique("crash")));
+    let started = std::time::Instant::now();
+    let lines = deploy(&d, &spec(&app, &host), "crash", &[]).await;
+    let e = err(&lines);
+    assert_eq!(e.code, code::HEALTH_CHECK_FAILED);
+    assert!(e.message.contains("exited with code 1"), "{}", e.message);
+    assert!(
+        e.last_logs.iter().any(|l| l.contains("boom-from-app")),
+        "logs: {:?}",
+        e.last_logs
+    );
+    assert!(
+        started.elapsed().as_secs() < 15,
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(containers_of(&d, &app).await.is_empty());
+    assert_eq!(
+        get(d.proxy, &host, "/").await.unwrap().0,
+        404,
+        "nothing was ever routed"
+    );
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test]
+async fn unpullable_image_is_rejected_as_pull_failed() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("nopull"), format!("{}.test", unique("nopull")));
+    let s = spec(&app, &host);
+    ok(&deploy(&d, &s, "v1", &[]).await);
+    let lines = deploy(&d, &s, "no-such-tag", &[]).await;
+    let e = err(&lines);
+    assert_eq!(e.code, code::PULL_FAILED);
+    assert_eq!(
+        get(d.proxy, &host, "/").await.unwrap().1,
+        "v1",
+        "old version untouched"
+    );
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_deploy_of_the_same_app_is_rejected_with_409() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("lock"), format!("{}.test", unique("lock")));
+    let s = spec(&app, &host);
+    let first = {
+        let (api, s) = (d.api, s.clone());
+        tokio::spawn(async move {
+            let req = crabploy_types::DeployRequest {
+                app: s.clone(),
+                tag: "slow".into(),
+                env: Default::default(),
+                registry: None,
+            };
+            call(
+                api,
+                Method::POST,
+                &format!("/v1/apps/{}/deploys", s.name),
+                Some(KEY),
+                Some(&serde_json::to_string(&req).unwrap()),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await; // first one is waiting for its slow app
+    let req = crabploy_types::DeployRequest {
+        app: s.clone(),
+        tag: "v1".into(),
+        env: Default::default(),
+        registry: None,
+    };
+    let second = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/deploys"),
+        Some(KEY),
+        Some(&serde_json::to_string(&req).unwrap()),
+    )
+    .await;
+    let lines = parse_stream(&second.body);
+    assert_eq!(err(&lines).code, code::CONFLICT);
+    let first = first.await.unwrap();
+    assert!(
+        matches!(result_of(&parse_stream(&first.body)), StreamLine::Ok(_)),
+        "the first deploy still succeeds"
+    );
+    cleanup(&d, &app).await;
+}
+
+// S1.7
+#[tokio::test(flavor = "multi_thread")]
+async fn rollback_under_a_curl_loop_has_zero_failures() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("roll"), format!("{}.test", unique("roll")));
+    let s = spec(&app, &host);
+    ok(&deploy(&d, &s, "v1", &[("COLOR", "blue")]).await);
+    let v2 = ok(&deploy(&d, &s, "v2", &[("COLOR", "green")]).await)
+        .deploy_id
+        .clone();
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v2");
+
+    let curl_loop = Loop::start(d.proxy, &host, "/", 8);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/rollback"),
+        Some(KEY),
+        Some("{}"),
+    )
+    .await;
+    let lines = parse_stream(&r.body);
+    let o = ok(&lines);
+    assert_eq!(o.image, format!("{IMAGE}:v1"));
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let result = curl_loop.stop().await;
+
+    assert_eq!(result.failed, 0, "{:?}", result.bodies);
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v1");
+    // the rolled-back container got the env of the old deploy, not the new one
+    let env = get(d.proxy, &host, "/cgi-bin/env").await.unwrap().1;
+    assert!(env.contains("COLOR=blue"), "env was: {env}");
+    assert!(!env.contains("COLOR=green"));
+
+    // explicit target by id: go forward again to v2, with its own env
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/rollback"),
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&RollbackRequest {
+                to: Some(v2.clone()),
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    let lines = parse_stream(&r.body);
+    assert_eq!(ok(&lines).image, format!("{IMAGE}:v2"));
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v2");
+    assert!(get(d.proxy, &host, "/cgi-bin/env")
+        .await
+        .unwrap()
+        .1
+        .contains("COLOR=green"));
+
+    // a deploy that is already live cannot be a target; an unknown id is a 404-ish error
+    let live = ok(&lines).deploy_id.clone();
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/rollback"),
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&RollbackRequest {
+                to: Some(live),
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(err(&parse_stream(&r.body)).code, code::BAD_REQUEST);
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/rollback"),
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&RollbackRequest {
+                to: Some("d_nope".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(err(&parse_stream(&r.body)).code, code::NOT_FOUND);
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test]
+async fn rollback_with_nothing_to_go_back_to_is_a_clear_error() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("noprev"), format!("{}.test", unique("noprev")));
+    ok(&deploy(&d, &spec(&app, &host), "v1", &[]).await);
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/rollback"),
+        Some(KEY),
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(err(&parse_stream(&r.body)).code, code::NO_PREVIOUS);
+    let r = call(
+        d.api,
+        Method::POST,
+        "/v1/apps/nope/rollback",
+        Some(KEY),
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(r.status, 404);
+    cleanup(&d, &app).await;
+}
+
+// S1.8
+#[tokio::test(flavor = "multi_thread")]
+async fn status_logs_and_protected_destroy() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (app, host) = (unique("stat"), format!("{}.test", unique("stat")));
+    let mut s = spec(&app, &host);
+    s.protected = true;
+    ok(&deploy(&d, &s, "v1", &[]).await);
+    get(d.proxy, &host, "/").await.unwrap(); // make httpd log something
+
+    let r = call(d.api, Method::GET, "/v1/status", Some(KEY), None).await;
+    let st: StatusResponse = serde_json::from_str(&r.body).unwrap();
+    let a: &AppStatus = st
+        .apps
+        .iter()
+        .find(|a| a.name == app)
+        .expect("app in status");
+    assert_eq!(
+        (a.health, a.protected, a.domain.as_str()),
+        (Health::Healthy, true, host.as_str())
+    );
+    assert!(a.since.ends_with('Z') && a.deploy_id.starts_with("d_"));
+
+    let r = call(
+        d.api,
+        Method::GET,
+        &format!("/v1/apps/{app}/logs?lines=50"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200);
+
+    // protected: destroy refuses without the flag, and nothing changes
+    let r = call(
+        d.api,
+        Method::DELETE,
+        &format!("/v1/apps/{app}"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 403);
+    assert!(r.body.contains("protected"), "{}", r.body);
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v1");
+    assert_eq!(containers_of(&d, &app).await.len(), 1);
+
+    // with the flag it is removed completely
+    let r = call(
+        d.api,
+        Method::DELETE,
+        &format!("/v1/apps/{app}?force_protected=1"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().0, 404);
+    assert!(containers_of(&d, &app).await.is_empty());
+    let r = call(
+        d.api,
+        Method::GET,
+        &format!("/v1/apps/{app}/deploys"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 404);
+}
+
+#[tokio::test]
+async fn deploy_requests_are_validated_before_anything_runs() {
+    need_docker!();
+    let d = start_daemon().await;
+    let mut s = spec("Bad_Name", "x.test");
+    let r = call(
+        d.api,
+        Method::POST,
+        "/v1/apps/Bad_Name/deploys",
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&crabploy_types::DeployRequest {
+                app: s.clone(),
+                tag: "v1".into(),
+                env: Default::default(),
+                registry: None,
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 400, "{}", r.body);
+
+    s = spec("okname", "x.test");
+    let mismatch = call(
+        d.api,
+        Method::POST,
+        "/v1/apps/other/deploys",
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&crabploy_types::DeployRequest {
+                app: s.clone(),
+                tag: "v1".into(),
+                env: Default::default(),
+                registry: None,
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(mismatch.status, 400);
+
+    let mut bad_env = std::collections::BTreeMap::new();
+    bad_env.insert("1BAD".to_string(), "x".to_string());
+    let r = call(
+        d.api,
+        Method::POST,
+        "/v1/apps/okname/deploys",
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&crabploy_types::DeployRequest {
+                app: s,
+                tag: "v1".into(),
+                env: bad_env,
+                registry: None,
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 400);
+
+    // the API hostname cannot be taken by an app
+    let api_host = spec("sneaky", &d.state.cfg.host);
+    let r = call(
+        d.api,
+        Method::POST,
+        "/v1/apps/sneaky/deploys",
+        Some(KEY),
+        Some(
+            &serde_json::to_string(&crabploy_types::DeployRequest {
+                app: api_host,
+                tag: "v1".into(),
+                env: Default::default(),
+                registry: None,
+            })
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(err(&parse_stream(&r.body)).code, code::BAD_REQUEST);
+}

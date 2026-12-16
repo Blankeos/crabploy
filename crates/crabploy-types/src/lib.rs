@@ -190,6 +190,9 @@ pub struct RollbackRequest {
     /// A deploy id to go back to. Default: the previous successful deploy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// Only needed when the old image is no longer on the server and the registry is private.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<RegistryAuth>,
 }
 
 /// One progress line of a deploy or rollback stream: `{"event":"pull","status":"ok"}`.

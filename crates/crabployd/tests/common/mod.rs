@@ -84,3 +84,329 @@ pub async fn call(
         String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned();
     Reply { status, body }
 }
+
+// ---------------------------------------------------------------------------------------
+// Real Docker: a local registry plus tiny test images, so deploys exercise a real pull.
+// ---------------------------------------------------------------------------------------
+
+use std::process::{Command, Stdio};
+use std::sync::Once;
+
+pub const REGISTRY: &str = "localhost:5055";
+pub const IMAGE: &str = "localhost:5055/crabploy-test/app";
+static IMAGES: Once = Once::new();
+
+fn docker_cli(args: &[&str]) -> bool {
+    Command::new("docker")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+pub fn docker_available() -> bool {
+    docker_cli(&["version"])
+}
+
+/// Why a Docker end-to-end test should not run here, if it should not.
+/// On macOS, Docker Desktop and OrbStack stall existing host -> container connections for
+/// about 5 s whenever another container starts or stops (reproduced with plain curl and
+/// `docker run`, no Crabploy involved), which makes zero-downtime assertions meaningless.
+/// `scripts/test-in-linux.sh` runs them inside Linux, like a real VPS.
+pub fn skip_reason() -> Option<String> {
+    if !docker_available() {
+        return if std::env::var("CRABPLOY_REQUIRE_DOCKER").is_ok() {
+            panic!("Docker is required but unavailable")
+        } else {
+            Some("no Docker".into())
+        };
+    }
+    if cfg!(target_os = "macos") && std::env::var("CRABPLOY_ALLOW_MACOS").is_err() {
+        return Some("macOS host networking stalls container traffic; run scripts/test-in-linux.sh (or set CRABPLOY_ALLOW_MACOS=1)".into());
+    }
+    None
+}
+
+/// A busybox web app. `index.html` says which version it is, `/up` is the health check and
+/// `/cgi-bin/env` prints the container's environment.
+fn dockerfile(version: &str, cmd: &str) -> String {
+    format!(
+        "FROM busybox:1.37\n\
+         RUN mkdir -p /www/cgi-bin && echo ok > /www/up && echo {version} > /www/index.html \
+         && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nenv\\n' > /www/cgi-bin/env \
+         && chmod +x /www/cgi-bin/env\n\
+         CMD {cmd}\n"
+    )
+}
+
+pub fn ensure_test_images() {
+    IMAGES.call_once(|| {
+        let running = Command::new("docker")
+            .args(["ps", "-q", "-f", "name=crabploy-test-registry"])
+            .output()
+            .map(|o| !o.stdout.is_empty())
+            .unwrap_or(false);
+        if !running {
+            docker_cli(&["rm", "-f", "crabploy-test-registry"]);
+            assert!(
+                docker_cli(&[
+                    "run",
+                    "-d",
+                    "--name",
+                    "crabploy-test-registry",
+                    "-p",
+                    "5055:5000",
+                    "registry:2"
+                ]),
+                "could not start the local test registry"
+            );
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        let serve = r#"["httpd","-f","-p","3000","-h","/www"]"#;
+        let variants: [(&str, String); 5] = [
+            ("v1", dockerfile("v1", serve)),
+            ("v2", dockerfile("v2", serve)),
+            ("v3", dockerfile("v3", serve)),
+            // starts but never listens: must be rejected
+            ("broken", dockerfile("broken", r#"["sleep","3600"]"#)),
+            // exits at once: must be rejected fast
+            (
+                "crash",
+                dockerfile("crash", r#"["sh","-c","echo boom-from-app; exit 1"]"#),
+            ),
+        ];
+        let slow = dockerfile(
+            "slow",
+            r#"["sh","-c","sleep 4; exec httpd -f -p 3000 -h /www"]"#,
+        );
+        for (tag, df) in variants
+            .iter()
+            .map(|(t, d)| (*t, d.as_str()))
+            .chain([("slow", slow.as_str())])
+        {
+            let dir = std::env::temp_dir().join(format!(
+                "crabploy-img-{tag}-{}",
+                crabployd::util::random_hex(3)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("Dockerfile"), df).unwrap();
+            let reference = format!("{IMAGE}:{tag}");
+            assert!(
+                docker_cli(&["build", "-q", "-t", &reference, dir.to_str().unwrap()]),
+                "build {tag}"
+            );
+            assert!(docker_cli(&["push", "-q", &reference]), "push {tag}");
+            // so the test really pulls it again from the registry
+            docker_cli(&["image", "rm", &reference]);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------
+// A running daemon (API + proxy listener) for end-to-end tests.
+// ---------------------------------------------------------------------------------------
+
+use crabploy_types::{AppSpec, DeployRequest, StreamLine};
+
+pub struct Daemon {
+    pub state: Arc<State>,
+    pub api: SocketAddr,
+    pub proxy: SocketAddr,
+}
+
+pub async fn start_daemon_with(cfg: Config, store: Store) -> Daemon {
+    let socket =
+        std::env::var("CRABPLOY_DOCKER_SOCKET").unwrap_or_else(|_| "/var/run/docker.sock".into());
+    let router = Arc::new(crabploy_proxy::router::Router::new());
+    let state = State::new(cfg, store, Docker::new(socket), router.clone());
+    let api = start_api(state.clone()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    let opts = Arc::new(crabploy_proxy::server::HttpOpts {
+        redirect_to_https: false,
+        https_port: 443,
+    });
+    tokio::spawn(crabploy_proxy::server::serve_http(
+        listener,
+        router,
+        crabploy_proxy::tls::CertStore::new(),
+        Arc::new(std::sync::RwLock::new(Default::default())),
+        opts,
+    ));
+    Daemon { state, api, proxy }
+}
+
+pub async fn start_daemon() -> Daemon {
+    start_daemon_with(test_config(18080), Store::open_memory().unwrap()).await
+}
+
+pub fn unique(prefix: &str) -> String {
+    format!("{prefix}-{}", crabployd::util::random_hex(3))
+}
+
+pub fn spec(app: &str, domain: &str) -> AppSpec {
+    AppSpec {
+        name: app.into(),
+        image: IMAGE.into(),
+        domain: domain.into(),
+        port: 3000,
+        health: "/up".into(),
+        protected: false,
+    }
+}
+
+pub fn parse_stream(body: &str) -> Vec<StreamLine> {
+    body.lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_str(l).expect(l))
+        .collect()
+}
+
+/// Deploy `tag` of the test image and return every line of the stream.
+pub async fn deploy(
+    d: &Daemon,
+    spec: &AppSpec,
+    tag: &str,
+    env: &[(&str, &str)],
+) -> Vec<StreamLine> {
+    let req = DeployRequest {
+        app: spec.clone(),
+        tag: tag.into(),
+        env: env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        registry: None,
+    };
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{}/deploys", spec.name),
+        Some(KEY),
+        Some(&serde_json::to_string(&req).unwrap()),
+    )
+    .await;
+    assert_eq!(r.status, 200, "deploy request failed: {}", r.body);
+    parse_stream(&r.body)
+}
+
+pub fn result_of(lines: &[StreamLine]) -> &StreamLine {
+    lines.last().expect("stream has a last line")
+}
+
+/// GET through the proxy with a Host header.
+pub async fn get(proxy: SocketAddr, host: &str, path: &str) -> Result<(u16, String), String> {
+    let client: Client<HttpConnector, Full<Bytes>> =
+        Client::builder(TokioExecutor::new()).build_http();
+    let req = Request::builder()
+        .uri(format!("http://{proxy}{path}"))
+        .header("host", host)
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(5), client.request(req))
+        .await
+        .map_err(|_| "timeout".to_string())?
+        .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let body = resp
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
+    Ok((status, String::from_utf8_lossy(&body).trim().to_owned()))
+}
+
+/// A curl loop: `workers` tasks hit `path` as fast as they can until `stop()`.
+pub struct Loop {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    ok: Arc<std::sync::atomic::AtomicUsize>,
+    failed: Arc<std::sync::atomic::AtomicUsize>,
+    bodies: Arc<std::sync::Mutex<std::collections::BTreeMap<String, usize>>>,
+    handles: Vec<tokio::task::JoinHandle<()>>,
+}
+
+pub struct LoopResult {
+    pub ok: usize,
+    pub failed: usize,
+    pub bodies: std::collections::BTreeMap<String, usize>,
+}
+
+impl Loop {
+    pub fn start(proxy: SocketAddr, host: &str, path: &str, workers: usize) -> Loop {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let stop = Arc::new(AtomicBool::new(false));
+        let ok = Arc::new(AtomicUsize::new(0));
+        let failed = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+        let handles = (0..workers)
+            .map(|_| {
+                let (stop, ok, failed, bodies) =
+                    (stop.clone(), ok.clone(), failed.clone(), bodies.clone());
+                let (host, path) = (host.to_owned(), path.to_owned());
+                tokio::spawn(async move {
+                    while !stop.load(Ordering::SeqCst) {
+                        match get(proxy, &host, &path).await {
+                            Ok((200, body)) => {
+                                ok.fetch_add(1, Ordering::SeqCst);
+                                *bodies.lock().unwrap().entry(body).or_insert(0) += 1;
+                            }
+                            other => {
+                                eprintln!("loop failure: {other:?}");
+                                failed.fetch_add(1, Ordering::SeqCst);
+                            }
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+            })
+            .collect();
+        Loop {
+            stop,
+            ok,
+            failed,
+            bodies,
+            handles,
+        }
+    }
+
+    pub async fn stop(self) -> LoopResult {
+        use std::sync::atomic::Ordering;
+        self.stop.store(true, Ordering::SeqCst);
+        for h in self.handles {
+            let _ = h.await;
+        }
+        let bodies = self.bodies.lock().unwrap().clone();
+        LoopResult {
+            ok: self.ok.load(Ordering::SeqCst),
+            failed: self.failed.load(Ordering::SeqCst),
+            bodies,
+        }
+    }
+}
+
+/// Containers of an app that exist right now (any state).
+pub async fn containers_of(d: &Daemon, app: &str) -> Vec<String> {
+    d.state
+        .docker
+        .list_by_label(crabployd::docker::LABEL_APP, Some(app))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect()
+}
+
+/// Remove everything an app left behind, so tests do not leak containers.
+pub async fn cleanup(d: &Daemon, app: &str) {
+    let _ = call(
+        d.api,
+        Method::DELETE,
+        &format!("/v1/apps/{app}"),
+        Some(KEY),
+        None,
+    )
+    .await;
+}

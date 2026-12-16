@@ -1,21 +1,339 @@
-//! Authenticated route handlers (filled in by tasks S1.6 to S1.8).
+//! Authenticated route handlers (spec 1.8).
 
+use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
-use crabploy_types::{code, ErrorBody};
-use hyper::body::Incoming;
+use bytes::Bytes;
+use crabploy_proxy::health::probe;
+use crabploy_types::{
+    code, AppStatus, DeployInfo, DeployOk, DeployRequest, DeploysResponse, ErrorBody,
+    ErrorResponse, Health, RollbackRequest, StatusResponse, StreamLine,
+};
+use http_body_util::BodyExt;
+use hyper::body::{Body, Frame, Incoming};
+use hyper::header::CONTENT_TYPE;
 use hyper::{Request, Response, StatusCode};
+use tokio::sync::mpsc;
 
-use crate::api::{error, ApiBody, Route};
+use crate::api::{error, error_for, json, read_json, ApiBody, Route};
+use crate::engine::{self, image_ref, DeployInput, PullMode};
 use crate::state::State;
+use crate::util::rfc3339;
+
+/// A response body fed by a channel: how deploys and logs stream to the client line by line.
+struct ChannelBody {
+    rx: mpsc::UnboundedReceiver<Bytes>,
+}
+
+impl Body for ChannelBody {
+    type Data = Bytes;
+    type Error = Infallible;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        self.rx.poll_recv(cx).map(|o| o.map(|b| Ok(Frame::data(b))))
+    }
+}
+
+fn stream_response(
+    rx: mpsc::UnboundedReceiver<Bytes>,
+    content_type: &'static str,
+) -> Response<ApiBody> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, content_type)
+        .body(ChannelBody { rx }.boxed())
+        .expect("response")
+}
+
+fn line(v: &impl serde::Serialize) -> Bytes {
+    let mut s = serde_json::to_string(v).expect("serializable");
+    s.push('\n');
+    Bytes::from(s)
+}
+
+/// Run `work` in its own task (so it finishes even if the client leaves) and stream the
+/// progress lines plus a final result line.
+fn stream_job<F, Fut>(state: Arc<State>, work: F) -> Response<ApiBody>
+where
+    F: FnOnce(Arc<State>, engine::Events) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<DeployOk, ErrorBody>> + Send + 'static,
+{
+    let (out_tx, out_rx) = mpsc::unbounded_channel::<Bytes>();
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<StreamLine>();
+    let forward = out_tx.clone();
+    tokio::spawn(async move {
+        // The forwarder ends when the job drops its event sender, so by the time we have
+        // awaited it every progress line is queued ahead of the final result line.
+        let fwd = tokio::spawn(async move {
+            while let Some(l) = ev_rx.recv().await {
+                let _ = forward.send(line(&l));
+            }
+        });
+        let result = work(state, ev_tx).await;
+        let _ = fwd.await;
+        let last = match result {
+            Ok(ok) => line(&ok),
+            Err(e) => line(&ErrorResponse::new(e)),
+        };
+        let _ = out_tx.send(last);
+    });
+    stream_response(out_rx, "application/x-ndjson")
+}
+
+fn valid_env_name(n: &str) -> bool {
+    let mut c = n.chars();
+    matches!(c.next(), Some(f) if f.is_ascii_alphabetic() || f == '_')
+        && c.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn query_flag(query: Option<&str>, name: &str) -> bool {
+    query
+        .unwrap_or("")
+        .split('&')
+        .any(|kv| kv == name || kv == format!("{name}=1") || kv == format!("{name}=true"))
+}
+
+fn query_num(query: Option<&str>, name: &str) -> Option<usize> {
+    query?
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(&format!("{name}="))?.parse().ok())
+}
 
 pub async fn dispatch(
-    _state: Arc<State>,
+    state: Arc<State>,
     route: Route,
-    _req: Request<Incoming>,
+    req: Request<Incoming>,
 ) -> Response<ApiBody> {
-    error(
-        StatusCode::NOT_FOUND,
-        ErrorBody::new(code::NOT_FOUND, format!("not implemented yet: {route:?}")),
+    match route {
+        Route::Status => status(&state).await,
+        Route::Deploys { app } => deploys(&state, &app),
+        Route::Deploy { app } => deploy(state, &app, req).await,
+        Route::Rollback { app } => rollback(state, &app, req).await,
+        Route::Logs { app } => logs(&state, &app, req.uri().query()).await,
+        Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
+        Route::Health | Route::NotFound | Route::MethodNotAllowed => error(
+            StatusCode::NOT_FOUND,
+            ErrorBody::new(code::NOT_FOUND, "no such route"),
+        ),
+    }
+}
+
+fn internal(e: impl std::fmt::Display) -> Response<ApiBody> {
+    error_for(ErrorBody::new(code::INTERNAL, e.to_string()))
+}
+
+fn not_found(app: &str) -> Response<ApiBody> {
+    error_for(
+        ErrorBody::new(code::NOT_FOUND, format!("no app named {app}"))
+            .hint("`crabploy status` lists the apps on this server."),
     )
+}
+
+async fn status(state: &Arc<State>) -> Response<ApiBody> {
+    let apps = match state.store.list_apps() {
+        Ok(a) => a,
+        Err(e) => return internal(e),
+    };
+    let mut set = tokio::task::JoinSet::new();
+    for (i, app) in apps.iter().enumerate() {
+        let deploy = app
+            .live_deploy
+            .as_ref()
+            .and_then(|id| state.store.get_deploy(id).ok().flatten());
+        let health_path = app.spec.health.clone();
+        set.spawn(async move {
+            let health = match deploy.as_ref().and_then(|d| d.upstream.as_ref()) {
+                Some(up) => match up.parse() {
+                    Ok(addr) => match probe(addr, &health_path, Duration::from_secs(2)).await {
+                        Ok(()) => Health::Healthy,
+                        Err(_) => Health::Unhealthy,
+                    },
+                    Err(_) => Health::Unknown,
+                },
+                None => Health::Unknown,
+            };
+            (i, deploy, health)
+        });
+    }
+    let mut results = Vec::new();
+    while let Some(Ok(r)) = set.join_next().await {
+        results.push(r);
+    }
+    results.sort_by_key(|r| r.0);
+    let out = results
+        .into_iter()
+        .map(|(i, deploy, health)| {
+            let app = &apps[i];
+            AppStatus {
+                name: app.spec.name.clone(),
+                kind: app.kind.clone(),
+                protected: app.spec.protected,
+                domain: app.spec.domain.clone(),
+                deploy_id: deploy.as_ref().map(|d| d.id.clone()).unwrap_or_default(),
+                image: deploy.as_ref().map(|d| d.image.clone()).unwrap_or_default(),
+                health,
+                since: deploy
+                    .and_then(|d| d.live_since)
+                    .map(rfc3339)
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    json(StatusCode::OK, &StatusResponse { apps: out })
+}
+
+fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {
+    match state.store.get_app(app) {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    }
+    match state.store.list_deploys(app) {
+        Ok(rows) => json(
+            StatusCode::OK,
+            &DeploysResponse {
+                deploys: rows
+                    .into_iter()
+                    .map(|d| DeployInfo {
+                        deploy_id: d.id,
+                        image: d.image,
+                        status: d.status,
+                        created_at: rfc3339(d.created_at),
+                    })
+                    .collect(),
+            },
+        ),
+        Err(e) => internal(e),
+    }
+}
+
+async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
+    let body: DeployRequest = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if body.app.name != app {
+        return error_for(ErrorBody::new(
+            code::BAD_REQUEST,
+            "the app name in the URL and in the body differ",
+        ));
+    }
+    if let Some(bad) = body.env.keys().find(|k| !valid_env_name(k)) {
+        return error_for(ErrorBody::new(
+            code::BAD_REQUEST,
+            format!("invalid environment variable name {bad:?}"),
+        ));
+    }
+    if body.tag.is_empty() || body.tag.contains(char::is_whitespace) {
+        return error_for(ErrorBody::new(code::BAD_REQUEST, "invalid tag"));
+    }
+    // Validate and refuse a concurrent deploy before streaming starts, so these are plain
+    // HTTP errors instead of a 200 stream that ends in an error line.
+    if let Err(m) = body.app.validate() {
+        return error_for(ErrorBody::new(code::BAD_REQUEST, m));
+    }
+    let input = DeployInput {
+        image_ref: image_ref(&body.app.image, &body.tag),
+        spec: body.app,
+        env: body.env,
+        registry: body.registry,
+        pull: PullMode::Always,
+    };
+    stream_job(state, move |state, tx| async move {
+        engine::run_deploy(&state, input, &tx).await
+    })
+}
+
+async fn rollback(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
+    let body: RollbackRequest = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    match state.store.get_app(app) {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    }
+    let app = app.to_owned();
+    stream_job(state, move |state, tx| async move {
+        engine::run_rollback(&state, &app, body.to, body.registry, &tx).await
+    })
+}
+
+async fn logs(state: &Arc<State>, app: &str, query: Option<&str>) -> Response<ApiBody> {
+    let row = match state.store.get_app(app) {
+        Ok(Some(r)) => r,
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    };
+    let container = row
+        .live_deploy
+        .as_ref()
+        .and_then(|id| state.store.get_deploy(id).ok().flatten())
+        .and_then(|d| d.container);
+    let Some(container) = container else {
+        return error_for(ErrorBody::new(
+            code::NOT_FOUND,
+            format!("{app} has no running version"),
+        ));
+    };
+    let lines = query_num(query, "lines").unwrap_or(100).min(10_000);
+    let follow = query_flag(query, "follow");
+    match state.docker.logs_stream(&container, lines, follow).await {
+        Ok(mut rx) => {
+            let (tx, out) = mpsc::unbounded_channel::<Bytes>();
+            tokio::spawn(async move {
+                while let Some(l) = rx.recv().await {
+                    if tx.send(Bytes::from(format!("{l}\n"))).is_err() {
+                        break;
+                    }
+                }
+            });
+            stream_response(out, "text/plain; charset=utf-8")
+        }
+        Err(e) => error_for(ErrorBody::new(code::DOCKER_UNAVAILABLE, e.to_string())),
+    }
+}
+
+async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response<ApiBody> {
+    let row = match state.store.get_app(app) {
+        Ok(Some(r)) => r,
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    };
+    if row.spec.protected && !query_flag(query, "force_protected") {
+        return error_for(
+            ErrorBody::new(
+                code::PROTECTED,
+                format!("{app} is protected and will not be destroyed"),
+            )
+            .hint("If you really mean it, run the command again with --force-protected."),
+        );
+    }
+    let Some(_guard) = state.try_lock_app(app) else {
+        return error_for(ErrorBody::new(
+            code::CONFLICT,
+            format!("a deploy of {app} is running; try again when it is done"),
+        ));
+    };
+    state.router.remove(&row.spec.domain);
+    if let Ok(list) = state
+        .docker
+        .list_by_label(crate::docker::LABEL_APP, Some(app))
+        .await
+    {
+        for c in list {
+            let _ = state.docker.stop(&c.id, 5).await;
+            let _ = state.docker.remove(&c.id).await;
+        }
+    }
+    match state.store.delete_app(app) {
+        Ok(_) => json(StatusCode::OK, &serde_json::json!({"ok": true, "app": app})),
+        Err(e) => internal(e),
+    }
 }
