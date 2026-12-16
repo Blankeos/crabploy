@@ -77,7 +77,7 @@ impl Target {
 
     /// Stop taking new requests, then wait for the in-flight ones.
     /// Returns how many were still running when the timeout hit (0 = clean drain).
-    async fn drain(&self, timeout: Duration) -> usize {
+    pub async fn drain(&self, timeout: Duration) -> usize {
         self.draining.store(true, Ordering::SeqCst);
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -223,6 +223,34 @@ impl Router {
             abandoned,
             had_previous: old.is_some(),
         })
+    }
+
+    /// Point `host` at `addr` right now, with no health check and no drain. Used when the
+    /// daemon starts and restores the routes of apps that were already live.
+    pub fn restore(&self, host: &str, addr: SocketAddr) {
+        let host = host.to_ascii_lowercase();
+        let new = Target::new(addr);
+        self.routes.rcu(|current| {
+            let mut next = HashMap::clone(current);
+            next.insert(host.clone(), new.clone());
+            next
+        });
+    }
+
+    /// The atomic cutover of a deploy whose new target is already known healthy: one step
+    /// moves new requests to `new_addr`. Returns the old target, which the caller drains
+    /// (`Target::drain`) after it has recorded the new state. A broken target must never
+    /// reach this call; `swap` is the all-in-one version that checks health first.
+    pub fn switch(&self, host: &str, new_addr: SocketAddr) -> Option<Arc<Target>> {
+        let host = host.to_ascii_lowercase();
+        let new = Target::new(new_addr);
+        let mut old = None;
+        self.routes.rcu(|current| {
+            let mut next = HashMap::clone(current);
+            old = next.insert(host.clone(), new.clone());
+            next
+        });
+        old
     }
 
     pub fn remove(&self, host: &str) {

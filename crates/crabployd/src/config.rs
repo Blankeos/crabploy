@@ -1,0 +1,160 @@
+//! `server.toml` (spec 1.6). The installer writes it through `crabployd init`; nobody should
+//! need to edit it by hand.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Hostname that serves the API over HTTPS (for example `deploy.example.com`).
+    pub host: String,
+    /// Contact address for Let's Encrypt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_email: Option<String>,
+    #[serde(default = "d_http")]
+    pub http_listen: SocketAddr,
+    #[serde(default = "d_https")]
+    pub https_listen: SocketAddr,
+    /// `false` serves plain HTTP only, with no certificates: for local development and tests.
+    #[serde(default = "d_true")]
+    pub tls: bool,
+    /// Where the API listens. Loopback only: the proxy forwards `host` to it.
+    #[serde(default = "d_api")]
+    pub api_listen: SocketAddr,
+    #[serde(default = "d_data")]
+    pub data_dir: PathBuf,
+    #[serde(default = "d_sock")]
+    pub docker_socket: PathBuf,
+    /// Seconds an old version keeps finishing requests after a swap.
+    #[serde(default = "d_drain")]
+    pub drain_secs: u64,
+    /// Seconds a new version gets to become healthy.
+    #[serde(default = "d_health_deadline")]
+    pub health_deadline_secs: u64,
+    #[serde(default = "d_acme_dir")]
+    pub acme_directory: String,
+    /// Extra trusted root for the ACME server (only for a test CA such as Pebble).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_root: Option<PathBuf>,
+    /// `sha256:<hex>` of the bootstrap admin key (slice 1 auth; replaced by logins in slice 2).
+    pub bootstrap_key_hash: String,
+}
+
+fn d_http() -> SocketAddr {
+    "0.0.0.0:80".parse().unwrap()
+}
+fn d_https() -> SocketAddr {
+    "0.0.0.0:443".parse().unwrap()
+}
+fn d_true() -> bool {
+    true
+}
+fn d_api() -> SocketAddr {
+    "127.0.0.1:8787".parse().unwrap()
+}
+fn d_data() -> PathBuf {
+    "/var/lib/crabploy".into()
+}
+fn d_sock() -> PathBuf {
+    "/var/run/docker.sock".into()
+}
+fn d_drain() -> u64 {
+    30
+}
+fn d_health_deadline() -> u64 {
+    60
+}
+fn d_acme_dir() -> String {
+    "https://acme-v02.api.letsencrypt.org/directory".into()
+}
+
+pub const DEFAULT_CONFIG_PATH: &str = "/etc/crabploy/server.toml";
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let cfg: Config = toml::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        crabploy_types::validate_domain(&self.host).map_err(|e| format!("host: {e}"))?;
+        if !self.bootstrap_key_hash.starts_with("sha256:")
+            || self.bootstrap_key_hash.len() != 7 + 64
+        {
+            return Err("bootstrap_key_hash must be `sha256:` followed by 64 hex digits".into());
+        }
+        if !self.api_listen.ip().is_loopback() {
+            return Err("api_listen must be a loopback address: the API is only reachable through the proxy".into());
+        }
+        Ok(())
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("crabploy.db")
+    }
+
+    pub fn certs_dir(&self) -> PathBuf {
+        self.data_dir.join("certs")
+    }
+
+    /// The text written to `server.toml`, with a short header.
+    pub fn to_file_text(&self) -> String {
+        format!(
+            "# Written by `crabployd init`. You should never need to edit this.\n{}",
+            toml::to_string_pretty(self).expect("config serializes")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HASH: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn parse(extra: &str) -> Result<Config, String> {
+        let cfg: Config = toml::from_str(&format!(
+            "host = \"deploy.example.com\"\nbootstrap_key_hash = \"{HASH}\"\n{extra}"
+        ))
+        .map_err(|e| e.to_string())?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    #[test]
+    fn minimal_config_gets_defaults() {
+        let c = parse("").unwrap();
+        assert_eq!((c.http_listen.port(), c.https_listen.port()), (80, 443));
+        assert!(c.tls);
+        assert_eq!((c.drain_secs, c.health_deadline_secs), (30, 60));
+        assert_eq!(c.db_path(), PathBuf::from("/var/lib/crabploy/crabploy.db"));
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert!(
+            parse("typo_key = 1").is_err(),
+            "unknown keys are errors, not silently ignored"
+        );
+        assert!(
+            parse("api_listen = \"0.0.0.0:8787\"").is_err(),
+            "API must stay on loopback"
+        );
+        let bad_hash: Result<Config, _> =
+            toml::from_str("host = \"a.b\"\nbootstrap_key_hash = \"plain\"");
+        assert!(bad_hash.unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn roundtrips_through_the_file_text() {
+        let c = parse("tls = false").unwrap();
+        let back: Config = toml::from_str(&c.to_file_text()).unwrap();
+        assert_eq!(back, c);
+    }
+}

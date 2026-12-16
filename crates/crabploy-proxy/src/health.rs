@@ -83,3 +83,24 @@ pub async fn wait_until_healthy(addr: SocketAddr, opts: &HealthOpts) -> Result<(
     }
     Err(HealthError(last))
 }
+
+/// One health probe: `Ok(())` on a 2xx answer, otherwise why not. The deploy engine loops over
+/// this itself so it can report progress and notice a container that died.
+pub async fn probe(addr: SocketAddr, path: &str, timeout: Duration) -> Result<(), String> {
+    let client: Client<HttpConnector, Empty<Bytes>> =
+        Client::builder(TokioExecutor::new()).build(HttpConnector::new());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("http://{addr}{path}"))
+        .body(Empty::<Bytes>::new())
+        .map_err(|e| e.to_string())?;
+    match tokio::time::timeout(timeout, client.request(req)).await {
+        Ok(Ok(resp)) if resp.status().is_success() => {
+            let _ = resp.into_body().collect().await;
+            Ok(())
+        }
+        Ok(Ok(resp)) => Err(format!("status {}", resp.status())),
+        Ok(Err(e)) => Err(format!("connect/request error: {e}")),
+        Err(_) => Err("request timed out".into()),
+    }
+}
