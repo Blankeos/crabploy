@@ -30,10 +30,11 @@ async fn container_lifecycle_inspect_logs_labels() {
     let Some(d) = docker_or_skip().await else {
         return;
     };
+    let busybox = std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into());
     d.ensure_network().await.unwrap();
     d.ensure_network().await.unwrap(); // idempotent
 
-    d.pull("busybox:1.37", None).await.unwrap();
+    d.pull(&busybox, None).await.unwrap();
     assert!(
         d.pull("crabploy-does-not-exist.invalid/x:1", None)
             .await
@@ -50,7 +51,7 @@ async fn container_lifecycle_inspect_logs_labels() {
     env.insert("GREETING".to_string(), "hello from env".to_string());
     let spec = ContainerSpec {
         name: name.clone(),
-        image: "busybox:1.37".into(),
+        image: busybox.clone(),
         env,
         labels,
         port: 3000,

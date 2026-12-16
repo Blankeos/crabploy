@@ -130,11 +130,21 @@ pub fn skip_reason() -> Option<String> {
     None
 }
 
+/// Base images for the tests. GitHub's CI is rate limited by Docker Hub, so CI points these at
+/// mirrors (`CRABPLOY_TEST_BUSYBOX`, `CRABPLOY_TEST_REGISTRY_IMAGE`).
+pub fn busybox_image() -> String {
+    std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into())
+}
+pub fn registry_image() -> String {
+    std::env::var("CRABPLOY_TEST_REGISTRY_IMAGE").unwrap_or_else(|_| "registry:2".into())
+}
+
 /// A busybox web app. `index.html` says which version it is, `/up` is the health check and
 /// `/cgi-bin/env` prints the container's environment.
 fn dockerfile(version: &str, cmd: &str) -> String {
+    let busybox = busybox_image();
     format!(
-        "FROM busybox:1.37\n\
+        "FROM {busybox}\n\
          RUN mkdir -p /www/cgi-bin && echo ok > /www/up && echo {version} > /www/index.html \
          && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nenv\\n' > /www/cgi-bin/env \
          && chmod +x /www/cgi-bin/env\n\

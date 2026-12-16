@@ -17,4 +17,7 @@ jobs:
       - run: cargo test --workspace
         env:
           CRABPLOY_REQUIRE_DOCKER: "1"
+          # Docker Hub rate-limits GitHub's runners (429), so the tests use a public mirror.
+          CRABPLOY_TEST_BUSYBOX: public.ecr.aws/docker/library/busybox:1.37
+          CRABPLOY_TEST_REGISTRY_IMAGE: public.ecr.aws/docker/library/registry:2
       - run: scripts/check-deps.sh
