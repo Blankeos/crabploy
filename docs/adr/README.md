@@ -42,7 +42,7 @@ What we didn't pick, and why.
 | 0009 | Full Rust replacement of Haloy | ✅ |
 | 0010 | Access and login | ✅ login design and roles (admin + member), 🟡 rotation, audit export |
 | 0011 | Env integration: wrap the deploy with varlock | ✅ (🟡 which names `deploy` sends, see spec) |
-| 0012 | Proxy: our own Rust proxy in the daemon, kamal-proxy as fallback | ✅ |
+| 0012 | Proxy: our own Rust proxy in the daemon, no fallback | ✅ |
 | 0013 | Where the registry lives: git for intent + daemon for reality, after milestone 1 | ✅ |
 | 0014 | Monitoring: link to Beszel, no always-on collector | ✅ |
 | 0015 | Database backups: pg_dump + rclone to R2, tested restore, right after milestone 1 | ✅ |

@@ -191,7 +191,7 @@ internet ──► :443/:80  crabploy daemon (proxy built in)
 - **TLS** comes from Let's Encrypt via HTTP-01 on port 80, requested only for hosts the daemon actually serves, renewed before expiry without a restart (ADR 0012, 0021). Wildcard certs (DNS-01) are later.
 - **Zero-downtime swap:** start the new container, wait for health, switch the route in one atomic step, drain the old one (default 30 s), stop and remove it.
 - **State survives restart:** routes are in the store; containers use `restart: unless-stopped`. Known limit: restarting the **daemon itself** (upgrade) drops new connections for a moment because the proxy lives in it. Socket handover is a later improvement, not a milestone-1 goal.
-- The proxy sits behind one small internal interface so the kamal-proxy fallback (0012) stays possible if the spike fails.
+- The proxy is ours, with no fallback (0012). It sits behind one small internal interface to keep the code tidy. Anything the spike left unproven (real Let's Encrypt order, HTTP/2, real Docker containers, TLS during a swap) gets fixed in our own proxy; each has a task (P1 to P4).
 
 ### 1.8 Daemon API (v1, JSON over HTTPS)
 All routes under `/v1`, `Authorization: Bearer <token>`, errors in the shape of 1.3.

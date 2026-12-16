@@ -1,0 +1,206 @@
+#![allow(dead_code)]
+//! Test helpers: tiny backends and a way to talk to the proxy.
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Empty, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use spike_proxy::router::Router;
+use spike_proxy::server::{serve_http, HttpOpts};
+use spike_proxy::tls::CertStore;
+use tokio::net::TcpListener;
+
+/// A backend app. `/up` follows `healthy`; `/slow` takes 1.5 s; `/echo` returns the
+/// request headers; `/echo-body` returns the number of body bytes received.
+pub struct Backend {
+    pub addr: SocketAddr,
+    pub healthy: Arc<AtomicBool>,
+    pub hits: Arc<AtomicUsize>,
+    killed: tokio::sync::watch::Sender<bool>,
+}
+
+impl Backend {
+    /// Simulate stopping the old container: stop listening and cut every open connection.
+    pub fn kill(&self) {
+        let _ = self.killed.send(true);
+    }
+}
+
+pub async fn backend(name: &'static str) -> Backend {
+    backend_on(name, TcpListener::bind("127.0.0.1:0").await.unwrap()).await
+}
+
+pub async fn backend_on(name: &'static str, listener: TcpListener) -> Backend {
+    let addr = listener.local_addr().unwrap();
+    let healthy = Arc::new(AtomicBool::new(true));
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (h, n) = (healthy.clone(), hits.clone());
+    let (killed, mut kill_rx) = tokio::sync::watch::channel(false);
+    let kill_tx_for_tasks = killed.clone();
+    tokio::spawn(async move {
+        loop {
+            let stream = tokio::select! {
+                r = listener.accept() => match r { Ok((s, _)) => s, Err(_) => continue },
+                _ = kill_rx.wait_for(|k| *k) => break, // listener dropped: connection refused
+            };
+            let (h, n) = (h.clone(), n.clone());
+            let mut conn_kill = kill_tx_for_tasks.subscribe();
+            tokio::spawn(async move {
+                let svc = service_fn(move |req: Request<Incoming>| {
+                    let (h, n) = (h.clone(), n.clone());
+                    async move { Ok::<_, Infallible>(app(name, req, h, n).await) }
+                });
+                let conn = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .with_upgrades();
+                tokio::select! {
+                    _ = conn => {}
+                    _ = conn_kill.wait_for(|k| *k) => {} // connection dropped mid-request
+                }
+            });
+        }
+    });
+    Backend {
+        addr,
+        healthy,
+        hits,
+        killed,
+    }
+}
+
+async fn app(
+    name: &'static str,
+    req: Request<Incoming>,
+    healthy: Arc<AtomicBool>,
+    hits: Arc<AtomicUsize>,
+) -> Response<Full<Bytes>> {
+    let path = req.uri().path().to_owned();
+    if path == "/up" {
+        let code = if healthy.load(Ordering::SeqCst) {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        };
+        return Response::builder()
+            .status(code)
+            .body(Full::new(Bytes::from_static(b"up")))
+            .unwrap();
+    }
+    hits.fetch_add(1, Ordering::SeqCst);
+    match path.as_str() {
+        "/slow" => {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            Response::new(Full::new(Bytes::from(name)))
+        }
+        "/echo" => {
+            let mut s = String::new();
+            for (k, v) in req.headers() {
+                s.push_str(&format!("{}: {}\n", k, v.to_str().unwrap_or("?")));
+            }
+            Response::new(Full::new(Bytes::from(s)))
+        }
+        "/echo-body" => {
+            let n = req
+                .into_body()
+                .collect()
+                .await
+                .map(|b| b.to_bytes().len())
+                .unwrap_or(0);
+            Response::new(Full::new(Bytes::from(n.to_string())))
+        }
+        "/ws" => {
+            // Raw upgrade: reply 101, then echo bytes.
+            tokio::spawn(async move {
+                if let Ok(up) = hyper::upgrade::on(req).await {
+                    let mut io = TokioIo::new(up);
+                    let mut buf = [0u8; 1024];
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    while let Ok(n) = io.read(&mut buf).await {
+                        if n == 0 || io.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+            Response::builder()
+                .status(StatusCode::SWITCHING_PROTOCOLS)
+                .header("connection", "upgrade")
+                .header("upgrade", "echo")
+                .body(Full::new(Bytes::new()))
+                .unwrap()
+        }
+        _ => Response::new(Full::new(Bytes::from(name))),
+    }
+}
+
+pub struct Proxy {
+    pub router: Arc<Router>,
+    pub store: Arc<CertStore>,
+    pub http: SocketAddr,
+}
+
+pub async fn proxy() -> Proxy {
+    proxy_with(HttpOpts {
+        redirect_to_https: false,
+        https_port: 443,
+    })
+    .await
+}
+
+pub async fn proxy_with(opts: HttpOpts) -> Proxy {
+    let router = Arc::new(Router::new());
+    let store = CertStore::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = listener.local_addr().unwrap();
+    tokio::spawn(serve_http(
+        listener,
+        router.clone(),
+        store.clone(),
+        Arc::new(RwLock::new(Default::default())),
+        Arc::new(opts),
+    ));
+    Proxy {
+        router,
+        store,
+        http,
+    }
+}
+
+pub type TestClient = Client<HttpConnector, Empty<Bytes>>;
+
+pub fn client() -> TestClient {
+    Client::builder(TokioExecutor::new()).build(HttpConnector::new())
+}
+
+/// GET `path` on the proxy as `host`. Returns (status, body).
+pub async fn get(
+    c: &TestClient,
+    proxy: SocketAddr,
+    host: &str,
+    path: &str,
+) -> Result<(StatusCode, String), String> {
+    let req = Request::builder()
+        .uri(format!("http://{proxy}{path}"))
+        .header("host", host)
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let resp = c.request(req).await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let body = resp
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes();
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}

@@ -15,7 +15,7 @@ Milestone 1 contains **three layers**, built **in this order**. Each layer is a 
 - ⏪ **Roll back** to the previous version.
 - 📋 `crabploy status --json` lists what runs on that server.
 - 🔒 TLS works (certificates issued and renewed).
-- 🦀 The proxy is our own (0012). It starts with a short spike; the kamal-proxy fallback applies if the spike fails.
+- 🦀 The proxy is our own (0012), with no fallback. The spike held up; what it left unproven is tracked as tasks P1 to P4 in the task list.
 - 📋 The **conformance checklist** in 0021 (the groups marked 🟢 *Port*) passes as our own Rust tests.
 - Auth for this slice only: one **bootstrap admin key** created on the server (0018 open item: first admin). It is replaced by real login in slice 2, not kept as a second way in.
 

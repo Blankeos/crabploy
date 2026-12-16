@@ -1,0 +1,445 @@
+//! Host routing, forwarding, health-checked swap and draining
+//! (ADR 0012 proofs 2, 3, 4; conformance rows from ADR 0021).
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use arc_swap::ArcSwap;
+use bytes::Bytes;
+use http_body_util::{combinators::BoxBody, BodyExt, Full};
+use hyper::body::{Body, Frame, Incoming};
+use hyper::header::{HeaderName, HeaderValue, CONNECTION, HOST, UPGRADE};
+use hyper::{HeaderMap, Method, Request, Response, StatusCode, Uri};
+use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use tokio::sync::Notify;
+
+use crate::health::{wait_until_healthy, HealthError, HealthOpts};
+
+pub type RespBody = BoxBody<Bytes, hyper::Error>;
+
+fn full(status: StatusCode, msg: &'static str) -> Response<RespBody> {
+    Response::builder()
+        .status(status)
+        .header("content-type", "text/plain; charset=utf-8")
+        .body(
+            Full::new(Bytes::from_static(msg.as_bytes()))
+                .map_err(|n| match n {})
+                .boxed(),
+        )
+        .expect("static response")
+}
+
+/// One running backend. `inflight` counts requests (until their response body is done).
+pub struct Target {
+    pub addr: SocketAddr,
+    inflight: AtomicUsize,
+    draining: AtomicBool,
+    idle: Notify,
+}
+
+impl Target {
+    pub fn new(addr: SocketAddr) -> Arc<Self> {
+        Arc::new(Self {
+            addr,
+            inflight: AtomicUsize::new(0),
+            draining: AtomicBool::new(false),
+            idle: Notify::new(),
+        })
+    }
+
+    /// Take a slot. Returns None if the target started draining: the caller must
+    /// re-read the route table (which already points at the new target).
+    fn acquire(self: &Arc<Self>) -> Option<Guard> {
+        self.inflight.fetch_add(1, Ordering::SeqCst);
+        if self.draining.load(Ordering::SeqCst) {
+            self.release();
+            return None;
+        }
+        Some(Guard(self.clone()))
+    }
+
+    fn release(&self) {
+        if self.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.idle.notify_waiters();
+        }
+    }
+
+    pub fn inflight(&self) -> usize {
+        self.inflight.load(Ordering::SeqCst)
+    }
+
+    /// Stop taking new requests, then wait for the in-flight ones.
+    /// Returns how many were still running when the timeout hit (0 = clean drain).
+    async fn drain(&self, timeout: Duration) -> usize {
+        self.draining.store(true, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            // Register interest before checking, so a release in between is not lost.
+            notified.as_mut().enable();
+            let n = self.inflight.load(Ordering::SeqCst);
+            if n == 0 {
+                return 0;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self.inflight.load(Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+struct Guard(Arc<Target>);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+/// Response body that holds the in-flight slot until the body is finished or dropped
+/// (so a draining target waits for streaming responses, not just headers).
+struct Tracked {
+    inner: RespBody,
+    _guard: Guard,
+}
+impl Body for Tracked {
+    type Data = Bytes;
+    type Error = hyper::Error;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        Pin::new(&mut self.inner).poll_frame(cx)
+    }
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+#[derive(Debug)]
+pub enum SwapError {
+    Unhealthy(HealthError),
+}
+impl std::fmt::Display for SwapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SwapError::Unhealthy(e) => write!(f, "{e}"),
+        }
+    }
+}
+impl std::error::Error for SwapError {}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SwapReport {
+    /// Requests still running on the old target when the drain timeout hit (0 = clean).
+    pub abandoned: usize,
+    pub had_previous: bool,
+}
+
+pub struct Router {
+    routes: ArcSwap<HashMap<String, Arc<Target>>>,
+    client: Client<HttpConnector, Incoming>,
+}
+
+impl Default for Router {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Router {
+    pub fn new() -> Self {
+        let mut http = HttpConnector::new();
+        http.set_nodelay(true);
+        Self {
+            routes: ArcSwap::from_pointee(HashMap::new()),
+            client: Client::builder(TokioExecutor::new()).build(http),
+        }
+    }
+
+    /// In-flight requests on the current target of `host` (for tests and `status`).
+    pub fn inflight(&self, host: &str) -> Option<usize> {
+        self.routes
+            .load()
+            .get(&host.to_ascii_lowercase())
+            .map(|t| t.inflight())
+    }
+
+    pub fn hosts(&self) -> Vec<String> {
+        self.routes.load().keys().cloned().collect()
+    }
+
+    pub fn is_known_host(&self, host: &str) -> bool {
+        self.routes.load().contains_key(&host.to_ascii_lowercase())
+    }
+
+    pub fn snapshot(&self) -> Vec<(String, SocketAddr)> {
+        let mut v: Vec<_> = self
+            .routes
+            .load()
+            .iter()
+            .map(|(h, t)| (h.clone(), t.addr))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The whole deploy primitive: health-check the new target, and only if it is
+    /// healthy move the host to it; then drain the old one.
+    /// A broken target returns Err and the route table is untouched (proof 4).
+    pub async fn swap(
+        &self,
+        host: &str,
+        new_addr: SocketAddr,
+        health: &HealthOpts,
+        drain_timeout: Duration,
+    ) -> Result<SwapReport, SwapError> {
+        wait_until_healthy(new_addr, health)
+            .await
+            .map_err(SwapError::Unhealthy)?;
+        let host = host.to_ascii_lowercase();
+        let new = Target::new(new_addr);
+        let mut old: Option<Arc<Target>> = None;
+        self.routes.rcu(|current| {
+            let mut next = HashMap::clone(current);
+            old = next.insert(host.clone(), new.clone());
+            next
+        });
+        let abandoned = match &old {
+            Some(old) => old.drain(drain_timeout).await,
+            None => 0,
+        };
+        Ok(SwapReport {
+            abandoned,
+            had_previous: old.is_some(),
+        })
+    }
+
+    pub fn remove(&self, host: &str) {
+        let host = host.to_ascii_lowercase();
+        self.routes.rcu(|current| {
+            let mut next = HashMap::clone(current);
+            next.remove(&host);
+            next
+        });
+    }
+
+    /// Handle one request (shared by the HTTP and HTTPS listeners).
+    pub async fn handle(
+        self: &Arc<Self>,
+        mut req: Request<Incoming>,
+        scheme: &'static str,
+        peer: SocketAddr,
+    ) -> Result<Response<RespBody>, Infallible> {
+        if req.method() == Method::CONNECT {
+            return Ok(full(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "CONNECT is not supported\n",
+            ));
+        }
+        let Some(host) = request_host(&req) else {
+            return Ok(full(StatusCode::BAD_REQUEST, "missing Host header\n"));
+        };
+
+        // Find the target and take a slot; retry if it started draining meanwhile.
+        let (target, guard) = {
+            let mut found = None;
+            for _ in 0..3 {
+                let Some(t) = self.routes.load().get(&host).cloned() else {
+                    break;
+                };
+                if let Some(g) = t.acquire() {
+                    found = Some((t, g));
+                    break;
+                }
+            }
+            match found {
+                Some(x) => x,
+                None => {
+                    return Ok(full(
+                        StatusCode::NOT_FOUND,
+                        "no app is configured for this host\n",
+                    ))
+                }
+            }
+        };
+
+        let wants_upgrade = req.headers().contains_key(UPGRADE);
+        let client_upgrade = wants_upgrade.then(|| hyper::upgrade::on(&mut req));
+
+        let (mut parts, body) = req.into_parts();
+        let path = parts
+            .uri
+            .path_and_query()
+            .map(|p| p.as_str())
+            .unwrap_or("/")
+            .to_owned();
+        parts.uri = format!("http://{}{}", target.addr, path)
+            .parse::<Uri>()
+            .expect("valid uri");
+        strip_hop_by_hop(&mut parts.headers, wants_upgrade);
+        add_forwarded(&mut parts.headers, &host, scheme, peer);
+        parts
+            .headers
+            .insert(HOST, HeaderValue::from_str(&host).expect("host is ascii"));
+        let out = Request::from_parts(parts, body);
+
+        let mut resp = match self.client.request(out).await {
+            Ok(r) => r,
+            Err(_) => return Ok(full(StatusCode::BAD_GATEWAY, "the app did not answer\n")),
+        };
+
+        if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
+            if let Some(client_upgrade) = client_upgrade {
+                let backend_upgrade = hyper::upgrade::on(&mut resp);
+                tokio::spawn(async move {
+                    let _hold = guard; // WebSocket keeps the slot until it closes
+                    if let (Ok(c), Ok(b)) = (client_upgrade.await, backend_upgrade.await) {
+                        let mut c = TokioIo::new(c);
+                        let mut b = TokioIo::new(b);
+                        let _ = tokio::io::copy_bidirectional(&mut c, &mut b).await;
+                    }
+                });
+                let (parts, _) = resp.into_parts();
+                return Ok(Response::from_parts(parts, empty_body()));
+            }
+        }
+
+        let (mut parts, body) = resp.into_parts();
+        strip_hop_by_hop(&mut parts.headers, false);
+        let body = Tracked {
+            inner: body.boxed(),
+            _guard: guard,
+        };
+        Ok(Response::from_parts(parts, body.boxed()))
+    }
+}
+
+fn empty_body() -> RespBody {
+    http_body_util::Empty::<Bytes>::new()
+        .map_err(|n| match n {})
+        .boxed()
+}
+
+pub fn request_host<B>(req: &Request<B>) -> Option<String> {
+    let raw = req
+        .headers()
+        .get(HOST)
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned)
+        .or_else(|| req.uri().authority().map(|a| a.as_str().to_owned()))?;
+    Some(normalize_host(&raw))
+}
+
+/// "App.Example.com:443" -> "app.example.com"
+pub fn normalize_host(raw: &str) -> String {
+    let h = raw.trim();
+    let h = if let Some(stripped) = h.strip_prefix('[') {
+        // [::1]:80
+        stripped.split(']').next().unwrap_or(stripped)
+    } else {
+        h.rsplit_once(':')
+            .filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
+            .map(|(a, _)| a)
+            .unwrap_or(h)
+    };
+    h.trim_end_matches('.').to_ascii_lowercase()
+}
+
+const HOP_BY_HOP: [&str; 7] = [
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "proxy-connection",
+];
+
+fn strip_hop_by_hop(headers: &mut HeaderMap, keep_upgrade: bool) {
+    // Headers named in `Connection` are hop-by-hop too.
+    let named: Vec<HeaderName> = headers
+        .get_all(CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .filter_map(|n| HeaderName::from_bytes(n.trim().as_bytes()).ok())
+        .collect();
+    for n in named {
+        if keep_upgrade && n == UPGRADE {
+            continue;
+        }
+        headers.remove(n);
+    }
+    for n in HOP_BY_HOP {
+        headers.remove(n);
+    }
+    if !keep_upgrade {
+        headers.remove(CONNECTION);
+        headers.remove(UPGRADE);
+    } else {
+        headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+    }
+}
+
+fn add_forwarded(headers: &mut HeaderMap, host: &str, scheme: &str, peer: SocketAddr) {
+    let ip = peer.ip().to_string();
+    let xff = match headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        Some(prev) => format!("{prev}, {ip}"),
+        None => ip,
+    };
+    headers.insert(
+        "x-forwarded-for",
+        HeaderValue::from_str(&xff).expect("ascii"),
+    );
+    headers.insert(
+        "x-forwarded-proto",
+        HeaderValue::from_str(scheme).expect("ascii"),
+    );
+    headers.insert(
+        "x-forwarded-host",
+        HeaderValue::from_str(host).expect("ascii"),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The race the load test can't hit on purpose: a request that loaded the old
+    // target just before the swap must not get a slot once draining started.
+    #[tokio::test]
+    async fn a_draining_target_refuses_new_slots_and_waits_for_old_ones() {
+        let t = Target::new("127.0.0.1:1".parse().unwrap());
+        let held = t.acquire().expect("slot before drain");
+        let t2 = t.clone();
+        let drain = tokio::spawn(async move { t2.drain(Duration::from_secs(2)).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            t.acquire().is_none(),
+            "new slot handed out after drain started"
+        );
+        assert_eq!(t.inflight(), 1, "refused slot must not stay counted");
+        assert!(!drain.is_finished(), "drain must wait for the held slot");
+        drop(held);
+        assert_eq!(drain.await.unwrap(), 0);
+    }
+
+    #[test]
+    fn host_normalizing_handles_case_port_dot_and_ipv6() {
+        assert_eq!(normalize_host("App.Example.com:443"), "app.example.com");
+        assert_eq!(normalize_host("app.example.com."), "app.example.com");
+        assert_eq!(normalize_host("[::1]:8080"), "::1");
+        assert_eq!(normalize_host("localhost"), "localhost");
+    }
+}
