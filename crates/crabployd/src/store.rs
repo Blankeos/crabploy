@@ -1,0 +1,623 @@
+//! Embedded SQLite store: apps and deploys (spec 1.6, task S1.1).
+//!
+//! One connection behind a mutex. Queries are tiny, so we call it straight from async code.
+//! The file holds secrets (stored env for rollbacks), so it is created with mode 0600.
+//! There is no separate `routes` table: the live route of an app is derived from its live
+//! deploy (container + upstream), which keeps one source of truth for "what is running".
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use crabploy_types::AppSpec;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::util::now_secs;
+
+/// Deploys kept per app (spec 1.1).
+pub const KEEP_DEPLOYS: usize = 5;
+
+#[derive(Debug)]
+pub enum StoreError {
+    /// Another app already serves this domain.
+    DomainTaken {
+        domain: String,
+        app: String,
+    },
+    Db(rusqlite::Error),
+    Corrupt(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::DomainTaken { domain, app } => {
+                write!(f, "domain {domain} is already used by app {app}")
+            }
+            StoreError::Db(e) => write!(f, "store error: {e}"),
+            StoreError::Corrupt(m) => write!(f, "store error: {m}"),
+        }
+    }
+}
+impl std::error::Error for StoreError {}
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Db(e)
+    }
+}
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppRow {
+    pub spec: AppSpec,
+    pub kind: String,
+    pub live_deploy: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeployRow {
+    pub id: String,
+    pub app: String,
+    /// Full image reference with tag, e.g. `ghcr.io/x/myapp:1.4.2`.
+    pub image: String,
+    pub spec: AppSpec,
+    pub env: BTreeMap<String, String>,
+    /// `deploying`, `live`, `superseded`, `failed`, `interrupted`.
+    pub status: String,
+    pub container: Option<String>,
+    /// `ip:port` of the container, where the proxy sends traffic.
+    pub upstream: Option<String>,
+    pub created_at: i64,
+    pub live_since: Option<i64>,
+    pub error: Option<String>,
+}
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+/// Migrations are append-only; `PRAGMA user_version` records how many have run.
+const MIGRATIONS: &[&str] = &["
+CREATE TABLE apps (
+    name        TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL DEFAULT 'app',
+    image       TEXT NOT NULL,
+    domain      TEXT NOT NULL UNIQUE,
+    port        INTEGER NOT NULL,
+    health      TEXT NOT NULL,
+    protected   INTEGER NOT NULL DEFAULT 0,
+    live_deploy TEXT,
+    created_at  INTEGER NOT NULL
+);
+CREATE TABLE deploys (
+    id         TEXT PRIMARY KEY,
+    app        TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+    image      TEXT NOT NULL,
+    spec_json  TEXT NOT NULL,
+    env_json   TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    container  TEXT,
+    upstream   TEXT,
+    created_at INTEGER NOT NULL,
+    live_since INTEGER,
+    error      TEXT
+);
+CREATE INDEX deploys_app ON deploys(app, created_at);
+"];
+
+const DEPLOY_COLS: &str =
+    "id, app, image, spec_json, env_json, status, container, upstream, created_at, live_since, error";
+
+fn deploy_from_row(r: &Row) -> rusqlite::Result<DeployRow> {
+    let spec_json: String = r.get(3)?;
+    let env_json: String = r.get(4)?;
+    let bad = |e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+    };
+    Ok(DeployRow {
+        id: r.get(0)?,
+        app: r.get(1)?,
+        image: r.get(2)?,
+        spec: serde_json::from_str(&spec_json).map_err(bad)?,
+        env: serde_json::from_str(&env_json).map_err(bad)?,
+        status: r.get(5)?,
+        container: r.get(6)?,
+        upstream: r.get(7)?,
+        created_at: r.get(8)?,
+        live_since: r.get(9)?,
+        error: r.get(10)?,
+    })
+}
+
+fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
+    Ok(AppRow {
+        spec: AppSpec {
+            name: r.get(0)?,
+            image: r.get(2)?,
+            domain: r.get(3)?,
+            port: r.get::<_, i64>(4)? as u16,
+            health: r.get(5)?,
+            protected: r.get::<_, i64>(6)? != 0,
+        },
+        kind: r.get(1)?,
+        live_deploy: r.get(7)?,
+        created_at: r.get(8)?,
+    })
+}
+
+const APP_COLS: &str =
+    "name, kind, image, domain, port, health, protected, live_deploy, created_at";
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let existed = path.exists();
+        let conn = Connection::open(path)?;
+        if !existed {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        Self::init(conn, true)
+    }
+
+    pub fn open_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, false)
+    }
+
+    fn init(conn: Connection, wal: bool) -> Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        if wal {
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+        }
+        let store = Self {
+            conn: Mutex::new(conn),
+        };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn migrate(&self) -> Result<()> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let have = conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
+        if have > MIGRATIONS.len() {
+            return Err(StoreError::Corrupt(format!(
+                "database is from a newer crabployd (schema {have}, this build knows {})",
+                MIGRATIONS.len()
+            )));
+        }
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(have) {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub fn schema_version(&self) -> usize {
+        let conn = self.conn.lock().expect("store lock");
+        conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap_or(0) as usize
+    }
+
+    /// Create the app, or update its definition. A domain can belong to one app only.
+    pub fn upsert_app(&self, spec: &AppSpec) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        let other: Option<String> = conn
+            .query_row(
+                "SELECT name FROM apps WHERE domain = ?1 AND name != ?2",
+                params![spec.domain, spec.name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(app) = other {
+            return Err(StoreError::DomainTaken {
+                domain: spec.domain.clone(),
+                app,
+            });
+        }
+        conn.execute(
+            "INSERT INTO apps (name, image, domain, port, health, protected, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(name) DO UPDATE SET image=excluded.image, domain=excluded.domain,
+               port=excluded.port, health=excluded.health, protected=excluded.protected",
+            params![
+                spec.name,
+                spec.image,
+                spec.domain,
+                spec.port as i64,
+                spec.health,
+                spec.protected as i64,
+                now_secs()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_app(&self, name: &str) -> Result<Option<AppRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!("SELECT {APP_COLS} FROM apps WHERE name = ?1"),
+                [name],
+                app_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn list_apps(&self) -> Result<Vec<AppRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut stmt = conn.prepare(&format!("SELECT {APP_COLS} FROM apps ORDER BY name"))?;
+        let rows = stmt
+            .query_map([], app_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Deletes the app and (by cascade) all of its deploys.
+    pub fn delete_app(&self, name: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute("DELETE FROM apps WHERE name = ?1", [name])? > 0)
+    }
+
+    pub fn create_deploy(
+        &self,
+        id: &str,
+        spec: &AppSpec,
+        image_ref: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "INSERT INTO deploys (id, app, image, spec_json, env_json, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'deploying', ?6)",
+            params![
+                id,
+                spec.name,
+                image_ref,
+                serde_json::to_string(spec).map_err(|e| StoreError::Corrupt(e.to_string()))?,
+                serde_json::to_string(env).map_err(|e| StoreError::Corrupt(e.to_string()))?,
+                now_secs()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_deploy_container(&self, id: &str, container: &str, upstream: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE deploys SET container = ?2, upstream = ?3 WHERE id = ?1",
+            params![id, container, upstream],
+        )?;
+        Ok(())
+    }
+
+    /// Update only the upstream address (it can change when Docker restarts a container).
+    pub fn set_deploy_upstream(&self, id: &str, upstream: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE deploys SET upstream = ?2 WHERE id = ?1",
+            params![id, upstream],
+        )?;
+        Ok(())
+    }
+
+    /// Make `id` the live deploy of its app; the previous live one becomes `superseded`.
+    /// Then prune old deploys, keeping the newest [`KEEP_DEPLOYS`] plus the live one.
+    pub fn mark_live(&self, id: &str) -> Result<Option<String>> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let app: String =
+            tx.query_row("SELECT app FROM deploys WHERE id = ?1", [id], |r| r.get(0))?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT live_deploy FROM apps WHERE name = ?1",
+                [&app],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(p) = &previous {
+            tx.execute(
+                "UPDATE deploys SET status = 'superseded' WHERE id = ?1",
+                [p],
+            )?;
+        }
+        tx.execute(
+            "UPDATE deploys SET status = 'live', live_since = ?2, error = NULL WHERE id = ?1",
+            params![id, now_secs()],
+        )?;
+        tx.execute(
+            "UPDATE apps SET live_deploy = ?2 WHERE name = ?1",
+            params![app, id],
+        )?;
+        tx.execute(
+            "DELETE FROM deploys WHERE app = ?1 AND id != ?2 AND id NOT IN (
+                SELECT id FROM deploys WHERE app = ?1 ORDER BY created_at DESC, id DESC LIMIT ?3)",
+            params![app, id, KEEP_DEPLOYS as i64],
+        )?;
+        tx.commit()?;
+        Ok(previous)
+    }
+
+    pub fn mark_failed(&self, id: &str, error: &str) -> Result<()> {
+        self.set_status(id, "failed", Some(error))
+    }
+
+    pub fn mark_interrupted(&self, id: &str) -> Result<()> {
+        self.set_status(
+            id,
+            "interrupted",
+            Some("the daemon restarted while this deploy was running"),
+        )
+    }
+
+    fn set_status(&self, id: &str, status: &str, error: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE deploys SET status = ?2, error = ?3 WHERE id = ?1",
+            params![id, status, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_deploy(&self, id: &str) -> Result<Option<DeployRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!("SELECT {DEPLOY_COLS} FROM deploys WHERE id = ?1"),
+                [id],
+                deploy_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Newest first.
+    pub fn list_deploys(&self, app: &str) -> Result<Vec<DeployRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DEPLOY_COLS} FROM deploys WHERE app = ?1 ORDER BY created_at DESC, id DESC"
+        ))?;
+        let rows = stmt
+            .query_map([app], deploy_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn deploys_with_status(&self, status: &str) -> Result<Vec<DeployRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DEPLOY_COLS} FROM deploys WHERE status = ?1"
+        ))?;
+        let rows = stmt
+            .query_map([status], deploy_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The deploy to go back to: the most recently live deploy that is not the live one.
+    pub fn previous_deploy(&self, app: &str) -> Result<Option<DeployRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {DEPLOY_COLS} FROM deploys
+                     WHERE app = ?1 AND live_since IS NOT NULL AND status != 'live'
+                     ORDER BY live_since DESC, created_at DESC LIMIT 1"
+                ),
+                [app],
+                deploy_from_row,
+            )
+            .optional()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str, domain: &str) -> AppSpec {
+        AppSpec {
+            name: name.into(),
+            image: format!("ghcr.io/x/{name}"),
+            domain: domain.into(),
+            port: 3000,
+            health: "/up".into(),
+            protected: false,
+        }
+    }
+
+    fn deploy(s: &Store, id: &str, sp: &AppSpec, env: &[(&str, &str)]) {
+        let env = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        s.create_deploy(id, sp, &format!("{}:{id}", sp.image), &env)
+            .unwrap();
+        // created_at has second resolution; keep ordering deterministic via id
+    }
+
+    #[test]
+    fn migrates_from_empty_and_is_idempotent() {
+        let dir =
+            std::env::temp_dir().join(format!("crabploy-store-{}", crate::util::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.db");
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version(), MIGRATIONS.len());
+        s.upsert_app(&spec("a", "a.test")).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap(); // second open runs no migration and keeps data
+        assert_eq!(s.schema_version(), MIGRATIONS.len());
+        assert!(s.get_app("a").unwrap().is_some());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_newer_schema() {
+        let s = Store::open_memory().unwrap();
+        s.conn
+            .lock()
+            .unwrap()
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+        assert!(matches!(s.migrate(), Err(StoreError::Corrupt(_))));
+    }
+
+    #[test]
+    fn create_read_update_app_and_domain_is_unique() {
+        let s = Store::open_memory().unwrap();
+        s.upsert_app(&spec("a", "a.test")).unwrap();
+        let mut a2 = spec("a", "a2.test");
+        a2.protected = true;
+        s.upsert_app(&a2).unwrap();
+        let row = s.get_app("a").unwrap().unwrap();
+        assert_eq!(row.spec.domain, "a2.test");
+        assert!(row.spec.protected);
+        assert!(matches!(
+            s.upsert_app(&spec("b", "a2.test")),
+            Err(StoreError::DomainTaken { app, .. }) if app == "a"
+        ));
+        assert_eq!(s.list_apps().unwrap().len(), 1);
+        assert!(s.get_app("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn deploy_roundtrip_keeps_env_and_spec() {
+        let s = Store::open_memory().unwrap();
+        let sp = spec("a", "a.test");
+        s.upsert_app(&sp).unwrap();
+        deploy(&s, "d_1", &sp, &[("SECRET", "x y"), ("A", "1")]);
+        s.set_deploy_container("d_1", "a-d_1", "172.18.0.2:3000")
+            .unwrap();
+        let d = s.get_deploy("d_1").unwrap().unwrap();
+        assert_eq!(
+            (d.status.as_str(), d.container.as_deref()),
+            ("deploying", Some("a-d_1"))
+        );
+        assert_eq!(d.env.get("SECRET").map(String::as_str), Some("x y"));
+        assert_eq!(d.spec, sp);
+    }
+
+    #[test]
+    fn going_live_supersedes_the_previous_one_and_prunes_to_five() {
+        let s = Store::open_memory().unwrap();
+        let sp = spec("a", "a.test");
+        s.upsert_app(&sp).unwrap();
+        let mut prev = None;
+        for i in 1..=8 {
+            let id = format!("d_{i:02}");
+            deploy(&s, &id, &sp, &[]);
+            assert_eq!(
+                s.mark_live(&id).unwrap(),
+                prev,
+                "mark_live returns the previous live id"
+            );
+            prev = Some(id);
+        }
+        let all = s.list_deploys("a").unwrap();
+        assert_eq!(
+            all.len(),
+            KEEP_DEPLOYS,
+            "only the newest {KEEP_DEPLOYS} are kept"
+        );
+        assert_eq!(all[0].id, "d_08");
+        assert_eq!(all[0].status, "live");
+        assert!(all[1..].iter().all(|d| d.status == "superseded"));
+        assert_eq!(
+            s.get_app("a").unwrap().unwrap().live_deploy.as_deref(),
+            Some("d_08")
+        );
+    }
+
+    #[test]
+    fn prune_never_removes_the_live_deploy() {
+        let s = Store::open_memory().unwrap();
+        let sp = spec("a", "a.test");
+        s.upsert_app(&sp).unwrap();
+        deploy(&s, "d_00", &sp, &[]);
+        // make d_00 clearly the oldest row
+        s.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE deploys SET created_at = 1 WHERE id = 'd_00'", [])
+            .unwrap();
+        s.mark_live("d_00").unwrap();
+        for i in 1..=7 {
+            let id = format!("d_{i:02}");
+            deploy(&s, &id, &sp, &[]);
+            s.mark_failed(&id, "boom").unwrap();
+        }
+        // going live again with the oldest row triggers pruning; the live row must survive it
+        s.mark_live("d_00").unwrap();
+        let ids: Vec<String> = s
+            .list_deploys("a")
+            .unwrap()
+            .into_iter()
+            .map(|d| d.id)
+            .collect();
+        assert!(
+            ids.contains(&"d_00".to_string()),
+            "live deploy was pruned: {ids:?}"
+        );
+        assert_eq!(
+            ids.len(),
+            KEEP_DEPLOYS + 1,
+            "newest {KEEP_DEPLOYS} plus the live one"
+        );
+    }
+
+    #[test]
+    fn previous_deploy_is_the_last_one_that_was_live() {
+        let s = Store::open_memory().unwrap();
+        let sp = spec("a", "a.test");
+        s.upsert_app(&sp).unwrap();
+        assert!(s.previous_deploy("a").unwrap().is_none());
+        deploy(&s, "d_1", &sp, &[]);
+        s.mark_live("d_1").unwrap();
+        assert!(
+            s.previous_deploy("a").unwrap().is_none(),
+            "nothing to go back to yet"
+        );
+        deploy(&s, "d_2", &sp, &[]);
+        s.mark_failed("d_2", "never healthy").unwrap();
+        assert!(
+            s.previous_deploy("a").unwrap().is_none(),
+            "a failed deploy is not a rollback target"
+        );
+        deploy(&s, "d_3", &sp, &[]);
+        s.mark_live("d_3").unwrap();
+        assert_eq!(s.previous_deploy("a").unwrap().unwrap().id, "d_1");
+    }
+
+    #[test]
+    fn interrupted_deploys_are_found_by_status_and_delete_cascades() {
+        let s = Store::open_memory().unwrap();
+        let sp = spec("a", "a.test");
+        s.upsert_app(&sp).unwrap();
+        deploy(&s, "d_1", &sp, &[]);
+        assert_eq!(s.deploys_with_status("deploying").unwrap().len(), 1);
+        s.mark_interrupted("d_1").unwrap();
+        assert!(s.deploys_with_status("deploying").unwrap().is_empty());
+        assert_eq!(s.get_deploy("d_1").unwrap().unwrap().status, "interrupted");
+        assert!(s.delete_app("a").unwrap());
+        assert!(
+            s.get_deploy("d_1").unwrap().is_none(),
+            "deploys go with their app"
+        );
+        assert!(!s.delete_app("a").unwrap());
+    }
+}
