@@ -1,6 +1,6 @@
 # 0012. Proxy
 
-- Status: 🟡 Proposed (only matters if 0009 is A or C)
+- Status: 🟡 Proposed (now required: 0009 is a full Rust replacement, so we need our own proxy path)
 - Date: 2026-12-17
 
 ## Context
@@ -20,7 +20,7 @@ The proxy does HTTPS, host routing and zero-downtime switching. Haloy ships its 
 ## Consequences
 - ➕ Fast to a working deploy with real zero-downtime.
 - ➖ A Go binary in a Rust project.
-- ➖ If 0009 is B, this ADR is moot (Haloy's proxy stays).
+- ➖ Since 0009 is a full replacement, we cannot lean on Haloy's proxy. This choice is on the critical path.
 
 ## Alternatives considered
 See table.

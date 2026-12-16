@@ -1,6 +1,6 @@
 # 0016. First milestone scope
 
-- Status: 🟡 Proposed (final shape depends on 0009)
+- Status: 🟡 Proposed (0009 is settled: full Rust replacement, so the proxy and deploy engine are in scope)
 - Date: 2026-12-17
 
 ## Context
@@ -13,7 +13,7 @@ Milestone 1 is done when this works on a **real VPS with TLS**:
 3. ⏪ **Roll back** to the previous version.
 4. 📋 `crabploy status --json` lists what runs on that server.
 
-Stretch (only if cheap): role tokens (0010), a preview with expiry (0005).
+Stretch (only if cheap): \`crabploy login\` (0010), a preview with expiry (0005).
 
 Out of scope for milestone 1: multi-server registry join, dashboard, backups, monitoring.
 

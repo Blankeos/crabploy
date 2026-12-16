@@ -25,4 +25,6 @@ Carlo wants a preview app per PR. Previews that depend on CI to clean up get orp
 - Manual cleanup: gets forgotten.
 
 ## Note
+Since 0009 (full Rust replacement), the daemon owning expiry is straightforward: it is our daemon.
+
 Haloy's README lists "Preview environments", but no expiry code was found in its source (see README fact log). Docs site not checked.

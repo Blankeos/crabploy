@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 
 ## Context
-Haloy needs each env var listed by hand in the `env:` block. Carlo wants to write names once, in **varlock** (`.env.schema`) or **secretspec**. Haloy already supports 1Password and SOPS as secret sources (verified in source), so values can come from a provider; the *names* are the duplicated part.
+Haloy (the tool Crabploy replaces) needs each env var listed by hand in the `env:` block. Carlo wants to write names once, in **varlock** (`.env.schema`) or **secretspec**. Haloy already supports 1Password and SOPS as secret sources (verified in source), so values can come from a provider; the *names* are the duplicated part.
 
 ## Options
 - 🅐 **Generate** the deploy config's env section from `.env.schema`. Names written once; Crabploy never sees secret values until deploy time.

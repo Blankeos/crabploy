@@ -15,8 +15,8 @@ Carlo wants a self-hosted deploy tool as simple as Haloy. His sister project, cr
 ## Consequences
 - ➕ One language across his tools. Small, fast binaries.
 - ➕ Scripts and agents can parse output safely.
-- ➖ Haloy's Go code can't be reused directly. It is a reference, not a dependency.
-- ➖ More to build than a wrapper would need (see 0009).
+- ➖ Haloy's Go code can't be reused directly. It is a reference, not a dependency (0009).
+- ➖ We build the engine ourselves, no wrapper (0009).
 
 ## Alternatives considered
 - Go, like Haloy: easier to borrow code, but not Carlo's direction.

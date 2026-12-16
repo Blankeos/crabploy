@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 
 ## Context
-Carlo runs Beszel, deployed through Haloy. It showed that his RAM goes mostly to Rybbit's ClickHouse and Chatwoot, not the deploy tool. Haloy has no resource monitoring of its own.
+Carlo runs Beszel, deployed through Haloy. It showed that his RAM goes mostly to Rybbit's ClickHouse and Chatwoot, not the deploy tool. Haloy has no resource monitoring of its own, and a dashboard is not a v1 goal (0017).
 
 ## Options
 - 🅐 **Rely on Beszel.** Zero build. Crabploy just links to it.
