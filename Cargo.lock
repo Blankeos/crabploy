@@ -186,12 +186,17 @@ dependencies = [
 name = "crabployd"
 version = "0.0.1"
 dependencies = [
+ "bytes",
  "crabploy-proxy",
  "crabploy-types",
  "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "rusqlite",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -15,4 +15,6 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+        env:
+          CRABPLOY_REQUIRE_DOCKER: "1"
       - run: scripts/check-deps.sh
