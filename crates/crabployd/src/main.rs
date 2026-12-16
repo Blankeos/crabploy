@@ -12,8 +12,9 @@ const HELP: &str = "crabployd: the Crabploy daemon (API, deploy engine and proxy
 
 USAGE:
   crabployd run  [--config PATH]      run the daemon (default config: /etc/crabploy/server.toml)
-  crabployd init --host HOST [--email EMAIL] [--config PATH] [--data-dir DIR] [--no-tls] [--force]
+  crabployd init --host HOST [--email EMAIL] [--config PATH] [--data-dir DIR] [--public-ip IP] [--no-tls] [--force]
                                       write server.toml and print the bootstrap key (once)
+  crabployd generated-host NAME IPV4  print the generated domain for an app name and a public IP
   crabployd --version
 ";
 
@@ -54,6 +55,9 @@ fn init(args: &[String]) -> Result<(), String> {
         cfg.data_dir = d.into();
     }
     cfg.tls = !has(args, "--no-tls");
+    if let Some(ip) = flag(args, "--public-ip") {
+        cfg.public_ip = Some(ip.parse().map_err(|e| format!("--public-ip: {e}"))?);
+    }
     // Only for local development and tests; the installer never passes these.
     for (name, slot) in [
         ("--http-listen", &mut cfg.http_listen),
@@ -89,6 +93,15 @@ fn main() {
             Ok(())
         }
         Some("init") => init(&args),
+        // used by the installer, so the provider name lives in one place (wildcard_dns.rs)
+        Some("generated-host") => match (args.get(1), args.get(2)) {
+            (Some(name), Some(ip)) => ip
+                .parse::<std::net::IpAddr>()
+                .map_err(|e| format!("{ip}: {e}"))
+                .and_then(crabployd::wildcard_dns::check_public_ip)
+                .map(|v4| println!("{}", crabployd::wildcard_dns::generated_host(name, v4))),
+            _ => Err("usage: crabployd generated-host NAME IPV4".into()),
+        },
         Some("run") => Config::load(&config_path(&args)).and_then(|cfg| {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)

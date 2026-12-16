@@ -121,6 +121,9 @@ pub fn validate_domain(domain: &str) -> Result<(), String> {
     }
 }
 
+/// The value of `domain` that asks the server for a generated hostname (wildcard DNS).
+pub const AUTO_DOMAIN: &str = "auto";
+
 /// How a new version replaces the old one.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -140,8 +143,9 @@ pub struct AppSpec {
     pub name: String,
     /// Image name without a tag, e.g. `ghcr.io/blankeos/myapp`.
     pub image: String,
-    /// Public hostname. Empty means an internal app: no route, no certificate; other apps on
-    /// the server reach it by its name (`<name>:<port>`).
+    /// Public hostname. `auto` asks the server for a generated one (wildcard DNS, needs the
+    /// server's public IP). Empty means an internal app: no route, no certificate; other apps
+    /// on the server reach it by its name (`<name>:<port>`).
     #[serde(default)]
     pub domain: String,
     #[serde(default = "default_port")]
@@ -179,7 +183,7 @@ impl AppSpec {
 
     pub fn validate(&self) -> Result<(), String> {
         validate_app_name(&self.name)?;
-        if !self.domain.is_empty() {
+        if !self.domain.is_empty() && self.domain != AUTO_DOMAIN {
             validate_domain(&self.domain)?;
         }
         if self.image.trim().is_empty() || self.image.contains(char::is_whitespace) {

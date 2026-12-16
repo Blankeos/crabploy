@@ -42,6 +42,9 @@ pub struct Config {
     /// Extra trusted root for the ACME server (only for a test CA such as Pebble).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acme_root: Option<PathBuf>,
+    /// The server's public IPv4 address. Needed only for generated domains (`domain = "auto"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_ip: Option<std::net::IpAddr>,
     /// `sha256:<hex>` of the bootstrap admin key (slice 1 auth; replaced by logins in slice 2).
     pub bootstrap_key_hash: String,
 }
@@ -94,6 +97,9 @@ impl Config {
             || self.bootstrap_key_hash.len() != 7 + 64
         {
             return Err("bootstrap_key_hash must be `sha256:` followed by 64 hex digits".into());
+        }
+        if let Some(ip) = self.public_ip {
+            crate::wildcard_dns::check_public_ip(ip).map_err(|e| format!("public_ip: {e}"))?;
         }
         if !self.api_listen.ip().is_loopback() {
             return Err("api_listen must be a loopback address: the API is only reachable through the proxy".into());
@@ -155,6 +161,14 @@ mod tests {
         let bad_hash: Result<Config, _> =
             toml::from_str("host = \"a.b\"\nbootstrap_key_hash = \"plain\"");
         assert!(bad_hash.unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn public_ip_must_be_a_public_ipv4_address() {
+        assert!(parse("public_ip = \"203.0.113.10\"").is_ok());
+        for bad in ["10.1.2.3", "127.0.0.1", "192.168.0.9", "2001:db8::1"] {
+            assert!(parse(&format!("public_ip = \"{bad}\"")).is_err(), "{bad}");
+        }
     }
 
     #[test]

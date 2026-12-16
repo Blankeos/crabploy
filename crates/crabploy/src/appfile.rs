@@ -367,6 +367,17 @@ POSTGRES_DB = "app"
     }
 
     #[test]
+    fn domain_auto_is_accepted() {
+        let f = parse("name = \"a\"\nimage = \"i\"\ndomain = \"auto\"").unwrap();
+        assert!(f.raw_spec().validate().is_ok());
+        let spec = f.spec(&|_| None).unwrap();
+        assert_eq!(
+            spec.domain, "auto",
+            "the server resolves it, the client sends it as is"
+        );
+    }
+
+    #[test]
     fn apps_with_volumes_default_to_recreate() {
         let f = parse("name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]").unwrap();
         assert_eq!(f.raw_spec().strategy, Strategy::Recreate);

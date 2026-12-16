@@ -33,3 +33,10 @@ Source: https://letsencrypt.org/docs/rate-limits/ (page says "Last updated: Augu
 - **SQLite:** `rusqlite` with the `bundled` feature (docs checked via Context7 on 2026-12-18; the current README shows version 0.43). `bundled` compiles SQLite into the binary, so there is no system dependency.
 - **CLI parsing (client only):** `clap` with the derive API (docs checked via Context7 on 2026-12-18). The daemon does not use `clap`; it has a tiny hand-written argument parser to stay small.
 - **Keychain (slice 2, not slice 1):** `keyring` (keyring-rs, "keyring" on crates.io) is the likely choice; **not verified** (maintenance, license, and whether it needs a Secret Service on a headless Linux box). Slice 1 stores the token in an owner-only file, as ADR 0010 allows. The keychain moves to slice 2 and gets verified then.
+
+## Wildcard DNS providers and Let's Encrypt (checked 2026-12-18)
+Sources: nip.io home page, letsencrypt.org/docs/rate-limits ("Last updated: August 5, 2026"), the Public Suffix List. Full table and caveats in [ADR 0023](../adr/0023-generated-domains-wildcard-dns.md).
+- `<name>.<ip-with-dashes>.nip.io` and `.sslip.io` resolve to the embedded IP; the two are documented as interchangeable.
+- HTTP-01 certificates for single names are documented as working; wildcard certificates are not.
+- Let's Encrypt counts certificates per registered domain, found with the Public Suffix List. Neither provider domain was found on that list in the parts read, so all their users share one limit (raised to 250,000 per the nip.io page; that figure is second-hand).
+- Not verified: a real issuance through Crabploy, the sslip.io page itself (the fetch returned a redirect), `traefik.me`, and Let's Encrypt IP-address certificates.

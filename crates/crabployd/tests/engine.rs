@@ -714,3 +714,62 @@ async fn tcp_health_rejects_an_app_that_never_listens() {
     assert!(containers_of(&d, &app).await.is_empty());
     cleanup(&d, &app).await;
 }
+
+// ---- generated domains (wildcard DNS), ADR 0023 -------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn domain_auto_gets_a_generated_hostname_and_is_routed_like_any_domain() {
+    need_docker!();
+    let mut cfg = test_config(18080);
+    cfg.public_ip = Some("203.0.113.10".parse().unwrap());
+    let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
+    let app = unique("gen");
+    let host = format!("{app}.203-0-113-10.sslip.io");
+
+    let lines = deploy(&d, &spec(&app, "auto"), "v1", &[]).await;
+    let o = ok(&lines);
+    assert!(
+        o.url.as_deref().is_some_and(|u| u.contains(&host)),
+        "{:?}",
+        o.url
+    );
+    assert_eq!(
+        get(d.proxy, &host, "/").await.unwrap(),
+        (200, "v1".into()),
+        "routed by the generated host"
+    );
+
+    // a redeploy with `auto` lands on the same hostname and swaps in place
+    ok(&deploy(&d, &spec(&app, "auto"), "v2", &[]).await);
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v2");
+
+    let r = call(d.api, Method::GET, "/v1/status", Some(KEY), None).await;
+    let st: StatusResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        st.apps.iter().find(|a| a.name == app).unwrap().domain,
+        host,
+        "status shows the real hostname"
+    );
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test]
+async fn domain_auto_without_a_public_ip_is_a_clear_error_and_changes_nothing() {
+    need_docker!();
+    let d = start_daemon().await; // test_config has no public_ip
+    let app = unique("noip");
+    let lines = deploy(&d, &spec(&app, "auto"), "v1", &[]).await;
+    let e = err(&lines);
+    assert_eq!(e.code, code::BAD_REQUEST);
+    assert!(e.message.contains("public_ip"), "{}", e.message);
+    assert!(containers_of(&d, &app).await.is_empty());
+    let r = call(
+        d.api,
+        Method::GET,
+        &format!("/v1/apps/{app}/deploys"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 404, "no app record was created");
+}

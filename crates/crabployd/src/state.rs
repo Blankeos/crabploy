@@ -61,6 +61,15 @@ impl State {
         })
     }
 
+    /// The hostname for `domain = "auto"`, or why there is none.
+    pub fn generated_domain(&self, app: &str) -> Result<String, String> {
+        let ip = self.cfg.public_ip.ok_or_else(|| {
+            "this server has no public_ip, so it cannot generate a domain. Set public_ip in /etc/crabploy/server.toml (or re-run the server installer with --public-ip) and restart, or give the app a domain".to_string()
+        })?;
+        let v4 = crate::wildcard_dns::check_public_ip(ip)?;
+        Ok(crate::wildcard_dns::generated_host(app, v4))
+    }
+
     /// Public URL of an app: https when TLS is on, else http (with the port if it is not 80).
     pub fn url_for(&self, domain: &str) -> String {
         if self.cfg.tls {

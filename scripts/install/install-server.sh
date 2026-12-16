@@ -9,6 +9,8 @@
 #          --version vX.Y   pin a release (default: latest)
 #          --install-docker install Docker with get.docker.com if it is missing
 #          --new-key        make a new bootstrap key (replaces the old one)
+#          --public-ip IP   this server's public IPv4 address, for generated domains
+#                           (domain = "auto"); detected when possible
 #          --no-tls-wait    do not wait for the certificate before finishing
 # Remove:  ... | sudo sh -s -- uninstall            (keeps your data and config)
 #          ... | sudo sh -s -- uninstall --purge     (deletes data, containers and the network)
@@ -17,7 +19,7 @@
 main() {
   set -eu
   repo="Blankeos/crabploy"
-  host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0
+  host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0 public_ip=""
   bin=/usr/local/bin/crabployd
   conf=/etc/crabploy/server.toml
   data=/var/lib/crabploy
@@ -36,10 +38,11 @@ main() {
       --install-docker) install_docker=1; shift ;;
       --no-tls-wait) tls_wait=0; shift ;;
       --new-key) new_key=1; shift ;;
+      --public-ip) public_ip="${2:-}"; shift 2 ;;
       --yes|-y) yes=1; shift ;;
       --purge) purge=1; shift ;;
       uninstall) action="uninstall"; shift ;;
-      -h|--help) sed -n '2,16p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+      -h|--help) sed -n '2,18p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
       *) fail "unknown option: $1" "Run with --help." ;;
     esac
   done
@@ -65,7 +68,20 @@ main() {
   if [ -z "$host" ] && [ -f "$conf" ]; then
     host="$(sed -n 's/^host *= *"\(.*\)"/\1/p' "$conf" | head -n1)"
   fi
-  [ -n "$host" ] || fail "--host is needed the first time" "Example: ... | sudo sh -s -- --host deploy.example.com"
+  [ -n "$host" ] || fail "--host is needed the first time" "Example: ... | sudo sh -s -- --host deploy.example.com   (or --host auto to use a generated name, no DNS needed)"
+
+  # the public address, for generated domains (domain = "auto"); --host auto needs it
+  ip_val="$public_ip"
+  [ -n "$ip_val" ] || ip_val="$(detect_public_ip)"
+  if [ -n "$ip_val" ] && ! is_public_ipv4 "$ip_val"; then
+    [ -z "$public_ip" ] || fail "--public-ip $public_ip is not a public IPv4 address" "Use this server's public address."
+    ip_val=""
+  fi
+  auto_host=0
+  if [ "$host" = "auto" ]; then
+    [ -n "$ip_val" ] || fail "cannot work out this server's public IPv4 address, which --host auto needs" "Add --public-ip <address>, or use a real hostname with --host."
+    auto_host=1
+  fi
 
   # --- 2. Docker ----------------------------------------------------------------------------
   step "2/8 Docker"
@@ -95,7 +111,9 @@ main() {
   # --- 4. DNS -------------------------------------------------------------------------------
   step "4/8 DNS for $host"
   resolved="$(getent hosts "$host" 2>/dev/null | awk '{print $1}' | head -n1 || true)"
-  if [ -z "$resolved" ]; then
+  if [ "$auto_host" = 1 ]; then
+    say "ok: --host auto: the name is generated from $ip_val, so no DNS record is needed"
+  elif [ -z "$resolved" ]; then
     warn "$host does not resolve yet. TLS will be issued as soon as it points at this machine; re-run this command then (it is safe)."
   elif have_local_ip "$resolved"; then
     say "ok: $host -> $resolved, which is an address of this machine"
@@ -126,6 +144,10 @@ main() {
     install -m 0755 "$tmp/$asset" "$bin.new" && mv -f "$bin.new" "$bin"
     if [ -n "$old" ]; then say "ok: upgraded $old -> $new"; else say "ok: installed $new"; fi
   fi
+  if [ "$auto_host" = 1 ]; then
+    host="$("$bin" generated-host deploy "$ip_val")" || fail "could not generate a hostname for $ip_val"
+    say "ok: the API will be served at $host"
+  fi
 
   # --- 6. user, directories, config, service ------------------------------------------------
   step "6/8 Setting up the service"
@@ -143,10 +165,19 @@ main() {
   else
     set -- init --host "$host" --config "$conf" --data-dir "$data"
     [ -n "$email" ] && set -- "$@" --email "$email"
+    [ -n "$ip_val" ] && set -- "$@" --public-ip "$ip_val"
     [ -f "$conf" ] && set -- "$@" --force
     out="$("$bin" "$@")" || fail "crabployd init failed" "Run it by hand to see why: $bin init --host $host"
     key="$(printf '%s\n' "$out" | sed -n 's/^Bootstrap key.*: \(cb_[0-9a-f]*\)$/\1/p')"
     [ -n "$key" ] || fail "could not read the bootstrap key from crabployd init"
+  fi
+  # a re-run can add (or, with --public-ip, change) the public address of an existing config
+  if [ -n "$ip_val" ] && [ -z "$key" ]; then
+    if ! grep -q '^public_ip' "$conf"; then
+      printf 'public_ip = "%s"\n' "$ip_val" >> "$conf"
+    elif [ -n "$public_ip" ]; then
+      sed -i "s|^public_ip *=.*|public_ip = \"$ip_val\"|" "$conf"
+    fi
   fi
   chown crabploy:crabploy "$conf"; chmod 0600 "$conf"
   cat > "$unit.new" <<UNIT
@@ -219,6 +250,9 @@ UNIT
     say "The key was shown when this server was first set up and is not printed again."
     say "Lost it? Make a new one (this replaces the old one): re-run this command with --new-key"
   fi
+  if [ -n "$ip_val" ]; then
+    say "No domain for an app yet? Put  domain = \"auto\"  in its crabploy.toml: it gets a generated name for $ip_val (no DNS needed)."
+  fi
 }
 
 # --- helpers (defined as functions so main stays readable) -------------------------------------
@@ -231,6 +265,25 @@ port_owner() {
   elif command -v lsof >/dev/null 2>&1; then
     lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR==2 {print $1}'
   fi
+}
+
+# the address this machine uses to reach the internet (empty if it cannot be worked out)
+detect_public_ip() {
+  command -v ip >/dev/null 2>&1 || return 0
+  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9][0-9.]*\).*/\1/p' | head -n1
+}
+
+# true for an IPv4 address that is not private, loopback, link-local or carrier-grade NAT
+is_public_ipv4() {
+  printf '%s' "$1" | awk -F. '
+    NF != 4 { exit 1 }
+    { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1 }
+    $1 == 10 || $1 == 127 || $1 == 0 || $1 >= 224 { exit 1 }
+    $1 == 169 && $2 == 254 { exit 1 }
+    $1 == 172 && $2 >= 16 && $2 <= 31 { exit 1 }
+    $1 == 192 && $2 == 168 { exit 1 }
+    $1 == 100 && $2 >= 64 && $2 <= 127 { exit 1 }
+    { exit 0 }'
 }
 
 have_local_ip() {

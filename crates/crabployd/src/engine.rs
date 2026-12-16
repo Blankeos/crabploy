@@ -74,9 +74,16 @@ pub fn image_ref(image: &str, tag: &str) -> String {
 /// Run a deploy. On success the new version is live; on any error the old one still serves.
 pub async fn run_deploy(
     state: &Arc<State>,
-    input: DeployInput,
+    mut input: DeployInput,
     tx: &Events,
 ) -> Result<DeployOk, ErrorBody> {
+    if input.spec.domain == crabploy_types::AUTO_DOMAIN {
+        input.spec.domain = state.generated_domain(&input.spec.name).map_err(|m| {
+            ErrorBody::new(code::BAD_REQUEST, m).hint(
+                "A generated domain needs the server's public IP; see `public_ip` in server.toml.",
+            )
+        })?;
+    }
     let spec = &input.spec;
     spec.validate()
         .map_err(|m| ErrorBody::new(code::BAD_REQUEST, m))?;

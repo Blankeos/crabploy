@@ -79,6 +79,7 @@ Order: (1) slice 1 engine end to end, (2) `crabploy.toml` expressive enough for 
 | **T4** | Files shipped with the app (G4) and input/secret generators (G6) | ⏳ After T3 |
 | **T5** | Several routes per service and path routing (G8, G9) | ⏳ After T4 |
 | **T6** | Converter outputs (adminer, directus, nginx, plausible, rybbit) as the first multi-service test targets | ⏳ With T3 |
+| **T8** | Generated domains: `domain = "auto"` gives `<app>.<ip-with-dashes>.sslip.io`, `--host auto` for the API, `public_ip` detection ([ADR 0023](../adr/0023-generated-domains-wildcard-dns.md)) | ✅ **Done 2026-12-18** for HTTP routing: tested with real containers and on a systemd VM. 🟡 HTTPS on these names is not verified: see N9 |
 | **T7** | Deploy ledger on a real server | 🧑 Needs a VPS, two DNS names, a registry login and the release assets: see [`../guides/deploy-ledger.md`](../guides/deploy-ledger.md) |
 
 ## 🔎 Tasks found while building (not in the original plan)
@@ -91,6 +92,7 @@ Order: (1) slice 1 engine end to end, (2) `crabploy.toml` expressive enough for 
 | **N5** | 🧑 **Run the server installer on amd64** and on Ubuntu. Only Debian 12 arm64 has been tested. | The release build only produced arm64 here. |
 | **N6** | 🧑 **Pick a license** for the repo. Cargo manifests have no `license` yet because none was chosen. | Needed before making the repo public. |
 | **N7** | 🦀 **`crabploy` shows cert status in `status`** (issued, pending, failing and why). | With TLS on, "why is my site not on HTTPS yet" is the most likely first question. |
+| **N9** | 🧑 **Real Let's Encrypt certificate for a generated name.** On a public VPS: install with `--host auto`, deploy an app with `domain = "auto"`, and check that `https://deploy.<ip>.sslip.io` and the app's name get valid certificates. Also read sslip.io's own page (the fetch only returned a redirect) and check Let's Encrypt IP-address certificates as an alternative. | ADR 0023: nothing about real issuance for these names is verified yet, and they share one rate limit with all of the provider's users. This is the quickest test on a bare VPS with no domain. |
 | **N8** | 🦀 **CI: also run the Pebble and installer tests.** CI already runs the Docker tests on GitHub's Linux; the Pebble test needs the `ghcr.io/letsencrypt/pebble` image and port 5002. | Keep the TLS path from rotting. |
 
 ## 🧑 What is needed from the owner, and when
