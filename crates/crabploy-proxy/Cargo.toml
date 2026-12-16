@@ -1,20 +1,18 @@
 [package]
-name = "crabploy-proxy-spike"
-version = "0.0.0"
-edition = "2021"
+name = "crabploy-proxy"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
 publish = false
-description = "Throwaway spike for ADR 0012: can our own Rust proxy do TLS+ACME, host routing, zero-downtime swap?"
-
-# Standalone on purpose: not part of the future Cargo workspace (task F2).
-[workspace]
+description = "Crabploy proxy: TLS + ACME, host routing, health-checked zero-downtime swap with draining (ADR 0012)."
 
 [lib]
-name = "spike_proxy"
+name = "crabploy_proxy"
 path = "src/lib.rs"
 
-[[bin]]
-name = "spike-proxy"
-path = "src/main.rs"
+[[example]]
+name = "demo"
+path = "examples/demo/main.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "signal"] }
@@ -34,10 +32,3 @@ serde_json = "1"
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-
-[profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true

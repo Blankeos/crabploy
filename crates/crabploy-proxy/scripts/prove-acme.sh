@@ -28,7 +28,7 @@ for i in $(seq 1 30); do curl -sk https://localhost:14000/dir >/dev/null && brea
 cargo build --release --quiet
 python3 scripts/backend.py A 9101 & A_PID=$!
 python3 scripts/backend.py B 9102 & B_PID=$!
-./target/release/spike-proxy --http 0.0.0.0:5002 --https 127.0.0.1:5443 --admin 127.0.0.1:9900 \
+./target/release/examples/demo --http 0.0.0.0:5002 --https 127.0.0.1:5443 --admin 127.0.0.1:9900 \
   --acme-directory https://localhost:14000/dir --acme-root pebble/certs/pebble.minica.pem \
   --acme-email spike@example.com --state "$WORK/state" 2> "$WORK/proxy.log" & PROXY_PID=$!
 sleep 1
@@ -61,6 +61,6 @@ echo "          requests during the wait: ok=$OK failed=$FAIL"
 echo "          serial before: $S1"
 echo "          serial after : ${CHANGED:-<unchanged>}"
 kill -0 "$PROXY_PID" 2>/dev/null && echo "          proxy PID $PROXY_PID is the same process (no restart)"
-echo "IDLE RAM (full proxy: HTTP+HTTPS+ACME+2 certs, after the loop, macOS RSS): $(ps -o rss= -p "$PROXY_PID" | tr -d " ") KB; binary $(stat -f %z target/release/spike-proxy 2>/dev/null || stat -c %s target/release/spike-proxy) bytes"
+echo "IDLE RAM (full proxy: HTTP+HTTPS+ACME+2 certs, after the loop, macOS RSS): $(ps -o rss= -p "$PROXY_PID" | tr -d " ") KB; binary $(stat -f %z target/release/demo 2>/dev/null || stat -c %s target/release/demo) bytes"
 echo "--- proxy log ---"; cat "$WORK/proxy.log"
 [ -n "$CHANGED" ] && [ "$FAIL" = 0 ] && echo "RESULT: PROVED" || { echo "RESULT: NOT PROVED"; exit 1; }

@@ -6,11 +6,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use spike_proxy::acme::{renew_loop, Acme, AcmeConfig};
-use spike_proxy::admin::serve_admin;
-use spike_proxy::router::Router;
-use spike_proxy::server::{serve_http, serve_https, HttpOpts};
-use spike_proxy::tls::CertStore;
+use crabploy_proxy::acme::{renew_loop, Acme, AcmeConfig};
+mod admin;
+use admin::serve_admin;
+use crabploy_proxy::router::Router;
+use crabploy_proxy::server::{serve_http, serve_https, HttpOpts};
+use crabploy_proxy::tls::CertStore;
 use tokio::net::TcpListener;
 
 fn arg(args: &[String], name: &str) -> Option<String> {

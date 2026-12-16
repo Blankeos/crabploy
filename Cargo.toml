@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/crabploy-types", "crates/crabploy-proxy", "crates/crabployd", "crates/crabploy"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+repository = "https://github.com/Blankeos/crabploy"
+
+# Release builds are tuned for size and low idle RAM (ADR 0020).
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

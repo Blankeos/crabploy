@@ -8,6 +8,9 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use crabploy_proxy::router::Router;
+use crabploy_proxy::server::{serve_http, HttpOpts};
+use crabploy_proxy::tls::CertStore;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -15,9 +18,6 @@ use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use spike_proxy::router::Router;
-use spike_proxy::server::{serve_http, HttpOpts};
-use spike_proxy::tls::CertStore;
 use tokio::net::TcpListener;
 
 /// A backend app. `/up` follows `healthy`; `/slow` takes 1.5 s; `/echo` returns the

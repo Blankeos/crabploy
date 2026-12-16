@@ -93,7 +93,7 @@ impl CertStore {
         self.get(host).is_some()
     }
 
-    #[allow(deprecated)] // ring default_provider: post-quantum groups are irrelevant for the spike
+    #[allow(deprecated)] // ring default_provider is flagged "no post-quantum"; we accept that to stay small (no aws-lc-rs, ADR 0020). Revisit later.
     pub fn server_config(self: &Arc<Self>) -> Arc<rustls::ServerConfig> {
         let provider = Arc::new(ring_provider::default_provider());
         let mut cfg = rustls::ServerConfig::builder_with_provider(provider)

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::*;
+use crabploy_proxy::health::HealthOpts;
 use hyper::StatusCode;
-use spike_proxy::health::HealthOpts;
 
 fn fast_health() -> HealthOpts {
     HealthOpts {

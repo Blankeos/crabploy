@@ -1,0 +1,10 @@
+[package]
+name = "crabploy"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+description = "The Crabploy client CLI."
+
+[dependencies]
+crabploy-types = { path = "../crabploy-types" }

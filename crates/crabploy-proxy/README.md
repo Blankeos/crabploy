@@ -1,12 +1,12 @@
-# 🧪 Proxy spike (ADR 0012, task F1)
+# 🦀 crabploy-proxy (ADR 0012; started as the F1 spike)
 
-A throwaway, standalone crate that answers one question: **can our own small Rust proxy do the job?** (Answer: yes. There is no fallback; see ADR 0012.) It is not the product and is not part of the future workspace (F2).
+The proxy library used by the daemon: TLS + ACME, host routing, health-checked zero-downtime swap with draining. It began as the F1 spike (answer: yes, our own proxy works) and is now a workspace crate. `examples/demo` is the old spike binary, kept for the Pebble and RAM scripts.
 
 About 1,200 lines of Rust: `hyper` 1 + `hyper-util` (HTTP/1.1 server and client), `tokio-rustls` 0.26 on `rustls` 0.23 (`ring`), `instant-acme` 0.8.6 (ACME, HTTP-01), `x509-parser`, `arc-swap`.
 
 ## Run it
 ```bash
-cd spike/proxy
+cd crates/crabploy-proxy
 cargo test                      # 19 tests: routing, forwarding, swap, drain, broken target, TLS rules
 ./scripts/prove-acme.sh         # real ACME order + renewal against Pebble (needs docker, curl, python3, openssl)
 ./scripts/measure-ram.sh 60     # idle RSS of a release build

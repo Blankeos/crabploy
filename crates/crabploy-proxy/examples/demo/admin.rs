@@ -18,8 +18,8 @@ use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use tokio::net::TcpListener;
 
-use crate::health::HealthOpts;
-use crate::router::Router;
+use crabploy_proxy::health::HealthOpts;
+use crabploy_proxy::router::Router;
 
 #[derive(Deserialize)]
 struct PutRoute {

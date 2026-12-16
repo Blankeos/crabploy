@@ -1,0 +1,11 @@
+[package]
+name = "crabployd"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+description = "The Crabploy daemon: API, deploy engine and proxy in one small process."
+
+[dependencies]
+crabploy-types = { path = "../crabploy-types" }
+crabploy-proxy = { path = "../crabploy-proxy" }

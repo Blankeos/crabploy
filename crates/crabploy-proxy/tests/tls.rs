@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
+use crabploy_proxy::health::HealthOpts;
+use crabploy_proxy::server::{serve_https, HttpOpts};
+use crabploy_proxy::tls::CertEntry;
 use rustls::pki_types::{CertificateDer, ServerName};
-use spike_proxy::health::HealthOpts;
-use spike_proxy::server::{serve_https, HttpOpts};
-use spike_proxy::tls::CertEntry;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
@@ -37,6 +37,7 @@ fn connector(trusted: &[CertificateDer<'static>]) -> TlsConnector {
     for c in trusted {
         roots.add(c.clone()).unwrap();
     }
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -129,9 +130,11 @@ async fn a_renewed_cert_is_served_to_new_connections_without_a_restart() {
     let (old, old_der) = self_signed("a.test");
     let old_serial = old.serial_hex.clone();
     p.store.put("a.test", old);
-    assert!(https_get(addr, "a.test", "a.test", &[old_der.clone()])
-        .await
-        .is_ok());
+    assert!(
+        https_get(addr, "a.test", "a.test", std::slice::from_ref(&old_der))
+            .await
+            .is_ok()
+    );
 
     let (new, new_der) = self_signed("a.test");
     assert_ne!(old_serial, new.serial_hex);
