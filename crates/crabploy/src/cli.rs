@@ -20,7 +20,7 @@ use crate::output::{exit_code_for, Out};
 #[derive(Parser)]
 #[command(
     name = "crabploy",
-    version,
+    version = env!("CRABPLOY_VERSION"),
     about = "Deploy apps to your own server. Built for people and for agents."
 )]
 pub struct Cli {

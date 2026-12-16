@@ -1,0 +1,136 @@
+# Release builds (task Z2, ADR 0018): static Linux binaries for the client and the daemon, the
+# macOS client, a checksums file and the two installer scripts, all attached to one release.
+#
+#   - Push a tag like v0.1.0 -> builds everything and creates the GitHub release.
+#   - Run it by hand (workflow_dispatch) -> builds everything and uploads the result as the
+#     `dist` workflow artifact only. No tag and no release is created; use this as a dry run.
+#
+# Actions are pinned by commit SHA (the comment names the version). Update them with
+# `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux binaries are static (musl) so they run on any distribution, with no libc
+          # version to match. They are built natively on a runner of the same CPU.
+          - { name: linux-amd64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl, daemon: true }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, daemon: true }
+          # The daemon only makes sense on a Linux server, so macOS gets the client only.
+          - { name: darwin-arm64, os: macos-15, target: aarch64-apple-darwin, daemon: false }
+          - { name: darwin-amd64, os: macos-15-intel, target: x86_64-apple-darwin, daemon: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: Install the musl C toolchain
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build
+        env:
+          CRABPLOY_GIT_SHA: ${{ github.sha }}
+        run: |
+          pkgs="-p crabploy"
+          if [ "${{ matrix.daemon }}" = "true" ]; then pkgs="$pkgs -p crabployd"; fi
+          # shellcheck disable=SC2086 # $pkgs is a short list of flags, split on purpose
+          cargo build --release --locked --target "${{ matrix.target }}" $pkgs
+      - name: Collect and smoke-test
+        run: |
+          mkdir -p dist
+          rel="target/${{ matrix.target }}/release"
+          cp "$rel/crabploy" "dist/crabploy-${{ matrix.name }}"
+          if [ "${{ matrix.daemon }}" = "true" ]; then cp "$rel/crabployd" "dist/crabployd-${{ matrix.name }}"; fi
+          # The runner has the same CPU as the target, so the binaries can run here.
+          for f in dist/*; do
+            echo "== $f"; "$f" --version
+          done
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            for f in dist/*; do
+              file "$f" | grep -q "statically linked" || { echo "not statically linked: $f"; file "$f"; exit 1; }
+            done
+          fi
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: checksums and release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # only this job may create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: dist
+      - name: Assemble the release assets
+        run: |
+          cp scripts/install/install-server.sh scripts/install/install-client.sh dist/
+          chmod +x dist/*
+          cd dist
+          # Every asset the installers ask for must exist; a missing one fails the release here.
+          for want in crabploy-linux-amd64 crabploy-linux-arm64 crabploy-darwin-amd64 crabploy-darwin-arm64 \
+                      crabployd-linux-amd64 crabployd-linux-arm64 install-server.sh install-client.sh; do
+            [ -f "$want" ] || { echo "missing release asset: $want"; exit 1; }
+          done
+          sha256sum crabploy* install-*.sh > checksums.txt
+          cat checksums.txt
+          ls -l
+      - name: Check the tag matches the crate version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          crate="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          tag="${GITHUB_REF_NAME#v}"
+          # a pre-release tag such as v0.2.0-rc.1 builds the crate version 0.2.0
+          [ "${tag%%-*}" = "$crate" ] || { echo "tag $GITHUB_REF_NAME does not match the crate version $crate"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Create the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $flags

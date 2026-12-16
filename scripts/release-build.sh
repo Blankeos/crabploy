@@ -7,6 +7,9 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p dist
 rm -f dist/crabploy* dist/checksums.txt dist/install-*.sh
+# stamped into `--version` (see crates/*/build.rs)
+CRABPLOY_GIT_SHA="$(git rev-parse --short=12 HEAD 2>/dev/null || true)"
+export CRABPLOY_GIT_SHA
 
 arch="$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)"
 case "$arch" in
@@ -16,7 +19,7 @@ case "$arch" in
 esac
 echo "Building static linux-$larch binaries in a container ..."
 docker run --rm -v "$PWD":/work -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-release-target:/target \
-  -e CARGO_TARGET_DIR=/target -e "TRIPLE=$triple" -w /work rust:1-bookworm sh -c '
+  -e CARGO_TARGET_DIR=/target -e "TRIPLE=$triple" -e CRABPLOY_GIT_SHA -w /work rust:1-bookworm sh -c '
     set -e
     apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null
     rustup target add "$TRIPLE" >/dev/null
