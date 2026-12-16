@@ -1,0 +1,60 @@
+---
+title: How it fits together
+description: What lives on the server, what lives on your laptop, and how git fits in.
+---
+
+Crabploy has two sides. Learning which side does what makes everything else easy.
+
+> [!NOTE]
+> 🚧 **Planned.** This is the agreed design, not shipped software.
+
+## 🖥️ On the server: the daemon
+
+Each server runs its **own** small daemon. It:
+
+- runs your apps and gives them HTTPS,
+- remembers what is running (it is the source of truth for *running*),
+- deletes expired previews on a timer,
+- refuses to destroy protected apps without an explicit flag.
+
+Servers do **not** form a cluster. Each one works alone, even if the others are down.
+
+## 💻 On your machine: the CLI
+
+The CLI (`crabploy`) is a client. Install it on your laptop, in CI, or anywhere an agent works. You point it at a server, log in, and give commands:
+
+```bash
+crabploy login
+crabploy deploy
+```
+
+Anything you can do by hand, an agent can do the same way, with `--json` output.
+
+## 📚 In git: what you want
+
+Your repo describes what you **intend** to run. The daemon knows what is **actually** running. When you want to see the gap:
+
+```bash
+crabploy status   # sketch: shows intended vs running
+```
+
+Crabploy only *shows* the gap. It never closes it for you. You decide, then deploy or `destroy`.
+
+## 🗺️ Many servers
+
+A light **registry** ties servers together so you can see which app runs where. Where that registry lives (a git file, the daemon, or both) is still being decided. See [What is decided](/status).
+
+## 🔁 Picture it
+
+```text
+ your laptop / CI / agent            your server(s)
+ ┌──────────────────────┐   login    ┌────────────────────────┐
+ │  crabploy (CLI)      │ ─────────▶ │  crabployd (daemon)    │
+ │  + your git repo     │  commands  │  runs apps, HTTPS,     │
+ │  (what you intend)   │ ◀───────── │  previews, backups     │
+ └──────────────────────┘   --json   │  (what is running)     │
+                                     └────────────────────────┘
+```
+
+> [!NOTE]
+> `crabployd` and `crabploy status` are working names for this design sketch.

@@ -1,0 +1,36 @@
+---
+title: Login and API keys
+description: How people and CI get access to a Crabploy server.
+---
+
+> [!NOTE]
+> 🚧 **Planned.** Direction agreed. Details like roles and token rotation are still open (see [What is decided](/status)).
+
+Haloy gives each server a single token that does everything. Crabploy starts somewhere simpler and safer.
+
+## 🙋 For people: `crabploy login`
+
+You sign in once from the CLI. The login is meant to be simple but secure. Your session is stored on your machine, so you don't paste a secret into every command.
+
+```bash
+crabploy login
+```
+
+## 🤖 For CI: API keys
+
+Pipelines can't sign in interactively, so they use **API keys**. You create them **on the server**, give one to your CI, and revoke it later if needed.
+
+```bash
+# sketch, run on the server
+crabploy keys create --name github-actions
+crabploy keys revoke github-actions
+```
+
+> [!TIP]
+> An API key is **one option** for CI, not the main way in. People use login. Machines use keys.
+
+## 🔒 Good to know
+
+- Keys belong to the server, so one server's key never opens another.
+- A shared "do everything" token is not the default path.
+- Who can do what (for example, read-only users) and an audit log are still being designed.

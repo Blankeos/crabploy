@@ -1,0 +1,49 @@
+---
+title: Commands
+description: A high-level map of the Crabploy CLI. Planned, not final.
+---
+
+> [!NOTE]
+> 🚧 **Planned.** This is a map of what the CLI is meant to cover. Exact names and flags are not final, and nothing here is built yet.
+
+## 🤖 Rules every command follows
+
+- **`--json`** prints structured output you can parse.
+- **No unskippable prompts.** Anything that could ask a question also has a flag for the answer.
+- **Acts only on what you name.** No command touches a target you didn't point at.
+
+## 📋 The map
+
+| Command | What it does | Status |
+| --- | --- | --- |
+| `crabploy login` | Sign in to a server from the CLI | Planned |
+| `crabploy deploy` | Deploy the app in the current folder | Planned |
+| `crabploy rollback` | Go back to the last good deploy | Planned |
+| `crabploy status` | Show what is running, and how it differs from git | Planned |
+| `crabploy destroy <app>` | Remove an app. Protected apps refuse without an explicit flag | Planned |
+| `crabploy cleanup` | Delete expired previews now. Add `--dry-run` to see first | Planned |
+| `crabploy keys` | Create and revoke API keys for CI (on the server) | Planned |
+
+## 🔎 Example: preview what cleanup would do
+
+```bash
+crabploy cleanup --dry-run --json
+```
+
+```json
+{
+  "dry_run": true,
+  "would_delete": [
+    { "app": "web-pr-42", "label": "preview", "expired_at": "2026-12-01T09:00:00Z" }
+  ]
+}
+```
+
+> [!NOTE]
+> The JSON above shows the *idea* of the output, not a final format.
+
+## ➡️ Go deeper
+
+- [Login and API keys](/access)
+- [Preview deployments](/previews)
+- [Safe by default](/safety)

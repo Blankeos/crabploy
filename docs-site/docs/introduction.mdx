@@ -1,0 +1,39 @@
+---
+title: Introduction
+description: What Crabploy is, who it is for, and the one rule it follows.
+---
+
+**Crabploy** (crab + deploy) puts your apps on your own server, from the command line. It is written in Rust, and it is built so that a person *or an agent* can run it with no clicking around.
+
+> [!WARNING]
+> 🚧 Crabploy is in the design stage. There is no release yet. Everything on this site describes what we **decided**, and pages mark anything not built as **Planned**. Command names and flags can still change.
+
+## 🧭 The one rule
+
+> Keep deploys simple. If a feature needs a bigger tool to explain it, it doesn't ship.
+
+That is the whole product philosophy. In practice it means:
+
+- 💻 **CLI first.** The terminal is the main way in. No dashboard you have to learn.
+- 🤖 **Agent friendly.** Every command can print JSON (`--json`) and never stops to ask a question you can't skip.
+- 🪶 **Small.** One small daemon per server. No clusters, no orchestration.
+- 🛟 **Recoverable.** A server can be rebuilt on a fresh VPS from git plus off-server backups.
+
+## 👀 Who it's for
+
+You run your own apps on one or a few VPS machines. You like how easy Dokploy feels, but you want to drive it from a terminal (or from an agent), and you don't want the extra features that make a deploy tool heavy.
+
+## 🧩 The shape, in three parts
+
+1. **A daemon** runs on each server. It runs your apps, handles HTTPS, and remembers what is running.
+2. **A CLI** runs on your laptop (or any machine). It talks to the daemon.
+3. **Your git repo** says what you *want* to be running. The daemon says what *is* running. The CLI shows you the difference.
+
+Read [How it fits together](/how-it-fits) for the picture, or jump to the [Quickstart](/quickstart).
+
+## 🚫 What it will not be
+
+- Not Kubernetes or Swarm, and not a clustering system.
+- Not a tool that quietly "fixes" differences behind your back. Things are only removed when you say `destroy`.
+- Not a system with automatic failover in v1. Fast, documented recovery comes first.
+- Not a feature-packed platform. Fewer things, done well.

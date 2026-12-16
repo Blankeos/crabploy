@@ -1,0 +1,31 @@
+---
+title: Preview deployments
+description: A live copy per pull request that cleans itself up.
+---
+
+> [!NOTE]
+> 🚧 **Planned.** This behavior is decided. The commands are a sketch.
+
+A **preview** is a temporary copy of your app for one pull request, so you can click around before you merge.
+
+## ⏳ The key idea: the server owns the timer
+
+Most setups rely on CI to delete previews when a PR closes. When CI breaks, those previews pile up and eat RAM. Crabploy avoids that.
+
+- 🔖 Every preview is created with a **preview label** and an **expiry time**.
+- 🔁 Each new push to the PR **resets** the expiry. The default is about **7 days**.
+- ⏰ A timer in the **daemon** deletes expired previews. It works even if CI is gone.
+- 🧹 `crabploy cleanup` does the same thing by hand. Use `--dry-run` to look first.
+
+```bash
+crabploy cleanup --dry-run
+crabploy cleanup
+```
+
+## 🧯 Safe by construction
+
+**Only things labeled as previews can ever expire.** A production app or a database has no preview label, so no timer will ever touch it.
+
+## 🤝 What CI does
+
+CI can still call `destroy` when a PR closes. That is **optional**. It just tidies up sooner than the timer would.

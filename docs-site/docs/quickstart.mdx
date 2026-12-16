@@ -1,0 +1,70 @@
+---
+title: Quickstart
+description: The planned path from a blank VPS to a deployed app.
+---
+
+> [!NOTE]
+> 🚧 **Planned.** This is the flow we are designing for. The commands below are a sketch: names and flags may change before release.
+
+You will need a VPS you can SSH into, and a container-based app.
+
+<Steps>
+  <Step title="Install the daemon on your server">
+
+One command on a fresh VPS sets up the daemon, HTTPS and a first admin login.
+
+```bash
+# sketch: the real install command doesn't exist yet
+crabploy server install
+```
+
+  </Step>
+  <Step title="Install the CLI on your machine">
+
+```bash
+# sketch: install method (cargo, a release binary, ...) is not decided
+cargo install crabploy
+```
+
+  </Step>
+  <Step title="Log in">
+
+Point the CLI at your server and sign in. This is the only setup a person needs.
+
+```bash
+crabploy login
+```
+
+  </Step>
+  <Step title="Deploy">
+
+From your project folder:
+
+```bash
+crabploy deploy
+```
+
+Add `--json` and the result is easy for scripts and agents to read.
+
+```bash
+crabploy deploy --json
+```
+
+  </Step>
+  <Step title="Roll back if it goes wrong">
+
+A failed deploy never replaces a working one. If a good deploy turns out bad, go back:
+
+```bash
+crabploy rollback   # sketch
+```
+
+  </Step>
+</Steps>
+
+## 🎯 What "done" looks like for v1
+
+The first milestone is proven on a real VPS with **TLS**, a **curl loop running during a deploy** (no dropped requests), a **deliberately broken deploy** that leaves the old version running, and a **rollback**.
+
+> [!TIP]
+> Want the exact scope? See [What is decided](/status).

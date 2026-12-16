@@ -1,0 +1,32 @@
+---
+title: What is decided
+description: A plain list of what is settled and what is still open.
+---
+
+This page is the honest status. The full reasoning lives in the [ADRs](https://github.com/blankeos/crabploy/tree/main/docs/adr) in the repo.
+
+## ✅ Decided
+
+- 🦀 **Rust, CLI first**, with agent-friendly output (`--json`, no unskippable prompts).
+- 🧱 **A full Rust replacement.** Crabploy does not wrap or reuse another deploy tool.
+- 🖥️ **One independent daemon per server**, tied together by a light registry. No clustering.
+- 📍 **The daemon is the source of truth for what is running.** Git records what you intend.
+- 🚫 **No reconcile engine.** No `plan`/`apply`. Things are removed only by `destroy`.
+- 🔖 **Previews are first-class** and expire on a daemon-owned timer.
+- 🛡️ **Protected apps** refuse `destroy` without an explicit flag.
+- 🛟 **Rebuild over failover.** You can rebuild a server from git plus off-server backups.
+- 🔑 **Login for people (`crabploy login`), API keys for CI** that you create on the server.
+- 🎯 **Simple on the server and simple on the client.** Convenient wherever you run it.
+
+## ❓ Still open
+
+- 👥 Roles, token rotation and where audit logs go.
+- 🔐 How environment variables work with varlock and secretspec.
+- 🌐 Which proxy sits in front of apps.
+- 🗂️ Where the registry lives (git, the daemon, or both).
+- 📈 How much monitoring is built in.
+- 💾 The exact database backup and restore flow.
+- 🎯 The smallest first milestone.
+
+> [!TIP]
+> Have an opinion on something open? [Open an issue](https://github.com/blankeos/crabploy/issues).

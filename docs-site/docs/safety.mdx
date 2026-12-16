@@ -1,0 +1,34 @@
+---
+title: Safe by default
+description: Protected apps, explicit destroy, and no surprise changes.
+---
+
+> [!NOTE]
+> 🚧 **Planned.** The rules are decided. The flag names are a sketch.
+
+Deleting a database by accident is the worst thing a deploy tool can do. Crabploy makes that hard.
+
+## 🛡️ Protected apps
+
+Databases, and anything you mark **protected**, refuse `destroy` unless you pass an explicit flag.
+
+```bash
+crabploy destroy my-db
+# refuses: "my-db is protected"
+
+crabploy destroy my-db --i-know-this-deletes-data   # sketch
+```
+
+- The flag is long and deliberate. There's no short version.
+- `--yes` does **not** unlock it, so an agent that auto-confirms can't wipe data by accident.
+- The server remembers what is protected, so the rule applies no matter who or what calls.
+
+## 🎯 Acts only on what you name
+
+Crabploy has **no** `plan`/`apply`, and it never tries to "fix" differences between git and the server on its own. It shows you the difference. You decide what to do.
+
+Things are removed **only** with an explicit `destroy`.
+
+## 🔖 Previews are the one exception
+
+Preview apps expire on a timer, because they are labeled as previews from the start. Nothing else ever expires. See [Preview deployments](/previews).
