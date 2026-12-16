@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use crabploy_proxy::router::Router;
+use crabploy_proxy::tls::CertStore;
 
 use crate::config::Config;
 use crate::docker::Docker;
@@ -14,6 +15,7 @@ pub struct State {
     pub store: Store,
     pub docker: Docker,
     pub router: Arc<Router>,
+    pub certs: Arc<CertStore>,
     deploying: Mutex<HashSet<String>>,
 }
 
@@ -30,12 +32,19 @@ impl Drop for DeployGuard {
 }
 
 impl State {
-    pub fn new(cfg: Config, store: Store, docker: Docker, router: Arc<Router>) -> Arc<Self> {
+    pub fn new(
+        cfg: Config,
+        store: Store,
+        docker: Docker,
+        router: Arc<Router>,
+        certs: Arc<CertStore>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             cfg,
             store,
             docker,
             router,
+            certs,
             deploying: Mutex::new(HashSet::new()),
         })
     }

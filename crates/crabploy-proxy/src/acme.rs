@@ -22,7 +22,8 @@ pub struct AcmeConfig {
     pub directory_url: String,
     /// Extra trusted root for the ACME server itself (Pebble's test CA). None = public roots.
     pub root_pem: Option<PathBuf>,
-    pub contact_email: String,
+    /// Optional contact for Let's Encrypt (expiry notices).
+    pub contact_email: Option<String>,
     /// Where the account key lives, so restarts reuse the account.
     pub state_dir: PathBuf,
     /// Renew when less than this fraction of the lifetime is left.
@@ -63,11 +64,16 @@ impl Acme {
                         .await
                         .map_err(|e| e.to_string());
                 }
-                let contact = format!("mailto:{}", self.cfg.contact_email);
+                let contact = self
+                    .cfg
+                    .contact_email
+                    .as_ref()
+                    .map(|e| format!("mailto:{e}"));
+                let contacts: Vec<&str> = contact.iter().map(String::as_str).collect();
                 let (account, creds) = builder
                     .create(
                         &NewAccount {
-                            contact: &[contact.as_str()],
+                            contact: &contacts,
                             terms_of_service_agreed: true,
                             only_return_existing: false,
                         },
@@ -82,6 +88,15 @@ impl Acme {
                     serde_json::to_vec(&creds).map_err(|e| e.to_string())?,
                 )
                 .map_err(|e| e.to_string())?;
+                // The account key can order certificates for us: keep it private.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(
+                        &creds_path,
+                        std::fs::Permissions::from_mode(0o600),
+                    );
+                }
                 Ok(account)
             })
             .await

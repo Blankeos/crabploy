@@ -45,6 +45,7 @@ pub fn test_state(cfg: Config) -> Arc<State> {
         Store::open_memory().unwrap(),
         Docker::new(socket),
         Arc::new(crabploy_proxy::router::Router::new()),
+        crabploy_proxy::tls::CertStore::new(),
     )
 }
 
@@ -220,7 +221,14 @@ pub async fn start_daemon_with(cfg: Config, store: Store) -> Daemon {
     let socket =
         std::env::var("CRABPLOY_DOCKER_SOCKET").unwrap_or_else(|_| "/var/run/docker.sock".into());
     let router = Arc::new(crabploy_proxy::router::Router::new());
-    let state = State::new(cfg, store, Docker::new(socket), router.clone());
+    let certs = crabploy_proxy::tls::CertStore::new();
+    let state = State::new(
+        cfg,
+        store,
+        Docker::new(socket),
+        router.clone(),
+        certs.clone(),
+    );
     let api = start_api(state.clone()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = listener.local_addr().unwrap();
@@ -231,7 +239,7 @@ pub async fn start_daemon_with(cfg: Config, store: Store) -> Daemon {
     tokio::spawn(crabploy_proxy::server::serve_http(
         listener,
         router,
-        crabploy_proxy::tls::CertStore::new(),
+        certs,
         Arc::new(std::sync::RwLock::new(Default::default())),
         opts,
     ));

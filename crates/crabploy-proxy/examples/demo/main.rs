@@ -65,7 +65,9 @@ async fn main() {
             let cfg = AcmeConfig {
                 directory_url,
                 root_pem: arg(&args, "--acme-root").map(PathBuf::from),
-                contact_email: arg(&args, "--acme-email").unwrap_or("admin@example.com".into()),
+                contact_email: Some(
+                    arg(&args, "--acme-email").unwrap_or("admin@example.com".into()),
+                ),
                 state_dir: PathBuf::from(arg(&args, "--state").unwrap_or("./state".into())),
                 renew_fraction: arg(&args, "--renew-fraction")
                     .map(|s| s.parse().expect("--renew-fraction"))

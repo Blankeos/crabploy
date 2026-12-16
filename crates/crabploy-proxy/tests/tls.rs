@@ -11,7 +11,7 @@ use std::time::Duration;
 use common::*;
 use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::server::{serve_https, HttpOpts};
-use crabploy_proxy::tls::CertEntry;
+use crabploy_proxy::tls::{CertEntry, CertStore};
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -187,4 +187,42 @@ fn renewal_is_due_when_a_third_of_the_lifetime_is_left() {
     assert!(!e.due_for_renewal(e.not_before + life / 2, 1.0 / 3.0));
     assert!(e.due_for_renewal(e.not_before + life * 2 / 3 + 1, 1.0 / 3.0));
     assert_eq!(e.secs_until_due(e.not_after, 1.0 / 3.0), 0);
+}
+
+// ADR 0021 row "TLS: certs": certificates are loaded from disk, so a restart does not ask
+// Let's Encrypt again (its rate limits are real).
+#[test]
+fn certificates_survive_a_restart_and_broken_files_are_skipped() {
+    let dir =
+        std::env::temp_dir().join(format!("crabploy-certs-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (store, notes) = CertStore::with_dir(&dir);
+    assert!(notes.is_empty() && !store.has("a.test"));
+    let (entry, _) = self_signed("a.test");
+    let serial = entry.serial_hex.clone();
+    store.put("A.Test", entry); // host names are case-insensitive
+    assert!(dir.join("a.test.crt").exists() && dir.join("a.test.key").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join("a.test.key"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "private keys must not be readable by others");
+    }
+
+    // "restart": a new store over the same directory has the certificate again
+    std::fs::write(dir.join("broken.test.crt"), "not pem").unwrap();
+    std::fs::write(dir.join("broken.test.key"), "not pem").unwrap();
+    let (store2, notes) = CertStore::with_dir(&dir);
+    assert_eq!(store2.get("a.test").unwrap().serial_hex, serial);
+    assert!(!store2.has("broken.test"));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+
+    store2.remove("a.test");
+    assert!(!store2.has("a.test") && !dir.join("a.test.crt").exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }

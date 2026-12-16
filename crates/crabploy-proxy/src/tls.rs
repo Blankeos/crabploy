@@ -17,6 +17,8 @@ pub struct CertEntry {
     pub not_before: i64,
     pub not_after: i64,
     pub serial_hex: String,
+    /// The PEM text this entry was built from, kept so it can be saved to disk.
+    pub pem: Option<(String, String)>,
 }
 
 impl CertEntry {
@@ -41,6 +43,7 @@ impl CertEntry {
             not_before,
             not_after,
             serial_hex,
+            pem: Some((chain_pem.to_owned(), key_pem.to_owned())),
         })
     }
 
@@ -62,6 +65,9 @@ impl CertEntry {
 #[derive(Default)]
 pub struct CertStore {
     entries: ArcSwap<HashMap<String, Arc<CertEntry>>>,
+    /// When set, every certificate is also written here (`<host>.crt` and `<host>.key`, mode
+    /// 0600), so a restart reuses it instead of asking Let's Encrypt again (rate limits).
+    dir: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for CertStore {
@@ -75,7 +81,43 @@ impl CertStore {
         Arc::new(Self::default())
     }
 
-    pub fn put(&self, host: &str, entry: CertEntry) {
+    /// A store that persists to `dir` and starts with whatever certificates are already there.
+    /// Unreadable or broken files are skipped (and reported), never fatal.
+    pub fn with_dir(dir: &std::path::Path) -> (Arc<Self>, Vec<String>) {
+        let store = Arc::new(Self {
+            entries: ArcSwap::default(),
+            dir: Some(dir.to_owned()),
+        });
+        let mut notes = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let path = e.path();
+                let Some(host) = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".crt"))
+                else {
+                    continue;
+                };
+                let key_path = dir.join(format!("{host}.key"));
+                match (
+                    std::fs::read_to_string(&path),
+                    std::fs::read_to_string(&key_path),
+                ) {
+                    (Ok(chain), Ok(key)) => match CertEntry::from_pem(&chain, &key) {
+                        Ok(entry) => store.put_in_memory(host, entry),
+                        Err(err) => notes.push(format!("skipped certificate for {host}: {err}")),
+                    },
+                    _ => notes.push(format!(
+                        "skipped certificate for {host}: cannot read its files"
+                    )),
+                }
+            }
+        }
+        (store, notes)
+    }
+
+    fn put_in_memory(&self, host: &str, entry: CertEntry) {
         let host = host.to_ascii_lowercase();
         let entry = Arc::new(entry);
         self.entries.rcu(|cur| {
@@ -83,6 +125,43 @@ impl CertStore {
             next.insert(host.clone(), entry.clone());
             next
         });
+    }
+
+    /// Install a certificate and, if this store persists, save it. Persisting happens first,
+    /// so a crash right after never loses a certificate we just paid a rate-limit slot for.
+    pub fn put(&self, host: &str, entry: CertEntry) {
+        if let (Some(dir), Some((chain, key))) = (&self.dir, entry.pem.as_ref()) {
+            let host_l = host.to_ascii_lowercase();
+            let _ = std::fs::create_dir_all(dir);
+            for (ext, text) in [("crt", chain), ("key", key)] {
+                let path = dir.join(format!("{host_l}.{ext}"));
+                let tmp = dir.join(format!("{host_l}.{ext}.tmp"));
+                if std::fs::write(&tmp, text).is_ok() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ =
+                            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                    }
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+        }
+        self.put_in_memory(host, entry);
+    }
+
+    /// Forget a host (certificate and files), e.g. when its app is destroyed.
+    pub fn remove(&self, host: &str) {
+        let host = host.to_ascii_lowercase();
+        self.entries.rcu(|cur| {
+            let mut next = HashMap::clone(cur);
+            next.remove(&host);
+            next
+        });
+        if let Some(dir) = &self.dir {
+            let _ = std::fs::remove_file(dir.join(format!("{host}.crt")));
+            let _ = std::fs::remove_file(dir.join(format!("{host}.key")));
+        }
     }
 
     pub fn get(&self, host: &str) -> Option<Arc<CertEntry>> {

@@ -322,6 +322,7 @@ async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response
         ));
     };
     state.router.remove(&row.spec.domain);
+    state.certs.remove(&row.spec.domain);
     if let Ok(list) = state
         .docker
         .list_by_label(crate::docker::LABEL_APP, Some(app))

@@ -3,9 +3,12 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
+use crabploy_proxy::acme::{renew_loop, Acme, AcmeConfig};
 use crabploy_proxy::router::Router;
-use crabploy_proxy::server::{serve_http, HttpOpts};
+use crabploy_proxy::server::{serve_http, serve_https, HttpOpts};
+use crabploy_proxy::tls::CertStore;
 use tokio::net::TcpListener;
 
 use crate::config::Config;
@@ -13,13 +16,43 @@ use crate::docker::Docker;
 use crate::state::State;
 use crate::store::Store;
 
+/// After a failed issuance, wait this long before asking again: Let's Encrypt allows 5 failed
+/// validations per host per hour (docs/spec/verified.md).
+const ACME_RETRY: Duration = Duration::from_secs(15 * 60);
+/// How often the renewal loop looks for new hosts without a certificate.
+const ACME_POLL: Duration = Duration::from_secs(5);
+/// Renew when a third of the lifetime is left (Let's Encrypt's suggestion).
+const RENEW_FRACTION: f64 = 1.0 / 3.0;
+
 pub async fn run(cfg: Config) -> Result<(), String> {
     std::fs::create_dir_all(&cfg.data_dir)
         .map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&cfg.data_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let store = Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
     let docker = Docker::new(cfg.docker_socket.clone());
     let router = Arc::new(Router::new());
-    let state = State::new(cfg.clone(), store, docker, router.clone());
+    let certs = if cfg.tls {
+        let dir = cfg.certs_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let (certs, notes) = CertStore::with_dir(&dir);
+        for n in notes {
+            eprintln!("crabployd: {n}");
+        }
+        certs
+    } else {
+        CertStore::new()
+    };
+    let state = State::new(cfg.clone(), store, docker, router.clone(), certs.clone());
 
     if let Err(e) = state.docker.ping().await {
         eprintln!("crabployd: warning: {e}. Deploys will fail until Docker is reachable.");
@@ -39,7 +72,6 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     router.restore(&cfg.host, api_addr);
 
     let challenges = Arc::new(RwLock::new(HashMap::new()));
-    let certs = crabploy_proxy::tls::CertStore::new();
     let http = TcpListener::bind(cfg.http_listen)
         .await
         .map_err(|e| format!("bind {}: {e}", cfg.http_listen))?;
@@ -51,16 +83,42 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         http,
         router.clone(),
         certs.clone(),
-        challenges,
+        challenges.clone(),
         opts,
     ));
 
+    if cfg.tls {
+        let https = TcpListener::bind(cfg.https_listen)
+            .await
+            .map_err(|e| format!("bind {}: {e}", cfg.https_listen))?;
+        tokio::spawn(serve_https(https, router.clone(), certs.clone()));
+        let acme = Acme::new(
+            AcmeConfig {
+                directory_url: cfg.acme_directory.clone(),
+                root_pem: cfg.acme_root.clone(),
+                contact_email: cfg.acme_email.clone(),
+                state_dir: cfg.data_dir.join("acme"),
+                renew_fraction: RENEW_FRACTION,
+                retry_after: ACME_RETRY,
+            },
+            challenges,
+        );
+        // Issues for every routed host that has no certificate, renews before expiry, and never
+        // asks for a host the router does not serve.
+        tokio::spawn(renew_loop(acme, router.clone(), certs.clone(), ACME_POLL));
+    }
+
     eprintln!(
-        "crabployd {}: API host {} (api {}), http {}",
+        "crabployd {}: API host {} (api {}), http {}{}",
         env!("CARGO_PKG_VERSION"),
         cfg.host,
         api_addr,
-        cfg.http_listen
+        cfg.http_listen,
+        if cfg.tls {
+            format!(", https {}", cfg.https_listen)
+        } else {
+            ", TLS off".into()
+        }
     );
     shutdown_signal().await;
     eprintln!("crabployd: shutting down");
