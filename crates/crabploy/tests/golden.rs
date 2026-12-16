@@ -16,10 +16,13 @@ use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
+/// method, path, authorization header, body.
+type Request4 = (String, String, String, String);
+
 /// What the mock daemon saw.
 #[derive(Default, Clone)]
 struct Seen {
-    requests: Arc<Mutex<Vec<(String, String, String, String)>>>, // method, path, authorization, body
+    requests: Arc<Mutex<Vec<Request4>>>,
 }
 
 type Handler = Arc<dyn Fn(&str, &str) -> (u16, String) + Send + Sync>;
