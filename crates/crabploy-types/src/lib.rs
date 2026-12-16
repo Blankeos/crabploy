@@ -194,6 +194,9 @@ impl AppSpec {
         for v in &self.volumes {
             parse_volume(v)?;
         }
+        if !self.volumes.is_empty() && self.strategy == Strategy::BlueGreen {
+            return Err("an app with volumes must use strategy = \"recreate\": two copies cannot share one volume, so the old one has to stop first".into());
+        }
         for (what, argv) in [("command", &self.command), ("entrypoint", &self.entrypoint)] {
             if let Some(a) = argv {
                 if a.is_empty() || a.iter().any(|x| x.is_empty()) {
@@ -467,6 +470,7 @@ mod tests {
             "wal_level=logical".into(),
         ]);
         s.volumes = vec!["pgdata:/var/lib/postgresql/data".into()];
+        assert!(s.validate().is_err(), "volumes need the recreate strategy");
         s.strategy = Strategy::Recreate;
         assert!(s.validate().is_ok());
         let json = serde_json::to_string(&s).unwrap();

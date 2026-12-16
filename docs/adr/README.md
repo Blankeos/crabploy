@@ -52,6 +52,7 @@ What we didn't pick, and why.
 | 0019 | User docs use gittydocs | ✅ |
 | 0020 | Resource footprint: low RAM is a first-class goal | ✅ |
 | 0021 | Conformance tests from existing proxies (kamal-proxy, Haloy) | ✅ |
+| 0022 | Native templates; no Haloy importer | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

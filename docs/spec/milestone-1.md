@@ -286,3 +286,9 @@ Written 2026-12-18. Everything not listed here was built as described.
 - **Certificates:** saved to `/var/lib/crabploy/certs/<host>.crt|.key` (0600) the moment they are issued, and loaded at start, so a restart does not ask Let's Encrypt again. The ACME account key is also 0600. After a failed order the daemon waits 15 minutes before asking for that host again.
 - **Release assets:** `crabployd-linux-<arch>`, `crabploy-linux-<arch>`, `crabploy-darwin-<arch>`, `checksums.txt`, `install-server.sh`, `install-client.sh`. `CRABPLOY_BASE_URL` points the installers at another location (a local folder with `file://` works, which is how they were tested).
 - **Not done in slice 1:** HTTP/2 (P2), a real Let's Encrypt order (P1), amd64 and Ubuntu installer runs (N5), refreshing a container's address if Docker changes it (N1).
+
+### Added after the first build (2026-12-18): apps that run together
+- `crabploy.toml` and the API gained: an optional `domain` (an app without one is internal: no route, no certificate, reachable by other apps as `<app>:<port>`), `health = "tcp"`, `command` and `entrypoint` as argv, named `volumes`, `strategy` (`bluegreen` or `recreate`; apps with volumes default to `recreate` and an explicit `bluegreen` with a volume is refused), `${VAR}` / `${VAR:-default}` / `$${X}` interpolation in `image`, `domain`, `command`, `entrypoint` and `[env]` values, and `env` as a table of values as well as a list of names.
+- Every container gets a network alias equal to its app name. Named volumes are created as `crabploy_<app>_<volume>` and are deleted only by `destroy`.
+- `crabploy deploy --dry-run` prints what would be sent (variable names only) and needs no server.
+- Details, gaps and what is not built (multi-service in one file, per-app networks, shipped files, routes): [`templates.md`](templates.md). Worked example: [`../guides/deploy-ledger.md`](../guides/deploy-ledger.md).

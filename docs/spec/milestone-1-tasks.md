@@ -68,6 +68,19 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 | **P3** | 🦀 **TLS during a swap, under load.** Repeat the zero-downtime swap test over HTTPS. | 0 failed requests in a `curl` loop over TLS across a swap and a drain. ✅ **Done 2026-12-18** in the proxy (`swap_over_https_under_load_has_zero_failures`: full TLS handshakes in a loop across a swap and the old backend being killed). Not repeated through the whole daemon with Pebble. |
 | **P4** | 🦀 **Swap with real Docker containers** (with S1.6). The spike swapped local test backends only. | Same zero-failure result with real containers, including a deliberately broken new image. ✅ **Done 2026-12-18**: the engine tests deploy real Docker containers (HTTP/1.1, plain HTTP), including a broken image. |
 
+## 🚀 Priority track: real apps (set 2026-12-18)
+Order: (1) slice 1 engine end to end, (2) `crabploy.toml` expressive enough for real apps (a database next to an app, volumes, env, internal networking), (3) login/API keys and previews. A Haloy importer is not planned ([ADR 0022](../adr/0022-native-templates-no-haloy-importer.md)); templates are native.
+
+| # | Task | Status |
+|---|---|---|
+| **T1** | Internal apps, `tcp` health, `command`/`entrypoint`, named volumes, `recreate` for anything with a volume, `${VAR}` interpolation, `[env]` table, `deploy --dry-run` | ✅ **Done 2026-12-18**, tested with real Docker and a real Postgres |
+| **T2** | Native `crabploy.toml` for ledger (app + Postgres) and a minimal example | ✅ Written (`examples/`), dry-run checked. 🟡 Not deployed: needs the image in a registry and a real server |
+| **T3** | **Multi-service apps** (G1), per-app network with service-name DNS (G2), `depends_on` ordering (G11) | ⏳ Next. Design: one Docker network per app, service names as aliases, the deploy record holds every service's spec, status/rollback/destroy act on the whole app |
+| **T4** | Files shipped with the app (G4) and input/secret generators (G6) | ⏳ After T3 |
+| **T5** | Several routes per service and path routing (G8, G9) | ⏳ After T4 |
+| **T6** | Converter outputs (adminer, directus, nginx, plausible, rybbit) as the first multi-service test targets | ⏳ With T3 |
+| **T7** | Deploy ledger on a real server | 🧑 Needs a VPS, two DNS names, a registry login and the release assets: see [`../guides/deploy-ledger.md`](../guides/deploy-ledger.md) |
+
 ## 🔎 Tasks found while building (not in the original plan)
 | # | Task | Why |
 |---|---|---|

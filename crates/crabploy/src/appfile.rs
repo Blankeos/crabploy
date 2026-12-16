@@ -51,8 +51,9 @@ pub struct AppFile {
     /// Named volumes, `name:/path[:ro]`.
     #[serde(default)]
     pub volumes: Vec<String>,
+    /// `bluegreen` (default) or `recreate`. Apps with volumes default to `recreate`.
     #[serde(default)]
-    pub strategy: Strategy,
+    pub strategy: Option<Strategy>,
 }
 
 /// Expand `${VAR}` and `${VAR:-default}`; `$${X}` is a literal `${X}`. Names of variables that
@@ -135,7 +136,11 @@ impl AppFile {
             command: self.command.clone(),
             entrypoint: self.entrypoint.clone(),
             volumes: self.volumes.clone(),
-            strategy: self.strategy,
+            strategy: self.strategy.unwrap_or(if self.volumes.is_empty() {
+                Strategy::BlueGreen
+            } else {
+                Strategy::Recreate
+            }),
         }
     }
 
@@ -358,6 +363,21 @@ POSTGRES_DB = "app"
             f.spec(&none).unwrap().image,
             "postgres:17-alpine",
             "defaults need no variable"
+        );
+    }
+
+    #[test]
+    fn apps_with_volumes_default_to_recreate() {
+        let f = parse("name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]").unwrap();
+        assert_eq!(f.raw_spec().strategy, Strategy::Recreate);
+        let g = parse("name = \"a\"\nimage = \"i\"").unwrap();
+        assert_eq!(g.raw_spec().strategy, Strategy::BlueGreen);
+        let h =
+            parse("name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]\nstrategy = \"bluegreen\"")
+                .unwrap();
+        assert!(
+            h.raw_spec().validate().is_err(),
+            "an explicit bluegreen with a volume is refused"
         );
     }
 
