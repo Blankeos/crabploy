@@ -63,9 +63,13 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 | **Z1** | 🧑 **Footprint measurement** (ADR 0020). Take **one idle reading from Carlo's current Haloy install**, then measure ours the same way (daemon + proxy, ~10 min idle, one small app; proxy separately). | Numbers in `docs/spec/footprint.md`; bar met or the gap is explained. |
 | **Z2** | 🧑 **Release builds and hosting.** Static Linux (musl, amd64 and arm64) and macOS binaries, a checksums file, and the two installer scripts published as release assets. | Both one-liners work on clean machines. **Needs the repo public or another URL** (no domain chosen yet); the placeholder install lines in the docs PR #1 then get the real URLs. |
 | **Z3** | 🦀 **Docs.** Replace the "Planned" markers in the gittydocs site (PR #1) with real commands; remove the placeholder install lines. | Every command shown in the docs runs. |
+| **P1** | 🧑 **Real Let's Encrypt staging order** (closes ADR 0012 proof 1). Issue and renew a cert on a public host with a DNS name; restart the daemon and check it reuses the saved ACME account; note behavior under rate limits. | Cert issued by Let's Encrypt staging, served, renewed; restart reuses the account. **Needs Carlo: a cheap VPS and a DNS name.** If it fails, we fix our proxy. |
+| **P2** | 🦀 **HTTP/2.** The spike is HTTP/1.1 only. Add h2 for clients (ALPN) and proxy to backends as needed. | Browser/`curl --http2` works through the proxy; the 0021 forwarding tests pass on both versions. |
+| **P3** | 🦀 **TLS during a swap, under load.** Repeat the zero-downtime swap test over HTTPS. | 0 failed requests in a `curl` loop over TLS across a swap and a drain. |
+| **P4** | 🦀 **Swap with real Docker containers** (with S1.6). The spike swapped local test backends only. | Same zero-failure result with real containers, including a deliberately broken new image. |
 
 ## 🧑 What I need from Carlo, and when
-- **Before F1 proof 1:** a public machine (a cheap VPS is fine) and a DNS name pointing to it.
+- **Before P1 (closes F1 proof 1):** a public machine (a cheap VPS is fine) and a DNS name pointing to it.
 - **Before S1.12 / S1.14:** the VPS to install on and the API hostname.
 - **Before Z1:** one idle RAM reading from the current Haloy install.
 - **Two small choices** (spec, Choice 1 and 2). Defaults are recommended; the build starts with F1 to F3, which don't depend on them.

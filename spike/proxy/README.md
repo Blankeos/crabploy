@@ -1,6 +1,6 @@
 # 🧪 Proxy spike (ADR 0012, task F1)
 
-A throwaway, standalone crate that answers one question: **can our own small Rust proxy do the job, or do we fall back to kamal-proxy?** It is not the product and is not part of the future workspace (F2).
+A throwaway, standalone crate that answers one question: **can our own small Rust proxy do the job?** (Answer: yes. There is no fallback; see ADR 0012.) It is not the product and is not part of the future workspace (F2).
 
 About 1,200 lines of Rust: `hyper` 1 + `hyper-util` (HTTP/1.1 server and client), `tokio-rustls` 0.26 on `rustls` 0.23 (`ring`), `instant-acme` 0.8.6 (ACME, HTTP-01), `x509-parser`, `arc-swap`.
 
