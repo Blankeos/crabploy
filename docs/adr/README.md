@@ -48,6 +48,7 @@ What we didn't pick, and why.
 | 0017 | Product principle: Dokploy feel, CLI-first, no bloat | ✅ |
 | 0018 | Two-sided ergonomics: server and client | ✅ |
 | 0019 | User docs use gittydocs | ✅ |
+| 0020 | Resource footprint: low RAM is a first-class goal | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

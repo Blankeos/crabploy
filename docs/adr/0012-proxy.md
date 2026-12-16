@@ -14,6 +14,9 @@ The proxy does HTTPS, host routing and zero-downtime switching. Haloy ships its 
 | Traefik | Go | Heavy for this job. |
 | Pingora | Rust | Rust-native, but you build routing, TLS issuing and zero-downtime logic yourself. |
 
+## Footprint (0020)
+The proxy runs all day, so its RAM counts toward the footprint goal (idle at or below Haloy's). That weighs against heavier options: **Traefik** and a full **Caddy** setup lose points, **kamal-proxy** is small, and **Pingora** can be lean but costs build time. When we measure at milestone time (0016), proxy RAM is measured separately.
+
 ## Recommendation
 **kamal-proxy to start**, behind a small Crabploy-owned interface so it can be swapped later. Check its license before relying on it.
 

@@ -15,6 +15,8 @@ Milestone 1 is done when this works on a **real VPS with TLS**:
 
 Stretch (only if cheap): \`crabploy login\` (0010), a preview with expiry (0005).
 
+5. 🪶 **Footprint target set and measured:** pick a concrete idle-RAM number for daemon + proxy, compare it against Haloy's known idle footprint, and meet or beat it (0020).
+
 Out of scope for milestone 1: multi-server registry join, dashboard, backups, monitoring.
 
 ## Consequences

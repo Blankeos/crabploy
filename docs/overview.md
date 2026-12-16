@@ -7,6 +7,7 @@
 - Built to be **driven by agents**: `--json` output and non-interactive flags. It should feel like Dokploy, but CLI-first ([ADR 0017](adr/0017-product-principle.md)).
 - Easy on **both sides**: a one-line install for the server daemon and for the CLI on any machine, then `crabploy login` ([ADR 0018](adr/0018-two-sided-ergonomics.md), [0010](adr/0010-access-and-login.md)).
 - A small **per-server daemon**, one per VPS, tied together by a light registry. No clustering.
+- **Light on RAM**: idle footprint at or below Haloy's ([ADR 0020](adr/0020-resource-footprint.md)).
 - Safe by default: **protected apps** can't be destroyed by accident, and **previews expire** on their own.
 - Built around **recovery**: a whole server can be rebuilt on a fresh VPS from git + off-server backups.
 
