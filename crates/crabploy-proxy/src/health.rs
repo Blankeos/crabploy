@@ -52,11 +52,16 @@ pub async fn wait_until_healthy(addr: SocketAddr, opts: &HealthOpts) -> Result<(
     let mut ok_in_a_row = 0;
     let mut last = String::from("no attempt made");
     while start.elapsed() < opts.deadline {
-        let req = Request::builder()
+        // a path that cannot be a request target is a failed check, never a panic (the daemon
+        // builds with panic = "abort": a panic here would stop every app's proxy)
+        let req = match Request::builder()
             .method(Method::GET)
             .uri(format!("http://{addr}{}", opts.path))
             .body(Empty::<Bytes>::new())
-            .expect("valid request");
+        {
+            Ok(r) => r,
+            Err(e) => return Err(HealthError(format!("bad health check path: {e}"))),
+        };
         match tokio::time::timeout(opts.request_timeout, client.request(req)).await {
             Ok(Ok(resp)) if resp.status().is_success() => {
                 // Drain so the connection can be reused.
@@ -123,5 +128,26 @@ pub async fn probe_mode(addr: SocketAddr, health: &str, timeout: Duration) -> Re
         probe_tcp(addr, timeout).await
     } else {
         probe(addr, health, timeout).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Hardening: a health path that is not a valid request target
+    // (a space, a control character) is a failed check. It used to `expect`, and the daemon
+    // builds with panic = "abort", so a bad path would have stopped the whole proxy.
+    #[tokio::test]
+    async fn a_health_path_that_is_not_a_request_target_fails_the_check_without_a_panic() {
+        let opts = HealthOpts {
+            path: "/up with spaces".into(),
+            deadline: Duration::from_secs(1),
+            ..HealthOpts::default()
+        };
+        let e = wait_until_healthy("127.0.0.1:9".parse().unwrap(), &opts)
+            .await
+            .unwrap_err();
+        assert!(e.0.contains("bad health check path"), "{e}");
     }
 }

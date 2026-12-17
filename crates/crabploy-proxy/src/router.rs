@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -348,6 +348,13 @@ pub struct RouterOpts {
     pub trust_forwarded_headers: bool,
     /// How long a backend has to start answering (response head). Slower gets a 504.
     pub response_header_timeout: Duration,
+    /// Hosts that are only ever served over HTTPS (the daemon's API host when TLS is on). On
+    /// plain HTTP they are never forwarded: the HTTP listener redirects them once a certificate
+    /// exists, and until then they get a 503, so passwords and tokens never cross the network in
+    /// clear text. Their HTTPS answers carry `Strict-Transport-Security`.
+    pub secure_hosts: Vec<String>,
+    /// A WebSocket tunnel with no bytes in either direction for this long is closed.
+    pub upgrade_idle_timeout: Duration,
 }
 
 impl Default for RouterOpts {
@@ -355,9 +362,37 @@ impl Default for RouterOpts {
         Self {
             trust_forwarded_headers: false,
             response_header_timeout: Duration::from_secs(60),
+            secure_hosts: Vec::new(),
+            upgrade_idle_timeout: Duration::from_secs(600),
         }
     }
 }
+
+/// The longest request target (path and query) forwarded. Real apps stay far below; a longer
+/// one gets a 414 instead of reaching the app.
+pub const MAX_REQUEST_TARGET: usize = 8 * 1024;
+
+/// What a connection holds while it is open (its slot under the connection limits). The
+/// listener puts it in each request's extensions; a WebSocket tunnel keeps a clone, so an
+/// upgraded connection still counts against the limits until the tunnel closes.
+#[derive(Clone)]
+pub struct ConnHold(pub Arc<dyn Send + Sync>);
+
+/// Client headers that claim to describe the original request (its address, scheme, port or
+/// URL). At the edge they are dropped: only the proxy says what it saw.
+const CLIENT_FORWARDING_HEADERS: [&str; 11] = [
+    "forwarded",
+    "x-real-ip",
+    "x-forwarded-port",
+    "x-forwarded-ssl",
+    "x-forwarded-scheme",
+    "x-original-url",
+    "x-rewrite-url",
+    "true-client-ip",
+    "x-client-ip",
+    "cf-connecting-ip",
+    "x-forwarded-prefix",
+];
 
 pub struct Router {
     routes: ArcSwap<HashMap<String, Arc<HostRoutes>>>,
@@ -689,6 +724,28 @@ impl Router {
         let Some(host) = request_host(&req) else {
             return Ok(full(StatusCode::BAD_REQUEST, "missing Host header\n"));
         };
+        // Only origin-form targets (`/path`). `OPTIONS *` and friends would otherwise be sent
+        // to the backend's IP with no usable port (the client falls back to port 80).
+        if !req.uri().path().starts_with('/') {
+            return Ok(full(
+                StatusCode::BAD_REQUEST,
+                "only /path request targets are supported\n",
+            ));
+        }
+        if req
+            .uri()
+            .path_and_query()
+            .is_some_and(|pq| pq.as_str().len() > MAX_REQUEST_TARGET)
+        {
+            return Ok(full(StatusCode::URI_TOO_LONG, "request target too long\n"));
+        }
+        let secure_host = self.opts.secure_hosts.contains(&host);
+        if secure_host && scheme == "http" {
+            return Ok(full(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this host is served over HTTPS only, and its certificate is not ready yet\n",
+            ));
+        }
 
         // Resolve dot segments first, so the route (and the app) sees the path it was routed by.
         let raw_path = req.uri().path().to_owned();
@@ -738,10 +795,14 @@ impl Router {
             }
         };
 
-        // Upgrades (WebSocket) are an HTTP/1.1 feature; an HTTP/2 stream cannot carry one.
+        // Upgrades are an HTTP/1.1 feature; an HTTP/2 stream cannot carry one. Only WebSocket
+        // is tunnelled: another protocol (`h2c`) would let the client talk to the app directly,
+        // past the headers the proxy sets.
         let wants_upgrade =
-            req.version() <= Version::HTTP_11 && req.headers().contains_key(UPGRADE);
+            req.version() <= Version::HTTP_11 && is_websocket_upgrade(req.headers());
         let client_upgrade = wants_upgrade.then(|| hyper::upgrade::on(&mut req));
+        let conn_hold = req.extensions().get::<ConnHold>().cloned();
+        let from_h2 = req.version() == Version::HTTP_2;
 
         let (mut parts, body) = req.into_parts();
         let forwarded_path = match &strip_prefix {
@@ -769,11 +830,26 @@ impl Router {
                 None => forwarded_path,
             }
         };
-        parts.uri = format!("http://{}{}", target.addr, path_and_query)
-            .parse::<Uri>()
-            .expect("valid uri");
+        // Never `expect` here: the daemon builds with panic = "abort", so one odd request would
+        // stop every app. A target that does not make a URI is refused.
+        // the port the client connected to, for X-Forwarded-Port
+        let port = parts
+            .headers
+            .get(HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+            .or_else(|| parts.uri.authority().map(|a| a.as_str().to_owned()))
+            .and_then(|h| host_port(&h))
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let Some(uri) = upstream_uri(target.addr, &path_and_query) else {
+            return Ok(full(StatusCode::BAD_REQUEST, "bad request target\n"));
+        };
+        parts.uri = uri;
         // Backends are always spoken to over HTTP/1.1, whatever the client used.
         parts.version = Version::HTTP_11;
+        if from_h2 {
+            join_cookies(&mut parts.headers);
+        }
         strip_hop_by_hop(&mut parts.headers, wants_upgrade);
         add_forwarded(
             &mut parts.headers,
@@ -782,12 +858,15 @@ impl Router {
             peer,
             self.opts.trust_forwarded_headers,
         );
-        parts
-            .headers
-            .insert(HOST, HeaderValue::from_str(&host).expect("host is ascii"));
-        if !self.opts.trust_forwarded_headers {
-            parts.headers.remove("x-forwarded-prefix");
+        if !self.opts.trust_forwarded_headers || !parts.headers.contains_key("x-forwarded-port") {
+            parts
+                .headers
+                .insert("x-forwarded-port", HeaderValue::from(port));
         }
+        let Ok(host_value) = HeaderValue::from_str(&host) else {
+            return Ok(full(StatusCode::BAD_REQUEST, "bad Host header\n"));
+        };
+        parts.headers.insert(HOST, host_value);
         if let Some(prefix) = &strip_prefix {
             if let Ok(v) = HeaderValue::from_str(prefix) {
                 parts.headers.insert("x-forwarded-prefix", v);
@@ -812,12 +891,12 @@ impl Router {
         if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
             if let Some(client_upgrade) = client_upgrade {
                 let backend_upgrade = hyper::upgrade::on(&mut resp);
+                let idle = self.opts.upgrade_idle_timeout;
                 tokio::spawn(async move {
                     let _hold = guard; // WebSocket keeps the slot until it closes
+                    let _conn = conn_hold; // and its connection still counts against the limits
                     if let (Ok(c), Ok(b)) = (client_upgrade.await, backend_upgrade.await) {
-                        let mut c = TokioIo::new(c);
-                        let mut b = TokioIo::new(b);
-                        let _ = tokio::io::copy_bidirectional(&mut c, &mut b).await;
+                        tunnel(TokioIo::new(c), TokioIo::new(b), idle).await;
                     }
                 });
                 let (parts, _) = resp.into_parts();
@@ -827,12 +906,126 @@ impl Router {
 
         let (mut parts, body) = resp.into_parts();
         strip_hop_by_hop(&mut parts.headers, false);
+        if secure_host && scheme == "https" {
+            parts.headers.insert(
+                "strict-transport-security",
+                HeaderValue::from_static("max-age=31536000"),
+            );
+        }
         let body = Tracked {
             inner: body.boxed(),
             _guard: guard,
         };
         Ok(Response::from_parts(parts, body.boxed()))
     }
+}
+
+/// The URI the backend is asked for; None when the target cannot make one (too long, say).
+fn upstream_uri(addr: SocketAddr, path_and_query: &str) -> Option<Uri> {
+    Uri::builder()
+        .scheme("http")
+        .authority(addr.to_string())
+        .path_and_query(path_and_query)
+        .build()
+        .ok()
+}
+
+/// `Upgrade: websocket` (any case, possibly among other offers).
+fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(UPGRADE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|p| p.trim().eq_ignore_ascii_case("websocket"))
+}
+
+/// The explicit port of a Host header value, if any.
+fn host_port(raw: &str) -> Option<u16> {
+    let after = match raw.rfind(']') {
+        Some(i) => &raw[i + 1..],
+        None => raw,
+    };
+    after.rsplit_once(':').and_then(|(_, p)| p.parse().ok())
+}
+
+/// HTTP/2 lets a client send its cookies as several `cookie` fields; an HTTP/1.1 backend expects
+/// one, joined with "; " (RFC 9113 section 8.2.3).
+fn join_cookies(headers: &mut HeaderMap) {
+    if headers.get_all(hyper::header::COOKIE).iter().count() < 2 {
+        return;
+    }
+    let joined: Vec<&[u8]> = headers
+        .get_all(hyper::header::COOKIE)
+        .iter()
+        .map(|v| v.as_bytes())
+        .collect();
+    let joined = joined.join(&b"; "[..]);
+    if let Ok(v) = HeaderValue::from_bytes(&joined) {
+        headers.insert(hyper::header::COOKIE, v);
+    }
+}
+
+/// Splice a WebSocket both ways until both sides close, or until nothing moves in either
+/// direction for `idle`.
+async fn tunnel<A, B>(client: A, backend: B, idle: Duration)
+where
+    A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let activity = Activity {
+        start: tokio::time::Instant::now(),
+        last_ms: AtomicU64::new(0),
+        idle,
+    };
+    let (cr, cw) = tokio::io::split(client);
+    let (br, bw) = tokio::io::split(backend);
+    tokio::join!(pump(cr, bw, &activity), pump(br, cw, &activity));
+}
+
+/// When a tunnel last moved a byte, in either direction.
+struct Activity {
+    start: tokio::time::Instant,
+    last_ms: AtomicU64,
+    idle: Duration,
+}
+
+impl Activity {
+    fn touch(&self) {
+        self.last_ms
+            .store(self.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+    }
+
+    fn quiet(&self) -> bool {
+        let since = (self.start.elapsed().as_millis() as u64)
+            .saturating_sub(self.last_ms.load(Ordering::Relaxed));
+        Duration::from_millis(since) >= self.idle
+    }
+}
+
+/// One direction of a tunnel. Ends at EOF, on an error, or when the whole tunnel went quiet.
+async fn pump<R, W>(mut r: R, mut w: W, activity: &Activity)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        match tokio::time::timeout(activity.idle, r.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => break,
+            Ok(Ok(n)) => {
+                if w.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+                activity.touch();
+            }
+            // nothing from this side for a while: fine while the other side is busy
+            Err(_) if activity.quiet() => break,
+            Err(_) => {}
+        }
+    }
+    let _ = w.shutdown().await;
 }
 
 fn empty_body() -> RespBody {
@@ -913,8 +1106,9 @@ fn add_forwarded(headers: &mut HeaderMap, host: &str, scheme: &str, peer: Socket
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned)
     } else {
-        headers.remove("forwarded");
-        headers.remove("x-real-ip");
+        for h in CLIENT_FORWARDING_HEADERS {
+            headers.remove(h);
+        }
         None
     };
     let xff = match previous {

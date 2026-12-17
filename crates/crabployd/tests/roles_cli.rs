@@ -246,6 +246,8 @@ fn roles_from_the_command_line() {
         ],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let ada_ci: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    let ada_ci = ada_ci["key"].as_str().unwrap().to_owned();
     let r = admin.run(
         &[],
         "",
@@ -351,6 +353,7 @@ fn roles_from_the_command_line() {
             "reset-admin",
             "--username",
             "carlo",
+            "--revoke-keys",
             "--config",
             config.to_str().unwrap(),
         ])
@@ -396,6 +399,18 @@ fn roles_from_the_command_line() {
         .filter(|u| u["role"] == "owner")
         .count();
     assert_eq!(owners, 1, "only one Owner: {v}");
+    // --revoke-keys: after a break-in, no API key made before the recovery still works
+    assert!(out.contains("Revoked"), "{out}");
+    let r = owner.run(
+        &[("CRABPLOY_TOKEN", &ada_ci), ("CRABPLOY_SERVER", &url)],
+        "",
+        &["whoami", "--json"],
+    );
+    assert_ne!(
+        r.code, 0,
+        "a key from before the recovery still works: {}",
+        r.stdout
+    );
     drop(server2);
     let _ = std::fs::remove_dir_all(&dir);
 }

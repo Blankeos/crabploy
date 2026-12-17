@@ -34,7 +34,16 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     }
     let store = Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
     let docker = Docker::new(cfg.docker_socket.clone());
-    let router = Arc::new(Router::new());
+    // With TLS on, the API host (logins, tokens) is never served in clear text: plain HTTP gets a
+    // redirect once its certificate exists, a 503 until then; HTTPS answers carry HSTS.
+    let router = Arc::new(Router::with_opts(crabploy_proxy::router::RouterOpts {
+        secure_hosts: if cfg.tls {
+            vec![cfg.host.to_ascii_lowercase()]
+        } else {
+            Vec::new()
+        },
+        ..Default::default()
+    }));
     let certs = if cfg.tls {
         let dir = cfg.certs_dir();
         std::fs::create_dir_all(&dir)
@@ -60,6 +69,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
 
     // Put the apps that were live before a restart back behind the proxy, and clean up after a crash.
     crate::build::clean_on_start(&state);
+    crate::backup::clean_on_start(&cfg.data_dir);
     for note in crate::engine::restore_on_start(&state).await {
         eprintln!("crabployd: {note}");
     }

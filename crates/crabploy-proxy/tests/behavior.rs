@@ -84,6 +84,15 @@ async fn echo_headers_with(router_opts: crabploy_proxy::router::RouterOpts) -> S
         .header("x-forwarded-host", "evil.test")
         .header("x-real-ip", "203.0.113.9")
         .header("forwarded", "for=203.0.113.9")
+        // claims about the original request that apps and frameworks believe
+        .header("x-forwarded-port", "8443")
+        .header("x-forwarded-ssl", "on")
+        .header("x-forwarded-scheme", "https")
+        .header("x-original-url", "/admin")
+        .header("x-rewrite-url", "/admin")
+        .header("true-client-ip", "203.0.113.9")
+        .header("x-client-ip", "203.0.113.9")
+        .header("cf-connecting-ip", "203.0.113.9")
         .body(http_body_util::Empty::<bytes::Bytes>::new())
         .unwrap();
     let resp = client().request(req).await.unwrap();
@@ -107,6 +116,23 @@ async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression()
     assert!(echoed.contains("x-forwarded-proto: http\n"), "{echoed}");
     assert!(echoed.contains("x-forwarded-host: a.test\n"), "{echoed}");
     assert!(!echoed.contains("evil.test"), "{echoed}");
+    // the scheme, port and URL are what the proxy saw, never what the client claimed
+    assert!(echoed.contains("x-forwarded-port: 80\n"), "{echoed}");
+    for forged in [
+        "x-forwarded-ssl",
+        "x-forwarded-scheme",
+        "x-original-url",
+        "x-rewrite-url",
+        "true-client-ip",
+        "x-client-ip",
+        "cf-connecting-ip",
+        "8443",
+    ] {
+        assert!(
+            !echoed.contains(forged),
+            "{forged} reached the app: {echoed}"
+        );
+    }
     assert!(echoed.contains("host: a.test"), "{echoed}");
     assert!(
         !echoed.contains("x-secret"),
@@ -229,7 +255,7 @@ async fn upgrade_connections_are_spliced_both_ways() {
 
     let mut s = tokio::net::TcpStream::connect(p.http).await.unwrap();
     s.write_all(
-        b"GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n",
+        b"GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
     )
     .await
     .unwrap();

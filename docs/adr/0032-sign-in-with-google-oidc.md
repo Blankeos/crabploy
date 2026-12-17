@@ -73,7 +73,7 @@ What Google requires (from Google's documentation, read 2026-12-18; sources belo
 - Calls to Google use the daemon's existing HTTPS client (rustls, webpki roots). JWKS responses are cached by their `Cache-Control` lifetime and refetched on an unknown key id, at most once a minute.
 - The client secret and provider tokens are never logged or returned; the ADR 0010 invariant (no usable secret on the server except encrypted ones it needs) is extended to say the Google client secret is stored encrypted, and the existing `secrets_never_stored` test grows to search for it.
 - The callback and the device endpoints are rate limited per address like password logins; failed sign-ins are recorded in the audit log.
-- Device-code phishing (someone sending a victim a code) is limited by showing the CLI's host label and the code on the approval page, short expiry and single use.
+- Device-code phishing (someone sending a victim a code) is limited by showing the code, the address and program that started the sign-in (the label is shown as "the device name it gave"), a plain warning, short expiry and single use. Only the approval page's own form (a POST carrying a token that must match a `SameSite=Strict` cookie the page set) continues to Google; a bare link to `/auth/oidc/google/start` lands on the approval page instead.
 
 ### 8. Footprint
 No authentication framework ([ADR 0010](0010-access-and-login.md) item 14). Two ways to build it:
@@ -111,7 +111,7 @@ The "Roles and access" page has a "Sign in with Google" section: the Google Clou
 
 ## How it is built
 - **Server command:** `crabployd auth google set|show|remove` (section 3), writing the setting to the server's database.
-- **CLI flow:** `POST /v1/login/device` and `POST /v1/login/device/poll` (no token), the approval page `GET /login/device?code=...`, `GET /auth/oidc/google/start` and the callback `GET /auth/oidc/google/callback`. Pending sign-ins live in memory for 10 minutes; a daemon restart only cancels sign-ins in progress.
+- **CLI flow:** `POST /v1/login/device` and `POST /v1/login/device/poll` (no token), the approval page `GET /login/device?code=...`, its form `POST /auth/oidc/google/start` (a `GET` there redirects to the approval page) and the callback `GET /auth/oidc/google/callback`. Pending sign-ins live in memory for 10 minutes; a daemon restart only cancels sign-ins in progress.
 - **Accounts:** the `users` table gains `email` and `oidc_sub` (unique). An account may have no password (Google only); `crabploy user add <email>` makes one, with a username from the part before the `@`.
 - **Tests:** ID token checks against fixed keys, the whole flow through the API against a fake provider (invitation, linking by subject id, an uninvited or unverified email refused, a replayed callback refused, key rotation), the real binaries end to end (`auth google set|show|remove`, `crabploy login --google`), and the client secret added to the "no secret in the store, a snapshot or the backup archive" test. Not tested here: a real Google client and a real domain.
 

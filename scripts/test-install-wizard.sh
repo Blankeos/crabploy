@@ -141,7 +141,10 @@ plain flags-no-terminal --host deploy.example.test --admin carol $IP
 { [ $rc = 0 ] && ! has "$text" "Choose"; } && ok "flags with no terminal: installs, asks nothing (re-run keeps the server)" || bad "flags no terminal (exit $rc)" "$text"
 plain purge5 uninstall --purge --yes
 plain flags-admin --host deploy.example.test --admin carol $IP
-{ [ $rc = 0 ] && has "$text" "username  carol" && has "$text" "password  "; } && ok "--admin NAME creates the admin without any question" || bad "--admin (exit $rc)" "$text"
+{ [ $rc = 0 ] && has "$text" "username  carol" && has "$text" "password  in /root/crabploy-admin-password"; } && ok "--admin NAME creates the admin without any question" || bad "--admin (exit $rc)" "$text"
+pw="$(vm cat /root/crabploy-admin-password 2>/dev/null)"
+{ [ -n "$pw" ] && [ "$(vm stat -c %a /root/crabploy-admin-password)" = 600 ] && ! has "$text" "$pw"; } && ok "with no terminal the generated password goes to a root-only file, not into the (logged) output" || bad "generated password not kept out of the output" "$text"
+vm rm -f /root/crabploy-admin-password
 plain purge6 uninstall --purge --yes
 vm sh -c 'printf "%s\n" file-pass-1234 > /tmp/pw && chmod 600 /tmp/pw'
 plain flags-admin-file --host deploy.example.test --admin dave --admin-password-file /tmp/pw $IP

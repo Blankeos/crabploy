@@ -285,7 +285,7 @@ async fn google_sign_in_from_the_command_line() {
         page.contains("dev-laptop"),
         "the approval page names the machine: {page}"
     );
-    let (status, location, _) = get(api, &format!("/auth/oidc/google/start?code={code}")).await;
+    let (_, status, location) = continue_with_google(api, &code).await;
     assert_eq!(status, 302);
     let back = idp.authorize(
         &location.unwrap(),

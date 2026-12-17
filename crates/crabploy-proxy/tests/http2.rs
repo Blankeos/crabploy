@@ -191,7 +191,7 @@ async fn websockets_still_upgrade_over_tls_http1() {
         .await
         .unwrap();
     tls.write_all(
-        b"GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n",
+        b"GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
     )
     .await
     .unwrap();
@@ -357,4 +357,63 @@ async fn concurrent_http2_streams_survive_a_swap_with_zero_failures() {
         ok.load(Ordering::SeqCst),
         saw_new.load(Ordering::SeqCst)
     );
+}
+
+// Hardening: over HTTP/2 a browser sends each cookie as its own
+// `cookie` field. An HTTP/1.1 backend expects one header joined with "; " (RFC 9113 8.2.3);
+// several `Cookie:` lines get joined with "," by some servers, which breaks sessions.
+#[tokio::test]
+async fn http2_cookie_fields_reach_the_backend_as_one_cookie_header() {
+    let p = h2_proxy().await;
+    let mut s = h2_connect(p.addr, &p.trusted).await;
+    let req = Request::builder()
+        .uri("https://a.test/echo")
+        .header("cookie", "a=1")
+        .header("cookie", "b=2")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = s.send_request(req).await.unwrap();
+    let echoed = String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes())
+        .to_lowercase();
+    assert!(echoed.contains("cookie: a=1; b=2\n"), "{echoed}");
+    assert_eq!(echoed.matches("cookie:").count(), 1, "{echoed}");
+}
+
+// Hardening: an HTTP/2 connection that sends nothing used to stay open
+// forever (any client answers the keep-alive pings), so idle connections could take every slot.
+// After the idle timeout the proxy closes it.
+#[tokio::test]
+async fn an_idle_http2_connection_is_closed() {
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), Duration::from_secs(1))
+        .await
+        .unwrap();
+    let (cert, der) = self_signed("a.test");
+    p.store.put("a.test", cert);
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let limits = crabploy_proxy::server::Limits {
+        idle_timeout: Duration::from_millis(300),
+        ..Default::default()
+    };
+    tokio::spawn(crabploy_proxy::server::serve_https_with(
+        l,
+        p.router.clone(),
+        p.store.clone(),
+        Arc::new(limits),
+    ));
+    let mut sender = h2_connect(addr, &[der]).await;
+    let (status, _) = h2_get(&mut sender, "/").await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    // then nothing: the proxy closes the connection, which the client sees as closed
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !sender.is_closed() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "an idle HTTP/2 connection stayed open"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }

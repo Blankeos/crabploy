@@ -25,7 +25,12 @@ use crate::util::rfc3339;
 /// A session lasts this long after its last use.
 pub const SESSION_SECS: i64 = 30 * 24 * 3600;
 /// Failed logins allowed per account, and per client address, in one window.
+/// Wrong passwords for one account from one address, per window.
 const MAX_FAILS_ACCOUNT: u32 = 5;
+/// Wrong passwords for one account from all addresses together, per window: high enough that a
+/// stranger cannot lock the Owner out from a handful of addresses, low enough to stop a botnet
+/// from guessing for long.
+const MAX_FAILS_ACCOUNT_ALL: u32 = 100;
 const MAX_FAILS_IP: u32 = 20;
 const FAIL_WINDOW_SECS: i64 = 15 * 60;
 /// Wrong setup codes allowed per hour, from anywhere.
@@ -200,13 +205,21 @@ pub fn record(
     detail: &str,
 ) {
     let actor = who.map(|w| w.username.as_str()).unwrap_or("-");
+    // one line per record, whatever a client put in a name or label: no newlines or terminal
+    // escapes reach whoever reads `crabploy audit`, and no field grows without bound
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_control() { '?' } else { c })
+            .take(500)
+            .collect()
+    };
     if let Err(e) = state.store.add_audit(
         actor,
         who.map(|w| w.token_id.as_str()),
         action,
-        target,
+        &clean(target),
         result,
-        detail,
+        &clean(detail),
         ip.0.as_deref(),
     ) {
         eprintln!("crabployd: cannot write the audit log: {e}");
@@ -313,27 +326,35 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
     if body.code.is_some() {
         return first_admin(state, body, ip, ua, now).await;
     }
-    let ip_key = format!("ip:{}", ip.0.as_deref().unwrap_or("?"));
-    let user_key = format!("u:{}", body.username);
+    // A name that cannot be an account is never stored anywhere (counters, audit log): it could
+    // be a megabyte long or hold terminal escapes meant for whoever reads `crabploy audit`.
+    let name_ok = valid_username(&body.username).is_ok();
+    let shown = if name_ok {
+        body.username.as_str()
+    } else {
+        "(not a valid name)"
+    };
+    let ip_s = ip.0.as_deref().unwrap_or("?");
+    let ip_key = format!("ip:{ip_s}");
+    // per account AND address, so a stranger guessing at the Owner's name from elsewhere does not
+    // lock the Owner out; plus a much higher limit per account for guesses from many addresses
+    let user_key = format!("u:{shown}@{ip_s}");
+    let account_key = format!("ua:{shown}");
     if state
         .accounts
         .blocked(&user_key, MAX_FAILS_ACCOUNT, FAIL_WINDOW_SECS, now)
         || state
             .accounts
+            .blocked(&account_key, MAX_FAILS_ACCOUNT_ALL, FAIL_WINDOW_SECS, now)
+        || state
+            .accounts
             .blocked(&ip_key, MAX_FAILS_IP, FAIL_WINDOW_SECS, now)
     {
-        record(
-            &state,
-            None,
-            &ip,
-            "login",
-            &body.username,
-            "denied",
-            "rate limited",
-        );
+        // not written to the audit log: a refused try costs nothing, so a flood of them would
+        // push the real records out (the failures that led here are in it)
         return rate_limited("logins");
     }
-    let user = if valid_username(&body.username).is_ok() && body.password.len() <= 1024 {
+    let user = if name_ok && body.password.len() <= 1024 {
         match state.store.get_user(&body.username) {
             Ok(u) => u,
             Err(e) => return internal(e),
@@ -341,13 +362,15 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
     } else {
         None
     };
+    // a missing account and a Google-only one (no password) take as long as a wrong password
     let stored = user
         .as_ref()
+        .filter(|u| u.has_password())
         .map(|u| u.password_hash.clone())
         .unwrap_or_else(|| dummy_hash().to_owned());
     let matched = verify_blocking(&state, stored, body.password.clone()).await;
     match (user, matched) {
-        (Some(u), true) => {
+        (Some(u), true) if u.has_password() => {
             state.accounts.clear(&user_key);
             let _ = state.store.touch_login(&u.username);
             let r = login_ok(
@@ -374,13 +397,14 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
         }
         _ => {
             state.accounts.fail(&user_key, FAIL_WINDOW_SECS, now);
+            state.accounts.fail(&account_key, FAIL_WINDOW_SECS, now);
             state.accounts.fail(&ip_key, FAIL_WINDOW_SECS, now);
             record(
                 &state,
                 None,
                 &ip,
                 "login",
-                &body.username,
+                shown,
                 "failed",
                 "wrong username or password",
             );
@@ -754,20 +778,9 @@ pub async fn set_password(
         Ok(b) => b,
         Err(r) => return r,
     };
-    let own = who.kind == "session" && who.username == name;
+    let own = is_self(who, name);
     // someone else's password: only a role that manages that account's role may reset it
     if !own && !may_manage(&state, who, name) {
-        return refuse(
-            &state,
-            who,
-            ip,
-            "user.passwd",
-            name,
-            manage_action(&state, name),
-        );
-    }
-    if !own && who.username == name {
-        // an API key of this account asking to change its own password: not a session
         return refuse(
             &state,
             who,
@@ -998,15 +1011,36 @@ fn manage_action(state: &State, name: &str) -> Action {
     }
 }
 
-/// May `who` act on the account `name`: their own, or one whose role they may manage?
+/// Is `who` the account `name` itself, signed in? An API key is not: it carries the name of the
+/// account that made it but acts only with its own role, so a Developer CI key made by the Owner
+/// must not change the Owner's email, password or sessions.
+fn is_self(who: &Identity, name: &str) -> bool {
+    who.kind == "session" && who.username == name
+}
+
+/// May `who` act on the account `name`: their own (signed in), or one whose role they may manage?
 fn may_manage(state: &State, who: &Identity, name: &str) -> bool {
-    if who.username == name {
+    if is_self(who, name) {
         return true;
     }
     match state.store.get_user(name) {
         Ok(Some(u)) => can_manage_account(who.role, u.role),
         // no such account: an Admin gets the "no such user" answer, anyone else a refusal
         _ => can(who.role, Action::ManageDevelopers),
+    }
+}
+
+/// May `who` revoke or roll a key that belongs to the account `owner`? Its own keys, or keys of
+/// an account whose role it may manage (an Admin never touches the Owner's or another Admin's
+/// keys). Keys of a removed account are anyone's with the ManageKeys permission.
+fn may_handle_keys_of(state: &State, who: &Identity, owner: &str) -> bool {
+    if who.username == owner {
+        return true;
+    }
+    match state.store.get_user(owner) {
+        Ok(Some(u)) => can_manage_account(who.role, u.role),
+        Ok(None) => true,
+        Err(_) => false,
     }
 }
 
@@ -1138,6 +1172,27 @@ pub async fn add_key(
 }
 
 pub fn revoke_key(state: &State, who: &Identity, ip: &PeerIp, id: &str) -> Response<ApiBody> {
+    // only API keys: a session is ended with `DELETE /v1/sessions/{id}`, which checks its owner
+    let row = match state.store.get_token(id) {
+        Ok(Some(t)) if t.kind == "api_key" => t,
+        Ok(_) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, format!("no key with id {id}")),
+            )
+        }
+        Err(e) => return internal(e),
+    };
+    if !may_handle_keys_of(state, who, &row.owner) {
+        return refuse(
+            state,
+            who,
+            ip,
+            "key.revoke",
+            id,
+            manage_action(state, &row.owner),
+        );
+    }
     match state.store.revoke_token(id) {
         Ok(true) => {
             record(state, Some(who), ip, "key.revoke", id, "ok", "");
@@ -1165,9 +1220,32 @@ pub async fn revoke_keys(
     if body.user.is_none() && body.label.is_none() {
         return bad("name a user, a label, or both: revoking every key at once is not offered");
     }
+    if let Some(u) = body.user.as_deref() {
+        if !may_handle_keys_of(&state, who, u) {
+            return refuse(
+                &state,
+                who,
+                ip,
+                "key.revoke-many",
+                u,
+                manage_action(&state, u),
+            );
+        }
+    }
+    // by label alone: only the keys whose owner this account may manage (worked out before the
+    // store is locked for the revocation)
+    let untouchable: Vec<String> = match state.store.list_users() {
+        Ok(users) => users
+            .into_iter()
+            .filter(|u| u.username != who.username && !can_manage_account(who.role, u.role))
+            .map(|u| u.username)
+            .collect(),
+        Err(e) => return internal(e),
+    };
+    let allowed = |owner: &str| !untouchable.iter().any(|u| u == owner);
     match state
         .store
-        .revoke_keys_where(body.user.as_deref(), body.label.as_deref())
+        .revoke_keys_where(body.user.as_deref(), body.label.as_deref(), &allowed)
     {
         Ok(ids) => {
             record(
@@ -1229,14 +1307,25 @@ pub async fn roll_key(
         }
         Err(e) => return internal(e),
     };
-    if old.revoked {
-        return error(
-            StatusCode::CONFLICT,
-            ErrorBody::new(code::STATE_CONFLICT, format!("key {id} is revoked"))
-                .hint("A revoked key cannot be rolled. Create a new one with `crabploy key add`."),
+    if !may_handle_keys_of(&state, who, &old.owner) {
+        return refuse(
+            &state,
+            who,
+            ip,
+            "key.roll",
+            id,
+            manage_action(&state, &old.owner),
         );
     }
     let now = state.now();
+    if old.revoked || old.expires_at.is_some_and(|e| e <= now) {
+        let what = if old.revoked { "revoked" } else { "expired" };
+        return error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(code::STATE_CONFLICT, format!("key {id} is {what}"))
+                .hint("Only a live key can be rolled. Create a new one with `crabploy key add`."),
+        );
+    }
     // the same lifetime policy: the days it was made with, else what its expiry implies
     let ttl_days = body
         .expires_in_days
@@ -1343,6 +1432,8 @@ pub fn list_sessions(state: &State, who: &Identity, query: Option<&str>) -> Resp
     let wanted = param("user");
     let owner = if can(who.role, Action::ManageDevelopers) {
         wanted
+    } else if who.kind != "session" {
+        return forbidden("an API key has no sessions of its own: sign in to see yours");
     } else {
         match wanted {
             Some(u) if u != who.username => {

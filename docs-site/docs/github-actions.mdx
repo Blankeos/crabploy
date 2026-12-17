@@ -121,7 +121,7 @@ The preview host is the label in front of your domain: `pr-12.myapp.example.com`
 | Input | Default | What it does |
 | --- | --- | --- |
 | `version` | `latest` | The release to install: `latest` or a tag like `v0.2.0`. Pin it for repeatable builds. |
-| `server` | | The server, a host or a URL. Exported as `CRABPLOY_SERVER`. |
+| `server` | | The server, a host or a URL. Exported as `CRABPLOY_SERVER`. Set it whenever you set `token`: the key is only sent to a server you name here, never to one that only the repo's `crabploy.toml` names (a branch could change that file). |
 | `token` | | The API key. Masked in the logs, exported as `CRABPLOY_TOKEN`. No separate login step: an API key is enough. |
 | `verify` | `true` | With a server and a token, calls the server once (`crabploy whoami`) so a wrong secret fails here with a clear message. |
 | `github-token` | | A token that can read the releases. Only needed while the repository is private. |

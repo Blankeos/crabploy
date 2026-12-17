@@ -213,20 +213,13 @@ async fn poll(s: &Setup, d: &DeviceStarted) -> Reply {
 /// The browser part: open the approval page, continue to the provider, sign in as `who`, follow
 /// the callback. Returns the callback page.
 async fn browser(s: &Setup, d: &DeviceStarted, who: Person) -> Raw {
-    let page = get(s.addr, &format!("/login/device?code={}", d.user_code)).await;
-    assert_eq!(page.status, 200, "{}", page.body);
+    let (page, status, location) = continue_with_google(s.addr, &d.user_code).await;
     assert!(
-        page.body.contains(&d.user_code) && page.body.contains("carlo-mbp"),
-        "{}",
-        page.body
+        page.contains(&d.user_code) && page.contains("carlo-mbp"),
+        "{page}"
     );
-    let go = get(
-        s.addr,
-        &format!("/auth/oidc/google/start?code={}", d.user_code),
-    )
-    .await;
-    assert_eq!(go.status, 302, "{}", go.body);
-    let back = s.idp.authorize(go.location.as_deref().unwrap(), who);
+    assert_eq!(status, 302, "{page}");
+    let back = s.idp.authorize(location.as_deref().unwrap(), who);
     get(s.addr, &back).await
 }
 
@@ -349,13 +342,9 @@ async fn a_replayed_or_unknown_callback_is_refused() {
     let s = setup().await;
     invite(&s, "eve@example.com").await;
     let d = start(&s).await;
-    let go = get(
-        s.addr,
-        &format!("/auth/oidc/google/start?code={}", d.user_code),
-    )
-    .await;
+    let (_, _, location) = continue_with_google(s.addr, &d.user_code).await;
     let back = s.idp.authorize(
-        go.location.as_deref().unwrap(),
+        location.as_deref().unwrap(),
         person("g-eve", "eve@example.com"),
     );
     assert_eq!(get(s.addr, &back).await.status, 200);
@@ -373,6 +362,44 @@ async fn a_replayed_or_unknown_callback_is_refused() {
         get(s.addr, "/login/device?code=AAAAA-BBBBB").await.status,
         404
     );
+}
+
+/// Hardening: a link straight to Google (sent by someone who started a
+/// sign-in and wants the victim to approve it) lands on the approval page, which names where the
+/// request came from; only the approval page's own form, with its cookie, goes on to Google.
+#[tokio::test]
+async fn only_the_approval_page_itself_can_send_you_on_to_google() {
+    let s = setup().await;
+    let d = start(&s).await;
+    // the bare link: back to the approval page, never to the provider
+    let go = get(
+        s.addr,
+        &format!("/auth/oidc/google/start?code={}", d.user_code),
+    )
+    .await;
+    assert_eq!(go.status, 303);
+    assert_eq!(
+        go.location.as_deref(),
+        Some(format!("/login/device?code={}", d.user_code).as_str())
+    );
+    // a forged form: no cookie, or a token that is not the cookie's
+    let form = format!("code={}&t=0123456789abcdef0123456789abcdef", d.user_code);
+    assert_eq!(post_start(s.addr, None, &form).await.0, 403);
+    assert_eq!(
+        post_start(
+            s.addr,
+            Some("crabploy_approval=ffffffffffffffffffffffffffffffff"),
+            &form
+        )
+        .await
+        .0,
+        403
+    );
+    // the approval page says where the request came from, and its form goes on to the provider
+    let (page, status, location) = continue_with_google(s.addr, &d.user_code).await;
+    assert!(page.contains("127.0.0.1"), "{page}");
+    assert_eq!(status, 302);
+    assert!(location.unwrap().starts_with(&s.idp.issuer));
 }
 
 #[tokio::test]

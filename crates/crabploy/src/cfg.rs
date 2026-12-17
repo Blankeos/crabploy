@@ -62,18 +62,37 @@ fn read_toml<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> Result<T, S
     }
 }
 
-fn write_private(path: &Path, text: &str) -> Result<(), String> {
+/// Write a file only its owner can read: 0600 from the moment it exists (an older, looser file
+/// is tightened before anything is written), in a config folder that is 0700.
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let fail = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path).map_err(fail)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(fail)?;
     }
-    Ok(())
+    f.write_all(text.as_bytes()).map_err(fail)
 }
 
 pub struct Store {
@@ -374,6 +393,13 @@ pub fn resolve(store: &Store, sel: &Selection) -> Result<Target, ResolveError> {
             });
         }
         match &sel.env_token {
+            // A host that only the repo's crabploy.toml names never gets CRABPLOY_TOKEN: anyone
+            // who can push a branch could point it at their own server and collect the key.
+            // CI names the server itself (CRABPLOY_SERVER or --server), or logs in to it.
+            Some(_) if from_app => Err(ResolveError::Other(format!(
+                "crabploy.toml names the server {host}, and CRABPLOY_TOKEN is only sent to a server you name yourself. Set CRABPLOY_SERVER={host} (the GitHub Action's `server` input) or pass --server {host}",
+                host = host.trim()
+            ))),
             // CI: a host and a token are enough, no profile needed
             Some(t) => Ok(Target {
                 name: "env".into(),
@@ -540,12 +566,15 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(s.dir.join("tokens.toml"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o600);
+            let mode_of = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            let tokens = s.dir.join("tokens.toml");
+            assert_eq!(mode_of(&tokens), 0o600);
+            assert_eq!(mode_of(&s.dir), 0o700, "the config folder is private");
+            // a tokens file left readable by others (an older version, a copy) is made private
+            // again before the next token is written to it
+            std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o644)).unwrap();
+            s.set_token("prod", "cb_second_secret").unwrap();
+            assert_eq!(mode_of(&tokens), 0o600);
         }
     }
 
@@ -664,6 +693,33 @@ mod tests {
         assert_eq!(
             (t.name.as_str(), t.server.as_str(), t.token.as_str()),
             ("env", "https://ci.example.com", "tci")
+        );
+        // ...but never to a host that only the repo's crabploy.toml names: a branch could point
+        // it anywhere (hardening)
+        let planted = Selection {
+            app_server: Some("http://evil.example".into()),
+            env_token: Some("tci".into()),
+            ..sel()
+        };
+        let e = resolve(&s, &planted).unwrap_err().to_string();
+        assert!(e.contains("CRABPLOY_SERVER"), "{e}");
+        // a crabploy.toml host you are logged in to, or the same host named in CRABPLOY_SERVER,
+        // still works with the token
+        let logged_in = Selection {
+            app_server: Some("stage.example.com:8080".into()),
+            env_token: Some("tci".into()),
+            ..sel()
+        };
+        assert_eq!(resolve(&s, &logged_in).unwrap().name, "stage");
+        let named = Selection {
+            app_server: Some("ci.example.com".into()),
+            env_server: Some("ci.example.com".into()),
+            env_token: Some("tci".into()),
+            ..sel()
+        };
+        assert_eq!(
+            resolve(&s, &named).unwrap().server,
+            "https://ci.example.com"
         );
         // CRABPLOY_TOKEN replaces the saved token of whichever profile is chosen
         let tok = Selection {

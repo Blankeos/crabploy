@@ -50,10 +50,20 @@ async fn objects_round_trip_list_and_delete_with_a_real_s3_server() {
     );
     let dst = dir.join("big.back");
     assert_eq!(
-        s3.get_to_file("crabploy/test/big.bin", &dst).await.unwrap(),
+        s3.get_to_file("crabploy/test/big.bin", &dst, data.len() as u64)
+            .await
+            .unwrap(),
         data.len() as u64
     );
     assert_eq!(std::fs::read(&dst).unwrap(), data);
+    // a bucket that sends more than the size it listed is cut off and leaves no file behind
+    let short = dir.join("big.capped");
+    let err = s3
+        .get_to_file("crabploy/test/big.bin", &short, 1_000_000)
+        .await
+        .unwrap_err();
+    assert!(err.contains("more than"), "{err}");
+    assert!(!short.exists(), "the partial download was left on disk");
 
     // small objects, listing with a prefix and across more than one page (a page is 1000 keys)
     let mut tasks = Vec::new();
@@ -82,7 +92,7 @@ async fn objects_round_trip_list_and_delete_with_a_real_s3_server() {
     assert!(s3.list("crabploy/test/big").await.unwrap().is_empty());
     // a missing object is a clear error, not a hang or an empty file
     let err = s3
-        .get_to_file("crabploy/test/nothing", &dir.join("none"))
+        .get_to_file("crabploy/test/nothing", &dir.join("none"), 1024)
         .await
         .unwrap_err();
     assert!(err.contains("404") || err.contains("NoSuchKey"), "{err}");
@@ -147,7 +157,7 @@ async fn the_server_stores_only_ciphertext_and_the_identity_reads_it_back() {
     );
     // the identity reads it back
     let back = dir.join("back.age");
-    s3.get_to_file("crabploy/test/secret.age", &back)
+    s3.get_to_file("crabploy/test/secret.age", &back, stored.len() as u64)
         .await
         .unwrap();
     let out = dir.join("back.tar");

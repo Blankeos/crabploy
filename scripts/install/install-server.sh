@@ -145,7 +145,7 @@ main() {
     if [ "$install_docker" = 1 ]; then
       say "Installing Docker with get.docker.com (this takes a minute) ..."
       command -v curl >/dev/null 2>&1 || fail "curl is needed" "apt-get install -y curl  (or your distro's equivalent)"
-      run_quiet "$tmp/docker-install.log" sh -c 'curl -fsSL https://get.docker.com | sh' \
+      run_quiet "$tmp/docker-install.log" sh -c 'curl -fsSL --proto =https --tlsv1.2 https://get.docker.com | sh' \
         || fail "installing Docker failed" "Install Docker yourself (https://docs.docker.com/engine/install/) and run this again."
       systemctl enable --now docker >/dev/null 2>&1 || true
       docker_ok || fail "Docker was installed but is not answering" "Check: systemctl status docker"
@@ -352,13 +352,25 @@ Group=crabploy
 SupplementaryGroups=docker
 ExecStart=$bin run --config $conf
 Restart=on-failure
+LimitNOFILE=65536
 RestartSec=2
 AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
 ReadWritePaths=$data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+# The docker group can start a privileged container, so this account is as powerful as root
+# whatever the options above say: they limit mistakes, not someone who took over the daemon.
 
 [Install]
 WantedBy=multi-user.target
@@ -434,11 +446,22 @@ UNIT
     say "Your admin account:"
     say ""
     say "  username  $admin"
-    if [ -n "$admin_pw_shown" ]; then
+    if [ -n "$admin_pw_shown" ] && [ -t 1 ]; then
       say "  password  $admin_pw_shown"
       say ""
       say "Save this password now: it is shown once. Change it after logging in: crabploy user passwd"
+    elif [ -n "$admin_pw_shown" ]; then
+      # no terminal (cloud-init, CI, an agent): the output is probably kept in a log, so the
+      # password goes to a file only root can read instead
+      pw_file=/root/crabploy-admin-password
+      if ! ( umask 077; rm -f "$pw_file"; printf '%s\n' "$admin_pw_shown" > "$pw_file" ); then
+        fail "could not save the generated password" "Set a new one: $bin reset-admin --username $admin"
+      fi
+      say "  password  in $pw_file (readable by root only; not printed, because this output may be logged)"
+      say ""
+      say "Read it with: sudo cat $pw_file   then delete the file. Change it after logging in: crabploy user passwd"
     fi
+    admin_pw_shown=""
     laptop_steps ""
     say ""
     say "The login asks for the username and password."
@@ -762,22 +785,25 @@ dns_check() {
 #   Private repository: set CRABPLOY_DOWNLOAD_TOKEN to a GitHub token that can read the
 #   repository contents. Assets are then downloaded through the GitHub API (the token is only
 #   ever sent to the API host and is never printed).
+#   An https address may not be redirected to plain http and needs TLS 1.2 or newer (a test
+#   server on http://127.0.0.1, set with CRABPLOY_BASE_URL, is fetched as it is).
+fetch_url() { case "$1" in https://*) set -- --proto '=https' --tlsv1.2 "$@" ;; esac; curl -fsSL "$@"; }
 fetch() { # fetch ASSET-NAME DEST-FILE
   if [ -n "${CRABPLOY_DOWNLOAD_TOKEN:-}" ] && [ -z "${CRABPLOY_BASE_URL:-}" ]; then
     rel="${CRABPLOY_API_URL:-https://api.github.com}/repos/$repo/releases"
     if [ -n "$version" ]; then rel="$rel/tags/$version"; else rel="$rel/latest"; fi
     if [ ! -s "$tmp/release.json" ]; then
-      curl -fsSL -H "Authorization: Bearer $CRABPLOY_DOWNLOAD_TOKEN" -H "Accept: application/vnd.github+json" \
-        "$rel" -o "$tmp/release.json" || return 1
+      fetch_url "$rel" -H "Authorization: Bearer $CRABPLOY_DOWNLOAD_TOKEN" -H "Accept: application/vnd.github+json" \
+        -o "$tmp/release.json" || return 1
     fi
     asset_api="$(tr ',' '\n' < "$tmp/release.json" | awk -v n="$1" '
       /"url" *: *"[^"]*\/releases\/assets\/[0-9]+"/ { u = $0; sub(/.*"url" *: *"/, "", u); sub(/".*/, "", u) }
       $0 ~ "\"name\" *: *\"" n "\"" { print u; exit }')"
     [ -n "$asset_api" ] || return 1
-    curl -fsSL -H "Authorization: Bearer $CRABPLOY_DOWNLOAD_TOKEN" -H "Accept: application/octet-stream" \
-      "$asset_api" -o "$2"
+    fetch_url "$asset_api" -H "Authorization: Bearer $CRABPLOY_DOWNLOAD_TOKEN" -H "Accept: application/octet-stream" \
+      -o "$2"
   else
-    curl -fsSL "$base/$1" -o "$2"
+    fetch_url "$base/$1" -o "$2"
   fi
 }
 

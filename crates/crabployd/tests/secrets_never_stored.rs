@@ -1,6 +1,7 @@
 //! The server never holds a usable secret (ADR 0010). After logins, API keys, rolls, revokes and
 //! password changes, every secret that was ever handed out (session tokens, API keys, rolled
-//! keys, passwords, the setup code, the Google sign-in client secret) must be absent from: the SQLite store on disk (database,
+//! keys, passwords, the setup code, the Google sign-in client secret, the S3 secret key of the backup
+//! settings) must be absent from: the SQLite store on disk (database,
 //! write-ahead log and shared memory files), a snapshot of it, the backup state archive, the
 //! API's list and audit answers, and the daemon's log output.
 //!
@@ -92,6 +93,24 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
         google_secret
     );
     secrets.push(google_secret.into());
+    // the S3 secret key of the backup settings: sealed with the master key too
+    let s3_secret = "s3-secret-never-in-the-clear-0123456789";
+    let backup_cfg: crabploy_types::BackupConfig = serde_json::from_value(serde_json::json!({
+        "endpoint": "https://example.r2.cloudflarestorage.com",
+        "bucket": "b",
+        "access_key": "access",
+        "secret_key": s3_secret,
+        "recipients": ["age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"],
+    }))
+    .unwrap();
+    crabployd::backup::save_config(&state.store, &backup_cfg).unwrap();
+    assert_eq!(
+        crabployd::backup::load_config(&state.store)
+            .unwrap()
+            .secret_key,
+        s3_secret
+    );
+    secrets.push(s3_secret.into());
     let login = |body: serde_json::Value| async move {
         let r = call(
             addr,

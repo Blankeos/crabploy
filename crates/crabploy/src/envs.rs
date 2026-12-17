@@ -796,7 +796,51 @@ impl Scratch {
         }
         let mut f = opts.open(&file)?;
         f.write_all(text.as_bytes())?;
+        sweep_stale_scratch(&std::env::temp_dir(), &dir, STALE_SCRATCH);
         Ok(Self { dir, file })
+    }
+}
+
+/// A scratch folder older than this was left by an `env edit` that was killed (Ctrl-C while the
+/// editor was open ends crabploy without running `Drop`).
+const STALE_SCRATCH: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Remove the scratch folders that earlier `env edit` runs left behind in `tmp`: only ours (the
+/// same owner as `mine`, the folder just made), only old ones, overwritten before they go.
+fn sweep_stale_scratch(tmp: &Path, mine: &Path, older_than: std::time::Duration) {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(unix)]
+    let Ok(me) = std::fs::metadata(mine).map(|m| m.uid()) else {
+        return;
+    };
+    let Ok(rd) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        if path == mine || !e.file_name().to_string_lossy().starts_with("crabploy-env-") {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        #[cfg(unix)]
+        if meta.uid() != me {
+            continue;
+        }
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age >= older_than);
+        if meta.is_dir() && old {
+            // dropping a Scratch overwrites its files with zeros and removes the folder
+            drop(Scratch {
+                file: path.join("envs.env"),
+                dir: path,
+            });
+        }
     }
 }
 
@@ -1002,10 +1046,16 @@ async fn pull(out: &Out, api: &Api, t: &EnvApp, file: Option<&Path>, force: bool
                 use std::os::unix::fs::OpenOptionsExt;
                 opts.mode(0o600);
             }
-            match opts
-                .open(path)
-                .and_then(|mut f| f.write_all(text.as_bytes()))
-            {
+            // `mode` only applies to a new file: an existing one (--force) is made 0600 before
+            // any value is written to it
+            match opts.open(path).and_then(|mut f| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+                }
+                f.write_all(text.as_bytes())
+            }) {
                 Ok(()) => {
                     if out.json {
                         out.json_value(
@@ -1376,5 +1426,37 @@ mod tests {
             std::fs::write(s.dir.join(".envs.env.swp"), "SECRET=1").unwrap();
         }
         assert!(!path.exists() && !path.parent().unwrap().exists());
+    }
+
+    /// Ctrl-C while the editor is open ends crabploy before it can clean up: the next `env edit`
+    /// removes such old scratch folders, and leaves recent ones (another edit still open) alone.
+    #[test]
+    fn a_scratch_folder_left_by_a_killed_edit_is_removed_by_the_next_one() {
+        let tmp = std::env::temp_dir().join(format!("crabploy-sweep-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let left = tmp.join("crabploy-env-left");
+        let open = tmp.join("crabploy-env-open");
+        let other = tmp.join("not-ours");
+        let mine = tmp.join("crabploy-env-mine");
+        for d in [&left, &open, &other, &mine] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("envs.env"), "SECRET=1\n").unwrap();
+        }
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        for d in [&left, &other] {
+            std::fs::File::open(d)
+                .unwrap()
+                .set_modified(hour_ago)
+                .unwrap();
+        }
+        sweep_stale_scratch(&tmp, &mine, STALE_SCRATCH);
+        assert!(!left.exists(), "the old scratch folder is still there");
+        assert!(open.exists(), "a recent one (an edit still open) must stay");
+        assert!(
+            other.exists(),
+            "a folder that is not a crabploy scratch must stay"
+        );
+        assert!(mine.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

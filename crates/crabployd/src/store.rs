@@ -1374,20 +1374,26 @@ impl Store {
         &self,
         owner: Option<&str>,
         label: Option<&str>,
+        may: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<String>> {
         let mut conn = self.conn.lock().expect("store lock");
         let tx = conn.transaction()?;
         let ids: Vec<String> = {
             let mut st = tx.prepare(
-                "SELECT id FROM tokens
+                "SELECT id, owner FROM tokens
                  WHERE kind = 'api_key' AND revoked = 0
                    AND (?1 IS NULL OR owner = ?1) AND (?2 IS NULL OR label = ?2)
                  ORDER BY created_at, id",
             )?;
             let rows = st
-                .query_map(params![owner, label], |r| r.get(0))?
-                .collect::<std::result::Result<Vec<String>, _>>()?;
-            rows
+                .query_map(params![owner, label], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<(String, String)>, _>>()?;
+            rows.into_iter()
+                .filter(|(_, o)| may(o))
+                .map(|(id, _)| id)
+                .collect()
         };
         for id in &ids {
             tx.execute("UPDATE tokens SET revoked = 1 WHERE id = ?1", [id])?;
@@ -1847,6 +1853,22 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    /// Seal a secret that lives inside a meta value (the S3 secret key of the backup settings)
+    /// with the master key; `aad` ties it to its place.
+    pub fn seal_secret(&self, aad: &str, plain: &str) -> String {
+        self.cipher.seal_text(aad, plain)
+    }
+
+    /// Open what `seal_secret` made. Text from before secrets were sealed comes back as it is,
+    /// so older settings keep working until they are saved again.
+    pub fn open_secret(&self, aad: &str, text: &str) -> Result<String> {
+        match self.cipher.open_text(aad, text) {
+            Ok(Some(plain)) => Ok(plain),
+            Ok(None) => Ok(text.to_owned()),
+            Err(e) => Err(StoreError::Corrupt(format!("{aad}: {e}"))),
+        }
     }
 }
 

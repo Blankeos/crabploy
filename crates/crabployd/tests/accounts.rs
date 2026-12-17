@@ -148,6 +148,59 @@ async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are
     assert_eq!(login(addr, "nobody", "x").await.status, 401);
 }
 
+/// Hardening: guessing at the Owner's name from elsewhere does not lock the
+/// Owner out; the lockout is per account and address.
+#[tokio::test]
+async fn failed_logins_from_one_address_do_not_lock_the_account_out_elsewhere() {
+    let (addr, _) = server().await;
+    first_admin(addr, "carlo").await;
+    let body = |pw: &str| json(serde_json::json!({"username": "carlo", "password": pw}));
+    let from = |ip: &'static str, pw: &str| {
+        let b = body(pw);
+        async move { call_from(addr, Some(ip), Method::POST, "/v1/login", None, Some(&b)).await }
+    };
+    for _ in 0..5 {
+        assert_eq!(from("203.0.113.9", "wrong guess").await.status, 401);
+    }
+    assert_eq!(
+        from("203.0.113.9", PASSWORD).await.status,
+        429,
+        "the guesser is stopped"
+    );
+    let r = from("198.51.100.7", PASSWORD).await;
+    assert_eq!(
+        r.status, 200,
+        "the Owner, elsewhere, still signs in: {}",
+        r.body
+    );
+}
+
+/// Hardening: a login name that cannot be an account is never written to the
+/// audit log (it could be huge or carry terminal escapes), and refused rate-limited tries add no
+/// rows, so a flood cannot push the real records out.
+#[tokio::test]
+async fn junk_login_names_and_refused_tries_do_not_fill_the_audit_log() {
+    let (addr, _) = server().await;
+    let owner = first_admin(addr, "carlo").await;
+    let junk = format!(
+        "x\n2026-01-01 carlo user.add eve ok\u{1b}[2J{}",
+        "A".repeat(10_000)
+    );
+    for _ in 0..30 {
+        let b = json(serde_json::json!({"username": junk, "password": "nope"}));
+        call(addr, Method::POST, "/v1/login", None, Some(&b)).await;
+    }
+    let r = call(addr, Method::GET, "/v1/audit?limit=500", Some(&owner), None).await;
+    let log: AuditResponse = serde_json::from_str(&r.body).unwrap();
+    let logins: Vec<_> = log.entries.iter().filter(|e| e.action == "login").collect();
+    // 5 failures for that name from this address, then refusals that are not written
+    assert_eq!(logins.len(), 5, "{logins:?}");
+    for e in logins {
+        assert_eq!(e.target, "(not a valid name)");
+    }
+    assert!(!r.body.contains("user.add eve"), "{}", r.body);
+}
+
 #[tokio::test]
 async fn setup_code_guessing_is_rate_limited() {
     let (addr, _) = server().await;

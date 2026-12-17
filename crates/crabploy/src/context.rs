@@ -4,7 +4,6 @@
 //! Always left out unless `.dockerignore` says `!.git`: the `.git` directory. The Dockerfile
 //! and `.dockerignore` are always kept, because the build needs them.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 /// A packed context in a temporary file; the file is removed when this is dropped.
@@ -218,7 +217,15 @@ pub fn pack(dir: &Path, dockerfile: &str) -> Result<Packed, String> {
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
-    let file = File::create(&tmp).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    // a new file only this user can read: never one another local user placed (or linked) there
+    let file = {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&tmp)
+            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?
+    };
     // From here on the temp file is removed on every path out, through `Packed`'s drop.
     let mut packed = Packed {
         path: tmp,
@@ -296,6 +303,7 @@ pub fn pack(dir: &Path, dockerfile: &str) -> Result<Packed, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Read;
 
     fn tmpdir(tag: &str) -> PathBuf {
@@ -403,6 +411,15 @@ mod tests {
             );
         }
         assert!(p.bytes > 0 && p.files >= 4);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p.path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "the archive in the shared temp folder is the user's only"
+            );
+        }
         let path = p.path.clone();
         drop(p);
         assert!(!path.exists(), "the temporary archive is removed");

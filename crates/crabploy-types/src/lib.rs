@@ -326,16 +326,32 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// Names a build argument may not have: they would change how the Docker CLI itself runs.
-const BUILD_ARG_DENIED_PREFIXES: [&str; 5] = ["DOCKER_", "BUILDKIT_", "BUILDX_", "LD_", "DYLD_"];
-const BUILD_ARG_DENIED: [&str; 8] = [
+const BUILD_ARG_DENIED_PREFIXES: [&str; 7] = [
+    "DOCKER_",
+    "BUILDKIT_",
+    "BUILDX_",
+    "LD_",
+    "DYLD_",
+    "OTEL_",
+    "SSL_CERT_",
+];
+const BUILD_ARG_DENIED: [&str; 16] = [
     "PATH",
     "HOME",
     "USER",
     "SHELL",
     "TMPDIR",
     "PWD",
+    "LANG",
     "XDG_CONFIG_HOME",
     "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "GODEBUG",
+    "GOTRACEBACK",
+    "GOMAXPROCS",
+    "GOMEMLIMIT",
 ];
 
 /// A build argument name: letters, digits and `_`, not starting with a digit, and not one that
@@ -1772,6 +1788,11 @@ mod preview_tests {
             "BUILDKIT_X",
             "LD_PRELOAD",
             "HOME",
+            // the Docker CLI reads these: telemetry to anywhere, Go runtime switches, proxies
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "GODEBUG",
+            "https_proxy",
+            "SSL_CERT_FILE",
         ] {
             assert!(validate_build_arg_name(bad).is_err(), "{bad}");
         }

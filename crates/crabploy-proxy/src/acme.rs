@@ -123,19 +123,26 @@ impl Acme {
                     Err(e) => return Err(e),
                 };
                 std::fs::create_dir_all(&self.cfg.state_dir).map_err(|e| e.to_string())?;
-                std::fs::write(
-                    &creds_path,
-                    serde_json::to_vec(&creds).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| e.to_string())?;
-                // The account key can order certificates for us: keep it private.
-                #[cfg(unix)]
+                // The account key can order certificates for us: private (0600) from the moment
+                // the file exists, not chmodded after it was written.
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(
-                        &creds_path,
-                        std::fs::Permissions::from_mode(0o600),
-                    );
+                    use std::io::Write;
+                    let mut o = std::fs::OpenOptions::new();
+                    o.write(true).create(true).truncate(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        o.mode(0o600);
+                    }
+                    let mut f = o.open(&creds_path).map_err(|e| e.to_string())?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    f.write_all(&serde_json::to_vec(&creds).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
                 }
                 Ok(account)
             })

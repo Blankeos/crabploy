@@ -305,6 +305,114 @@ async fn every_route_gives_each_role_exactly_what_the_matrix_says() {
             false,
             false,
         ),
+        (
+            "restart",
+            Method::POST,
+            "/v1/apps/nope/restart",
+            None,
+            true,
+            true,
+            true,
+        ),
+        (
+            "env names",
+            Method::GET,
+            "/v1/apps/nope/envs",
+            None,
+            true,
+            true,
+            true,
+        ),
+        (
+            "edit envs",
+            Method::PUT,
+            "/v1/apps/nope/envs",
+            Some(serde_json::json!({"set": {}, "unset": []})),
+            true,
+            true,
+            false,
+        ),
+        (
+            "read an env value",
+            Method::GET,
+            "/v1/apps/nope/envs/K",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "upload a build context",
+            Method::PUT,
+            "/v1/apps/nope/context/c1",
+            None,
+            true,
+            true,
+            true,
+        ),
+        (
+            "the build platform",
+            Method::GET,
+            "/v1/build/platform",
+            None,
+            true,
+            true,
+            true,
+        ),
+        (
+            "remove an account",
+            Method::DELETE,
+            "/v1/users/nobody",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "revoke a key",
+            Method::DELETE,
+            "/v1/keys/nokey",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "roll a key",
+            Method::POST,
+            "/v1/keys/nokey/roll",
+            Some(serde_json::json!({})),
+            true,
+            true,
+            false,
+        ),
+        (
+            "revoke keys",
+            Method::POST,
+            "/v1/keys/revoke",
+            Some(serde_json::json!({"ids": []})),
+            true,
+            true,
+            false,
+        ),
+        (
+            "backup settings",
+            Method::PUT,
+            "/v1/backups/config",
+            Some(serde_json::json!({})),
+            true,
+            false,
+            false,
+        ),
+        (
+            "verify backups",
+            Method::POST,
+            "/v1/backups/verify",
+            Some(serde_json::json!({})),
+            true,
+            false,
+            false,
+        ),
         // things every signed-in account may do
         ("whoami", Method::GET, "/v1/whoami", None, true, true, true),
         (
@@ -738,6 +846,183 @@ async fn an_api_key_never_has_more_power_than_the_account_that_made_it() {
         403
     );
     assert_eq!(whoami(r.addr, &admin_key.key).await.role, Role::Admin);
+}
+
+/// A key carries the name of the account that made it but is not that account: a Developer CI
+/// key the Owner made must not change the Owner's email (then sign in with Google as the Owner),
+/// password or sessions.
+#[tokio::test]
+async fn a_key_made_by_the_owner_cannot_act_on_the_owners_own_account() {
+    let r = rig().await;
+    let k = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.owner,
+        Some(serde_json::json!({"label": "ci", "role": "developer"})),
+    )
+    .await;
+    assert_eq!(k.status, 201, "{}", k.body);
+    let ci = serde_json::from_str::<NewKeyResponse>(&k.body).unwrap().key;
+    let owner_session = whoami(r.addr, &r.owner).await;
+    let attempts = [
+        (
+            "set the Owner's email",
+            Method::PUT,
+            "/v1/users/carlo/email".to_string(),
+            Some(serde_json::json!({"email": "attacker@example.com"})),
+        ),
+        (
+            "set the Owner's password",
+            Method::PUT,
+            "/v1/users/carlo/password".to_string(),
+            Some(serde_json::json!({"password": "attacker's new password"})),
+        ),
+        (
+            "sign the Owner out everywhere",
+            Method::DELETE,
+            "/v1/users/carlo/sessions".to_string(),
+            None,
+        ),
+        (
+            "end the Owner's session",
+            Method::DELETE,
+            format!("/v1/sessions/{}", owner_session.token_id),
+            None,
+        ),
+        (
+            "list the Owner's sessions",
+            Method::GET,
+            "/v1/sessions".to_string(),
+            None,
+        ),
+    ];
+    for (what, m, path, body) in attempts {
+        let reply = call_as(r.addr, m, &path, &ci, body).await;
+        assert_eq!(
+            reply.status, 403,
+            "a Developer key must not {what}: {}",
+            reply.body
+        );
+    }
+    // nothing changed: the Owner is still signed in, with no email and the same password
+    let me = whoami(r.addr, &r.owner).await;
+    assert_eq!(me.username, "carlo");
+    let users: UsersResponse = serde_json::from_str(
+        &call_as(r.addr, Method::GET, "/v1/users", &r.owner, None)
+            .await
+            .body,
+    )
+    .unwrap();
+    let carlo = users.users.iter().find(|u| u.username == "carlo").unwrap();
+    assert_eq!(carlo.email, None);
+    login_as(r.addr, "carlo", PASSWORD).await;
+}
+
+/// An Admin manages keys, but not the Owner's: it cannot revoke or roll them (rolling would hand
+/// it a secret that acts for the Owner), cannot end the Owner's session through the keys route,
+/// and revoking by label leaves the Owner's keys alone.
+#[tokio::test]
+async fn an_admin_cannot_revoke_or_roll_the_owners_keys_or_end_its_session() {
+    let r = rig().await;
+    let make = |token: String, label: &'static str| {
+        let addr = r.addr;
+        async move {
+            let k = call_as(
+                addr,
+                Method::POST,
+                "/v1/keys",
+                &token,
+                Some(serde_json::json!({"label": label, "role": "admin"})),
+            )
+            .await;
+            assert_eq!(k.status, 201, "{}", k.body);
+            serde_json::from_str::<NewKeyResponse>(&k.body).unwrap()
+        }
+    };
+    let owners = make(r.owner.clone(), "ci").await;
+    let admins = make(r.admin.clone(), "ci").await;
+    let owner_session = whoami(r.addr, &r.owner).await.token_id;
+    let tries = [
+        (
+            "revoke the Owner's key",
+            Method::DELETE,
+            format!("/v1/keys/{}", owners.id),
+            None,
+        ),
+        (
+            "roll the Owner's key",
+            Method::POST,
+            format!("/v1/keys/{}/roll", owners.id),
+            Some(serde_json::json!({"grace_secs": 2_592_000})),
+        ),
+        (
+            "end the Owner's session as if it were a key",
+            Method::DELETE,
+            format!("/v1/keys/{owner_session}"),
+            None,
+        ),
+        (
+            "revoke every key of the Owner",
+            Method::POST,
+            "/v1/keys/revoke".to_string(),
+            Some(serde_json::json!({"user": "carlo"})),
+        ),
+    ];
+    for (what, m, path, body) in tries {
+        let reply = call_as(r.addr, m, &path, &r.admin, body).await;
+        assert!(
+            reply.status == 403 || reply.status == 404,
+            "an Admin must not {what}: {} {}",
+            reply.status,
+            reply.body
+        );
+    }
+    // by label: only the keys it may manage go
+    let reply = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys/revoke",
+        &r.admin,
+        Some(serde_json::json!({"label": "ci"})),
+    )
+    .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(
+        reply.body.contains(&admins.id) && !reply.body.contains(&owners.id),
+        "{}",
+        reply.body
+    );
+    assert_eq!(
+        whoami(r.addr, &owners.key).await.username,
+        "carlo",
+        "the Owner's key works"
+    );
+    assert_eq!(
+        whoami(r.addr, &r.owner).await.username,
+        "carlo",
+        "and its session"
+    );
+    // an expired key cannot be brought back by rolling it
+    let short = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.owner,
+        Some(serde_json::json!({"label": "short", "expires_in_days": 1})),
+    )
+    .await;
+    let short: NewKeyResponse = serde_json::from_str(&short.body).unwrap();
+    r.state.advance_clock(2 * 86_400);
+    let reply = call_as(
+        r.addr,
+        Method::POST,
+        &format!("/v1/keys/{}/roll", short.id),
+        &r.owner,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(reply.status, 409, "{}", reply.body);
 }
 
 #[tokio::test]

@@ -292,3 +292,191 @@ async fn a_dead_backend_is_a_502_quickly() {
     let (status, _) = get(&client(), p.http, "a.test", "/").await.unwrap();
     assert_eq!(status, hyper::StatusCode::BAD_GATEWAY);
 }
+
+// ---- hardening -------------------------------------------------------------
+
+// Proxy #1: a request target near the URI length limit used to panic while building the
+// backend URI, and the daemon builds with panic = "abort": one request stopped every app. A long
+// target is a clean 414, never reaches the app, and the proxy keeps serving.
+#[tokio::test]
+async fn an_overlong_request_target_is_a_414_and_the_proxy_keeps_serving() {
+    use std::sync::atomic::Ordering;
+    let (p, a) = proxy_for_a(Limits::default(), RouterOpts::default()).await;
+    // 65 520 bytes: with the backend address in front the URI went over http's 65 534-byte cap
+    for len in [65_520, 9 * 1024] {
+        let req = format!(
+            "GET /{} HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+            "a".repeat(len)
+        );
+        let r = raw(p.http, req.as_bytes(), Duration::from_secs(5)).await;
+        let line = status_line(&r);
+        // 431 is hyper refusing a head over the 64 KiB limit before the router sees it
+        assert!(
+            line.contains(" 414 ") || line.contains(" 431 "),
+            "a {len}-byte target got: {line:?}"
+        );
+    }
+    assert_eq!(
+        a.hits.load(Ordering::SeqCst),
+        0,
+        "a long target reached the app"
+    );
+    let (status, _) = get(&client(), p.http, "a.test", "/").await.unwrap();
+    assert_eq!(status, hyper::StatusCode::OK);
+}
+
+// Proxy #6: `OPTIONS *` (or any target that is not `/path`) used to be sent to the backend's IP
+// with no usable port, so the request went to port 80 of the app's container instead.
+#[tokio::test]
+async fn a_request_target_that_is_not_a_path_is_a_400() {
+    let (p, _a) = proxy_for_a(Limits::default(), RouterOpts::default()).await;
+    let r = raw(
+        p.http,
+        b"OPTIONS * HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(status_line(&r).contains(" 400 "), "{r}");
+}
+
+// Proxy #5: only WebSocket is tunnelled. `Upgrade: h2c` would let a client talk HTTP/2 straight
+// to an app that supports it, past every header the proxy sets.
+#[tokio::test]
+async fn an_upgrade_to_anything_but_websocket_is_not_passed_on() {
+    let (p, _a) = proxy_for_a(Limits::default(), RouterOpts::default()).await;
+    let r = raw(
+        p.http,
+        b"GET /echo HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n\r\n",
+        Duration::from_secs(2),
+    )
+    .await
+    .to_lowercase();
+    assert!(status_line(&r).contains(" 200 "), "{r}");
+    assert!(
+        !r.contains("upgrade: h2c"),
+        "the upgrade reached the app: {r}"
+    );
+    assert!(!r.contains("http2-settings"), "{r}");
+}
+
+/// Open a WebSocket-style tunnel through the proxy to the echo backend and prove it carries bytes.
+async fn open_tunnel(proxy: std::net::SocketAddr) -> TcpStream {
+    let mut s = TcpStream::connect(proxy).await.unwrap();
+    s.write_all(
+        b"GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut byte))
+            .await
+            .expect("upgrade answer")
+            .unwrap();
+        assert_eq!(n, 1, "closed before the upgrade answer");
+        head.push(byte[0]);
+    }
+    assert!(
+        head.starts_with(b"HTTP/1.1 101"),
+        "{}",
+        String::from_utf8_lossy(&head)
+    );
+    s.write_all(b"ping").await.unwrap();
+    let mut buf = [0u8; 4];
+    tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut buf))
+        .await
+        .expect("echo through the tunnel")
+        .unwrap();
+    assert_eq!(&buf, b"ping");
+    s
+}
+
+// Proxy #2: an upgraded connection used to give its slot back the moment it was upgraded, so
+// idle WebSockets escaped the connection limit (and ran the process out of file descriptors).
+#[tokio::test]
+async fn a_websocket_keeps_its_connection_slot_until_it_closes() {
+    let limits = Limits {
+        max_connections: 1,
+        ..Limits::default()
+    };
+    let (p, _a) = proxy_for_a(limits, RouterOpts::default()).await;
+    let ws = open_tunnel(p.http).await;
+    // the only slot is the tunnel's: a new connection is closed without an answer
+    let r = raw(
+        p.http,
+        b"GET / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+        Duration::from_secs(2),
+    )
+    .await;
+    assert_eq!(
+        r, "",
+        "a connection over the limit was served while the tunnel was open"
+    );
+    drop(ws);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let r = raw(
+            p.http,
+            b"GET / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+            Duration::from_secs(2),
+        )
+        .await;
+        if status_line(&r).contains(" 200 ") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the slot did not come back after the tunnel closed"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+// Proxy #2: a tunnel where nothing moves either way is closed after the idle timeout.
+#[tokio::test]
+async fn an_idle_websocket_is_closed() {
+    let router_opts = RouterOpts {
+        upgrade_idle_timeout: Duration::from_millis(300),
+        ..RouterOpts::default()
+    };
+    let (p, _a) = proxy_for_a(Limits::default(), router_opts).await;
+    let mut ws = open_tunnel(p.http).await;
+    let mut buf = [0u8; 16];
+    let n = tokio::time::timeout(Duration::from_secs(5), ws.read(&mut buf))
+        .await
+        .expect("an idle tunnel stayed open")
+        .unwrap_or(0);
+    assert_eq!(n, 0, "the proxy sent data instead of closing");
+}
+
+// Proxy #4: one address cannot take every connection slot; it is limited on its own.
+#[tokio::test]
+async fn one_client_address_cannot_hold_more_than_its_share_of_connections() {
+    let limits = Limits {
+        max_connections_per_ip: 2,
+        ..Limits::default()
+    };
+    let (p, _a) = proxy_for_a(limits, RouterOpts::default()).await;
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let mut c = TcpStream::connect(p.http).await.unwrap();
+        c.write_all(b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n")
+            .await
+            .unwrap();
+        let mut buf = [0u8; 512];
+        let n = tokio::time::timeout(Duration::from_secs(2), c.read(&mut buf))
+            .await
+            .expect("answered")
+            .unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).contains(" 200 "));
+        held.push(c);
+    }
+    let r = raw(
+        p.http,
+        b"GET / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+        Duration::from_secs(2),
+    )
+    .await;
+    assert_eq!(r, "", "a third connection from the same address was served");
+}

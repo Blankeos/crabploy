@@ -179,6 +179,82 @@ async fn http_redirects_to_https_only_once_a_cert_exists() {
     assert_eq!(resp.headers()["location"], "https://a.test:8443/x?y=1");
 }
 
+// Hardening: the daemon's API host carries passwords and tokens. With
+// TLS on it is never forwarded over plain HTTP, not even before its certificate exists (an app
+// host still is, so a first deploy works before ACME finishes), and its HTTPS answers tell
+// browsers to stay on HTTPS.
+#[tokio::test]
+async fn the_api_host_is_never_served_in_clear_text_and_its_https_answers_carry_hsts() {
+    use std::sync::atomic::Ordering;
+    let (api, app) = (backend("API").await, backend("A").await);
+    let p = proxy_full(
+        HttpOpts {
+            redirect_to_https: true,
+            https_port: 8443,
+        },
+        crabploy_proxy::router::RouterOpts {
+            secure_hosts: vec!["api.test".into()],
+            ..Default::default()
+        },
+        Default::default(),
+    )
+    .await;
+    for (host, b) in [("api.test", &api), ("a.test", &app)] {
+        p.router
+            .swap(host, b.addr, &fast_health(), Duration::from_secs(1))
+            .await
+            .unwrap();
+    }
+
+    // no certificate yet: the API host is refused on plain HTTP and nothing reaches the API
+    let (status, body) = get(&client(), p.http, "api.test", "/v1/login")
+        .await
+        .unwrap();
+    assert_eq!(status, hyper::StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        api.hits.load(Ordering::SeqCst),
+        0,
+        "the API was reached in clear text"
+    );
+    let (status, _) = get(&client(), p.http, "a.test", "/").await.unwrap();
+    assert_eq!(status, hyper::StatusCode::OK, "app hosts are not affected");
+
+    // with a certificate: plain HTTP redirects, HTTPS answers with HSTS on the API host only
+    let (api_cert, api_der) = self_signed("api.test");
+    let (app_cert, app_der) = self_signed("a.test");
+    p.store.put("api.test", api_cert);
+    p.store.put("a.test", app_cert);
+    let req = hyper::Request::builder()
+        .uri(format!("http://{}/v1/login", p.http))
+        .header("host", "api.test")
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .unwrap();
+    let resp = client().request(req).await.unwrap();
+    assert_eq!(resp.status(), hyper::StatusCode::PERMANENT_REDIRECT);
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(serve_https(l, p.router.clone(), p.store.clone()));
+    let trusted = [api_der, app_der];
+    let out = https_get(addr, "api.test", "api.test", &trusted)
+        .await
+        .unwrap()
+        .to_lowercase();
+    assert!(out.starts_with("http/1.1 200"), "{out}");
+    assert!(
+        out.contains("strict-transport-security: max-age=31536000"),
+        "{out}"
+    );
+    let out = https_get(addr, "a.test", "a.test", &trusted)
+        .await
+        .unwrap()
+        .to_lowercase();
+    assert!(out.starts_with("http/1.1 200"), "{out}");
+    assert!(
+        !out.contains("strict-transport-security"),
+        "HSTS is the app's own choice: {out}"
+    );
+}
+
 #[test]
 fn renewal_is_due_when_a_third_of_the_lifetime_is_left() {
     let (e, _) = self_signed("a.test");

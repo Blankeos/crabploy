@@ -141,11 +141,21 @@ fn new_identity(path: &Path) -> Result<String, String> {
         "# crabploy backup identity: keep this file safe, you need it to restore.\n# It also works with the standard `age` tool: age -d -i <this file> <backup>\n# public key: {public}\n{}\n",
         id.to_string().expose_secret()
     );
-    std::fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
-    #[cfg(unix)]
+    // 0600 from the moment the file exists: no window in which another user could read it
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let mut f = o
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(public)
 }

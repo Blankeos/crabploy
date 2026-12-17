@@ -31,7 +31,7 @@ crabploy session revoke --all --keep-current   # sign out everywhere else
 
 An Admin can do the same for Developers (the Owner for anyone but themselves): `crabploy session ls --user dev`, `crabploy session revoke --user dev --all`. Removing an account (`crabploy user rm dev`) or changing a password ends that account's sessions on the next request. A Developer sees and ends only their own.
 
-A lost Owner password is reset on the server itself: `crabployd reset-admin --username <name>`. That account becomes the Owner.
+A lost Owner password is reset on the server itself: `crabployd reset-admin --username <name>`. That account becomes the Owner, and its Google sign-in is unlinked (it links again on the next Google sign-in). After a break-in, add `--revoke-keys` to end every API key too ([Security](/security)).
 
 ## 🤖 For CI
 

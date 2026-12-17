@@ -143,8 +143,10 @@ impl S3 {
         }
     }
 
-    /// Download `key` into `dest` (created or replaced). Returns the number of bytes.
-    pub async fn get_to_file(&self, key: &str, dest: &Path) -> Result<u64, String> {
+    /// Download `key` into `dest` (created or replaced). Returns the number of bytes. More than
+    /// `max` bytes (the size the bucket listed for the object) is refused and the partial file
+    /// removed: a bucket that streams without end cannot fill the server's disk.
+    pub async fn get_to_file(&self, key: &str, dest: &Path, max: u64) -> Result<u64, String> {
         let url = self
             .bucket
             .get_object(Some(&self.creds), key)
@@ -164,6 +166,13 @@ impl S3 {
             let frame = frame.map_err(|e| format!("download {key}: {e}"))?;
             if let Some(data) = frame.data_ref() {
                 total += data.len() as u64;
+                if total > max {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(dest).await;
+                    return Err(format!(
+                        "download {key}: the storage sent more than the {max} bytes it listed"
+                    ));
+                }
                 file.write_all(data)
                     .await
                     .map_err(|e| format!("{}: {e}", dest.display()))?;

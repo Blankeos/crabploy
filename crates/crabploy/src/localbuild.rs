@@ -74,8 +74,14 @@ fn save(tag: &str, dir: &Path) -> Result<(PathBuf, u64, u64, String), String> {
         }
     }
     let path = dir.join("image.tar.gz");
-    let file = std::fs::File::create(&path)
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let file = {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&path)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?
+    };
     let mut gz = flate2::write::GzEncoder::new(
         Hashing {
             inner: std::io::BufWriter::new(file),
@@ -384,7 +390,10 @@ pub async fn build_and_upload(
     built?;
     // 4. save and compress
     let dir = std::env::temp_dir().join(format!("crabploy-image-{upload_id}"));
-    std::fs::create_dir_all(&dir).map_err(|e| {
+    let mut mk = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut mk, 0o700);
+    mk.create(&dir).map_err(|e| {
         out.fail(
             "unexpected",
             format!("cannot create {}: {e}", dir.display()),

@@ -6,8 +6,9 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -19,11 +20,11 @@ use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
-use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::TlsAcceptor;
 
-use crate::router::{normalize_host, request_host, RespBody, Router};
+use crate::router::{normalize_host, request_host, ConnHold, RespBody, Router};
 use crate::tls::CertStore;
 
 /// token -> key authorization, answered on `/.well-known/acme-challenge/<token>`.
@@ -55,6 +56,13 @@ pub struct Limits {
     pub h2_max_header_list_size: u32,
     /// HTTP/2: ping interval that detects dead peers (None disables).
     pub h2_keep_alive_interval: Option<Duration>,
+    /// Connections served at once from one client address, per listener. Over this, that
+    /// address's new connections are closed at once; other clients are not affected.
+    pub max_connections_per_ip: usize,
+    /// HTTPS: a connection that has not started a request for this long is asked to close
+    /// (gracefully: a request still running finishes). An idle HTTP/2 connection would
+    /// otherwise stay open forever, since any client answers the keep-alive pings.
+    pub idle_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -67,7 +75,75 @@ impl Default for Limits {
             h2_max_concurrent_streams: 100,
             h2_max_header_list_size: 64 * 1024,
             h2_keep_alive_interval: Some(Duration::from_secs(30)),
+            max_connections_per_ip: 256,
+            idle_timeout: Duration::from_secs(300),
         }
+    }
+}
+
+/// Open connections per client address, for `Limits::max_connections_per_ip`.
+#[derive(Default)]
+struct PerIp(Mutex<HashMap<IpAddr, usize>>);
+
+/// One open connection's place under the limits: the listener-wide slot and the per-address
+/// count, both given back when the last holder drops it (the connection, or the WebSocket
+/// tunnel it became).
+struct Slot {
+    _permit: OwnedSemaphorePermit,
+    per_ip: Arc<PerIp>,
+    ip: IpAddr,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut m = self.per_ip.0.lock().expect("lock");
+        if let Some(n) = m.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.ip);
+            }
+        }
+    }
+}
+
+/// Accept the next connection that fits under the limits. Over-limit connections are closed at
+/// once instead of queued. An accept error (out of file descriptors, say) waits a moment before
+/// the next try, so the loop does not spin a CPU while the error lasts.
+async fn accept_within(
+    listener: &TcpListener,
+    slots: &Arc<Semaphore>,
+    per_ip: &Arc<PerIp>,
+    limits: &Limits,
+) -> (TcpStream, SocketAddr, ConnHold) {
+    loop {
+        let (stream, peer) = match listener.accept().await {
+            Ok(x) => x,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            drop(stream); // at the connection limit: refuse instead of queueing
+            continue;
+        };
+        let ip = peer.ip();
+        {
+            let mut m = per_ip.0.lock().expect("lock");
+            let n = m.entry(ip).or_insert(0);
+            if *n >= limits.max_connections_per_ip {
+                drop(stream);
+                continue;
+            }
+            *n += 1;
+        }
+        let slot = Slot {
+            _permit: permit,
+            per_ip: per_ip.clone(),
+            ip,
+        };
+        let _ = stream.set_nodelay(true);
+        return (stream, peer, ConnHold(Arc::new(slot)));
     }
 }
 
@@ -106,15 +182,9 @@ pub async fn serve_http_with(
     limits: Arc<Limits>,
 ) {
     let slots = Arc::new(Semaphore::new(limits.max_connections));
+    let per_ip = Arc::new(PerIp::default());
     loop {
-        let Ok((stream, peer)) = listener.accept().await else {
-            continue;
-        };
-        let Ok(permit) = slots.clone().try_acquire_owned() else {
-            drop(stream); // at the connection limit: refuse instead of queueing
-            continue;
-        };
-        let _ = stream.set_nodelay(true);
+        let (stream, peer, hold) = accept_within(&listener, &slots, &per_ip, &limits).await;
         let (router, store, challenges, opts, limits) = (
             router.clone(),
             store.clone(),
@@ -123,8 +193,8 @@ pub async fn serve_http_with(
             limits.clone(),
         );
         tokio::spawn(async move {
-            let _permit = permit;
-            let svc = service_fn(move |req: Request<Incoming>| {
+            let svc = service_fn(move |mut req: Request<Incoming>| {
+                req.extensions_mut().insert(hold.clone());
                 let (router, store, challenges, opts) = (
                     router.clone(),
                     store.clone(),
@@ -223,15 +293,9 @@ pub async fn serve_https_with(
     let acceptor = TlsAcceptor::from(store.server_config());
     let builder = tls_conn_builder(&limits);
     let slots = Arc::new(Semaphore::new(limits.max_connections));
+    let per_ip = Arc::new(PerIp::default());
     loop {
-        let Ok((stream, peer)) = listener.accept().await else {
-            continue;
-        };
-        let Ok(permit) = slots.clone().try_acquire_owned() else {
-            drop(stream);
-            continue;
-        };
-        let _ = stream.set_nodelay(true);
+        let (stream, peer, hold) = accept_within(&listener, &slots, &per_ip, &limits).await;
         let (router, acceptor, builder, limits) = (
             router.clone(),
             acceptor.clone(),
@@ -239,19 +303,44 @@ pub async fn serve_https_with(
             limits.clone(),
         );
         tokio::spawn(async move {
-            let _permit = permit;
             let Ok(Ok(tls)) =
                 tokio::time::timeout(limits.tls_handshake_timeout, acceptor.accept(stream)).await
             else {
                 return;
             };
-            let svc = service_fn(move |req: Request<Incoming>| {
+            // when this connection last started a request, for the idle timeout
+            let started = tokio::time::Instant::now();
+            let last_request = Arc::new(AtomicU64::new(0));
+            let seen = last_request.clone();
+            let svc = service_fn(move |mut req: Request<Incoming>| {
+                seen.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+                req.extensions_mut().insert(hold.clone());
                 let router = router.clone();
                 async move { router.handle(req, "https", peer).await }
             });
-            let _ = builder
-                .serve_connection_with_upgrades(TokioIo::new(tls), svc)
-                .await;
+            let conn = builder.serve_connection_with_upgrades(TokioIo::new(tls), svc);
+            tokio::pin!(conn);
+            let idle = limits.idle_timeout;
+            loop {
+                let since_last = started
+                    .elapsed()
+                    .saturating_sub(Duration::from_millis(last_request.load(Ordering::Relaxed)));
+                let wait = idle.saturating_sub(since_last);
+                tokio::select! {
+                    _ = conn.as_mut() => return,
+                    _ = tokio::time::sleep(wait) => {
+                        let since_last = started.elapsed().saturating_sub(Duration::from_millis(
+                            last_request.load(Ordering::Relaxed),
+                        ));
+                        if since_last >= idle {
+                            break;
+                        }
+                    }
+                }
+            }
+            // idle: ask the connection to close; a response still streaming finishes first
+            conn.as_mut().graceful_shutdown();
+            let _ = conn.await;
         });
     }
 }

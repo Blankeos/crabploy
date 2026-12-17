@@ -44,6 +44,7 @@
         { "label": "GitHub Actions", "path": "/github-actions", "icon": "code" },
         { "label": "Game servers", "path": "/game-servers", "icon": "terminal" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },
+        { "label": "Security", "path": "/security", "icon": "settings" },
         { "label": "Backups and recovery", "path": "/recovery", "icon": "package" }
       ]
     },

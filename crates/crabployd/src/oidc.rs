@@ -56,6 +56,9 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The path Google sends the browser back to. Register `https://<server>` + this.
 pub const CALLBACK_PATH: &str = "/auth/oidc/google/callback";
+const START_PATH: &str = "/auth/oidc/google/start";
+/// The cookie that proves "Continue with Google" was pressed on the approval page itself.
+const APPROVAL_COOKIE: &str = "crabploy_approval";
 
 // ---------------------------------------------------------------------------------------------
 // base64url
@@ -721,6 +724,11 @@ pub fn is_web_path(path: &str) -> bool {
 }
 
 pub async fn web(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
+    let path = req.uri().path().to_owned();
+    let query = req.uri().query().map(str::to_owned);
+    if req.method() == Method::POST && path == START_PATH {
+        return start_browser(&state, req).await;
+    }
     if req.method() != Method::GET {
         return page(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -728,11 +736,14 @@ pub async fn web(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody>
             "<p>Use the link from your terminal.</p>",
         );
     }
-    let path = req.uri().path().to_owned();
-    let query = req.uri().query().map(str::to_owned);
     match path.as_str() {
         "/login/device" => approval_page(&state, query.as_deref()),
-        "/auth/oidc/google/start" => start_browser(&state, query.as_deref()).await,
+        // An old or forwarded link straight to Google: show the approval page first, so nobody
+        // signs in for a code they never saw next to who asked for it.
+        START_PATH => match query_param(query.as_deref(), "code") {
+            Some(c) => redirect(&format!("/login/device?code={}", enc(&c))),
+            None => redirect("/login/device"),
+        },
         CALLBACK_PATH => callback(&state, query.as_deref(), &peer(&req)).await,
         _ => page(
             StatusCode::NOT_FOUND,
@@ -785,34 +796,112 @@ fn approval_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
         );
     };
     let code = html_escape(&d.user_code);
-    let from = d
-        .label
-        .as_deref()
-        .map(|l| {
-            format!(
-                "<p class=\"muted\">Requested by <strong>{}</strong></p>",
-                html_escape(l)
-            )
-        })
-        .unwrap_or_default();
-    page(
+    // Who asked, as the server saw it: the address and program are facts, the name is whatever
+    // the requester typed, so it is shown as such.
+    let ago = (now - (d.expires_at - PENDING_SECS)).max(0);
+    let mut from = format!(
+        "<p class=\"muted\">Started {} from <strong>{}</strong>{}.</p>",
+        if ago < 60 {
+            "just now".to_owned()
+        } else {
+            format!("{} minutes ago", ago / 60)
+        },
+        html_escape(d.ip.0.as_deref().unwrap_or("an unknown address")),
+        d.user_agent
+            .as_deref()
+            .map(|u| format!(" ({})", html_escape(u)))
+            .unwrap_or_default(),
+    );
+    if let Some(l) = d.label.as_deref() {
+        from.push_str(&format!(
+            "<p class=\"muted\">Device name it gave: {}</p>",
+            html_escape(l)
+        ));
+    }
+    let token = random_hex(16);
+    let secure = if public_base(state).starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{APPROVAL_COOKIE}={token}; Path={START_PATH}; Max-Age={PENDING_SECS}; HttpOnly; SameSite=Strict{secure}"
+    );
+    let mut resp = page_for(
         StatusCode::OK,
         "Sign in to Crabploy",
         &format!(
             "<h1>Sign in to {host}</h1>\
              <p>Check that this code matches the one in your terminal:</p>\
              <p class=\"code\">{code}</p>{from}\
-             <p class=\"muted\">If you did not just run <code>crabploy login</code>, close this page.</p>\
-             <a class=\"button\" href=\"/auth/oidc/google/start?code={}\">Continue with Google</a>",
-            enc(&d.user_code)
+             <p class=\"muted\">If you did not just run <code>crabploy login</code> yourself, close this page: \
+             someone else would get your account.</p>\
+             <form method=\"post\" action=\"{START_PATH}\">\
+             <input type=\"hidden\" name=\"code\" value=\"{code}\">\
+             <input type=\"hidden\" name=\"t\" value=\"{token}\">\
+             <button type=\"submit\">Continue with Google</button></form>"
         ),
-    )
+        provider_origin(state).as_deref(),
+    );
+    resp.headers_mut().insert(
+        hyper::header::SET_COOKIE,
+        hyper::header::HeaderValue::from_str(&cookie).expect("ascii cookie"),
+    );
+    resp
 }
 
-async fn start_browser(state: &State, query: Option<&str>) -> Response<ApiBody> {
+/// The scheme and host of the configured issuer: the approval form may hand over to it (browsers
+/// apply the page's `form-action` to the redirect that follows the form).
+fn provider_origin(state: &State) -> Option<String> {
+    let issuer = state.store.oidc_get().ok().flatten()?.issuer;
+    let u = url::Url::parse(&issuer).ok()?;
+    Some(u.origin().ascii_serialization())
+}
+
+fn redirect(to: &str) -> Response<ApiBody> {
+    Response::builder()
+        .status(StatusCode::SEE_OTHER)
+        .header(LOCATION, to)
+        .header(CACHE_CONTROL, "no-store")
+        .body(Full::new(Bytes::new()).boxed())
+        .expect("response")
+}
+
+/// The approval form's code, if its token matches the cookie the approval page set.
+async fn approved_code(req: Request<Incoming>) -> Option<String> {
+    let cookie = req
+        .headers()
+        .get_all(hyper::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| {
+            kv.trim()
+                .strip_prefix(&format!("{APPROVAL_COOKIE}="))
+                .map(str::to_owned)
+        })?;
+    let body = http_body_util::Limited::new(req.into_body(), 4096)
+        .collect()
+        .await
+        .ok()?
+        .to_bytes();
+    let form = std::str::from_utf8(&body).ok()?;
+    let token = query_param(Some(form), "t")?;
+    (!cookie.is_empty() && constant_eq(cookie.as_bytes(), token.as_bytes()))
+        .then(|| query_param(Some(form), "code"))
+        .flatten()
+}
+
+async fn start_browser(state: &State, req: Request<Incoming>) -> Response<ApiBody> {
     let now = state.now();
-    let Some((hash, _)) = query_param(query, "code").and_then(|c| find_pending(state, &c, now))
-    else {
+    let Some(code) = approved_code(req).await else {
+        return page(
+            StatusCode::FORBIDDEN,
+            "Start again",
+            "<h1>Start from the approval page</h1><p>Open the link your terminal shows, check the code, then press Continue with Google.</p>",
+        );
+    };
+    let Some((hash, _)) = find_pending(state, &code, now) else {
         return page(
             StatusCode::NOT_FOUND,
             "Code not found",
@@ -1126,6 +1215,21 @@ fn failure_page(msg: &str) -> Response<ApiBody> {
 const CRAB_SVG: &str = "<svg width=\"26\" height=\"16\" viewBox=\"0 0 13 8\" aria-hidden=\"true\" shape-rendering=\"crispEdges\" style=\"color:var(--accent)\"><path fill=\"currentColor\" d=\"M2 0h1v1h-1zM10 0h1v1h-1zM1 1h1v1h-1zM11 1h1v1h-1zM0 2h2v1h-2zM4 2h1v1h-1zM8 2h1v1h-1zM11 2h2v1h-2zM0 3h1v1h-1zM3 3h7v1h-7zM12 3h1v1h-1zM2 4h9v1h-9zM1 5h11v1h-11zM2 6h1v1h-1zM4 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM1 7h1v1h-1zM3 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1z\"/></svg>";
 
 fn page(status: StatusCode, title: &str, body: &str) -> Response<ApiBody> {
+    page_for(status, title, body, None)
+}
+
+/// A page whose forms may also go to `form_origin` (the approval page's form ends at the
+/// provider).
+fn page_for(
+    status: StatusCode,
+    title: &str,
+    body: &str,
+    form_origin: Option<&str>,
+) -> Response<ApiBody> {
+    let csp = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'{}; frame-ancestors 'none'; base-uri 'none'",
+        form_origin.map(|o| format!(" {o}")).unwrap_or_default()
+    );
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\">\
@@ -1150,10 +1254,7 @@ input{{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);
         .header(CACHE_CONTROL, "no-store")
         .header("x-frame-options", "DENY")
         .header("referrer-policy", "no-referrer")
-        .header(
-            "content-security-policy",
-            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        )
+        .header("content-security-policy", csp)
         .body(Full::new(Bytes::from(html)).boxed())
         .expect("response")
 }

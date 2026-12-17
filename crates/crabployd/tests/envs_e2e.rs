@@ -559,12 +559,27 @@ async fn server_envs_end_to_end() {
     let (c, _, e) = cli(&work, &["env", "pull", "--out", ".env.pulled"]).await;
     assert_ne!(c, 0, "it refuses to overwrite");
     assert!(e.contains("already exists"), "{e}");
+    // an existing file that others could read is made private when --force overwrites it
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pulled, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     assert_eq!(
         cli(&work, &["env", "pull", "--out", ".env.pulled", "--force"])
             .await
             .0,
         0
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&pulled).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "--force leaves the values readable by others"
+        );
+    }
     let text = std::fs::read_to_string(&pulled).unwrap();
     assert!(
         text.contains("# [build]")

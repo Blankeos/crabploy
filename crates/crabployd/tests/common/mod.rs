@@ -70,11 +70,26 @@ pub async fn call(
     token: Option<&str>,
     body: Option<&str>,
 ) -> Reply {
+    call_from(addr, None, method, path, token, body).await
+}
+
+/// `call` as a client at `ip`: the address the proxy puts in `X-Forwarded-For`.
+pub async fn call_from(
+    addr: SocketAddr,
+    ip: Option<&str>,
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&str>,
+) -> Reply {
     let client: Client<HttpConnector, Full<Bytes>> =
         Client::builder(TokioExecutor::new()).build_http();
     let mut req = Request::builder()
         .method(method)
         .uri(format!("http://{addr}{path}"));
+    if let Some(ip) = ip {
+        req = req.header("x-forwarded-for", ip);
+    }
     if let Some(t) = token {
         req = req.header("authorization", format!("Bearer {t}"));
     }

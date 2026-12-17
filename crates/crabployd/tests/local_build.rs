@@ -73,6 +73,105 @@ async fn an_uploaded_image_has_its_own_size_limit() {
     );
 }
 
+async fn put_at(
+    api: std::net::SocketAddr,
+    app: &str,
+    id: &str,
+    query: &str,
+    bytes: usize,
+) -> Reply {
+    call(
+        api,
+        Method::PUT,
+        &format!("/v1/apps/{app}/context/{id}?{query}"),
+        Some(KEY),
+        Some(&"x".repeat(bytes)),
+    )
+    .await
+}
+
+/// The first piece decides whether an upload is a build context or an image: a context cannot
+/// switch to the larger image limit halfway (hardening, finding C-M2).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_keeps_the_kind_of_its_first_piece() {
+    let state = test_state(config(
+        free_port(),
+        "build_max_context_mb = 1\nbuild_max_image_mb = 8\n",
+    ));
+    let api = start_api(state).await;
+    let piece = 600 * 1024;
+    let r = put_at(api, "lbapp", UPLOAD_ID, "offset=0", piece).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // the second piece claims to be an image: still a context, and 1.2 MB is over its limit
+    let r = put_at(
+        api,
+        "lbapp",
+        UPLOAD_ID,
+        &format!("offset={piece}&last=1&kind=image"),
+        piece,
+    )
+    .await;
+    assert_eq!(r.status, 413, "{}", r.body);
+    assert!(r.body.contains("build_max_context_mb"), "{}", r.body);
+}
+
+/// An upload sent as an image (with the image's limit) is never unpacked as a build context.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_sent_as_an_image_is_never_built_as_a_context() {
+    let state = test_state(config(free_port(), ""));
+    let api = start_api(state.clone()).await;
+    assert_eq!(put_piece(api, "&kind=image", 1024).await.status, 200);
+    let mut app = spec("lbapp", "lbapp.test");
+    app.image = String::new();
+    app.build = Some(crabploy_types::BuildSpec {
+        dockerfile: "Dockerfile".into(),
+    });
+    let req = crabploy_types::DeployRequest {
+        app,
+        tag: "latest".into(),
+        env: Default::default(),
+        registry: None,
+        build: Some(crabploy_types::BuildRequest {
+            context: UPLOAD_ID.into(),
+            args: Default::default(),
+            no_cache: false,
+            image: None,
+        }),
+    };
+    let r = call(
+        api,
+        Method::POST,
+        "/v1/apps/lbapp/deploys",
+        Some(KEY),
+        Some(&serde_json::to_string(&req).unwrap()),
+    )
+    .await;
+    assert!(r.body.contains("sent as an image"), "{}", r.body);
+    assert!(!crabployd::build::context_file(&state, "lbapp", UPLOAD_ID).exists());
+}
+
+/// One app cannot pile up uploads nobody deploys until the disk is full; other apps are not
+/// held back by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_may_have_only_a_few_uploads_waiting() {
+    let state = test_state(config(free_port(), ""));
+    let api = start_api(state).await;
+    let id = |n: u32| format!("{n:032x}");
+    for n in 0..4 {
+        let r = put_at(api, "lbapp", &id(n), "offset=0&last=1", 1024).await;
+        assert_eq!(r.status, 200, "upload {n}: {}", r.body);
+    }
+    let r = put_at(api, "lbapp", &id(4), "offset=0&last=1", 1024).await;
+    assert_eq!(r.status, 429, "{}", r.body);
+    assert!(r.body.contains("4 uploads waiting"), "{}", r.body);
+    // sending an upload again from the start is not a new one
+    let r = put_at(api, "lbapp", &id(0), "offset=0&last=1", 1024).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // an app whose name starts the same is counted on its own
+    let r = put_at(api, "lbapp-api", &id(4), "offset=0&last=1", 1024).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_uploaded_image_whose_checksum_does_not_match_is_never_loaded() {
     let state = test_state(config(free_port(), ""));

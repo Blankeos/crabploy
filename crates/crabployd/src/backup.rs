@@ -37,16 +37,24 @@ const RETRY_AFTER_FAILURE: i64 = 3600;
 const VOLUME_MOUNT: &str = "/crabploy-backup-volume";
 const DUMP_PATH: &str = "/tmp/crabploy.dump";
 
+/// The backup settings, with the S3 secret key unsealed. Settings saved before the secret was
+/// sealed still read; the next save seals it.
 pub fn load_config(store: &Store) -> Option<BackupConfig> {
-    store
+    let mut cfg: BackupConfig = store
         .meta_get(META_CONFIG)
         .ok()
         .flatten()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())?;
+    cfg.secret_key = store.open_secret(META_CONFIG, &cfg.secret_key).ok()?;
+    Some(cfg)
 }
 
+/// Save the backup settings. The S3 secret key is sealed with the master key, like server envs
+/// and the Google client secret: a copy of the database alone does not give the bucket away.
 pub fn save_config(store: &Store, cfg: &BackupConfig) -> Result<(), String> {
-    let text = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
+    let mut sealed = cfg.clone();
+    sealed.secret_key = store.seal_secret(META_CONFIG, &cfg.secret_key);
+    let text = serde_json::to_string(&sealed).map_err(|e| e.to_string())?;
     store
         .meta_set(META_CONFIG, &text)
         .map_err(|e| e.to_string())
@@ -54,6 +62,44 @@ pub fn save_config(store: &Store, cfg: &BackupConfig) -> Result<(), String> {
 
 fn meta_i64(store: &Store, key: &str) -> Option<i64> {
     store.meta_get(key).ok().flatten()?.parse().ok()
+}
+
+/// Write a new file that only its owner can read (0600 from the moment it exists).
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// At startup: remove what a backup or restore left in `backup-tmp` when the daemon was killed in
+/// the middle (`Tmp` cleans up in `Drop`, which a kill skips). Those files are a plain copy of the
+/// database and plain database dumps.
+pub fn clean_on_start(data_dir: &Path) {
+    let dir = data_dir.join("backup-tmp");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => {
+                let _ = std::fs::remove_dir_all(&p);
+            }
+            _ => {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
 }
 
 /// Temporary files of one job; they are deleted when it ends, however it ends.
@@ -716,7 +762,7 @@ fn check_data_tar(r: &mut dyn Read, engine: &str) -> Result<String, String> {
 async fn verify_object(s3: &S3, tmp: &mut Tmp, o: &BackupObject, identity: &str) -> VerifyItem {
     let enc = tmp.file("verify.age");
     let res = async {
-        s3.get_to_file(&o.key, &enc).await?;
+        s3.get_to_file(&o.key, &enc, o.size).await?;
         let (e, id, kind, engine) = (
             enc.clone(),
             identity.to_owned(),
@@ -797,11 +843,12 @@ async fn download_plain(
     s3: &S3,
     tmp: &mut Tmp,
     key: &str,
+    size: u64,
     identity: &str,
 ) -> Result<PathBuf, String> {
     let enc = tmp.file("restore.age");
     let plain = tmp.file("restore.tar");
-    s3.get_to_file(key, &enc).await?;
+    s3.get_to_file(key, &enc, size).await?;
     let (e, p, id) = (enc.clone(), plain.clone(), identity.to_owned());
     blocking(move || crypto::decrypt_file(&e, &p, &id).map(|_| ())).await?;
     let _ = std::fs::remove_file(&enc);
@@ -961,14 +1008,18 @@ async fn restore_one(
             "{app} has no [backup] section, so there is nothing to restore"
         ));
     }
-    let key = match key_override {
-        Some(k) => k.to_owned(),
-        None => newest_for(objects, app)
-            .map(|o| o.key.clone())
-            .ok_or(format!("there is no backup of {app} yet"))?,
+    let object = match key_override {
+        Some(k) => objects.iter().find(|o| o.key == k).ok_or(format!(
+            "there is no backup {k} (`crabploy backup ls` lists them)"
+        ))?,
+        None => newest_for(objects, app).ok_or(format!("there is no backup of {app} yet"))?,
     };
-    progress.say(format!("restoring {app} from {key}"));
-    let plain = download_plain(s3, tmp, &key, identity).await?;
+    let key = object.key.clone();
+    progress.say(format!(
+        "restoring {app} from {key} (made {})",
+        crate::util::rfc3339(object.at)
+    ));
+    let plain = download_plain(s3, tmp, &key, object.size, identity).await?;
     let detail = restore_service(state, &row, &plain).await?;
     let _ = std::fs::remove_file(&plain);
     Ok((key, detail))
@@ -1160,12 +1211,30 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
     }
     let f = std::fs::File::open(plain_tar).map_err(|e| e.to_string())?;
     let mut ar = tar::Archive::new(f);
+    // A backup only ever holds files and folders. Anything else (a symlink, a hard link, a
+    // device) is refused: the archive may come from a bucket someone else could write to, and
+    // a link would let it reach files outside the data directory (`restore` runs as root).
+    ar.set_preserve_permissions(false);
+    let mut unpacked = Vec::new();
     for e in ar.entries().map_err(|e| e.to_string())? {
         let mut e = e.map_err(|e| e.to_string())?;
         let path = e.path().map_err(|e| e.to_string())?.into_owned();
+        let kind = e.header().entry_type();
+        if !(kind.is_file() || kind.is_dir()) {
+            return Err(format!(
+                "the archive has an entry that is not a file or a folder: {}",
+                path.display()
+            ));
+        }
         if path == Path::new("server.toml") {
-            e.unpack(data_dir.join("restored-server.toml"))
-                .map_err(|e| e.to_string())?;
+            // read it ourselves and write a fresh file: never `unpack` to a path outside the
+            // checks of `unpack_in`
+            let mut text = Vec::new();
+            e.read_to_end(&mut text).map_err(|e| e.to_string())?;
+            let dest = data_dir.join("restored-server.toml");
+            let _ = std::fs::remove_file(&dest);
+            write_private(&dest, &text)?;
+            unpacked.push(dest);
             continue;
         }
         // unpack_in refuses paths that would leave data_dir
@@ -1176,20 +1245,30 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
                 path.display()
             ));
         }
+        unpacked.push(data_dir.join(&path));
     }
     let db = data_dir.join("crabploy.db");
-    if !db.exists() {
+    if !std::fs::symlink_metadata(&db).is_ok_and(|m| m.is_file()) {
         return Err("the archive did not contain a database".into());
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let private = std::fs::Permissions::from_mode(0o600);
+        let _ = std::fs::set_permissions(&db, private.clone());
         let key = data_dir.join("master.key");
-        if key.exists() {
-            let _ = std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600));
+        if std::fs::symlink_metadata(&key).is_ok_and(|m| m.is_file()) {
+            let _ = std::fs::set_permissions(&key, private);
         }
         let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
+        // `crabployd restore` runs as root but the daemon runs as the owner of the data
+        // directory: hand it what was restored (a no-op when they are the same, and an error
+        // that is ignored when we are not root). lchown never follows a link.
+        if let Ok(m) = std::fs::metadata(data_dir) {
+            for p in &unpacked {
+                let _ = std::os::unix::fs::lchown(p, Some(m.uid()), Some(m.gid()));
+            }
+        }
     }
     // the database must open and pass its own check
     let store =
@@ -1212,6 +1291,8 @@ pub struct FreshRestore {
     pub identity_text: String,
     pub key: Option<String>,
     pub data_dir: PathBuf,
+    /// Ask before restoring, showing which backup it is (only when stdin is a terminal).
+    pub confirm: bool,
 }
 
 /// `crabployd restore`: fetch a state backup, decrypt it and unpack it into the data directory.
@@ -1274,14 +1355,38 @@ pub async fn restore_fresh(r: FreshRestore) -> Result<Vec<String>, String> {
             }
         };
     let _ = prefix;
-    notes.push(format!("using {key}"));
+    let size = all
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, n)| *n)
+        .ok_or_else(|| format!("the bucket has no object {key}"))?;
+    // say which backup this is and when it was made: anyone who can write to the bucket and
+    // knows the public recipient can make a valid backup, so the person restoring should
+    // recognise the one they get
+    let made = key
+        .rsplit('/')
+        .next()
+        .and_then(|f| f.strip_suffix(".tar.age"))
+        .and_then(crabploy_types::parse_backup_stamp)
+        .map(crate::util::rfc3339)
+        .unwrap_or_else(|| "at an unknown time".into());
+    let what = format!("{key} (made {made}, {size} bytes)");
+    if r.confirm && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        eprint!("Restore {what} into {}? [y/N] ", r.data_dir.display());
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Err("cancelled: nothing was changed".into());
+        }
+    }
+    notes.push(format!("using {what}"));
     std::fs::create_dir_all(&r.data_dir).map_err(|e| e.to_string())?;
     let tmp_dir = r.data_dir.join("backup-tmp");
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let enc = tmp_dir.join(format!("crabploy-bk-{}-fresh.age", random_hex(4)));
     let plain = tmp_dir.join(format!("crabploy-bk-{}-fresh.tar", random_hex(4)));
     let result = async {
-        s3.get_to_file(&key, &enc).await?;
+        s3.get_to_file(&key, &enc, size).await?;
         let (e, p, id) = (enc.clone(), plain.clone(), r.identity_text.clone());
         blocking(move || crypto::decrypt_file(&e, &p, &id).map(|_| ())).await?;
         let (p, d) = (plain.clone(), r.data_dir.clone());
@@ -1298,6 +1403,23 @@ pub async fn restore_fresh(r: FreshRestore) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_leftovers_of_a_killed_backup_are_removed_at_startup() {
+        let data = std::env::temp_dir().join(format!("crabploy-bktmp-{}", random_hex(4)));
+        let tmp = data.join("backup-tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("crabploy-bk-1234-state.db"), "SQLite format 3").unwrap();
+        std::fs::write(tmp.join("crabploy-bk-5678-shop.tar"), "PGDMP").unwrap();
+        std::fs::write(data.join("crabploy.db"), "the live database").unwrap();
+        clean_on_start(&data);
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+        assert!(
+            data.join("crabploy.db").exists(),
+            "only backup-tmp is emptied"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
 
     #[test]
     fn prefixes_are_found_from_state_keys() {
@@ -1444,6 +1566,59 @@ mod tests {
             "{err}"
         );
         assert!(!dir.join("escape").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A forged archive from a bucket someone else can write to: links that point outside the
+    /// data directory (a hard link named server.toml, a symlink in certs/) are refused, so a
+    /// restore run as root never links to, or chmods, a file of the host.
+    #[test]
+    fn an_archive_with_links_out_of_the_data_directory_is_refused() {
+        let dir = tmpdir("links");
+        let victim = dir.join("victim");
+        std::fs::write(&victim, "host file").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        for (name, kind) in [
+            ("server.toml", tar::EntryType::Link),
+            ("certs/evil.pem", tar::EntryType::Symlink),
+            ("master.key", tar::EntryType::Symlink),
+        ] {
+            let plain = dir.join("forged.tar");
+            let mut b = tar::Builder::new(std::fs::File::create(&plain).unwrap());
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(kind);
+            h.set_size(0);
+            h.set_mode(0o644);
+            b.append_link(&mut h, name, &victim).unwrap();
+            b.finish().unwrap();
+            drop(b);
+            let target = dir.join(format!("data-{}", random_hex(2)));
+            let err = unpack_state(&plain, &target).unwrap_err();
+            assert!(err.contains("not a file or a folder"), "{name}: {err}");
+            for p in [
+                target.join("restored-server.toml"),
+                target.join("certs/evil.pem"),
+                target.join("master.key"),
+            ] {
+                assert!(
+                    std::fs::symlink_metadata(&p).is_err(),
+                    "{} was made",
+                    p.display()
+                );
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "host file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let m = std::fs::metadata(&victim).unwrap();
+            assert_eq!(m.permissions().mode() & 0o777, 0o644);
+            assert_eq!(m.nlink(), 1, "the host file got a hard link");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

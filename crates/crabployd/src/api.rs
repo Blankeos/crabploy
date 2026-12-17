@@ -553,6 +553,119 @@ mod tests {
         assert_eq!(route(&Method::GET, "/health"), NotFound);
     }
 
+    /// Every route the API answers, one sample request each, with the permission it needs
+    /// (`None`: open, or any signed-in account whose handler checks ownership itself). The
+    /// exhaustive `match` in `kind` stops a new route from compiling until it is listed here, and
+    /// the list must then name the permission it needs: no route can skip the permission table.
+    #[test]
+    fn every_route_is_in_the_permission_table() {
+        use Action as A;
+        fn kind(r: &Route) -> usize {
+            match r {
+                Route::Health => 0,
+                Route::Status => 1,
+                Route::Deploys { .. } => 2,
+                Route::Deploy { .. } => 3,
+                Route::Rollback { .. } => 4,
+                Route::Restart { .. } => 5,
+                Route::EnvList { .. } => 6,
+                Route::EnvChange { .. } => 7,
+                Route::EnvOne { .. } => 8,
+                Route::Context { .. } => 9,
+                Route::BuildPlatform => 10,
+                Route::Logs { .. } => 11,
+                Route::Destroy { .. } => 12,
+                Route::Cleanup => 13,
+                Route::Login => 14,
+                Route::LoginDevice => 15,
+                Route::LoginDevicePoll => 16,
+                Route::Logout => 17,
+                Route::WhoAmI => 18,
+                Route::Users => 19,
+                Route::UserOne { .. } => 20,
+                Route::UserPassword { .. } => 21,
+                Route::UserRole { .. } => 22,
+                Route::UserEmail { .. } => 23,
+                Route::OwnerTransfer => 24,
+                Route::Keys => 25,
+                Route::KeyOne { .. } => 26,
+                Route::KeyRoll { .. } => 27,
+                Route::KeysRevoke => 28,
+                Route::Sessions => 29,
+                Route::SessionOne { .. } => 30,
+                Route::UserSessions { .. } => 31,
+                Route::Audit => 32,
+                Route::BackupsList => 33,
+                Route::BackupsConfig => 34,
+                Route::BackupsRun => 35,
+                Route::BackupsVerify => 36,
+                Route::Restore => 37,
+                Route::Job { .. } => 38,
+                Route::NotFound => 39,
+                Route::MethodNotAllowed => 40,
+            }
+        }
+        const ROUTES: usize = 39; // every kind but NotFound and MethodNotAllowed
+        let table: &[(Method, &str, Option<Action>)] = &[
+            (Method::GET, "/v1/health", None),
+            (Method::GET, "/v1/status", Some(A::Status)),
+            (Method::GET, "/v1/apps/a/deploys", Some(A::Status)),
+            (Method::POST, "/v1/apps/a/deploys", Some(A::Deploy)),
+            (Method::POST, "/v1/apps/a/rollback", Some(A::Rollback)),
+            (Method::POST, "/v1/apps/a/restart", Some(A::Deploy)),
+            (Method::GET, "/v1/apps/a/envs", Some(A::EnvNames)),
+            (Method::PUT, "/v1/apps/a/envs", Some(A::EnvEdit)),
+            (Method::GET, "/v1/apps/a/envs/K", Some(A::EnvRead)),
+            (Method::PUT, "/v1/apps/a/context/c1", Some(A::Deploy)),
+            (Method::GET, "/v1/build/platform", Some(A::Deploy)),
+            (Method::GET, "/v1/apps/a/logs", Some(A::Logs)),
+            (Method::DELETE, "/v1/apps/a", Some(A::DestroyApp)),
+            (Method::POST, "/v1/cleanup", Some(A::Previews)),
+            (Method::POST, "/v1/login", None),
+            (Method::POST, "/v1/login/device", None),
+            (Method::POST, "/v1/login/device/poll", None),
+            (Method::POST, "/v1/logout", None),
+            (Method::GET, "/v1/whoami", None),
+            (Method::GET, "/v1/users", Some(A::ManageDevelopers)),
+            (Method::POST, "/v1/users", Some(A::ManageDevelopers)),
+            (Method::DELETE, "/v1/users/u", Some(A::ManageDevelopers)),
+            (Method::PUT, "/v1/users/u/password", None),
+            (Method::PUT, "/v1/users/u/role", Some(A::ManageAdmins)),
+            (Method::PUT, "/v1/users/u/email", None),
+            (Method::POST, "/v1/owner/transfer", Some(A::ManageAdmins)),
+            (Method::GET, "/v1/keys", Some(A::ManageKeys)),
+            (Method::POST, "/v1/keys", Some(A::ManageKeys)),
+            (Method::DELETE, "/v1/keys/k1", Some(A::ManageKeys)),
+            (Method::POST, "/v1/keys/k1/roll", Some(A::ManageKeys)),
+            (Method::POST, "/v1/keys/revoke", Some(A::ManageKeys)),
+            (Method::GET, "/v1/sessions", None),
+            (Method::DELETE, "/v1/sessions/s1", None),
+            (Method::DELETE, "/v1/users/u/sessions", None),
+            (Method::GET, "/v1/audit", Some(A::ReadAudit)),
+            (Method::GET, "/v1/backups", Some(A::ServerAdmin)),
+            (Method::PUT, "/v1/backups/config", Some(A::ServerAdmin)),
+            (Method::POST, "/v1/backups/run", Some(A::ServerAdmin)),
+            (Method::POST, "/v1/backups/verify", Some(A::ServerAdmin)),
+            (Method::POST, "/v1/restore", Some(A::ServerAdmin)),
+            (Method::GET, "/v1/jobs/j1", Some(A::ServerAdmin)),
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for (m, path, want) in table {
+            let r = route(m, path);
+            assert!(
+                !matches!(r, Route::NotFound | Route::MethodNotAllowed),
+                "{m} {path} is not a route"
+            );
+            assert_eq!(
+                action_for(&r),
+                *want,
+                "{m} {path} ({r:?}) needs the wrong permission"
+            );
+            seen.insert(kind(&r));
+        }
+        assert_eq!(seen.len(), ROUTES, "a route has no row in this table");
+    }
+
     #[test]
     fn status_mapping() {
         assert_eq!(status_for(code::UNAUTHORIZED), StatusCode::UNAUTHORIZED);

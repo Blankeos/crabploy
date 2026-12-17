@@ -241,3 +241,65 @@ impl FakeProvider {
         self.inner.lock().unwrap().jwks_fetches
     }
 }
+
+/// What a browser does on the approval page: load it (keeping its cookie), then press
+/// "Continue with Google" (a form POST carrying the page's token). Returns the approval page and
+/// the answer to the POST: its status and `Location`.
+pub async fn continue_with_google(
+    api: SocketAddr,
+    user_code: &str,
+) -> (String, u16, Option<String>) {
+    use hyper_util::client::legacy::{connect::HttpConnector, Client};
+    use hyper_util::rt::TokioExecutor;
+    let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+    let req = Request::builder()
+        .uri(format!("http://{api}/login/device?code={user_code}"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let r = c.request(req).await.unwrap();
+    assert_eq!(r.status().as_u16(), 200, "the approval page");
+    let cookie = r
+        .headers()
+        .get("set-cookie")
+        .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned())
+        .expect("the approval page sets its cookie");
+    let page =
+        String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).into_owned();
+    let token = page
+        .split("name=\"t\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the form's token")
+        .to_owned();
+    let (status, location) =
+        post_start(api, Some(&cookie), &format!("code={user_code}&t={token}")).await;
+    (page, status, location)
+}
+
+/// `POST /auth/oidc/google/start` with this cookie and form body.
+pub async fn post_start(
+    api: SocketAddr,
+    cookie: Option<&str>,
+    form: &str,
+) -> (u16, Option<String>) {
+    use hyper_util::client::legacy::{connect::HttpConnector, Client};
+    use hyper_util::rt::TokioExecutor;
+    let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+    let mut req = Request::builder()
+        .method(hyper::Method::POST)
+        .uri(format!("http://{api}/auth/oidc/google/start"))
+        .header("content-type", "application/x-www-form-urlencoded");
+    if let Some(c) = cookie {
+        req = req.header("cookie", c);
+    }
+    let r = c
+        .request(req.body(Full::new(Bytes::from(form.to_owned()))).unwrap())
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let location = r
+        .headers()
+        .get("location")
+        .map(|v| v.to_str().unwrap().to_owned());
+    (status, location)
+}

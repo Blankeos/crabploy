@@ -18,11 +18,12 @@ USAGE:
   crabployd create-owner --username NAME [--config PATH]
                                       create the first account (the Owner); the password is read
                                       from standard input; refused once an Owner exists
-  crabployd reset-admin --username NAME [--config PATH]
+  crabployd reset-admin --username NAME [--revoke-keys] [--config PATH]
                                       set a new random admin password on this server (account created if missing)
   crabployd restore --bucket B --endpoint URL --identity FILE [--access-key K --secret-key S]
-                    [--prefix P] [--region R] [--key OBJECT] [--config PATH]
-                                      rebuild a fresh server from its newest state backup (stop crabployd first)
+                    [--prefix P] [--region R] [--key OBJECT] [--config PATH] [--yes]
+                                      rebuild a fresh server from its newest state backup (stop crabployd first);
+                                      shows the backup and asks first unless --yes
   crabployd auth google set --client-id ID [--client-secret-stdin | --client-secret-file FILE]
                           [--issuer URL] [--force] [--config PATH]
                                       turn on Sign in with Google with your own OAuth client; the
@@ -91,12 +92,28 @@ fn init(args: &[String]) -> Result<(), String> {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    std::fs::write(&path, cfg.to_file_text())
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    #[cfg(unix)]
+    // 0600 from the moment the file exists (it holds the hashes of the bootstrap key and setup
+    // code), and back to 0600 if an older file was looser
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let mut f = o
+            .open(&path)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        }
+        f.write_all(cfg.to_file_text().as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     println!("Wrote {}", path.display());
     println!("Bootstrap key (shown once, keep it safe): {key}");
@@ -128,6 +145,20 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     }
     // recovery gives the account back the whole server: it becomes the Owner, and is the only one
     store.make_owner(&name).map_err(|e| e.to_string())?;
+    // Recovery may follow a break-in: a Google identity linked to this account is unlinked (it
+    // links again on the next Google sign-in, by the account's email, which is shown below to
+    // check), and `--revoke-keys` ends every API key on the server.
+    let unlinked = store.unlink_sub(&name).map_err(|e| e.to_string())?;
+    let revoked_keys = if args.iter().any(|a| a == "--revoke-keys") {
+        Some(
+            store
+                .revoke_keys_where(None, None, &|_| true)
+                .map_err(|e| e.to_string())?
+                .len(),
+        )
+    } else {
+        None
+    };
     // the bootstrap key and the setup code are no longer a way in once an admin exists
     let _ = store.meta_set("setup_code_spent", "reset-admin");
     let _ = store.add_audit(
@@ -147,6 +178,22 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
         "{} {name}, now the Owner. New password (shown once, change it after logging in): {password}",
         if existed { "Reset" } else { "Created" }
     );
+    if unlinked {
+        println!(
+            "Google sign-in for {name} was unlinked; it links again on the next Google sign-in."
+        );
+    }
+    if let Some(email) = store
+        .get_user(&name)
+        .map_err(|e| e.to_string())?
+        .and_then(|u| u.email)
+    {
+        println!("Its email is {email}: Google sign-in uses it, so check it is yours (`crabploy user email {name} ...`).");
+    }
+    match revoked_keys {
+        Some(n) => println!("Revoked {n} API keys."),
+        None => println!("API keys still work: `crabploy key ls` lists them, `--revoke-keys` here ends them all."),
+    }
     println!("Failed-login counters live in memory: restart crabployd (`systemctl restart crabployd`) to clear a lockout.");
     Ok(())
 }
@@ -379,6 +426,7 @@ fn restore(args: &[String]) -> Result<(), String> {
         identity_text,
         key: flag(args, "--key"),
         data_dir,
+        confirm: !has(args, "--yes"),
     };
     let notes = tokio::runtime::Builder::new_current_thread()
         .enable_all()
