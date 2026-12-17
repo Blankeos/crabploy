@@ -39,10 +39,13 @@ cli-docs:
     cargo run -q -p crabploy --example gen_cli_docs > docs-site/docs/cli.mdx.tmp
     mv docs-site/docs/cli.mdx.tmp docs-site/docs/cli.mdx
 
-# Build the docs site and publish it to Cloudflare (Workers static assets, personal account).
+# Build the docs site into a folder, safely (cross-worktree lock + a check that the output is one consistent build).
+# Use this instead of calling gittydocs directly: gittydocs builds in ONE shared cache folder, so parallel builds mix their output.
+docs-build out:
+    node docs-site/scripts/docs-build.mjs --out {{ out }}
+
+# Build the docs site and publish it to Cloudflare (Workers static assets, personal account), then check the live site.
 # Needs `wrangler auth create personal` once, in a browser. Always uses the `personal` profile.
+# Holds the build lock, refuses a mixed build, and runs the live smoke test (assets + a real browser) after the deploy.
 docs-deploy: cli-docs
-    gittydocs build docs-site/docs --out docs-site/dist
-    node docs-site/scripts/brand.mjs inject docs-site/dist
-    node docs-site/scripts/open-hash.mjs docs-site/dist
-    cd docs-site && WRANGLER_HIDE_BANNER=true bunx wrangler@latest deploy --profile personal
+    node docs-site/scripts/docs-deploy.mjs

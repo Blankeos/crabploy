@@ -33,6 +33,14 @@ just cli-docs        # regenerate docs-site/docs/cli.mdx
 
 `just docs-deploy` runs it first. CI (`.github/workflows/ci.yml`) regenerates the page and fails with "run just cli-docs" when the committed page is stale. The page has no timestamp and no commit hash, so it only changes when the CLI does.
 
+## Parallel builds are not safe (use `just docs-build` / `just docs-deploy`)
+
+gittydocs builds inside one shared cache folder per user (`~/Library/Caches/gittydocs/web/<version>`). Two builds at the same time (two worktrees, two agents) mix their output: some pages come from one build and some from the other, and the deployed site then names script files that do not exist. It loads, but its scripts stop working after the first page. So:
+
+- `just docs-build <dir>` and `just docs-deploy` take a lock shared across worktrees (`/tmp/crabploy-docs-build.lock`; they wait up to 10 minutes), build into an empty folder, and run `docs-site/scripts/check-dist.mjs`, which fails when the output mixes builds (a page names a missing script, or pages name different client entries). A bad build is retried, never deployed.
+- After a deploy, `docs-site/scripts/smoke.mjs` checks the live site: every script and stylesheet each page names answers 200 with the right type, all pages come from one build, and in a real browser (Chromium; needs `playwright`, set `PLAYWRIGHT_DIR` to a folder with `node_modules/playwright`) the slideshow reacts to a click and a copy button shows "Copied", on the first load, after moving between pages inside the app, and on a second visit. A failure makes `just docs-deploy` exit non-zero.
+- Do not run `gittydocs build` directly while others may be building.
+
 ## Deploy to Cloudflare
 
 ```sh
