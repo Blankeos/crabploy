@@ -357,14 +357,26 @@ pub fn network_name(group: &str) -> String {
 }
 
 /// The name of a service's app: `<group>-<service>` with anything but letters and digits in the
-/// service name turned into a dash.
+/// service name turned into a dash. A name longer than 40 characters (the app-name limit) is cut
+/// and ends in a dash and 8 hex digits derived from the full name, so it stays unique and stable.
 pub fn service_app_name(group: &str, service: &str) -> String {
     let clean: String = service
         .to_ascii_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    format!("{group}-{}", clean.trim_matches('-'))
+    let full = format!("{group}-{}", clean.trim_matches('-'));
+    if full.len() <= 40 {
+        return full;
+    }
+    // FNV-1a, 32 bit: small, stable across releases and platforms
+    let mut h: u32 = 0x811c_9dc5;
+    for b in full.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    let head = full[..31].trim_end_matches('-');
+    format!("{head}-{h:08x}")
 }
 
 /// Minimal base64 (standard alphabet, padded). Only what shipping files needs.
@@ -580,10 +592,9 @@ impl AppSpec {
         }
         for (what, argv) in [("command", &self.command), ("entrypoint", &self.entrypoint)] {
             if let Some(a) = argv {
-                if a.is_empty() || a.iter().any(|x| x.is_empty()) {
-                    return Err(format!(
-                        "{what} must be a non-empty list of non-empty strings"
-                    ));
+                // an empty string is a valid argument (`redis-server --save ""`); an empty list is not
+                if a.is_empty() {
+                    return Err(format!("{what} must be a non-empty list of strings"));
                 }
             }
         }

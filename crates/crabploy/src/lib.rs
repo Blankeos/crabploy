@@ -7,5 +7,7 @@ pub mod account;
 pub mod appfile;
 pub mod cfg;
 pub mod cli;
+#[cfg(test)]
+mod expansion_tests;
 pub mod http;
 pub mod output;

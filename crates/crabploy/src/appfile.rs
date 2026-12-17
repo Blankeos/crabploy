@@ -118,6 +118,9 @@ pub struct AppFile {
     pub strategy: Option<Strategy>,
     #[serde(default)]
     pub kind: Option<String>,
+    /// More public routes (the one-service form of `[[services.<name>.routes]]`).
+    #[serde(default)]
+    pub routes: Vec<RouteFile>,
     /// The multi-service form.
     #[serde(default)]
     pub services: BTreeMap<String, ServiceFile>,
@@ -129,8 +132,9 @@ pub struct AppFile {
     pub generate: Option<toml::Value>,
 }
 
-/// Expand `${VAR}` and `${VAR:-default}`; `$${X}` is a literal `${X}`. Names of variables that
-/// are needed but not set (and have no default) are added to `missing`.
+/// Expand `${VAR}`, `${VAR:-default}` (default when unset or empty) and `${VAR-default}`
+/// (default when unset); a default may itself contain `${...}`. `$${X}` is a literal `${X}`.
+/// Names of variables that are needed but not set (and have no default) are added to `missing`.
 pub fn interpolate(
     input: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
@@ -147,38 +151,112 @@ pub fn interpolate(
             continue;
         }
         if chars[i] == '$' && chars.get(i + 1) == Some(&'{') {
-            let Some(end) = chars[i + 2..].iter().position(|c| *c == '}') else {
+            // the matching `}`, counting nested `${`
+            let mut depth = 1usize;
+            let mut j = i + 2;
+            while j < chars.len() && depth > 0 {
+                if chars[j] == '$' && chars.get(j + 1) == Some(&'{') {
+                    depth += 1;
+                    j += 2;
+                    continue;
+                }
+                if chars[j] == '}' {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            if depth > 0 {
                 return Err(format!("unterminated ${{ in {input:?}"));
-            };
-            let body: String = chars[i + 2..i + 2 + end].iter().collect();
-            let (name, default) = match body.split_once(":-") {
-                Some((n, d)) => (n, Some(d)),
-                None => (body.as_str(), None),
+            }
+            let body: String = chars[i + 2..j - 1].iter().collect();
+            let name_len = body
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(body.len());
+            let (name, rest) = body.split_at(name_len);
+            // what follows the name: nothing, `:-default` or `-default`
+            let (default, empty_counts_as_unset) = match rest {
+                "" => (None, false),
+                r if r.starts_with(":-") => (Some(&r[2..]), true),
+                r if r.starts_with('-') => (Some(&r[1..]), false),
+                _ => (None, false),
             };
             let valid = !name.is_empty()
                 && !name.starts_with(|c: char| c.is_ascii_digit())
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                && (rest.is_empty() || default.is_some());
             if !valid {
-                return Err(format!("invalid variable name {name:?} in {input:?}"));
+                let shown = if default.is_none() && !rest.is_empty() {
+                    body.as_str()
+                } else {
+                    name
+                };
+                return Err(format!("invalid variable name {shown:?} in {input:?}"));
             }
-            match lookup(name).filter(|v| !v.is_empty() || default.is_none()) {
-                Some(v) => out.push_str(&v),
-                None => match default {
-                    Some(d) => out.push_str(d),
-                    None => {
-                        if !missing.contains(&name.to_string()) {
-                            missing.push(name.to_owned());
-                        }
+            let found = lookup(name).filter(|v| !(empty_counts_as_unset && v.is_empty()));
+            match (found, default) {
+                (Some(v), _) => out.push_str(&v),
+                (None, Some(d)) => out.push_str(&interpolate(d, lookup, missing)?),
+                (None, None) => {
+                    if !missing.contains(&name.to_string()) {
+                        missing.push(name.to_owned());
                     }
-                },
+                }
             }
-            i += 2 + end + 1;
+            i = j;
             continue;
         }
         out.push(chars[i]);
         i += 1;
     }
     Ok(out)
+}
+
+/// Expand the variables a template declares inside a shipped text file: `${NAME}` becomes the
+/// value of NAME when NAME is one of `declared` (the `[inputs]` and `[generate]` names of
+/// `vars.toml`). Any other `${...}` is left as written, so shell scripts and config files that use
+/// their own `${...}` keep working; `$${` is a literal `${`. A declared name with no value is
+/// added to `missing`. Content that is not UTF-8 is returned unchanged.
+pub(crate) fn expand_shipped(
+    content: Vec<u8>,
+    declared: &[String],
+    lookup: &dyn Fn(&str) -> Option<String>,
+    missing: &mut Vec<String>,
+) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(content.clone()) else {
+        return content;
+    };
+    if !text.contains("${") {
+        return content;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '$' && chars.get(i + 1) == Some(&'$') && chars.get(i + 2) == Some(&'{') {
+            out.push_str("${");
+            i += 3;
+            continue;
+        }
+        if chars[i] == '$' && chars.get(i + 1) == Some(&'{') {
+            if let Some(end) = chars[i + 2..].iter().position(|c| *c == '}') {
+                let name: String = chars[i + 2..i + 2 + end].iter().collect();
+                if declared.contains(&name) {
+                    match lookup(&name) {
+                        Some(v) => out.push_str(&v),
+                        None => {
+                            if !missing.contains(&name) {
+                                missing.push(name.clone());
+                            }
+                        }
+                    }
+                    i += 2 + end + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.into_bytes()
 }
 
 /// One service, ready to send: its definition, the tag to deploy, and its environment.
@@ -272,7 +350,7 @@ impl AppFile {
                     strategy: self.strategy,
                     depends_on: Vec::new(),
                     kind: self.kind.clone(),
-                    routes: Vec::new(),
+                    routes: self.routes.clone(),
                 },
             )]),
             (None, false) => Ok(self
@@ -281,6 +359,32 @@ impl AppFile {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect()),
         }
+    }
+
+    /// The variable names this app declares: `[inputs]` and `[generate]` tables in the file and
+    /// in `vars.toml` next to it. Shipped text files expand only these names.
+    fn declared_names(&self, base: &Path) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut take = |v: &toml::Value| {
+            if let Some(t) = v.as_table() {
+                names.extend(t.keys().cloned());
+            }
+        };
+        for v in [&self.inputs, &self.generate].into_iter().flatten() {
+            take(v);
+        }
+        if let Ok(text) = std::fs::read_to_string(base.join("vars.toml")) {
+            if let Ok(doc) = text.parse::<toml::Table>() {
+                for k in ["inputs", "generate"] {
+                    if let Some(v) = doc.get(k) {
+                        take(v);
+                    }
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
     }
 
     /// Resolve the file against the environment: expand `${VAR}`, read the files to ship, pick
@@ -294,17 +398,27 @@ impl AppFile {
     ) -> Result<Plan, String> {
         let written = self.services_as_written()?;
         let grouped = self.image.is_none();
+        let declared = self.declared_names(base);
         let mut missing = Vec::new();
         let mut planned: Vec<(String, Vec<String>, PlannedService)> = Vec::new();
         for (key, sf) in &written {
-            let svc = plan_service(&self.name, grouped, key, sf, base, lookup, &mut missing)
-                .map_err(|m| {
-                    if grouped {
-                        format!("service {key}: {m}")
-                    } else {
-                        m
-                    }
-                })?;
+            let svc = plan_service(
+                &self.name,
+                grouped,
+                key,
+                sf,
+                base,
+                lookup,
+                &declared,
+                &mut missing,
+            )
+            .map_err(|m| {
+                if grouped {
+                    format!("service {key}: {m}")
+                } else {
+                    m
+                }
+            })?;
             planned.push((key.clone(), sf.depends_on.clone(), svc));
         }
         // dependencies must exist, then order them (Kahn, alphabetical among the ready ones)
@@ -384,6 +498,7 @@ fn plan_service(
     sf: &ServiceFile,
     base: &Path,
     lookup: &dyn Fn(&str) -> Option<String>,
+    declared: &[String],
     missing: &mut Vec<String>,
 ) -> Result<PlannedService, String> {
     let mut miss = Vec::new();
@@ -417,7 +532,7 @@ fn plan_service(
                     .strip_suffix(":ro")
                     .or(rest.strip_suffix(":rw"))
                     .unwrap_or(rest);
-                files.extend(read_files(base, src, target)?);
+                files.extend(read_files(base, src, target, declared, lookup, &mut miss)?);
             }
             _ => volumes.push(v.clone()),
         }
@@ -478,7 +593,14 @@ fn plan_service(
 
 /// Read `src` (a file, or a directory with all its files) relative to `base`, to be placed at
 /// `target` in the container. Refuses anything that resolves outside `base`.
-fn read_files(base: &Path, src: &str, target: &str) -> Result<Vec<FileMount>, String> {
+fn read_files(
+    base: &Path,
+    src: &str,
+    target: &str,
+    declared: &[String],
+    lookup: &dyn Fn(&str) -> Option<String>,
+    missing: &mut Vec<String>,
+) -> Result<Vec<FileMount>, String> {
     let root = base
         .canonicalize()
         .map_err(|e| format!("cannot read {}: {e}", base.display()))?;
@@ -517,6 +639,7 @@ fn read_files(base: &Path, src: &str, target: &str) -> Result<Vec<FileMount>, St
         } else {
             let content =
                 std::fs::read(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+            let content = expand_shipped(content, declared, lookup, missing);
             total += content.len();
             if total > crabploy_types::MAX_FILES_BYTES {
                 return Err(format!(
