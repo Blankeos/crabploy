@@ -632,8 +632,16 @@ export function Slides() {
     // The show does not loop by itself: once the last card ("That's all") has been reached, autoplay is over until Replay.
     let ended = false
     let lastBurst = 0
+    // `paused` is the state of the show's clock (all its timers and animations held). It is held while the show is out of
+    // view or the tab is hidden, and while the visitor has paused it with the pause button (`userPaused`, their intent: it
+    // outlasts scrolling away and back, and only the play button lifts it).
     let paused = false
-    let pausedAt = 0
+    let userPaused = false
+    // Reduced motion: no autoplay, unless the visitor asks for it with the play button (then it plays, with instant steps).
+    let autoReduced = false
+    let awaySince = 0 // when the show went out of view (or the tab was hidden)
+    let holdDue = 0 // when the rest timer fires
+    let holdLeft = 0 // the rest that was left when the show was paused during it
     let touching = false
     let hovering = false
     let lastUser = 0
@@ -879,17 +887,23 @@ export function Slides() {
     /** Drops the timer that moves the show on (and the meter with it). */
     const stopHold = () => {
       window.clearTimeout(hold)
+      hold = undefined
+      holdLeft = 0
       meterOff()
     }
+    const noAuto = () => reduced && !autoReduced
 
     /** Autoplay: when the current step is finished and nobody is holding it, move to the next after a short rest. */
     const schedule = () => {
+      // While paused the rest timer is held (and the meter frozen where it is): nothing here may drop it.
+      if (paused) return
       stopHold()
-      if (reduced || ended || !visible || paused || document.hidden || touching || hovering) return
+      if (noAuto() || ended || !visible || document.hidden || touching || hovering) return
       if (slides[idx].classList.contains("is-playing")) return
       const sinceUser = Date.now() - lastUser
       const delay = Math.max(holdFor(slides[idx]), IDLE - sinceUser)
       hold = window.setTimeout(() => go(idx + 1), delay)
+      holdDue = performance.now() + delay
       meterOn(delay)
     }
 
@@ -1202,6 +1216,7 @@ export function Slides() {
       mark(idx)
       treeFinal(idx)
       fit(slides[idx])
+      setBtn()
     }
 
     /** The mouse pointer glides to the address in the deploy result, hovers it and clicks. Resolves when it has clicked. */
@@ -1330,6 +1345,17 @@ export function Slides() {
 
     const go = (i: number, user = false) => {
       const n0 = slides.length
+      if (user && userPaused) {
+        // Paused by the visitor: a control shows the target step finished, and the show stays paused.
+        lastUser = Date.now()
+        started = true
+        if (SLIDES[(i + n0) % n0].id !== "done") ended = false
+        stopHold()
+        cancelFx()
+        show(i)
+        finish(slides[idx])
+        return
+      }
       if (user) {
         lastUser = Date.now()
         started = true
@@ -1414,6 +1440,11 @@ export function Slides() {
 
     // Replay: from the first step again, with autoplay running (it had ended after the last card).
     el.querySelector("[data-replay]")?.addEventListener("click", () => {
+      if (userPaused) {
+        userPaused = false
+        setBtn()
+        resumeAll()
+      }
       ended = false
       started = true
       go(0, true)
@@ -1430,6 +1461,10 @@ export function Slides() {
       } else if (e.key === "ArrowLeft") {
         e.preventDefault()
         go(idx - 1, true)
+      } else if (e.key === "k" || e.key === "K" || (e.key === " " && !(e.target as HTMLElement).closest("button, a, input, textarea"))) {
+        // K (and Space, when it is not pressing a button) pauses and plays.
+        e.preventDefault()
+        toggle()
       }
     })
 
@@ -1445,7 +1480,7 @@ export function Slides() {
         window.clearTimeout(touchGuard)
         touchGuard = window.setTimeout(() => release(), 2500)
       }
-      stopHold()
+      if (!paused) stopHold()
     })
     const release = () => {
       window.clearTimeout(touchGuard)
@@ -1459,7 +1494,7 @@ export function Slides() {
     el.addEventListener("pointerenter", (e) => {
       if ((e as PointerEvent).pointerType !== "mouse") return
       hovering = true
-      stopHold()
+      if (!paused) stopHold()
     })
     el.addEventListener("pointerleave", (e) => {
       if ((e as PointerEvent).pointerType !== "mouse") return
@@ -1519,41 +1554,56 @@ export function Slides() {
       }
     }
     let heldAnims: Animation[] = []
+    let heldScroll: Array<[HTMLElement, number]> = []
+    /** Holds the whole show exactly where it is: the waits keep what is left of them, the animations (effects, twists, the
+     * blinking cursor, the meter) stop on their frame, a scroll stops where it is, and the rest timer keeps its remaining time. */
     const pauseAll = () => {
       if (paused) return
       paused = true
-      pausedAt = Date.now()
-      stopHold()
+      el.dataset.paused = ""
       const now = performance.now()
+      if (hold !== undefined) {
+        window.clearTimeout(hold)
+        hold = undefined
+        holdLeft = Math.max(0, holdDue - now)
+      }
       for (const t of timers) {
         window.clearTimeout(t.h)
         t.h = undefined
         t.ms = Math.max(0, t.ms - (now - t.start))
       }
-      // The animations (effects, twists, the blinking cursor) hold where they are; a scroll settles on its end.
-      heldAnims = el.getAnimations({ subtree: true }).filter((a) => a.playState === "running")
+      // (Not the pause button's own icon change: it has just started, and it must finish to show the play icon.)
+      const pp = el.querySelector("[data-pp]")
+      heldAnims = el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && !pp?.contains(((a.effect as KeyframeEffect | null)?.target ?? null) as Node | null))
       for (const a of heldAnims) a.pause()
-      for (const [b, to] of [...scrollTargets]) {
-        stopScroll(b)
-        b.scrollTop = to
-      }
+      heldScroll = [...scrollTargets]
+      for (const [b] of heldScroll) stopScroll(b)
     }
+    /** Carries on from exactly where `pauseAll` held it. */
     const resumeAll = () => {
       if (!paused) return
       paused = false
+      delete el.dataset.paused
       const now = performance.now()
       for (const t of timers) {
         t.start = now
         t.h = window.setTimeout(t.r, t.ms)
       }
       for (const a of heldAnims.splice(0)) {
+        if (a.playState !== "paused") continue // finished or cancelled since (a control was used while paused)
         try {
           a.play()
         } catch {
           /* the animation is gone */
         }
       }
-      schedule()
+      for (const [b, to] of heldScroll.splice(0)) if (b.isConnected) scrollTo(b, to)
+      if (holdLeft > 0 && !noAuto() && !ended) {
+        const left = holdLeft
+        holdLeft = 0
+        hold = window.setTimeout(() => go(idx + 1), left)
+        holdDue = now + left
+      } else schedule()
     }
     /** Back to the very beginning: the first step, from its first frame. */
     const restart = () => {
@@ -1562,7 +1612,10 @@ export function Slides() {
         timers.delete(t)
       }
       for (const a of heldAnims.splice(0)) a.cancel()
+      heldScroll = []
+      holdLeft = 0
       paused = false
+      delete el.dataset.paused
       ended = false
       cancelFx()
       show(0)
@@ -1570,13 +1623,54 @@ export function Slides() {
       go(0)
     }
     const sync = () => {
-      if (reduced || !started) return
-      const should = visible && !document.hidden
+      if (noAuto() || !started) return
+      const here = visible && !document.hidden
+      if (!here && !awaySince) awaySince = Date.now()
+      const should = here && !userPaused
       if (should && paused) {
-        if (Date.now() - pausedAt > 30000 && !ended) restart()
+        const long = awaySince > 0 && Date.now() - awaySince > 30000
+        awaySince = 0
+        if (long && !ended) restart()
         else resumeAll()
       } else if (!should && !paused) pauseAll()
+      if (here) awaySince = 0
     }
+
+    // The pause / play button (WCAG 2.2.2: a show that moves on by itself can be paused). Paused is the visitor's choice:
+    // scrolling away and back, or another tab, does not lift it; only play does.
+    const ppBtn = el.querySelector<HTMLButtonElement>("[data-pp]")
+    const setBtn = () => {
+      if (!ppBtn) return
+      const off = userPaused || noAuto()
+      ppBtn.dataset.state = off ? "play" : "pause"
+      ppBtn.setAttribute("aria-label", off ? "Play slideshow" : "Pause slideshow")
+      ppBtn.disabled = SLIDES[idx]?.id === "done" // the last card has its own Replay
+    }
+    const toggle = () => {
+      if (SLIDES[idx].id === "done") return
+      if (userPaused || noAuto()) {
+        userPaused = false
+        if (reduced) autoReduced = true
+        lastUser = 0 // play means now: the step's own rest, not the wait that follows a control
+        hovering = false // the mouse that pressed Play is over the show: pressing Play overrides the rest-while-hovering
+        setBtn()
+        if (live) live.textContent = "Playing"
+        if (!started) {
+          started = true
+          resumeAll()
+          go(0)
+          return
+        }
+        if (paused) sync()
+        else schedule()
+      } else {
+        userPaused = true
+        setBtn()
+        if (live) live.textContent = "Paused"
+        pauseAll()
+      }
+    }
+    ppBtn?.addEventListener("click", toggle)
     show(0)
     if (!reduced) idleFrame(slides[0])
     // "In view" is judged against what a phone can show: a stage that is taller than half the screen counts as in view when
@@ -1591,7 +1685,7 @@ export function Slides() {
       if (ratio >= 0.4 || h >= window.innerHeight * 0.5) {
         window.clearTimeout(goneTimer)
         visible = true
-        if (!started && !reduced) {
+        if (!started && !reduced && !userPaused) {
           started = true
           go(0)
           return
@@ -1621,6 +1715,16 @@ export function Slides() {
         How it works
       </h2>
       <div class="sl-box" role="group" aria-roledescription="slideshow" aria-label={`From installing the server to a live site, in ${SLIDES.length - 1} steps, then a last card`}>
+        <div class="sl-ppwrap">
+          <button type="button" class="sl-pp" data-pp data-state="pause" aria-label="Pause slideshow">
+            <span data-i="pause">
+              <Icon name="pause" />
+            </span>
+            <span data-i="play">
+              <Icon name="play" />
+            </span>
+          </button>
+        </div>
         <div class="sl-stage" data-stage>
           <For each={SLIDES}>
             {(s, i) => (
@@ -1831,6 +1935,23 @@ export const slidesCss = `
 .sl-nav:hover { border-color: var(--ink); }
 .sl-nav:active { transform: translateY(1px); }
 .sl-nav .cp-i { width: 1.25rem; height: 1.25rem; vertical-align: 0; }
+.sl-box { position: relative; }
+/* Pause / play: one button for the whole show, in the top right corner of the caption row (the captions keep room for it). */
+.sl-ppwrap { position: absolute; top: 0; left: 0; right: 0; max-width: 46rem; margin: 0 auto; display: flex; justify-content: flex-end; pointer-events: none; z-index: 4; }
+.sl-pp { pointer-events: auto; position: relative; width: 2.4rem; height: 2.4rem; display: grid; place-items: center; padding: 0; border: 1.5px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); cursor: pointer; transition: border-color 0.18s var(--ease), opacity 0.18s var(--ease), transform 0.18s var(--ease); touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.sl-pp::before { content: ""; position: absolute; inset: -0.2rem; } /* a 44 px tap target */
+.sl-pp:hover { border-color: var(--ink); }
+.sl-pp:active { transform: scale(0.94); }
+.sl-pp:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sl-pp > span { grid-area: 1 / 1; display: grid; place-items: center; transition: opacity 0.16s var(--ease), transform 0.16s var(--ease); }
+.sl-pp .cp-i { width: 0.95rem; height: 0.95rem; vertical-align: 0; }
+.sl-pp [data-i="play"] .cp-i { transform: translateX(1px); } /* optical centre of the triangle */
+.sl-pp[data-state="pause"] [data-i="play"], .sl-pp[data-state="play"] [data-i="pause"] { opacity: 0; transform: scale(0.55); }
+.sl-pp:disabled { opacity: 0; pointer-events: none; }
+.sl-cap { padding-right: 3rem; }
+/* While paused the meter (the line and the ring) stays frozen on its fill. */
+.sl[data-paused] .sl-meter, .sl[data-paused] .sl-dot__n::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .sl-pp, .sl-pp > span { transition: none; } }
 .sl-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 0; min-width: 0; }
 .sl-dot { min-width: 1.8rem; min-height: 2.75rem; padding: 0 0.15rem; display: grid; place-items: center; border: 0; background: transparent; color: var(--mute); cursor: pointer; font: 600 0.85rem var(--mono); }
 .sl-dot__n { width: 1.6rem; height: 1.6rem; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line); transition: background-color 0.18s var(--ease), color 0.18s var(--ease), border-color 0.18s var(--ease); }

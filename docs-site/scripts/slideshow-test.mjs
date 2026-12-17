@@ -9,7 +9,10 @@
 //  4. the meter fills while it waits and the show moves on when it is full
 //  5. after tapping Previous (on step 3, on step 2, and on the final card) autoplay comes back by itself after the idle wait,
 //     with the meter showing the countdown (a hand navigation must never leave the show stopped)
-// --quick: only checks 1, 2 and 3 in WebKit (what the deploy smoke test runs).
+//  6. the pause button holds the show exactly where it is (mid-typing: the text does not grow; during a rest: the meter
+//     stays frozen and the show does not move on) and play carries on from that point (no restart); a control used while
+//     paused shows its step finished and the show stays paused; scrolling away and back keeps it paused; K toggles it
+// --quick: only checks 1, 2, 3 and a short pause/play (6, mid-typing) in WebKit (what the deploy smoke test runs).
 import { createRequire } from "node:module"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -203,6 +206,110 @@ async function run(kind) {
         if (moved < 0) fail(`${label}: after Previous ${c.name} the show stayed on step ${landed + 1} (autoplay did not come back)`)
         else if (sawMeter < 0) fail(`${label}: after Previous ${c.name} the show moved on, but no meter showed the countdown`)
         else ok(`${label}: after Previous ${c.name} autoplay came back by itself (moved on after ${(moved / 1000).toFixed(1)} s, meter seen)`)
+      }
+    }
+
+    // 6. pause / play
+    {
+      const tapSel = async (sel) => {
+        const b = await (await page.$(sel)).boundingBox()
+        const x = b.x + b.width / 2, y = b.y + b.height / 2
+        if (kind === "webkit") await page.touchscreen.tap(x, y)
+        else await page.touchscreen.tap(x, y).catch(() => page.mouse.click(x, y))
+      }
+      const ppState = () => page.evaluate(() => document.querySelector("[data-pp]")?.dataset.state ?? "missing")
+      // the text the active step has shown so far (typed characters and revealed rows)
+      const shown = () =>
+        page.evaluate(() => {
+          const act = document.querySelector(".sl-slide.is-active")
+          let n = 0
+          for (const e of act.querySelectorAll("[data-t],[data-o]")) {
+            if (e.dataset.t !== undefined) n += e.textContent.length
+            else if (!e.classList.contains("is-hid")) n += 1000
+          }
+          return n
+        })
+      // A fresh page, so the first step types from its very beginning.
+      await page.goto(base, { waitUntil: "networkidle" })
+      await page.evaluate(() => document.querySelector("#how-it-works .sl-box").scrollIntoView({ block: "center" }))
+      if ((await ppState()) === "missing") throw new Error("no pause button")
+      // mid-typing
+      const typing = await waitFor(async () => (await shown()) > 30 && (await page.evaluate(() => !!document.querySelector(".sl-slide.is-active.is-playing"))), 15000)
+      if (typing < 0) throw new Error("the first step did not start typing")
+      await tapSel("[data-pp]")
+      const atPause = await shown()
+      const hold = quick ? 1500 : 3000
+      await page.waitForTimeout(hold) // intentional: the time the show must stay held
+      const afterHold = await shown()
+      // what the button shows (not just its attribute): the play icon, fully in (the pause must not freeze its own icon change)
+      const iconIn = await page.evaluate(() => +getComputedStyle(document.querySelector('[data-pp] [data-i="play"]')).opacity)
+      if ((await ppState()) !== "play") fail(`${label}: after pressing pause the button does not offer play`)
+      else if (iconIn < 0.95) fail(`${label}: paused, but the button still shows the pause icon (play icon opacity ${iconIn})`)
+      else if (afterHold !== atPause) fail(`${label}: paused mid-typing, but the text kept growing (${atPause} -> ${afterHold})`)
+      else ok(`${label}: pause held the typing where it was for ${hold / 1000} s`)
+      await tapSel("[data-pp]")
+      let dropped = false
+      const grew = await waitFor(async () => {
+        const n = await shown()
+        if (n < atPause) dropped = true
+        return n > atPause
+      }, 5000)
+      if (dropped) fail(`${label}: play restarted the step instead of carrying on`)
+      else if (grew < 0) fail(`${label}: play did not carry on typing within 5 s`)
+      else ok(`${label}: play carried on from the same point (${(grew / 1000).toFixed(1)} s)`)
+
+      if (!quick) {
+        // during a rest: the meter freezes and the show does not move on
+        const counting = await waitFor(() => page.evaluate(() => !!document.querySelector(".sl-slide.is-counting")), 40000)
+        if (counting < 0) fail(`${label}: no rest (meter) to pause during`)
+        else {
+          await page.waitForTimeout(300) // let the meter fill a little, so a frozen meter is visible
+          const at = await idx()
+          await tapSel("[data-pp]")
+          const fill = () => page.evaluate(() => +new DOMMatrix(getComputedStyle(document.querySelector(".sl-slide.is-active .sl-frame .sl-meter")).transform).a.toFixed(3))
+          await page.waitForTimeout(200) // a style read right after the tap shows the last painted frame, not the held one
+          const f1 = await fill()
+          await page.waitForTimeout(3000) // intentional: longer than any rest
+          const f2 = await fill()
+          if ((await idx()) !== at) fail(`${label}: paused during a rest, but the show moved on`)
+          else if (f1 !== f2 || f1 <= 0 || f1 >= 1) fail(`${label}: paused during a rest, but the meter was not frozen part-way (${f1} -> ${f2})`)
+          else ok(`${label}: paused during a rest: the meter froze at ${f1} and the show stayed`)
+          await tapSel("[data-pp]")
+          const on = await waitFor(async () => (await idx()) !== at, 5000)
+          if (on < 0) fail(`${label}: after play the rest did not finish`)
+          else ok(`${label}: play finished the rest and moved on (${(on / 1000).toFixed(1)} s)`)
+        }
+
+        // a control while paused: the step shows finished, and the show stays paused
+        await tapSel("[data-pp]")
+        const before = await idx()
+        await tapSel("[data-next]")
+        const landed = await idx()
+        const fin = await page.evaluate(() => !document.querySelector(".sl-slide.is-active")?.classList.contains("is-playing"))
+        const moved = await waitFor(async () => (await idx()) !== landed, 6000)
+        if (landed === before) fail(`${label}: Next did nothing while paused`)
+        else if (!fin) fail(`${label}: Next while paused showed the step still typing`)
+        else if (moved >= 0 || (await ppState()) !== "play") fail(`${label}: after Next while paused the show did not stay paused`)
+        else ok(`${label}: Next while paused showed step ${landed + 1} finished and stayed paused for 6 s`)
+
+        // scrolling away and back keeps it paused
+        await page.evaluate(() => window.scrollTo(0, 0))
+        await waitFor(() => page.evaluate(() => document.querySelector("[data-stage]").getBoundingClientRect().top > innerHeight), 3000)
+        await page.waitForTimeout(800) // intentional: past the 'gone' confirmation delay
+        await page.evaluate(() => document.querySelector("#how-it-works .sl-box").scrollIntoView({ block: "center" }))
+        const back = await idx()
+        const resumed = await waitFor(async () => (await idx()) !== back, 6000)
+        if (resumed >= 0 || (await ppState()) !== "play") fail(`${label}: scrolling away and back un-paused the show`)
+        else ok(`${label}: scrolling away and back kept the show paused`)
+
+        // the keyboard: K plays and pauses
+        await page.focus("[data-next]")
+        await page.keyboard.press("k")
+        const s1 = await ppState()
+        await page.keyboard.press("k")
+        const s2 = await ppState()
+        if (s1 !== "pause" || s2 !== "play") fail(`${label}: K did not toggle pause/play (${s1}, ${s2})`)
+        else ok(`${label}: K toggles pause and play`)
       }
     }
   } catch (e) {
