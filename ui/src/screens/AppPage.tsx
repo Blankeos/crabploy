@@ -229,9 +229,10 @@ function Overview({ app, me, refresh, showLogs }: { app: AppStatus; me: Me; refr
         pending={pending}
         close={() => setPending(null)}
         done={(destroyed) => {
-          load();
           refresh();
+          // a destroyed app has no history left to ask for
           if (destroyed) go("/");
+          else load();
         }}
       />
     </div>

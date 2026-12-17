@@ -27,6 +27,9 @@ const hashes = [...vaul.matchAll(/__insertCSS\(("(?:[^"\\]|\\.)*")\)/g)].map((m)
   return `'sha256-${createHash("sha256").update(css).digest("base64")}'`;
 });
 if (hashes.length === 0) throw new Error("no inline CSS found in vaul: check the CSP hashes by hand");
+// vaul appends the <style> empty and fills it a moment later; browsers check it at both moments,
+// so the empty stylesheet (harmless) is allowed too.
+hashes.push(`'sha256-${createHash("sha256").update("").digest("base64")}'`);
 writeFileSync(join(dist, "csp-style-hashes.txt"), hashes.join(" ") + "\n");
 
 let raw = 0;

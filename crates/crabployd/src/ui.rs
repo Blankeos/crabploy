@@ -33,24 +33,56 @@ include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 /// The browser session cookie.
 pub const COOKIE_NAME: &str = "crabploy_session";
 
+/// Where `index.html` asks for this response's style nonce (`<meta name="csp-nonce">`).
+const NONCE_PLACEHOLDER: &[u8] = b"__CSP_NONCE__";
+
 /// The dashboard's Content-Security-Policy: everything from this host only, no inline scripts,
-/// no `eval`, no third-party anything, never inside a frame. Inline styles are allowed only by
-/// hash: the bottom sheet library inserts one fixed stylesheet at run time, and the UI build
-/// records its hashes in `csp-style-hashes.txt`.
-pub fn csp() -> &'static str {
-    static CSP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    CSP.get_or_init(|| {
-        let hashes = file("csp-style-hashes.txt")
+/// no `eval`, no third-party anything, never inside a frame. Inline `<style>` elements are
+/// allowed only by hash or by nonce: the bottom sheet library inserts one fixed stylesheet (its
+/// hashes are recorded by the UI build in `csp-style-hashes.txt`), and the sheet's scroll lock
+/// and the tab animation insert small computed ones, which carry the nonce of the page they
+/// were loaded with (a fresh random one per `index.html` response).
+pub fn csp(nonce: Option<&str>) -> String {
+    static HASHES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let hashes = HASHES.get_or_init(|| {
+        file("csp-style-hashes.txt")
             .map(|b| String::from_utf8_lossy(b).trim().to_owned())
-            .filter(|h| h.split_whitespace().all(|t| t.starts_with("'sha256-") && t.ends_with('\'')))
-            .unwrap_or_default();
-        format!(
-            "default-src 'self'; script-src 'self'; style-src 'self'{}{hashes}; img-src 'self' data:; \
-             font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
-             form-action 'self'; frame-ancestors 'none'",
-            if hashes.is_empty() { "" } else { " " }
-        )
-    })
+            .filter(|h| {
+                h.split_whitespace()
+                    .all(|t| t.starts_with("'sha256-") && t.ends_with('\''))
+            })
+            .map(|h| format!(" {h}"))
+            .unwrap_or_default()
+    });
+    let nonce = nonce.map(|n| format!(" 'nonce-{n}'")).unwrap_or_default();
+    format!(
+        "default-src 'self'; script-src 'self'; style-src 'self'{hashes}{nonce}; img-src 'self' data:; \
+         font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
+         form-action 'self'; frame-ancestors 'none'"
+    )
+}
+
+/// 128 random bits as hex (hex digits are valid in a CSP nonce).
+fn new_nonce() -> String {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).expect("the system random source");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `html` with every nonce placeholder replaced.
+fn with_nonce(html: &[u8], nonce: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(html.len() + 32);
+    let mut rest = html;
+    while let Some(i) = rest
+        .windows(NONCE_PLACEHOLDER.len())
+        .position(|w| w == NONCE_PLACEHOLDER)
+    {
+        out.extend_from_slice(&rest[..i]);
+        out.extend_from_slice(nonce.as_bytes());
+        rest = &rest[i + NONCE_PLACEHOLDER.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
 }
 
 fn file(path: &str) -> Option<&'static [u8]> {
@@ -113,10 +145,13 @@ pub fn serve(
         }
         None => ("index.html", file("index.html")?),
     };
-    let gzip_ok = headers
-        .get(ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
+    // The app shell gets a fresh style nonce, so it is never sent precompressed (it is 1 KB).
+    let nonce = (name == "index.html").then(new_nonce);
+    let gzip_ok = nonce.is_none()
+        && headers
+            .get(ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
     let gz = gzip_ok.then(|| file(&format!("{name}.gz"))).flatten();
     let immutable = name.starts_with("assets/");
     let mut b = Response::builder()
@@ -131,7 +166,7 @@ pub fn serve(
             },
         )
         .header(VARY, "Accept-Encoding")
-        .header("content-security-policy", csp())
+        .header("content-security-policy", csp(nonce.as_deref()))
         .header("x-content-type-options", "nosniff")
         .header("x-frame-options", "DENY")
         .header("referrer-policy", "no-referrer")
@@ -141,6 +176,8 @@ pub fn serve(
     }
     let body = if method == Method::HEAD {
         Bytes::new()
+    } else if let Some(n) = &nonce {
+        Bytes::from(with_nonce(bytes, n))
     } else {
         Bytes::from_static(gz.unwrap_or(bytes))
     };

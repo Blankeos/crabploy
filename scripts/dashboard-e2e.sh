@@ -85,15 +85,18 @@ api() { curl -s -H "authorization: Bearer $TOKEN" -H 'content-type: application/
 api "$BASE/v1/users" -d "{\"username\":\"dev\",\"password\":\"$PASSWORD\",\"role\":\"developer\"}" >/dev/null
 
 deploy() { # app tag [shell command]
-  cmd=${3:-"echo hello-from-$1; exec httpd -f -v -p 3000 -h /www"}
+  cmd=${3:-"echo hello-from-$1; exec httpd -f -vv -p 3000 -h /www"}
   api "$BASE/v1/apps/$1/deploys" -d "{\"app\":{\"name\":\"$1\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"$1.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"$cmd\"]},\"tag\":\"$2\",\"env\":{}}" | tail -1
 }
 echo "deploying the test apps" >&2
-deploy shop v1 >/dev/null
-deploy shop v2 >/dev/null
-# a version that never goes live, with its own last words on stderr
-deploy shop v3 "echo starting checkout; echo Error: missing STRIPE_KEY >&2; exit 1" >/dev/null || true
-deploy scratch v1 >/dev/null
+# one set per browser, so neither sees what the other changed
+for b in ios desk; do
+  deploy shop-$b v1 >/dev/null
+  deploy shop-$b v2 >/dev/null
+  # a version that never goes live, with its own last words on stderr
+  deploy shop-$b v3 "echo starting checkout; echo Error: missing STRIPE_KEY >&2; exit 1" >/dev/null || true
+  deploy scratch-$b v1 >/dev/null
+done
 
 cd ui
 CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_PROXY="http://127.0.0.1:$PROXY_PORT" CRABPLOY_E2E_PASSWORD="$PASSWORD" \

@@ -153,9 +153,39 @@ async fn the_dashboard_is_served_on_the_api_host_with_its_security_headers() {
     assert_eq!(index.header("x-frame-options"), "DENY");
     assert_eq!(index.header("cache-control"), "no-cache");
 
-    // an app route reloads into the same shell
-    let deep = send(addr, Method::GET, "/apps/shop/logs", &[], None).await;
-    assert_eq!((deep.status, deep.body.clone()), (200, index.body.clone()));
+    // the computed styles the page inserts (the sheet's scroll lock, the tab animation) are
+    // allowed by a nonce that the page is given and that is new on every load
+    let nonce_of = |r: &Resp| {
+        let page = r.text();
+        let meta = page
+            .split("name=\"csp-nonce\" content=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .map(str::to_owned)
+            .expect("the page carries its nonce");
+        assert!(
+            r.header("content-security-policy")
+                .contains(&format!("'nonce-{meta}'")),
+            "the page's nonce is the policy's"
+        );
+        meta
+    };
+    let first = nonce_of(&index);
+    assert!(first.len() >= 32, "{first}");
+
+    // an app route reloads into the same shell, with a nonce of its own
+    let deep = send(
+        addr,
+        Method::GET,
+        "/apps/shop/logs",
+        &[("accept-encoding", "gzip")],
+        None,
+    )
+    .await;
+    assert_eq!(deep.status, 200);
+    assert_eq!(deep.header("content-encoding"), "");
+    assert!(deep.text().contains("<div id=\"root\">"));
+    assert_ne!(nonce_of(&deep), first);
 
     // hashed assets are cached for good, and sent gzipped to a browser that takes gzip
     let script = index
