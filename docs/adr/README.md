@@ -55,6 +55,7 @@ What we didn't pick, and why.
 | 0022 | Native templates; no Haloy importer | ✅ |
 | 0023 | Generated domains (wildcard DNS) | ✅ HTTP; 🟡 TLS unverified |
 | 0024 | Optional web dashboard: a static client-side SPA on the existing API (after milestone 1) | ✅ |
+| 0025 | A primary server and extra nodes (several machines, one login; single machine unchanged) | 🟡 Proposed |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

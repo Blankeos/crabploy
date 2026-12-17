@@ -1,6 +1,7 @@
 # 0013. Where the registry lives
 
 - Status: ✅ Accepted (2026-12-17); built **after** milestone 1
+- Note (2026-12-18): the git registry file is no longer planned. The server is the source of truth and recovery uses encrypted backups; a cross-machine overview, if needed, comes from a primary that knows its nodes (proposal 0025).
 - Date: 2026-12-17
 
 ## Context

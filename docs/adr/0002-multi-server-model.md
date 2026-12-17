@@ -1,6 +1,7 @@
 # 0002. Multi-server model
 
 - Status: ✅ Accepted
+- Note (2026-12-18): the "lightweight registry" in this decision is replaced in proposal 0025 by a primary that knows its nodes; "no clustering" stays.
 - Date: 2026-12-17
 
 ## Context

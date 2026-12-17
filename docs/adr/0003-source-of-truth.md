@@ -1,6 +1,7 @@
 # 0003. Source of truth
 
 - Status: ✅ Accepted
+- Note (2026-12-18): with the git registry dropped, the daemon holds the deployed definition and recovery comes from encrypted off-server backups; each app's own `crabploy.toml` stays the author's intent. See also proposal 0025 for several machines.
 - Date: 2026-12-17
 
 ## Context
