@@ -16,7 +16,7 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | `status`, `logs`, `destroy`, protected apps | ✅ |
 | Restart safety after `kill -9` | ✅ |
 | Multi-service apps, shipped files, generated secrets | ✅ Directus and Plausible deployed and answering |
-| Templates | ✅ 804 converted plus 1 written by hand (noray-go). 797 pass `deploy --dry-run`; 36 converted ones were deployed for real and answered HTTP in Linux, and noray-go was deployed for real with its TCP and UDP ports answering. The rest are not deployed. See the [gallery](/templates) |
+| Templates | ✅ 804 converted plus 1 written by hand (noray-go). all 805 pass `deploy --dry-run`; 41 of 42 converted ones tried for real were deployed and answered HTTP in Linux (2026-12-18), and noray-go was deployed for real with its TCP and UDP ports answering. The rest are not deployed. See the [gallery](/templates) |
 | Rollback of a whole multi-service app | 🟡 no dedicated test |
 | [Build on the server](/build-on-the-server): a folder with a Dockerfile uploaded, built, health-checked and swapped in; redeploy under a curl loop; a broken Dockerfile refused with the old version serving; rollback without a rebuild; image pruning; a preview that builds its own image; a build argument kept out of the log, the audit log and the stored definition; two deploys building one at a time; Ctrl-C cancelling the build; a build over the time limit stopped; an oversize upload refused | ✅ real Docker with BuildKit in Linux, through the real binaries, with a base image that is already on the machine |
 | Build on the server: a big build on a small VPS, private base images, the buildx plugin on a distro Docker package | 🧑 not tried |
