@@ -190,6 +190,11 @@ async fn nothing_new_starts_while_an_upgrade_runs_and_a_dead_upgrades_marker_sto
             "/v1/apps/shop/restart",
             Some(serde_json::json!({})),
         ),
+        (
+            Method::POST,
+            "/v1/apps/shop/redeploy",
+            Some(serde_json::json!({})),
+        ),
     ] {
         let resp = send(r.addr, m, path, &r.owner, body).await;
         assert_eq!(resp.status, 503, "{path}: {}", resp.body);

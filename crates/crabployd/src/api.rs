@@ -477,6 +477,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         route_,
         Route::Deploy { .. }
             | Route::Rollback { .. }
+            | Route::Redeploy { .. }
             | Route::Restart { .. }
             | Route::Context { .. }
             | Route::Destroy { .. }
