@@ -34,7 +34,7 @@ Release build (`dist` profile), static musl, Debian 12 arm64 container under Orb
 | With backups, not configured | 3.6 MB | 4.0 MB | 0.4 to 0.6 MB |
 | With backups configured and one backup run | 4.6 MB | 4.6 MB | 0.5 MB |
 
-Binary sizes: `crabployd` 4.0 MB → 5.1 MB, `crabploy` 2.1 → 2.6 MB (the `age` crate and its translation layer, `rusty-s3`, a TLS client).
+Binary sizes (same build, before and after): `crabployd` 4.0 MB → 5.1 MB (the `age` crate, `rusty-s3`, a TLS client and `tar`), `crabploy` 2.4 MB → 2.6 MB (`age`).
 
 What this says and does not say:
 - **Idle cost is a parked timer**: no backup is running between runs, and nothing polls. The peak while a state backup runs is about 1 MB higher than before.
