@@ -597,6 +597,30 @@ pub async fn cleanup(d: &Daemon, app: &str) {
     .await;
 }
 
+/// Removes an app's containers when dropped, also when the test fails before its own cleanup:
+/// `let _leftovers = Leftovers(app.clone());` right after the app name is made.
+pub struct Leftovers(pub String);
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        let ids = Command::new("docker")
+            .args([
+                "ps",
+                "-aq",
+                "--filter",
+                &format!("label={}={}", crabployd::docker::LABEL_APP, self.0),
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+        if !ids.is_empty() {
+            let mut rm = Command::new("docker");
+            rm.args(["rm", "-f"]).args(ids.split_whitespace());
+            let _ = rm.stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // A throwaway S3 server (Versity S3 Gateway) for the backup tests.
 // ---------------------------------------------------------------------------------------

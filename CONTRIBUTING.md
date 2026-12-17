@@ -34,5 +34,6 @@ Per-test times of the last full run are in `docs/spec/test-timings.md`.
   - time-based logic: tokio's paused clock (`#[tokio::test(start_paused = true)]`) or the daemon's clock offset.
 
   A delay that is part of the scenario (an app that answers slowly, a stream with a gap) is not a wait: say so in a comment next to it.
+- A test that creates containers cleans up even when it fails: `let _leftovers = Leftovers(app.clone());` (daemon tests).
 - One behaviour per test, and a name that says it. Prefer the cheapest test that crosses the boundary that matters; keep slow real-Docker stories for what only they can prove.
 - Browser checks in `docs-site/scripts/` wait for conditions too (`waitForFunction`, polling). Checks that measure time on purpose (autoplay, pacing) keep their timing, with a tolerance and a comment.

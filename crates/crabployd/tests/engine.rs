@@ -493,6 +493,7 @@ async fn status_notices_an_app_that_stops_and_one_that_comes_back() {
     need_docker!();
     let d = start_daemon().await;
     let (app, host) = (unique("mon"), format!("{}.test", unique("mon")));
+    let _leftovers = Leftovers(app.clone());
     ok(&deploy(&d, &spec(&app, &host), "v1", &[]).await);
     let health = |d: &Daemon, app: String| {
         let api = d.api;
