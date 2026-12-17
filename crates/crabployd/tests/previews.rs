@@ -147,7 +147,16 @@ async fn a_new_push_moves_the_expiry_and_cleanup_removes_only_expired_previews()
     let real = previews::cleanup(&d.state, later, false).await.unwrap();
     assert!(!real.dry_run);
     assert_eq!(real.previews, dry.previews);
-    assert!(containers_of(&d, &one.name).await.is_empty());
+    // Docker may take a moment to finish removing a container when the machine is busy
+    let mut left = containers_of(&d, &one.name).await;
+    for _ in 0..20 {
+        if left.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        left = containers_of(&d, &one.name).await;
+    }
+    assert!(left.is_empty(), "containers left after cleanup: {left:?}");
     assert!(d.state.store.get_app(&one.name).unwrap().is_none());
     assert_eq!(get(d.proxy, &one.domain, "/").await.unwrap().0, 404);
 

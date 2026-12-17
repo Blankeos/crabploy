@@ -60,12 +60,12 @@ Run these from two different machines (a laptop and, say, a second laptop):
 
 | # | Task | Done when |
 |---|---|---|
-| **S3.1** | 🦀 **Preview model.** Label rule, `preview` kind, expiry column, host `<label>.<domain>`, never protected. | Unit tests; production apps can't carry an expiry. |
-| **S3.2** | 🦀 **`deploy --preview <label> [--ttl]`**; redeploying the label resets the expiry. | A second push moves the expiry forward. |
-| **S3.3** | 🦀 **Expiry scheduler.** Sleep until the earliest expiry, re-arm on change; deletes container, route, records. | With a 2-minute test expiry the preview disappears on its own; no polling loop. |
-| **S3.4** | 🦀 **`cleanup` and `--dry-run`** through the **same code path** as the timer. | Dry-run output equals what the timer then deletes. |
-| **S3.5** | 🦀 **Preview TLS.** Cert per preview host; check real Let's Encrypt limits (from F3) and document the behavior when blocked. | A preview gets HTTPS; the blocked case gives a clear error. |
-| **S3.6** | 🧑 **Slice 3 real-VPS test.** Spec "done test" item 5. | Passes on the real VPS. |
+| **S3.1** | 🦀 **Preview model.** Label rule, `preview` kind, expiry column, host `<label>.<domain>`, never protected. | Unit tests; production apps can't carry an expiry. ✅ **Done 2026-12-18.** Verified: unit tests (label rule, names, hosts, lifetimes, never protected, only previews carry an expiry or can be due) and a real-Docker test where production has no expiry and a name cannot switch between preview and ordinary app (409). |
+| **S3.2** | 🦀 **`deploy --preview <label> [--ttl]`**; redeploying the label resets the expiry. | A second push moves the expiry forward. ✅ **Done 2026-12-18.** Verified: real Docker (a second push moved the expiry forward, the new version served) and through the real `crabploy` binary (`deploy --preview pr-5 --ttl 6s`, `destroy --preview`, bad label and bad lifetime are usage errors that send nothing). |
+| **S3.3** | 🦀 **Expiry scheduler.** Sleep until the earliest expiry, re-arm on change; deletes container, route, records. | With a 2-minute test expiry the preview disappears on its own; no polling loop. ✅ **Done 2026-12-18.** Verified: the scheduler (sleep until the earliest expiry, re-armed by a wake-up, no polling) deleted a 5-second preview by itself with the daemon's real `run`, with the container, route and records gone and production untouched. Not run: a 2-minute expiry on a real server (the mechanism is the same). |
+| **S3.4** | 🦀 **`cleanup` and `--dry-run`** through the **same code path** as the timer. | Dry-run output equals what the timer then deletes. ✅ **Done 2026-12-18.** Verified: one function, `previews::cleanup(now, dry_run)`, serves the timer, the `POST /v1/cleanup` route and the tests; a dry run listed exactly what the real run then removed, and with an injected clock far in the future production was still never touched. |
+| **S3.5** | 🦀 **Preview TLS.** Cert per preview host; check real Let's Encrypt limits (from F3) and document the behavior when blocked. | A preview gets HTTPS; the blocked case gives a clear error. 🟡 **Built, not verified.** Preview hosts are ordinary hosts to the proxy, so they get a certificate the same way (tested against a local ACME test server for ordinary hosts). Not run: a preview host on the real Let's Encrypt, and the blocked case. Behaviour when issuing is blocked is documented in `docs/guides/previews.md`: plain HTTP keeps working and the proxy retries; no self-signed fallback. Needs a public host: see P1. |
+| **S3.6** | 🧑 **Slice 3 real-VPS test.** Spec "done test" item 5. | Passes on the real VPS. 🧑 Not run: needs a real server. Exact steps are in `docs/spec/milestone-1-status.md`. |
 
 ## 🏁 Finish
 
