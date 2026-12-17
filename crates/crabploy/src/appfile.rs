@@ -62,6 +62,9 @@ pub struct ServiceFile {
     /// (`/api` for the API service, `/` for the web service), or another port.
     #[serde(default)]
     pub routes: Vec<RouteFile>,
+    /// How this service's data is backed up (`[services.<name>.backup]`).
+    #[serde(default)]
+    pub backup: Option<crabploy_types::BackupSpec>,
 }
 
 /// One `[[services.<name>.routes]]` entry.
@@ -121,6 +124,9 @@ pub struct AppFile {
     /// More public routes (the one-service form of `[[services.<name>.routes]]`).
     #[serde(default)]
     pub routes: Vec<RouteFile>,
+    /// How the data is backed up (the one-service form of `[services.<name>.backup]`).
+    #[serde(default)]
+    pub backup: Option<crabploy_types::BackupSpec>,
     /// The multi-service form.
     #[serde(default)]
     pub services: BTreeMap<String, ServiceFile>,
@@ -351,6 +357,7 @@ impl AppFile {
                     depends_on: Vec::new(),
                     kind: self.kind.clone(),
                     routes: self.routes.clone(),
+                    backup: self.backup.clone(),
                 },
             )]),
             (None, false) => Ok(self
@@ -578,7 +585,7 @@ fn plan_service(
         files,
         preview: String::new(),
         preview_ttl_secs: 0,
-        backup: None,
+        backup: sf.backup.clone(),
         routes,
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
