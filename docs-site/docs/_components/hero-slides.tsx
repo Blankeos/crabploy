@@ -72,9 +72,9 @@ function ChromeCopy(props: { text: string; label: string }) {
 }
 
 /** A command line, typed. (Copying is done by the button in the window's title bar.) */
-function CmdRow(props: { text: string; paste?: boolean }) {
+function CmdRow(props: { text: string; paste?: boolean; hold?: number }) {
   return (
-    <div class="sl-row sl-cmdrow">
+    <div class="sl-row sl-cmdrow" data-hold={props.hold}>
       <span class="sl-p" aria-hidden="true">
         $
       </span>
@@ -98,18 +98,18 @@ function Past(props: { text: string }) {
   )
 }
 
-function Out(props: { text: string; kind?: "ok" | "err" | "h" | "warn"; past?: boolean; steps?: string }) {
+function Out(props: { text: string; kind?: "ok" | "err" | "h" | "warn"; past?: boolean; steps?: string; hold?: number }) {
   return (
-    <div class={`sl-row sl-out ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o={props.past ? undefined : ""} data-steps={props.steps}>
+    <div class={`sl-row sl-out ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o={props.past ? undefined : ""} data-steps={props.steps} data-hold={props.hold}>
       <code>{props.text}</code>
     </div>
   )
 }
 
 /** A line of the server wizard that asks something: the prompt prints, then the answer is typed after it (no answer: Enter takes the default). */
-function Prompt(props: { prompt: string; answer?: string; linger?: number }) {
+function Prompt(props: { prompt: string; answer?: string; linger?: number; hold?: number }) {
   return (
-    <div class="sl-row sl-out sl-wz sl-prompt" data-o>
+    <div class="sl-row sl-out sl-wz sl-prompt" data-o data-hold={props.hold}>
       <code>
         {props.prompt}
         {props.answer ? (
@@ -123,9 +123,9 @@ function Prompt(props: { prompt: string; answer?: string; linger?: number }) {
 }
 
 /** A line of output with something inside it to highlight (the chosen domain). */
-function Say(props: { kind?: "ok"; children: JSX.Element }) {
+function Say(props: { kind?: "ok"; children: JSX.Element; hold?: number }) {
   return (
-    <div class={`sl-row sl-out sl-wz ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o>
+    <div class={`sl-row sl-out sl-wz ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o data-hold={props.hold}>
       <code>{props.children}</code>
     </div>
   )
@@ -230,19 +230,20 @@ const SLIDES: Slide[] = [
     line: "Point your domain at the server first.",
     body: () => (
       <Term title="server" copy={SERVER_INSTALL} follow>
-        <CmdRow text={SERVER_INSTALL} paste />
+        <CmdRow text={SERVER_INSTALL} paste hold={450} />
+        {/* Each section of the wizard prints at a readable pace, then rests before the next one. */}
         <Out kind="h" text="▸ Checking this machine" />
         <Out kind="ok" text="  ✓ Docker 29.10.2" />
-        <Out kind="ok" text="  ✓ this server's public address is 203.0.113.10" />
+        <Out kind="ok" text="  ✓ this server's public address is 203.0.113.10" hold={850} />
         <Out kind="h" text="▸ Where will your server live?" />
         <Out text="  1) A free generated address            no domain or DNS needed, good to start and to try it out" />
         <Out text="  2) My own domain                       like deploy.example.com, you point it at this server" />
-        <Prompt prompt="  Choose [1] " answer="2" />
-        <Out text="  Point an A record for your domain at this server (203.0.113.10) first, so HTTPS can be issued." />
-        <Prompt prompt={`  Your domain [${DOMAIN}] `} answer={DOMAIN} linger={700} />
-        <Prompt prompt="  Email for certificate notices (optional) [skip] " />
+        <Prompt prompt="  Choose [1] " answer="2" linger={900} />
+        <Out text="  Point an A record for your domain at this server (203.0.113.10) first, so HTTPS can be issued." hold={900} />
+        <Prompt prompt={`  Your domain [${DOMAIN}] `} answer={DOMAIN} linger={1200} />
+        <Prompt prompt="  Email for certificate notices (optional) [skip] " hold={700} />
         <Out kind="h" text={`▸ Checking DNS for ${DOMAIN}`} />
-        <Out kind="ok" text={`  ✓ ${DOMAIN} points to this server`} />
+        <Out kind="ok" text={`  ✓ ${DOMAIN} points to this server`} hold={900} />
         <Out kind="h" text="▸ Done" />
         <Say kind="ok">
           {"  ✓ crabployd 0.0.1 is running at https://"}
@@ -259,14 +260,14 @@ const SLIDES: Slide[] = [
     line: "Paste the line it printed.",
     body: () => (
       <Term title="laptop" copy={LAPTOP_CMD} follow>
-        <CmdRow text={LAPTOP_CMD} paste />
+        <CmdRow text={LAPTOP_CMD} paste hold={450} />
         <Out text="downloading crabploy 0.0.1 aarch64-apple-darwin" />
         <Out text="installing to /Users/you/.cargo/bin" />
         <Out text="  crabploy" />
-        <Out kind="ok" text="everything's installed!" />
+        <Out kind="ok" text="everything's installed!" hold={850} />
         <Prompt prompt="Choose an admin username: " answer="carlo" />
-        <Prompt prompt="Choose a password (at least 10 characters): " answer="••••••••••••" />
-        <Say kind="ok">
+        <Prompt prompt="Choose a password (at least 10 characters): " answer="••••••••••••" hold={600} />
+        <Say kind="ok" hold={900}>
           {"Logged in to https://"}
           <b class="sl-hl">{DOMAIN}</b>
           {' as carlo (owner). Saved as "'}
@@ -498,6 +499,9 @@ export function fileGaps(lens: number[], seed = "config:file", budget = 2500) {
 
 /** The pause between output lines: quick, a little uneven. */
 const lineGap = (rnd: () => number) => 60 + rnd() * 30
+/** The long install slides (the server wizard, the laptop) print at a pace the eye can follow, and rest between sections. */
+const slowGap = (rnd: () => number) => 170 + rnd() * 70
+const SCROLL_MS = 220 // one line scrolls by in about this long (ease-out), never faster than the lines arrive
 
 /** The repo, as a small floating card: it grows with the story (decoration only; the commands say the same). */
 const TREE_FILES: Array<[string, string]> = [
@@ -561,7 +565,7 @@ export function Slides() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
     /** How long a finished step rests before the next one (the deploy step is short: the pointer click follows). */
-    const HOLD: Record<string, number> = { server: 1900, laptop: 1600, clone: 1000, enter: 1100, config: 1400, deploy: 650, live: 1300, preview: 1400 }
+    const HOLD: Record<string, number> = { server: 2200, laptop: 2000, clone: 1300, enter: 1300, config: 1400, deploy: 650, live: 1300, preview: 1700 }
     const holdFor = (s: HTMLElement) => HOLD[s.dataset.slide ?? ""] ?? 1300
     /** After the visitor used a control, autoplay waits this long before it carries on. */
     const IDLE = 4000
@@ -656,7 +660,7 @@ export function Slides() {
       if (raf) cancelAnimationFrame(raf)
       scrollAnims.delete(b)
     }
-    const scrollTo = (b: HTMLElement, target: number) => {
+    const scrollTo = (b: HTMLElement, target: number, ms?: number) => {
       stopScroll(b)
       const from = b.scrollTop
       const dist = target - from
@@ -667,7 +671,7 @@ export function Slides() {
       }
       const t0 = performance.now()
       // Longer when there is more to travel (a block of lines arriving at once), so it reads as scrolling, not a jump.
-      const dur = Math.min(340, 80 + Math.abs(dist) * 1.5)
+      const dur = ms ?? Math.min(340, 80 + Math.abs(dist) * 1.5)
       const step = (now: number) => {
         const k = Math.max(0, Math.min(1, (now - t0) / dur)) // a frame's timestamp can be a hair before t0
         const e = 1 - Math.pow(1 - k, 3) // ease-out
@@ -683,7 +687,8 @@ export function Slides() {
       if (!b) return
       const bottom = b.getBoundingClientRect().bottom - parseFloat(getComputedStyle(b).paddingBottom)
       const over = line.getBoundingClientRect().bottom - bottom
-      if (over > 0.5) scrollTo(b, b.scrollTop + over)
+      // A calm scroll: one line over SCROLL_MS (a block that arrives at once takes a little longer, up to about 400 ms).
+      if (over > 0.5) scrollTo(b, b.scrollTop + over, Math.min(400, SCROLL_MS + Math.max(0, over - 28) * 3))
     }
 
     /**
@@ -863,6 +868,9 @@ export function Slides() {
       }
       s.classList.add("is-playing")
       const rnd = seeded(`${s.dataset.slide}:lines`)
+      const slow = !!fb // the two install slides
+      const gap = () => (slow ? slowGap(rnd) : lineGap(rnd))
+      const restOf = (n: HTMLElement) => Number(n.closest<HTMLElement>("[data-hold]")?.dataset.hold ?? 0)
       if (startDelay) await wait(startDelay)
       for (const e of list) {
         if (my !== run) return false
@@ -882,7 +890,8 @@ export function Slides() {
             await wait(130)
             if (my !== run) return false
             e.classList.remove("is-typing")
-            await wait(lineGap(rnd))
+            await wait(gap())
+            await wait(restOf(e))
             continue
           }
           const gaps = typingGaps(text, `${s.dataset.slide}:${text}`)
@@ -899,7 +908,8 @@ export function Slides() {
           e.classList.remove("is-typing")
           // An answer that is the point of the slide (the domain) rests a beat longer.
           if (e.dataset.linger) await wait(Number(e.dataset.linger))
-          await wait(lineGap(rnd))
+          await wait(gap())
+          await wait(restOf(e))
         } else {
           e.classList.remove("is-hid")
           follow(s, e)
@@ -914,7 +924,10 @@ export function Slides() {
           }
           // The result card and the toast scale in; other lines just appear.
           if (e.dataset.anim !== undefined) e.classList.add("is-in")
-          await wait(lineGap(rnd))
+          await wait(gap())
+          // The end of a section of the wizard: a rest, so the eye can read it before the next lines come. (A prompt that has an
+          // answer rests after the answer is typed, not before.)
+          if (!e.querySelector("[data-t]")) await wait(restOf(e))
         }
       }
       if (my !== run) return false
