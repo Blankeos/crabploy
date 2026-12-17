@@ -1,4 +1,4 @@
-# A preview for every pull request, like Vercel: its own copy of the app on its own host
+# Preview deployments, like Vercel: its own copy of the app on its own host
 # (pr-<number>.<domain>),
 # with the link posted on the pull request and updated on every push, and removed when the pull
 # request closes. Copy to .github/workflows/preview.yml in the app's repository.

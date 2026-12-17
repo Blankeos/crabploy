@@ -1,9 +1,9 @@
 ---
 title: GitHub Actions
-description: Deploy on every push, and a preview for every pull request.
+description: Deploy on every push, and a preview deployment for every pull request.
 ---
 
-GitHub Actions is the third way to use Crabploy, next to your laptop and an agent. **Push to deploy, like Vercel**: a push to `main` ships your app. **A preview for every pull request, like Vercel**: each PR gets its own link, and it is removed when the PR closes. On your own server.
+GitHub Actions is the third way to use Crabploy, next to your laptop and an agent. **Push to deploy, like Vercel**: a push to `main` ships your app. **Preview deployments, like Vercel**: each PR gets its own link, and it is removed when the PR closes. On your own server.
 
 > [!NOTE]
 > **The order is always the same: server first, then client, then log in, then deploy.** The server (`crabployd`) is installed **once, beforehand**, on your VPS (see [Install](/install)). The GitHub Action installs only the **client** (`crabploy`) on the runner. It never installs or changes the server.
@@ -87,7 +87,7 @@ jobs:
 
 `crabploy.toml` names the same image without a tag: `image = "ghcr.io/<owner>/<repo>"`. To go back to an older version: `crabploy rollback <app>`.
 
-## 🔖 A preview for every pull request, like Vercel
+## 🔖 Preview deployments, like Vercel
 
 On `opened`, `synchronize` and `reopened`, the workflow builds an image for that commit, runs `crabploy deploy --preview pr-<number>`, and posts the link on the pull request. Each push updates the same comment. When the pull request closes, `crabploy destroy <app> --preview pr-<number>` removes it. A preview also expires on its own (`--ttl`, default 7 days).
 

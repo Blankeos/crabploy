@@ -6,7 +6,7 @@ import { FlowSvg, flowCss } from "./_components/hero-flow"
 export const sidebar = false
 export const toc = false
 export const title = "Crabploy"
-export const description = "Zero-downtime deploys, rollbacks and previews from your terminal."
+export const description = "Zero-downtime deploys, rollbacks and preview deployments from your terminal."
 
 /* Icons: Lucide (ISC) for the interface, real brand marks for "Works with".
    Sources and licences are listed in docs-site/DESIGN.md. Only the icons used are inlined. */
@@ -66,7 +66,7 @@ const STEPS = [
   { icon: "shield-check", t: "Health check passes." },
   { icon: "zap", t: "Traffic switches. No downtime." },
   { icon: "undo-2", t: "Roll back in one command." },
-  { icon: "git-pull-request", t: "PR previews expire on their own." },
+  { icon: "git-pull-request", t: "Preview deployments expire on their own." },
 ]
 
 const STRIP = [
@@ -80,7 +80,7 @@ const FEATURES = [
   { icon: "rocket", t: "Rolling deploys", b: "Health-checked rollouts. Zero downtime.", badge: "" },
   { icon: "shield-check", t: "Bad deploys rejected", b: "A failing version never gets traffic.", badge: "" },
   { icon: "undo-2", t: "Instant rollback", b: "One command to the last good version.", badge: "" },
-  { icon: "git-pull-request", t: "Preview every PR, like Vercel", b: "Own URL per PR. Cleans itself up.", badge: "" },
+  { icon: "git-pull-request", t: "Preview deployments, like Vercel", b: "Every PR gets its own URL. Cleans itself up.", badge: "" },
   { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS.", badge: "" },
   { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ templates.", badge: "" },
   { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI.", badge: "" },
@@ -165,7 +165,7 @@ export default function Page() {
           <h1 class="cp-h1">
             Deploy to <span class="cp-h1__alt">your own server.</span>
           </h1>
-          <p class="cp-lede">Zero-downtime deploys, rollbacks and previews from your terminal.</p>
+          <p class="cp-lede">Zero-downtime deploys, rollbacks and preview deployments from your terminal.</p>
 
           <div class="cp-cmd" data-cmd>
             <div class="cp-cmd__head">

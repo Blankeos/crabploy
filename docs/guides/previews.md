@@ -1,4 +1,4 @@
-# 🔖 Previews
+# 🔖 Preview deployments
 
 A preview is a temporary copy of an app, for one pull request. It has its own containers, volumes and host, and it deletes itself.
 

@@ -15,7 +15,7 @@ Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, an
 | Main interface | Web UI | CLI | CLI |
 | Built for agents | Not compared | Not compared | `--json` and no unskippable prompts |
 | Access control | Not compared | One API token per server (no roles, no audit log) | Login for people, API keys for CI |
-| Previews per PR | Not compared | Listed in its README, but no expiry logic found in its source | First-class, with automatic expiry |
+| Preview deployments | Not compared | Listed in its README, but no expiry logic found in its source | First-class, with automatic expiry |
 | Overview of apps across servers | Not compared | None found | Planned, after milestone 1 |
 | Language | Not compared | Go | Rust |
 
@@ -29,7 +29,7 @@ Haloy is good, and Crabploy is shaped by it. The gaps this project is meant to c
 1. **All-or-nothing access.** One token per server means no read-only users and no record of who did what.
 2. **Awkward token rotation.** Changing the token is a manual step.
 3. **No cross-server overview.** There is no single answer to "what runs where?"
-4. **No previews that clean themselves up.**
+4. **No preview deployments that clean themselves up.**
 5. **Env vars listed by hand,** even when a schema file already names them.
 
 ## 🤔 Why not just use Dokploy?

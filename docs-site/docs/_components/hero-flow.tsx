@@ -257,7 +257,7 @@ export function FlowSvg(props: { layout: "wide" | "tall" }) {
       <desc id={`hf-d-${c.id}`}>
         A laptop runs crabploy deploy. The proxy on the server keeps sending traffic to version 1 while version 2 starts
         beside it. When version 2 is healthy, traffic switches to it with no downtime. A rollback sends traffic back to
-        version 1. A pull request preview starts on its own address, then expires and is removed. The same steps are
+        version 1. A preview deployment starts on its own address, then expires and is removed. The same steps are
         listed as text on the page.
       </desc>
 
