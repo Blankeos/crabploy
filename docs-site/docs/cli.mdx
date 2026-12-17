@@ -771,6 +771,7 @@ More commands.
 
 - [`ls`](#ls): List your apps, one line each: state, URL, last deploy, who deployed.
 - [`config`](#config): Check a crabploy.toml: that it parses, what each service does (pull, build on the server, build here), and keys that are deprecated, with what to write instead.
+- [`git`](#git): Push to deploy from GitHub: the server's GitHub App deploys every push to a branch and makes a preview of every pull request.
 - [`upgrade`](#upgrade): Update this crabploy to the newest release: download it, check its checksum and replace this binary.
 - [`version`](#version): This client's version and the server's, whether they work together (the same minor version), and whether either has an update.
 - [`server`](#server): The server itself: its version, and upgrading it (Owner).
@@ -818,6 +819,83 @@ crabploy config check [OPTIONS]
 **Options**
 
 - `-f, --file <FILE>`: The app definition file. Default: `crabploy.toml`.
+
+#### git
+
+Push to deploy from GitHub: the server's GitHub App deploys every push to a branch and makes a preview of every pull request.
+
+```sh
+crabploy git [OPTIONS] <COMMAND>
+```
+
+**Subcommands:** [`setup`](#git-setup), [`repos`](#git-repos), [`connect`](#git-connect), [`status`](#git-status), [`disconnect`](#git-disconnect)
+
+##### git setup
+
+Register this server's GitHub App (the Owner, once). Opens GitHub with everything filled in: press Create, then pick the repositories to deploy.
+
+```sh
+crabploy git setup [OPTIONS]
+```
+
+**Options**
+
+- `--org <ORG>`: Register it under this GitHub organization instead of your own account.
+- `--force`: Go ahead although the server has no domain of its own with HTTPS.
+- `--remove`: Delete the app's credentials from the server (then delete the app on GitHub too).
+- `--no-browser`: Print the link instead of opening a browser.
+
+##### git repos
+
+The repositories the GitHub App can reach, and which app each is connected to.
+
+```sh
+crabploy git repos [OPTIONS]
+```
+
+##### git connect
+
+Deploy an app from a repository: a push to the branch deploys production, a pull request gets a preview (pr-&lt;number&gt;), closing it removes the preview.
+
+```sh
+crabploy git connect [OPTIONS] \
+  --repo <OWNER/NAME> <APP>
+```
+
+**Arguments**
+
+- `<APP>`: The app (the `name` in the repository's crabploy.toml).
+
+**Options**
+
+- `--repo <OWNER/NAME>`: The repository, owner/name. Required.
+- `--branch <BRANCH>`: The branch that deploys production (default: the repository's default branch).
+- `--path <PATH>`: The folder of crabploy.toml in the repository, for a monorepo (default: the root).
+- `--allow-forks`: Also preview pull requests from forks. Their code runs with your preview envs.
+
+##### git status
+
+The app's repository and the last webhook deliveries from GitHub.
+
+```sh
+crabploy git status [OPTIONS] [APP]
+```
+
+**Arguments**
+
+- `[APP]`: The app (default: the one in crabploy.toml here).
+
+##### git disconnect
+
+Stop deploying an app from GitHub. The app keeps running.
+
+```sh
+crabploy git disconnect [OPTIONS] <APP>
+```
+
+**Arguments**
+
+- `<APP>`.
 
 #### upgrade
 

@@ -1,0 +1,87 @@
+---
+title: Push to deploy from GitHub
+description: Connect a repository once. Every push to its branch deploys, every pull request gets a preview with its link posted on GitHub. No CI, no tokens to paste.
+---
+
+Like Vercel or Dokploy, without CI: **push to deploy**, and a **preview deployment for every pull request**, with the link posted on the pull request. Your server builds and runs it.
+
+It works through a private **GitHub App** that belongs to your server. You register it once with one click on GitHub; there are no deploy keys or tokens to paste.
+
+## 🚀 Set up
+
+1. **Register the app** (the Owner, once):
+
+   ```bash
+   crabploy git setup                  # or: crabploy git setup --org my-company
+   ```
+
+   A page opens. Press **Continue**, then **Create GitHub App** on GitHub.
+
+2. **Pick the repositories.** GitHub asks where to install the app: choose the repositories to deploy. (Later: `crabploy git repos` lists them, with a link to add more.)
+
+3. **Connect an app** (an Admin or the Owner):
+
+   ```bash
+   crabploy git connect shop --repo acme/shop
+   # Connected shop to acme/shop @ main (head 1a2b3c4).
+   #   shop: build Dockerfile on the server
+   ```
+
+   `--branch` picks the production branch (default: the repository's default branch), `--path apps/web` finds `crabploy.toml` in a folder of a monorepo.
+
+That's it. Push a commit.
+
+> [!NOTE]
+> The server needs **its own domain with HTTPS** (GitHub must reach it, and sends you back to it). An IP address, a generated address or plain HTTP is refused unless you pass `--force`.
+
+## 🔁 What happens
+
+| On GitHub | On the server | Back on GitHub |
+| --- | --- | --- |
+| A push to the connected branch | Fetches that exact commit, builds it, swaps it in with a health check | A commit status: pending, then ✅ with the address, or ❌ with the reason |
+| A pull request opened, or a push to it | A preview `pr-<number>` at `pr-<number>.<your domain>`, with the **preview** server envs; each push refreshes its 7-day lifetime | One comment on the pull request with the preview's link, updated on every push |
+| The pull request closed or merged | The preview is removed | The comment says so |
+
+- **The repository's `crabploy.toml` decides**, at that commit: the services, the Dockerfile, the domain. Its `name` must be the connected app.
+- **Values come from server envs.** A push has no laptop shell or `.env`: `${VAR}` in `crabploy.toml` is filled in from the app's [server envs](/server-envs) (`--target preview` for previews). A missing one stops the deploy with the `crabploy env set` to run.
+- **Builds run on your server**, one at a time (see [where builds happen](/build-on-the-server)). The server keeps a checkout per app and fetches only the pushed commit, not the history. `image` services in the file (a database) are pulled as usual.
+- **Pushes in a row deploy the newest.** While one deploy runs, a newer push replaces an older one that has not started.
+- **Failure is safe.** A build or health check that fails changes nothing: the running version keeps serving.
+- `crabploy ls` shows `git 1a2b3c4` for a version built from a commit, and the audit log says `triggered by GitHub push 1a2b3c4 by <login>`.
+
+## 🔐 Safety
+
+- **Pull requests from forks are not built.** Their code would run with your preview envs. Allow them per app with `crabploy git connect shop --repo acme/shop --allow-forks` only if you trust every contributor.
+- **Every webhook is verified** (its HMAC signature with the app's secret) and accepted once; anything else is refused and written to the audit log.
+- **No long-lived repository credentials.** The server reads code with tokens that last an hour and are never written down. The app's own key and secrets are encrypted with the server's master key, and are in the encrypted [backup](/recovery).
+- **The app asks for little:** read the code and metadata; write commit statuses and pull request comments.
+- Who can: the **Owner** registers or removes the app; **Admins** connect and disconnect apps; everyone can see the link (`crabploy git status`).
+
+## 🛠️ Manage
+
+```bash
+crabploy git status shop        # the repository, the branch, and the last deliveries from GitHub
+crabploy git repos              # what the app can reach
+crabploy git disconnect shop    # stop deploying from GitHub; the app keeps running
+crabploy git setup --remove     # forget the app on this server (then delete it on GitHub)
+```
+
+## 🧰 Troubleshooting
+
+- **Nothing happens on push.** `crabploy git status shop` lists every delivery the server accepted and what it did with it (`ignored: a push to feature`). No delivery at all? On GitHub, open the app's settings, **Advanced**, **Recent Deliveries**: a red delivery shows the server's answer (`401` is a signature that does not match; anything else means GitHub could not reach the server).
+- **"cannot reach owner/name"** when connecting: the app is not installed on that repository. `crabploy git repos` prints the link to add it.
+- **"has nothing to build"**: the file has only `image`. A push cannot build an image someone else builds; keep deploying it from your CI with `crabploy deploy --tag`.
+- **"these variables are not set on the server"**: set them with `crabploy env set NAME=value` (and `--target preview` for previews).
+- **Git submodules and Git LFS files are not fetched.**
+
+## ✅ Try it for real
+
+This was tested end to end with a stand-in for GitHub's API and a local git server (signed webhooks, real builds, real swaps). With a real repository:
+
+1. `crabploy git setup`, then press **Create GitHub App** on GitHub.
+2. Pick one repository on the install page.
+3. `crabploy git connect <app> --repo <owner/name>`.
+4. Push a commit, then open a pull request: watch the commit status and the comment.
+
+> [!NOTE]
+> The API for a dashboard: `GET /v1/github` (the app), `GET /v1/github/repos` (a repository picker), `GET`, `PUT` and `DELETE /v1/apps/{app}/git` (the link and the last deliveries).

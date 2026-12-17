@@ -67,6 +67,7 @@ What we didn't pick, and why.
 | 0034 | Never send a visitor to an address that may belong to another app | ✅ |
 | 0035 | The web dashboard: phone-first scope, React on accessible primitives, cost | ✅ |
 | 0036 | Safe upgrades: one mechanism in the daemon, for the server CLI, the API and the dashboard | ✅ |
+| 0037 | Push to deploy from GitHub, through the server's own GitHub App | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

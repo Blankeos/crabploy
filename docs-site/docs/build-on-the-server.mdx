@@ -11,6 +11,7 @@ An image has to be built somewhere and reach the server. **The keys you write de
 | `build` + `image` | on this machine or CI | pushed to `image`, the server pulls it | `▸ Build: on this machine → push to ghcr.io/you/my-app:main-abc123 → the server pulls it` | [1](#crabploy-builds-and-pushes) |
 | `build` + `--build local` | on this machine or CI | uploaded to the server, no registry | `▸ Build: on this machine → upload to the server (no registry)` | [2](#2-build-on-your-laptop-or-ci-push-straight-to-the-server) |
 | `build` only | on the server | your folder is uploaded | `▸ Build: on the server (uploading your folder, the server builds it)` | [3](#3-build-on-the-server) |
+| `build`, and a push to a [connected GitHub repository](/github) | on the server | the server fetches the commit itself | no terminal: a commit status and a pull request comment on GitHub | [3](#3-build-on-the-server) |
 
 The three options are numbered the same everywhere in these docs. **We recommend option 1:** it is the same proven flow Kamal uses, and Crabploy can run all of it for you (`build` + `image`). `crabploy deploy --dry-run` prints the line and the planned steps without doing anything; with `--json` the mode is `build_mode`: `pull`, `local-push-registry`, `local-upload` or `server`.
 

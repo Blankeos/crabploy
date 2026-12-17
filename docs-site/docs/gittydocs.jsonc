@@ -43,6 +43,7 @@
         { "label": "One CLI, many servers", "path": "/servers", "icon": "terminal" },
         { "label": "Preview deployments", "path": "/previews", "icon": "rocket" },
         { "label": "Dashboard", "path": "/dashboard", "icon": "folder" },
+        { "label": "Push to deploy from GitHub", "path": "/github", "icon": "rocket" },
         { "label": "GitHub Actions", "path": "/github-actions", "icon": "code" },
         { "label": "Game servers", "path": "/game-servers", "icon": "terminal" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },

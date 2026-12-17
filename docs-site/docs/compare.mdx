@@ -41,7 +41,7 @@ Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, an
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--dokploy" aria-hidden="true"></i><b className="cmp-name">Dokploy</b><span className="cmp-desc">Not compared</span></div>
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--haloy" aria-hidden="true"></i><b className="cmp-name">Haloy</b><span className="cmp-desc">Listed in its README, but no expiry logic found in its source</span></div>
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">None documented (named destinations such as staging exist)</span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">First-class, with automatic expiry</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">First-class, with automatic expiry; from GitHub pull requests with no CI (<a href="/github">push to deploy</a>)</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Overview of apps across servers</h4>
@@ -97,7 +97,7 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <h4>Building images</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">✅ Builds on your machine (or on a remote builder over SSH), pushes the image to a registry, and the servers pull it. Builds your Dockerfile by default; <a href="https://kamal-deploy.org/docs/configuration/builders/">Cloud Native Buildpacks</a> are supported too.</span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">Three ways to get your image onto the server:<span className="cmp-way"><b>1.</b> Build in CI or on your laptop, push to a registry, the server pulls it, the same as Kamal. Your CI pushes (<code>image = "…"</code>), or Crabploy builds and pushes for you (<code>build</code> + <code>image</code>: Kamal's flow in one command). <span className="fp-chip fp-chip--now fp-chip--strong">Recommended</span></span><span className="cmp-way"><b>2.</b> Push the image straight to the server, no registry (<code>crabploy deploy --build local</code>). <span className="fp-chip fp-chip--now">Available</span></span><span className="cmp-way"><b>3.</b> Build on the server: <code>build = "."</code> uploads your folder and builds the Dockerfile <a href="/build-on-the-server">there</a>, one build at a time. <span className="fp-chip fp-chip--now">Available</span></span>No buildpacks or remote builders yet. See <a href="/build-on-the-server">Where builds happen and how they ship</a>.</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">Three ways to get your image onto the server:<span className="cmp-way"><b>1.</b> Build in CI or on your laptop, push to a registry, the server pulls it, the same as Kamal. Your CI pushes (<code>image = "…"</code>), or Crabploy builds and pushes for you (<code>build</code> + <code>image</code>: Kamal's flow in one command). <span className="fp-chip fp-chip--now fp-chip--strong">Recommended</span></span><span className="cmp-way"><b>2.</b> Push the image straight to the server, no registry (<code>crabploy deploy --build local</code>). <span className="fp-chip fp-chip--now">Available</span></span><span className="cmp-way"><b>3.</b> Build on the server: <code>build = "."</code> uploads your folder and builds the Dockerfile <a href="/build-on-the-server">there</a>, one build at a time. <span className="fp-chip fp-chip--now">Available</span></span>A push to a connected GitHub repository builds on the server too (<a href="/github">push to deploy</a>). No buildpacks or remote builders yet. See <a href="/build-on-the-server">Where builds happen and how they ship</a>.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Registry</h4>
@@ -121,7 +121,7 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <h4>Preview deployments</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">None documented. Named destinations (for example staging) exist.</span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">First-class, with automatic expiry.</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">First-class, with automatic expiry. A GitHub pull request gets one with no CI, its link posted on the pull request (<a href="/github">push to deploy</a>).</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Backups</h4>
@@ -201,7 +201,7 @@ Dokploy is a great project, and a direct inspiration. Its **one-click templates*
 - 🗄️ **Databases from the UI:** Postgres, MySQL, MariaDB, MongoDB and Redis, with backups to S3.
 - 🌍 **Remote servers and Docker Swarm clusters** managed from one place.
 - 🧩 **Docker Compose** projects with the UI around them.
-- 🔎 **More built in today:** preview deployments from GitHub (off by default) and rollbacks. Audit logs and custom roles are in its Enterprise edition.
+- 🔎 **Rollbacks and more from the UI.** Audit logs and custom roles are in its Enterprise edition.
 
 **Pick Crabploy if you:**
 
@@ -210,7 +210,7 @@ Dokploy is a great project, and a direct inspiration. Its **one-click templates*
 - 📄 **Like config in your repo.** A service is four lines in `crabploy.toml`, deployed by `crabploy deploy` or a [GitHub Action](/github-actions), with [preview deployments](/previews) that remove themselves.
 - 🛟 **Want a rehearsed recovery.** Encrypted backups, `restore` on a fresh server, and a [failover philosophy](/failover) built on recovering fast.
 
-**What they share:** templates, building your app on the server (`build = "."` in Crabploy), and generated domains for quick starts. Both can run the same apps from the gallery. Building on the same server has a cost: Dokploy's docs warn that builds can time out or freeze a small server and suggest a separate build server. Crabploy runs one build at a time with a time limit, and recommends building in CI and pushing to a registry instead (see [where builds happen](/build-on-the-server)).
+**What they share:** templates, building your app on the server (`build = "."` in Crabploy), push to deploy and preview deployments from GitHub through a GitHub App ([push to deploy](/github)), and generated domains for quick starts. Both can run the same apps from the gallery. Building on the same server has a cost: Dokploy's docs warn that builds can time out or freeze a small server and suggest a separate build server. Crabploy runs one build at a time with a time limit, and recommends building in CI and pushing to a registry instead (see [where builds happen](/build-on-the-server)).
 
 **One difference to know:** Dokploy's docs say that by default a new deployment stops the running container and starts the new one, and zero downtime is something you set up with a health route. In Crabploy a new version must pass its health check before visitors move, always.
 
