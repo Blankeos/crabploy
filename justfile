@@ -32,3 +32,9 @@ dpreview *args:
 # Usage: just tag [patch|minor|major]
 tag bump="":
     sh scripts/tag_and_release.sh {{ bump }}
+
+# Build the docs site and publish it to Cloudflare (Workers static assets, personal account).
+# Needs `wrangler auth create personal` once, in a browser. Always uses the `personal` profile.
+docs-deploy:
+    gittydocs build docs-site/docs --out docs-site/dist
+    cd docs-site && WRANGLER_HIDE_BANNER=true bunx wrangler@latest deploy --profile personal

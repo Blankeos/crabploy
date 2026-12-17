@@ -12,6 +12,14 @@ cd /tmp/crabploy-docs && python3 -m http.server 4173        # then open http://1
 
 `gittydocs dev docs-site/docs` runs the live dev server instead.
 
+## Deploy to Cloudflare
+
+```sh
+just docs-deploy        # build, then publish with the personal Cloudflare profile
+```
+
+It publishes the folder `docs-site/dist` as Workers static assets (`docs-site/wrangler.jsonc`, project `crabploy-docs`) to the personal account, at `https://crabploy-docs.carloantonioct.workers.dev`. It always passes `--profile personal` and never touches another Cloudflare account. First time on a machine: `wrangler auth create personal` (opens a browser), then `wrangler auth activate personal ~/Desktop/projects/crabploy`. Cloudflare Pages is now handled as Workers, so the Pages project command is not used. A custom domain and an automatic deploy from GitHub are not set up yet; the plan is in `docs/spec/docs-hosting.md`.
+
 ## A gittydocs 0.0.7 dependency note
 
 gittydocs 0.0.7 ships a web runtime that pins `vike ^0.4`, while the `vike-solid` it uses needs vike 0.5 or later. On a fresh cache every page returns a 500 in the dev server. The fix is to install vike 0.5 in the cache folder once:

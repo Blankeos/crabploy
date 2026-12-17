@@ -1,6 +1,6 @@
 # Hosting the docs site
 
-Status: proposal. Nothing is deployed, no Cloudflare resource exists, and no secret is configured.
+Status: deployed by hand on 2026-12-17 to `https://crabploy-docs.carloantonioct.workers.dev` (Workers static assets, personal account, `just docs-deploy`). No custom domain and no GitHub auto-deploy yet.
 
 The docs site is static: `gittydocs build docs-site/docs --out <dir>` writes pre-rendered HTML, JS and CSS (see `docs-site/README.md`). Any static host works. This note compares the two methods the maintainer already uses in other personal projects and proposes one.
 
