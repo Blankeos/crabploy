@@ -1,0 +1,13 @@
+# cargo-audit policy (ADR 0010, "Dependencies"). CI runs `cargo audit --deny warnings`, so a new
+# vulnerability or a newly unmaintained crate fails it. These four are known and reviewed:
+# none of them is compiled into any binary Crabploy ships.
+[advisories]
+ignore = [
+    # build-time only: age's translation macros read their config with it
+    "RUSTSEC-2026-0374", # basic-toml unmaintained
+    # only in the lockfile, for platforms we do not build (keyring's Linux secret-service store;
+    # `crabploy` uses keyring on macOS only, and the macOS builds use the Apple keychain)
+    "RUSTSEC-2026-0370", # zvariant unmaintained
+    "RUSTSEC-2026-0371", # zbus_names unmaintained
+    "RUSTSEC-2026-0372", # zvariant_derive unmaintained
+]

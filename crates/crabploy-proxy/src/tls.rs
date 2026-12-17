@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use rustls::crypto::ring as ring_provider;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
@@ -23,9 +24,10 @@ pub struct CertEntry {
 
 impl CertEntry {
     pub fn from_pem(chain_pem: &str, key_pem: &str) -> Result<Self, String> {
-        let chain: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut chain_pem.as_bytes())
-            .collect::<Result<_, _>>()
-            .map_err(|e| format!("bad certificate PEM: {e}"))?;
+        let chain: Vec<CertificateDer<'static>> =
+            CertificateDer::pem_slice_iter(chain_pem.as_bytes())
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("bad certificate PEM: {e}"))?;
         let leaf = chain.first().ok_or("empty certificate chain")?;
         let (_, parsed) = x509_parser::parse_x509_certificate(leaf)
             .map_err(|e| format!("bad certificate: {e}"))?;
@@ -33,9 +35,8 @@ impl CertEntry {
         let not_after = parsed.validity().not_after.timestamp();
         let serial_hex = parsed.raw_serial_as_string();
 
-        let key_der: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut key_pem.as_bytes())
-            .map_err(|e| format!("bad key PEM: {e}"))?
-            .ok_or("no private key in PEM")?;
+        let key_der: PrivateKeyDer<'static> = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
+            .map_err(|e| format!("bad key PEM: {e}"))?;
         let signing = ring_provider::sign::any_supported_type(&key_der)
             .map_err(|e| format!("unsupported key: {e}"))?;
         Ok(Self {

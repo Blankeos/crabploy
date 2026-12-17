@@ -1,0 +1,29 @@
+name: supply-chain
+
+# Dependency policy (deny.toml: licenses, banned crates, sources, advisories) and the RustSec
+# advisory database (.cargo/audit.toml). Runs on every pull request, on pushes to main, and every
+# Monday, because new advisories appear without any change to this repository.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # prebuilt binaries, pinned versions
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3,cargo-audit@0.23.0
+      # the lockfile is committed and must be up to date: --locked fails if it is not
+      - run: cargo metadata --locked --format-version 1 > /dev/null
+      - run: cargo deny --locked check
+      - run: cargo audit --deny warnings

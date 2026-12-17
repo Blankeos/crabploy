@@ -32,7 +32,7 @@ docker run --rm -v "$PWD":/work -v "$stage":/out -v crabploy-cargo-registry:/usr
     set -e
     apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null
     rustup target add "$TRIPLE" >/dev/null
-    cargo build --profile dist --target "$TRIPLE" -p crabploy -p crabployd
+    cargo build --locked --profile dist --target "$TRIPLE" -p crabploy -p crabployd
     cp "/target/$TRIPLE/dist/crabployd" "/target/$TRIPLE/dist/crabploy" /out/
   '
 # cargo-dist's archive layout: <app>-<target>.tar.gz holding a <app>-<target>/ directory.

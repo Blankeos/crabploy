@@ -1,0 +1,60 @@
+# Supply-chain policy (ADR 0010, "Dependencies"). Checked in CI on every pull request and weekly
+# (.github/workflows/supply-chain.yml), and locally with `cargo deny check`.
+
+[graph]
+# The platforms Crabploy ships for (cargo-dist builds these; see dist-workspace.toml).
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Known vulnerabilities are always errors. A crate that is no longer maintained, or a version that
+# was yanked, is a warning here so it shows up without blocking unrelated work; review them in the
+# weekly run.
+unmaintained = "workspace"
+yanked = "warn"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.93
+# Only permissive licenses. A new dependency under any other license fails CI until it is
+# reviewed and added here on purpose.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # webpki-roots: the Mozilla CA list, published under a permissive data license
+    "CDLA-Permissive-2.0",
+]
+
+[licenses.private]
+# Our own crates are not published and carry no license field yet.
+ignore = true
+
+[bans]
+# Two versions of one crate are common in a dependency tree: warn so it is visible, do not block.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # TLS is rustls with the ring provider everywhere; a second TLS stack would be a surprise.
+    { crate = "openssl", use-instead = "rustls" },
+    { crate = "openssl-sys", use-instead = "rustls" },
+    { crate = "native-tls", use-instead = "rustls" },
+]
+
+[sources]
+# Crates come from crates.io only: no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

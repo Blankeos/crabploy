@@ -22,7 +22,6 @@ http-body-util = "0.1"
 bytes = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-pemfile = "2"
 instant-acme = { version = "0.8", default-features = false, features = ["ring", "rcgen", "hyper-rustls"] }
 x509-parser = "0.18"
 arc-swap = "1"
