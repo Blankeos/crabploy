@@ -27,8 +27,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # actionlint checks the YAML, the expressions and the shell of every workflow, including
-      # the samples users copy
-      - run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/rhysd/actionlint:1.7.12 -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/preview.yml examples/ci/template.yml
+      # the samples users copy. A pinned version, built from source by the Go toolchain.
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - run: $(go env GOPATH)/bin/actionlint -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/preview.yml examples/ci/template.yml
 
   e2e:
     runs-on: ubuntu-latest
@@ -112,7 +113,7 @@ jobs:
           test -n "$CRABPLOY_TOKEN"
           crabploy whoami --json | jq -e '.role == "admin"'
           # the key never appears in a command's output
-          ! crabploy whoami --json | grep -F -- "$KEY"
+          if crabploy whoami --json | grep -F -- "$KEY"; then echo "the key was printed"; exit 1; fi
 
       - name: Push to deploy (the commands of examples/ci/push-to-deploy.yml)
         working-directory: ${{ runner.temp }}/app
