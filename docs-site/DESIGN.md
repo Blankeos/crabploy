@@ -77,52 +77,36 @@ The landing page shows 15 well-known apps under "800+ templates" (804 templates 
 
 Centered. The headline, one supporting line, the install command and the buttons sit in one column on the page's center axis; nothing sits in a separate column. The creative pieces frame that column instead of competing with it.
 
-- **Command box (the main call to action).** A dark terminal block directly under the supporting line, with three tabs ("Server", "Laptop", "CI", see below) and a Copy button. The command text is a selectable block (`user-select: all`, so one tap selects it on a phone). The Copy button is hidden until the page hydrates (`.cp--js` on the root). Long lines wrap inside the box. The tabs and button are at least 2.5 rem tall. The base URL is the single placeholder `<release-url>`.
-- **Tabs, three places.** The command box has three real tab buttons (`role="tab"`, `aria-selected`, roving `tabindex`, Arrow, Home and End keys): Server (the server one-liner and the login line it prints), Laptop (the client one-liner, `crabploy login`, `crabploy deploy`) and CI (a GitHub Actions snippet that installs the client and runs `crabploy deploy --yes` with the API key from a secret; the server comes from `crabploy.toml`). Without JavaScript all three panels are shown one under the other with a small label each; with JavaScript only the active one is shown, the panels share one grid cell so the box keeps the height of the tallest, and Copy copies the active panel. If the clipboard is blocked the label stays "Copy" and the text is selected.
+- **Command box (the main call to action).** A dark terminal block directly under the supporting line, with three tabs ("Server", "Laptop", "CI", see below) and a Copy button. The command is not pre-selected. The tabs and the Copy button are in the server-rendered HTML in their final shape (Server selected), so nothing changes when the page hydrates; clicking the command text copies it too. Long lines wrap inside the box. The tabs and button are at least 2.5 rem tall. The base URL is the real release URL (see "Install URLs" below).
+- **Tabs, three places.** The command box has three real tab buttons (`role="tab"`, `aria-selected`, roving `tabindex`, Arrow, Home and End keys): Server (the server one-liner and the login line it prints), Laptop (the client one-liner, `crabploy login`, `crabploy deploy`) and CI (a GitHub Actions snippet that installs the client and runs `crabploy deploy --yes` with the API key from a secret; the server comes from `crabploy.toml`). Without JavaScript a `<noscript>` style shows all three panels one under the other with a small label each; otherwise only the active one is shown, the panels share one grid cell so the box keeps the height of the tallest, and Copy copies the active panel.
 - **Four-step strip.** Server, Laptop or CI, Log in, Deploy, each with its real command. It matches the tabs: server first, then laptop or CI.
 - **Vercel wording.** Plain text only, used twice on the landing page ("push to deploy, like Vercel" in the CI tab and "Preview every PR, like Vercel" as a benefit title) and once on the previews docs page. No logo, no claim of affiliation.
 - **Secondary links.** Docs and GitHub are outlined buttons under the command box, after a small "Install guide" link.
 - **Framing pieces.** On screens of 1120 px and wider, a terminal fragment floats at the left and three status chips (`v2 live`, `v1 standby`, `pr-42 · 7d`) float at the right, on a faint dotted grid that fades toward the edges. They are decoration (`aria-hidden`) and are static. On narrower screens they are hidden, and the flow section below carries the story.
 
-## Hero flow
+## How it works (the slideshow)
 
-The animated deploy flow frames the centered hero. It is `docs/_components/hero-flow.tsx` (the drawing, the timeline and its CSS), used by `docs/index.tsx`.
+`docs/_components/hero-slides.tsx`, used by `docs/index.tsx` right under the hero. It replaces the earlier animated deploy-flow drawing (too slow to show a result, and a box labelled "Proxy" meant nothing to a newcomer).
 
-**Placement.**
-- 1160 px and wider: the drawing sits behind and around the hero content (`.cp-flowbg`, a layer in the same grid cell as the text, `viewBox 0 0 1200 720`, up to 1440 px wide). The text column keeps a calm area in the middle; the drawing uses only the left, right, top and bottom edges. The command box is capped at 34 rem and the headline at `clamp(3.4rem, 5.6vw, 5.4rem)` so they never touch the lines.
-- Below 1160 px: the hero is the centered text and the command box, and a vertical flow (`viewBox 0 0 360 690`, up to 420 px) sits right under it in the "Deploy flow" section, with the six steps as text below it (highlighted in step with the loop).
-- At 1160 px and wider the steps list stays in the page for assistive technology and is visually hidden.
+**What it shows.** Seven steps, in the order a person does them: Install, Clone, Enter, Config, Deploy, Live, Preview. Each step is a short caption plus a frame: a terminal (a command, then the CLI's output), the `crabploy.toml` file in an editor window, or a browser window with the deployed site. The deploy and preview output lines are the real wording of `crabploy deploy` (`crates/crabploy/src/output.rs`). The example app is `hello` on `hello.example.com`.
 
-**Layout grid (wide, 1200 by 720).** Laptop at the left (`x 28 to 280, y 252 to 402`). A top rail runs from the laptop up to `y 48` and across to the proxy at `x 760 to 890`. A trunk drops from the proxy to the server frame on the right (`x 930 to 1174`) with three slots 100 high at `y 140, 270, 400`. The pull request node is at the bottom left (`x 28 to 218, y 580 to 640`); its rail runs along the bottom (`y 684`) and up into the third slot. Tall layout: laptop, proxy, server frame with three slots, pull request node at the bottom.
+**Behaviour.**
+- Each command types in under a second with a block cursor, then the output lines appear about 100 ms apart, and the step settles on its finished state (an idle prompt with a blinking cursor). Result steps (the file, the browser) show their content line by line, fast.
+- Arrow buttons, numbered dots with labels (labels from 760 px up), Left and Right keys, swipe on phones, and a tap on the frame to skip the typing and show the finished step. The last step loops back to the first.
+- Autoplay: it runs only while the slideshow is on screen, about 3.5 s a step, and stops for good on the first touch, click, key or focus. With `prefers-reduced-motion` there is no typing and no autoplay; every step shows finished.
+- Each command has a copy button (the shared one, below), and clicking the command row copies it.
 
-**Beats (14 s loop, 1 % is 0.14 s).**
+**No flash, no layout shift.** The server renders every step in its finished state and the first step is the visible one. Steps share one grid cell, so the box is as tall as the tallest step and never resizes. The script only adds typing, the controls and autoplay. Without JavaScript a `<noscript>` style shows every step in a column. Fonts are preloaded (`<link rel="preload">` for Rethink Sans and Fragment Mono), and a throttled reload (slow 3G, 4x CPU) measured a layout shift score of 0.000.
 
-| Percent | Beat | What moves |
-|---|---|---|
-| 0-8 | Rest | `v1` live, pulses travel from the proxy to `v1` |
-| 8-20 | Deploy | The terminal types `crabploy deploy`; a pulse runs along the top rail to the proxy |
-| 20-34 | New version starts | `v2` fades in beside `v1`, amber dot, "starting"; a pulse runs down the stub to it |
-| 34-44 | Health check | The dot turns green, a check icon appears, "healthy"; traffic is still on `v1` |
-| 44-54 | Switch | The lit rail moves from `v1` to `v2`; `v1` dims to standby; pulses now go to `v2` |
-| 54-66 | Rollback | `crabploy rollback`; a rollback marker appears on the trunk; traffic returns to `v1`; `v2` dims to stopped |
-| 66-90 | Preview | The pull request node lights; a pulse runs along the bottom rail; `pr-42` appears with an expiry ring that fills, then "removed" and it fades out |
-| 91-100 | Rest | Back to the first state |
+**Copy button (one component, `_components/copy.tsx`).** A clipboard icon with the word "Copy" next to it; after a successful copy the icon becomes a check and the word "Copied" for 2 s (`aria-live`). It uses the async clipboard API where the page allows it, and a hidden-textarea `execCommand("copy")` fallback otherwise (the plain-http preview, older iOS Safari), written the iOS-safe way. It never leaves the visible command selected; if both methods fail the button says "Hold to copy". The command text is not pre-selected. Used by the hero install tabs, the four-step strip and the slideshow.
 
-**Colour roles.** All from the page variables, so light and dark follow: `--line` for rails and outlines, `--accent` for lit traffic, pulses, the rollback marker and the pull request node, `--ok` for healthy dots and the check, `--amber` for starting and the expiry ring, `--card` for nodes, `--term` for the laptop, `--ink` and `--mute` for labels. Labels are one to three words; the terminal uses the page's mono font and the node labels use the page's sans font (`--mono`, `--sans`).
+**Install URLs.** The commands on this page use the real release URL, `https://github.com/Blankeos/crabploy/releases/latest/download/...` (the same one `docs/guides/install.md` uses). The docs pages (`.mdx`) still write `<release-url>`.
 
-**Motion.** Opacity and stroke-dash keyframes only, with ease-in-out between all states and for the pulses (a pulse is a short dash that travels along a path of `pathLength="100"`, so it follows any rail). No script and no animation library. The animations run only under `prefers-reduced-motion: no-preference`. Hovering the drawing, or tapping it on a phone, pauses the loop.
-
-**Reduced motion.** No animation and no pulses. One complete still: `v1` standby, `v2` live with its check, `pr-42` with a partly filled expiry ring, the rollback marker, the pull request node lit, and `crabploy deploy` in the terminal.
-
-**Accessibility.** The SVG has a title and a description (`role="img"`), and the markup comes after the headline and the command box in the document, so the description is not read first. Only one of the two layouts is displayed at a time, so it is read once. The animated pieces inside are not exposed individually. The same six steps are written as a list, and nothing is only in the animation.
-
-**Icons and logos.** Lucide (laptop base is drawn, the rest are icons for check, rollback, pull request, timer, server and close), fetched with `iconmate iconify get lucide/<name>` and inlined with `currentColor`. The small crab in the proxy node is the same mark as the site logo, drawn with the same stroke. No brand logos are used in the drawing.
-
-**Lessons from the haloy.dev section.** A story told left to right, real text inside the frames, a clear end state, and a visible sense of progress. Here the progress is the lit rail and the pulses, and the story is longer: switch, rollback and preview.
+**Lessons from the haloy.dev section.** A story told left to right, real text inside the frames, a clear end state, and a visible sense of progress (here: the numbered dots).
 
 ## Files
 
 - `docs/index.tsx`: the page, the inlined icons and the styles.
-- `docs/_components/hero-flow.tsx`: the deploy-flow drawing, its timeline and its CSS (private component, a folder starting with `_` is not a page).
+- `docs/_components/hero-slides.tsx`: the "How it works" slideshow, its script and its CSS. `docs/_components/copy.tsx`: the copy button. `docs/_components/icons.tsx`: the inlined Lucide icons. (Private components: a folder starting with `_` is not a page.)
 - `docs/theme.css`: font faces and the accent colour for the whole docs site.
 - `docs/[static]/fonts/`: the two variable fonts and their licences.

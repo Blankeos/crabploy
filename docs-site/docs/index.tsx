@@ -1,34 +1,17 @@
 import { For, onMount } from "solid-js"
 import { withBasePath } from "@/utils/base-path"
 import featured from "./_data/featured"
-import { FlowSvg, flowCss } from "./_components/hero-flow"
+import { Icon } from "./_components/icons"
+import { CopyButton, useCopy } from "./_components/copy"
+import { PixelCrab, RELEASE_URL, Slides, slidesCss } from "./_components/hero-slides"
 
 export const sidebar = false
 export const toc = false
 export const title = "Crabploy"
 export const description = "Zero-downtime deploys, rollbacks and preview deployments from your terminal."
 
-/* Icons: Lucide (ISC) for the interface, real brand marks for "Works with".
+/* Icons: Lucide (ISC) for the interface (see _components/icons.tsx), real brand marks for "Works with".
    Sources and licences are listed in docs-site/DESIGN.md. Only the icons used are inlined. */
-const LUCIDE: Record<string, string> = {
- "zap": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z\"/>",
- "undo-2": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M9 14L4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/></g>",
- "git-pull-request": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><circle cx=\"18\" cy=\"18\" r=\"3\"/><circle cx=\"6\" cy=\"6\" r=\"3\"/><path d=\"M13 6h3a2 2 0 0 1 2 2v7M6 9v12\"/></g>",
- "key-round": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\"/><circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/></g>",
- "database-backup": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><ellipse cx=\"12\" cy=\"5\" rx=\"9\" ry=\"3\"/><path d=\"M3 12a9 3 0 0 0 5 2.69M21 9.3V5\"/><path d=\"M3 5v14a9 3 0 0 0 6.47 2.88M12 12v4h4\"/><path d=\"M13 20a5 5 0 0 0 9-3a4.5 4.5 0 0 0-4.5-4.5c-1.33 0-2.54.54-3.41 1.41L12 16\"/></g>",
- "package": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zm1 .27V12\"/><path d=\"M3.29 7L12 12l8.71-5M7.5 4.27l9 5.15\"/></g>",
- "terminal": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 19h8M4 17l6-6l-6-6\"/>",
- "server": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><path d=\"M6 6h.01M6 18h.01\"/></g>",
- "laptop": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zm2.054 10.987H3.946\"/>",
- "circle-check": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9l-5.5 5.5L8 12\"/></g>",
- "arrow-right": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 12h14m-7-7l7 7l-7 7\"/>",
- "shield-check": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12l2 2l4-4\"/></g>",
- "file-text": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5M10 9H8m8 4H8m8 4H8\"/></g>",
- "rocket": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09\"/><path d=\"M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z\"/><path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05\"/></g>",
- "boxes": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3zM7 16.5l-4.74-2.85M7 16.5l5-3m-5 3v5.17m5-8.17V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5zm5 3l-5-3m5 3l4.74-2.85M17 16.5v5.17\"/><path d=\"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3l5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0zM12 8L7.26 5.15M12 8l4.74-2.85M12 13.5V8\"/></g>",
- "copy": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></g>",
- "timer": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M10 2h4m-2 12l3-3\"/><circle cx=\"12\" cy=\"14\" r=\"8\"/></g>"
-}
 const BRANDS: Record<string, string> = {
  "docker": "<path fill=\"currentColor\" d=\"M20.5 5A2.5 2.5 0 0 0 18 7.5A2.5 2.5 0 0 0 15.5 5H12v2a3 3 0 0 0 3 3h1.5v1.5H15A4.5 4.5 0 0 1 10.5 7V5H4a4 4 0 0 0-4 4v6a4 4 0 0 0 4 4h11a4 4 0 0 0 4-4v-5h2a3 3 0 0 0 3-3V5Z\"/>",
  "postgresql": "<path fill=\"currentColor\" d=\"M23.56 14.723a.5.5 0 0 0-.057-.12q-.21-.395-1.007-.231c-1.654.34-2.294.13-2.526-.02c1.342-2.048 2.445-4.522 3.041-6.83c.272-1.05.798-3.523.122-4.73a1.6 1.6 0 0 0-.15-.236C21.693.91 19.8.025 17.51.001c-1.495-.016-2.77.346-3.116.479a10 10 0 0 0-.516-.082a8 8 0 0 0-1.312-.127c-1.182-.019-2.203.264-3.05.84C8.66.79 4.729-.534 2.296 1.19C.935 2.153.309 3.873.43 6.304c.041.818.507 3.334 1.243 5.744q.69 2.26 1.433 3.582q.83 1.493 1.714 1.79c.448.148 1.133.143 1.858-.729a56 56 0 0 1 1.945-2.206c.435.235.906.362 1.39.377v.004a11 11 0 0 0-.247.305c-.339.43-.41.52-1.5.745c-.31.064-1.134.233-1.146.811a.6.6 0 0 0 .091.327c.227.423.922.61 1.015.633c1.335.333 2.505.092 3.372-.679c-.017 2.231.077 4.418.345 5.088c.221.553.762 1.904 2.47 1.904q.375.001.829-.094c1.782-.382 2.556-1.17 2.855-2.906c.15-.87.402-2.875.539-4.101c.017-.07.036-.12.057-.136c0 0 .07-.048.427.03l.044.007l.254.022l.015.001c.847.039 1.911-.142 2.531-.43c.644-.3 1.806-1.033 1.595-1.67M2.37 11.876c-.744-2.435-1.178-4.885-1.212-5.571c-.109-2.172.417-3.683 1.562-4.493c1.837-1.299 4.84-.54 6.108-.13l-.01.01C6.795 3.734 6.843 7.226 6.85 7.44c0 .082.006.199.016.36c.034.586.1 1.68-.074 2.918c-.16 1.15.194 2.276.973 3.089q.12.126.252.237c-.347.371-1.1 1.193-1.903 2.158c-.568.682-.96.551-1.088.508c-.392-.13-.813-.587-1.239-1.322c-.48-.839-.963-2.032-1.415-3.512m6.007 5.088a1.6 1.6 0 0 1-.432-.178c.089-.039.237-.09.483-.14c1.284-.265 1.482-.451 1.915-1a8 8 0 0 1 .367-.443a.4.4 0 0 0 .074-.13c.17-.151.272-.11.436-.042c.156.065.308.26.37.475c.03.102.062.295-.045.445c-.904 1.266-2.222 1.25-3.168 1.013m2.094-3.988l-.052.14c-.133.357-.257.689-.334 1.004c-.667-.002-1.317-.288-1.81-.803c-.628-.655-.913-1.566-.783-2.5c.183-1.308.116-2.447.08-3.059l-.013-.22c.296-.262 1.666-.996 2.643-.772c.446.102.718.406.83.928c.585 2.704.078 3.83-.33 4.736a9 9 0 0 0-.23.546m7.364 4.572q-.024.266-.062.596l-.146.438a.4.4 0 0 0-.018.108c-.006.475-.054.649-.115.87a4.8 4.8 0 0 0-.18 1.057c-.11 1.414-.878 2.227-2.417 2.556c-1.515.325-1.784-.496-2.02-1.221a7 7 0 0 0-.078-.227c-.215-.586-.19-1.412-.157-2.555c.016-.561-.025-1.901-.33-2.646q.006-.44.019-.892a.4.4 0 0 0-.016-.113a2 2 0 0 0-.044-.208c-.122-.428-.42-.786-.78-.935c-.142-.059-.403-.167-.717-.087c.067-.276.183-.587.309-.925l.053-.142c.06-.16.134-.325.213-.5c.426-.948 1.01-2.246.376-5.178c-.237-1.098-1.03-1.634-2.232-1.51c-.72.075-1.38.366-1.709.532a6 6 0 0 0-.196.104c.092-1.106.439-3.174 1.736-4.482a4 4 0 0 1 .303-.276a.35.35 0 0 0 .145-.064c.752-.57 1.695-.85 2.802-.833q.616.01 1.174.081c1.94.355 3.244 1.447 4.036 2.383c.814.962 1.255 1.931 1.431 2.454c-1.323-.134-2.223.127-2.68.78c-.992 1.418.544 4.172 1.282 5.496c.135.242.252.452.289.54c.24.583.551.972.778 1.256c.07.087.138.171.189.245c-.4.116-1.12.383-1.055 1.717a35 35 0 0 1-.084.815c-.046.208-.07.46-.1.766m.89-1.621c-.04-.832.27-.919.597-1.01l.135-.041a1 1 0 0 0 .134.103c.57.376 1.583.421 3.007.134c-.202.177-.519.4-.953.601c-.41.19-1.096.333-1.747.364c-.72.034-1.086-.08-1.173-.151m.57-9.271a7 7 0 0 1-.105 1.001c-.055.358-.112.728-.127 1.177c-.014.436.04.89.093 1.33c.107.887.216 1.8-.207 2.701a4 4 0 0 1-.188-.385a8 8 0 0 0-.325-.617c-.616-1.104-2.057-3.69-1.32-4.744c.38-.543 1.342-.566 2.179-.463m.228 7.013l-.085-.107l-.035-.044c.726-1.2.584-2.387.457-3.439c-.052-.432-.1-.84-.088-1.222c.013-.407.066-.755.118-1.092c.064-.415.13-.844.111-1.35a.6.6 0 0 0 .012-.19c-.046-.486-.6-1.938-1.73-3.253a7.8 7.8 0 0 0-2.688-2.04A9.3 9.3 0 0 1 17.62.746c2.052.046 3.675.814 4.824 2.283a1 1 0 0 1 .067.1c.723 1.356-.276 6.275-2.987 10.54m-8.816-6.116c-.025.18-.31.423-.621.423l-.081-.006a.8.8 0 0 1-.506-.315c-.046-.06-.12-.178-.106-.285a.22.22 0 0 1 .093-.149c.118-.089.352-.122.61-.086c.316.044.642.193.61.418m7.93-.411c.011.08-.049.2-.153.31a.72.72 0 0 1-.408.223l-.075.005c-.293 0-.541-.234-.56-.371c-.024-.177.264-.31.56-.352c.298-.042.612.009.636.185\"/>",
@@ -38,21 +21,6 @@ const BRANDS: Record<string, string> = {
  "rust": "<path fill=\"currentColor\" d=\"m23.835 11.703l-1.008-.623l-.028-.294l.866-.807a.348.348 0 0 0-.116-.578l-1.106-.414a9 9 0 0 0-.087-.285l.69-.96a.346.346 0 0 0-.226-.544l-1.166-.19a9 9 0 0 0-.14-.261l.49-1.076a.34.34 0 0 0-.028-.336a.35.35 0 0 0-.3-.154l-1.185.041a7 7 0 0 0-.188-.227l.273-1.153a.347.347 0 0 0-.417-.417l-1.153.273l-.228-.188l.041-1.184a.344.344 0 0 0-.49-.328l-1.076.49l-.262-.14l-.19-1.167a.348.348 0 0 0-.545-.226l-.96.69a9 9 0 0 0-.285-.086L14.597.453a.348.348 0 0 0-.578-.116l-.807.867a9 9 0 0 0-.294-.028L12.295.168a.346.346 0 0 0-.59 0l-.623 1.008l-.294.028L9.98.337a.346.346 0 0 0-.578.116l-.414 1.106l-.285.086l-.959-.69a.348.348 0 0 0-.545.226l-.19 1.167a9 9 0 0 0-.262.14l-1.076-.49a.346.346 0 0 0-.49.328l.041 1.184a8 8 0 0 0-.228.187l-1.153-.272a.347.347 0 0 0-.417.417l.271 1.153l-.186.227l-1.184-.042a.346.346 0 0 0-.328.49l.49 1.077a9 9 0 0 0-.14.262l-1.166.19a.348.348 0 0 0-.226.544l.69.958l-.087.286l-1.106.414a.348.348 0 0 0-.116.578l.866.807a9 9 0 0 0-.028.294l-1.008.623a.344.344 0 0 0 0 .59l1.008.623q.012.147.028.294l-.866.807a.346.346 0 0 0 .116.578l1.106.415q.042.144.087.285l-.69.959a.345.345 0 0 0 .227.544l1.166.19q.069.132.14.262l-.49 1.076a.346.346 0 0 0 .328.49l1.183-.041q.093.115.187.227l-.27 1.154a.346.346 0 0 0 .416.417l1.153-.272q.113.096.228.187l-.041 1.184a.344.344 0 0 0 .49.327l1.076-.49q.13.073.262.14l.19 1.167a.348.348 0 0 0 .545.227l.959-.69a9 9 0 0 0 .285.086l.414 1.107a.345.345 0 0 0 .578.115l.808-.865l.294.03l.623 1.006a.347.347 0 0 0 .59 0l.623-1.007q.148-.013.294-.03l.807.866a.348.348 0 0 0 .578-.115l.414-1.107a9 9 0 0 0 .285-.087l.959.69a.345.345 0 0 0 .545-.226l.19-1.166l.262-.14l1.076.49a.347.347 0 0 0 .49-.328l-.041-1.184a7 7 0 0 0 .227-.187l1.153.272a.347.347 0 0 0 .417-.416l-.272-1.155q.095-.112.187-.227l1.184.041a.344.344 0 0 0 .328-.49l-.49-1.076q.072-.13.141-.262l1.166-.19a.348.348 0 0 0 .226-.544l-.69-.959l.087-.285l1.106-.414a.346.346 0 0 0 .116-.579l-.866-.807q.016-.147.028-.294l1.008-.624a.344.344 0 0 0 0-.589zm-6.742 8.355a.714.714 0 0 1 .299-1.396a.714.714 0 1 1-.3 1.396zm-.342-2.314a.65.65 0 0 0-.771.5l-.358 1.669a8.7 8.7 0 0 1-3.619.78a8.7 8.7 0 0 1-3.695-.815L7.95 18.21a.65.65 0 0 0-.772-.5l-1.473.317a9 9 0 0 1-.761-.898h7.167c.081 0 .136-.014.136-.088v-2.536c0-.074-.054-.088-.136-.088h-2.096v-1.608h2.268c.206 0 1.106.059 1.393 1.209c.09.353.288 1.504.424 1.873c.134.413.683 1.238 1.268 1.238h3.572a1 1 0 0 0 .13-.013a9 9 0 0 1-.813.952zm-9.914 2.28a.714.714 0 1 1-.3-1.396a.714.714 0 0 1 .3 1.396M4.117 8.997a.714.714 0 1 1-1.303.58a.714.714 0 0 1 1.304-.58m-.834 1.981l1.534-.682a.65.65 0 0 0 .33-.858l-.316-.715h1.244v5.602H3.567a8.8 8.8 0 0 1-.284-3.348zm6.734-.543V8.784h2.96c.153 0 1.08.177 1.08.87c0 .574-.712.78-1.296.78zm10.757 1.486q0 .329-.024.651h-.9c-.09 0-.127.059-.127.148v.413c0 .973-.548 1.184-1.03 1.238c-.457.052-.964-.191-1.027-.472c-.27-1.518-.72-1.843-1.43-2.403c.882-.56 1.799-1.386 1.799-2.492c0-1.193-.82-1.945-1.377-2.315c-.783-.516-1.65-.62-1.883-.62H5.468a8.77 8.77 0 0 1 4.907-2.77l1.098 1.152a.65.65 0 0 0 .918.02l1.227-1.173a8.78 8.78 0 0 1 6.004 4.276l-.84 1.898a.65.65 0 0 0 .33.859l1.618.718q.042.43.042.872zm-9.3-9.6a.713.713 0 1 1 .984 1.032a.714.714 0 0 1-.984-1.031m8.339 6.71a.71.71 0 0 1 .939-.362a.714.714 0 1 1-.94.364z\"/>"
 }
 
-function Icon(props: { name: string; class?: string }) {
-  return (
-    <svg
-      class={`cp-i ${props.class ?? ""}`}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-      innerHTML={LUCIDE[props.name]}
-    />
-  )
-}
 
 function Brand(props: { name: string }) {
   return (
@@ -60,18 +28,9 @@ function Brand(props: { name: string }) {
   )
 }
 
-const STEPS = [
-  { icon: "laptop", t: "Deploy from your laptop." },
-  { icon: "boxes", t: "New version starts beside the old." },
-  { icon: "shield-check", t: "Health check passes." },
-  { icon: "zap", t: "Traffic switches. No downtime." },
-  { icon: "undo-2", t: "Roll back in one command." },
-  { icon: "git-pull-request", t: "Preview deployments expire on their own." },
-]
-
 const STRIP = [
-  { icon: "server", t: "Server", cmd: "curl -fsSL <release-url>/install-server.sh | sudo sh" },
-  { icon: "laptop", t: "Laptop or CI", cmd: "curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh" },
+  { icon: "server", t: "Server", cmd: `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh` },
+  { icon: "laptop", t: "Laptop or CI", cmd: `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh` },
   { icon: "key-round", t: "Log in", cmd: "crabploy login https://deploy.example.com" },
   { icon: "rocket", t: "Deploy", cmd: "crabploy deploy" },
 ]
@@ -101,12 +60,20 @@ const WORKS_WITH = [
 export default function Page() {
   let root: HTMLDivElement | undefined
 
+  // The copy button and the tabs are in the server-rendered HTML in their final shape (Server selected). The script
+  // only wires them up, so nothing changes size when the page hydrates.
+  const heroCopy = useCopy(() => {
+    const pre = root?.querySelector<HTMLElement>('[data-cmd] [role="tabpanel"].is-active pre')
+    return (pre?.innerText ?? "")
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("#"))
+      .join("\n")
+  })
+
   onMount(() => {
     if (!root) return
-    root.classList.add("cp--js")
     const box = root.querySelector<HTMLElement>("[data-cmd]")
-    const btn = root.querySelector<HTMLButtonElement>("[data-copy]")
-    if (!box || !btn) return
+    if (!box) return
     const tabs = Array.from(box.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
     const panels = Array.from(box.querySelectorAll<HTMLElement>('[role="tabpanel"]'))
     const select = (i: number, focus = false) => {
@@ -128,37 +95,17 @@ export default function Page() {
         }
       })
     })
-    select(0)
-    const label = btn.querySelector("span")
-    let timer: number | undefined
-    btn.addEventListener("click", async () => {
-      const panel = box.querySelector<HTMLElement>('[role="tabpanel"].is-active')
-      const code = panel?.querySelector<HTMLElement>("pre")
-      const text = (code?.innerText ?? "").trim()
-      try {
-        await navigator.clipboard.writeText(text)
-        if (label) label.textContent = "Copied"
-      } catch {
-        // No clipboard access: select the text so it can be copied by hand.
-        if (code) {
-          const r = document.createRange()
-          r.selectNodeContents(code)
-          const sel = window.getSelection()
-          sel?.removeAllRanges()
-          sel?.addRange(r)
-        }
-      }
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (label) label.textContent = "Copy"
-      }, 1800)
-    })
   })
 
   return (
     <div class="cp" ref={root}>
+      <link rel="preload" href={withBasePath("/static/fonts/rethink-sans-latin-wght-normal.woff2")} as="font" type="font/woff2" crossorigin="anonymous" />
+      <link rel="preload" href={withBasePath("/static/fonts/fragment-mono-latin-400-normal.woff2")} as="font" type="font/woff2" crossorigin="anonymous" />
       <style>{css}</style>
-      <style>{flowCss}</style>
+      <style>{slidesCss}</style>
+      <noscript>
+        <style>{noscriptCss}</style>
+      </noscript>
 
       <div class="cp-hero">
         <div class="cp-wrap cp-hero__inner">
@@ -180,17 +127,14 @@ export default function Page() {
                   <Icon name="git-pull-request" /> CI
                 </button>
               </div>
-              <button type="button" class="cp-copy" data-copy aria-live="polite">
-                <Icon name="copy" />
-                <span>Copy</span>
-              </button>
+              <CopyButton copy={heroCopy} label="Copy the command" />
             </div>
             <div class="cp-cmd__body">
               <div role="tabpanel" id="cp-panel-server" aria-labelledby="cp-tab-server" class="cp-cmd__panel is-active">
                 <p class="cp-cmd__label">Server</p>
-                <pre>
+                <pre onClick={() => void heroCopy.run()}>
                   <code>
-                    curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh{"\n"}
+                    curl -fsSL {RELEASE_URL}/install-server.sh | sudo sh{"\n"}
                     <span class="mut"># asks a few questions, then prints your login line:</span>{"\n"}
                     crabploy login https://deploy.example.com --code &lt;setup-code&gt;
                   </code>
@@ -198,9 +142,9 @@ export default function Page() {
               </div>
               <div role="tabpanel" id="cp-panel-laptop" aria-labelledby="cp-tab-laptop" class="cp-cmd__panel">
                 <p class="cp-cmd__label">Laptop</p>
-                <pre>
+                <pre onClick={() => void heroCopy.run()}>
                   <code>
-                    curl --proto '=https' --tlsv1.2 -LsSf &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
+                    curl --proto '=https' --tlsv1.2 -LsSf {RELEASE_URL}/crabploy-installer.sh | sh{"\n"}
                     crabploy login https://deploy.example.com{"\n"}
                     crabploy deploy
                   </code>
@@ -208,10 +152,10 @@ export default function Page() {
               </div>
               <div role="tabpanel" id="cp-panel-ci" aria-labelledby="cp-tab-ci" class="cp-cmd__panel">
                 <p class="cp-cmd__label">CI</p>
-                <pre>
+                <pre onClick={() => void heroCopy.run()}>
                   <code>
                     <span class="mut"># GitHub Actions: push to deploy, like Vercel</span>{"\n"}
-                    - run: curl -fsSL &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
+                    - run: curl -fsSL {RELEASE_URL}/crabploy-installer.sh | sh{"\n"}
                     - run: crabploy deploy --yes{"\n"}
                     {"  "}env: {"{"} CRABPLOY_TOKEN: ${"{{"} secrets.CRABPLOY_TOKEN {"}}"} {"}"}
                   </code>
@@ -235,45 +179,9 @@ export default function Page() {
             </a>
           </div>
         </div>
-        <div class="cp-flowbg">
-          <FlowSvg layout="wide" />
-        </div>
       </div>
 
-      {/*
-        The deploy-flow animation. On screens of 1160px and wider it is drawn in the hero around the centered
-        text (see <FlowSvg layout="wide" /> above). Below that width it is shown here as a vertical flow.
-        The ordered list below is the text version of the animation and is always shown.
-        Component and notes: _components/hero-flow.tsx and docs-site/DESIGN.md, "Hero flow".
-      */}
-      <section class="cp-wrap cp-slot" id="hero-flow" aria-labelledby="flow-h">
-        <h2 id="flow-h" class="cp-h2">
-          <Icon name="rocket" />
-          Deploy flow
-        </h2>
-        <div class="cp-flowtall-wrap">
-          <div class="cp-slot__stage">
-            <div class="cp-flowtall">
-              <FlowSvg layout="tall" />
-            </div>
-          </div>
-        </div>
-        <ol class="cp-steps">
-          <For each={STEPS}>
-            {(s, i) => (
-              <li class="cp-s">
-                <span class="cp-s__n">
-                  <Icon name={s.icon} />
-                </span>
-                <span class="cp-s__t">
-                  <b class="cp-sr">{i() + 1}. </b>
-                  {s.t}
-                </span>
-              </li>
-            )}
-          </For>
-        </ol>
-      </section>
+      <Slides />
 
       <section class="cp-wrap cp-three" aria-labelledby="steps-h">
         <h2 id="steps-h" class="cp-h2">
@@ -289,9 +197,7 @@ export default function Page() {
                   <Icon name={s.icon} />
                   <h3>{s.t}</h3>
                 </div>
-                <pre class="cp-three__cmd">
-                  <code>{s.cmd}</code>
-                </pre>
+                <StripCmd cmd={s.cmd} />
               </li>
             )}
           </For>
@@ -423,38 +329,15 @@ export default function Page() {
   )
 }
 
-function PixelCrab(props: { class?: string }) {
-  const rows = [
-    "..X.......X..",
-    ".X.........X.",
-    "XX..X...X..XX",
-    "X..XXXXXXX..X",
-    "..XXXXXXXXX..",
-    ".XXXXXXXXXXX.",
-    "..X.X...X.X..",
-    ".X.X.....X.X.",
-  ]
+function StripCmd(props: { cmd: string }) {
+  const copy = useCopy(() => props.cmd)
   return (
-    <svg class={props.class} viewBox="0 0 13 8" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
-      <For each={rows}>
-        {(r, y) => <For each={r.split("")}>{(c, x) => (c === "X" ? <rect x={x()} y={y()} width="1" height="1" /> : null)}</For>}
-      </For>
-    </svg>
-  )
-}
-
-function CrabMark(props: { class?: string }) {
-  return (
-    <svg class={props.class} viewBox="0 0 64 64" aria-hidden="true">
-      <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 27c-5-1-8-5-7-10 4 0 8 3 9 7" />
-        <path d="M46 27c5-1 8-5 7-10-4 0-8 3-9 7" />
-        <ellipse cx="32" cy="38" rx="15" ry="10" />
-        <path d="M17 45l-4 5M24 48l-2 6M40 48l2 6M47 45l4 5" />
-        <circle cx="26" cy="33" r="1.6" fill="currentColor" stroke="none" />
-        <circle cx="38" cy="33" r="1.6" fill="currentColor" stroke="none" />
-      </g>
-    </svg>
+    <div class="cp-three__box" onClick={() => void copy.run()}>
+      <pre class="cp-three__cmd">
+        <code>{props.cmd}</code>
+      </pre>
+      <CopyButton copy={copy} variant="ghost" label={`Copy: ${props.cmd}`} />
+    </div>
   )
 }
 
@@ -526,29 +409,35 @@ const css = `
 .cp-cmd { width: 100%; max-width: 44rem; margin-top: 1.8rem; border-radius: 18px; background: var(--term); color: var(--term-ink); text-align: left; box-shadow: 0 18px 40px -22px rgba(36, 26, 19, 0.55); overflow: hidden; }
 :is(.dark) .cp-cmd { box-shadow: 0 0 0 1px var(--line); }
 .cp-cmd__head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0.55rem 0.45rem 0.45rem; border-bottom: 1px solid rgba(255,255,255,0.09); }
-.cp-cmd__tabs { display: none; gap: 0.2rem; }
-.cp--js .cp-cmd__tabs { display: flex; }
+.cp-cmd__tabs { display: flex; gap: 0.2rem; }
 .cp-tab { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.5rem; padding: 0 0.8rem; border: 0; border-radius: 11px; background: transparent; font: 600 0.95rem var(--sans); color: var(--term-mute); cursor: pointer; transition: background-color 0.18s var(--ease), color 0.18s var(--ease); }
 .cp-tab:hover { color: var(--term-ink); }
 .cp-tab[aria-selected="true"] { background: rgba(255,255,255,0.1); color: var(--term-ink); }
 .cp-tab .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
 @media (max-width: 460px) { .cp-tab { padding: 0 0.6rem; gap: 0.3rem; font-size: 0.9rem; } .cp-tab .cp-i { display: none; } .cp-copy { padding: 0 0.8rem; } }
 .cp-cmd__body { display: grid; }
-.cp-cmd__panel { padding: 0.4rem 1.1rem 1.15rem; }
-.cp--js .cp-cmd__panel { grid-area: 1 / 1; }
+.cp-cmd__panel { grid-area: 1 / 1; padding: 0.4rem 1.1rem 1.15rem; visibility: hidden; }
+.cp-cmd__panel.is-active { visibility: visible; }
 .cp-cmd__label { margin: 0.7rem 0 0.2rem; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--term-mute); }
-.cp--js .cp-cmd__label { display: none; }
-.cp--js .cp-cmd__panel { visibility: hidden; }
-.cp--js .cp-cmd__panel.is-active { visibility: visible; }
-.cp-cmd__panel pre { margin: 0; font-family: var(--mono); font-size: clamp(0.8rem, 2.4vw, 0.94rem); line-height: 1.7; white-space: pre-wrap; word-break: break-word; user-select: all; -webkit-user-select: all; }
+.cp-cmd__label { display: none; }
+.cp-cmd__panel pre { margin: 0; font-family: var(--mono); font-size: clamp(0.8rem, 2.4vw, 0.94rem); line-height: 1.7; white-space: pre-wrap; word-break: break-word; cursor: pointer; }
 .cp-cmd__panel code { font-size: inherit; }
 .cp-cmd__panel .mut { color: var(--term-mute); }
-.cp-copy { display: none; align-items: center; gap: 0.45rem; min-height: 2.5rem; padding: 0 0.95rem; border: 0; border-radius: 11px; background: var(--accent); color: #fff; font: 600 0.95rem var(--sans); cursor: pointer; transition: transform 0.18s var(--ease), filter 0.18s var(--ease); }
+.cp-copy { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.95rem; border: 0; border-radius: 11px; background: var(--accent); color: #fff; font: 600 0.95rem var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: transform 0.18s var(--ease), filter 0.18s var(--ease), background-color 0.18s var(--ease); }
 :is(.dark) .cp-copy { color: #1a0f0a; }
 .cp-copy:hover { filter: brightness(1.08); }
 .cp-copy:active { transform: translateY(1px); }
-.cp-copy .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
-.cp--js .cp-copy { display: inline-flex; }
+.cp-copy .cp-i { width: 1.05rem; height: 1.05rem; vertical-align: 0; }
+.cp-copy span { min-width: 3.4ch; text-align: left; }
+.cp-copy[data-state="done"] { background: var(--ok); color: #fff; }
+:is(.dark) .cp-copy[data-state="done"] { color: #0f1d14; }
+.cp-copy[data-state="fail"] { background: var(--amber); color: #1a0f0a; }
+.cp-copy--ghost { background: rgba(255,255,255,0.08); color: var(--term-ink); min-height: 2.75rem; }
+:is(.dark) .cp-copy--ghost { color: var(--term-ink); }
+.cp-copy--ghost:hover { background: rgba(255,255,255,0.16); filter: none; }
+.cp-copy--ghost[data-state="done"] { background: rgba(127,212,154,0.2); color: var(--term-str); }
+:is(.dark) .cp-copy--ghost[data-state="done"] { color: var(--term-str); }
+@media (max-width: 560px) { .cp-copy--ghost span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .cp-copy--ghost { padding: 0; } }
 .cp-small--c { text-align: center; }
 
 .cp-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.7rem; margin-top: 1.3rem; }
@@ -573,22 +462,11 @@ const css = `
 .cp-two--top { align-items: start; }
 .cp-h2--gap { margin-top: 2.2rem; }
 
-/* hero slot */
-.cp-slot { padding-top: clamp(1.8rem, 4vw, 2.6rem) !important; }
-.cp-slot__stage { margin-top: 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: 28px; padding: 1.2rem 0.8rem; color: var(--ink); }
-@media (min-width: 820px) { .cp-slot__stage { padding: 1.6rem 1.4rem; } }
-.cp-steps { list-style: none; margin: 1.4rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
-@media (min-width: 820px) { .cp-steps { grid-template-columns: repeat(3, 1fr); gap: 0.8rem 1.4rem; } }
-.cp-s { display: flex; align-items: center; gap: 0.75rem; }
-.cp-s__n { flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%; display: grid; place-items: center; color: var(--accent); border: 1.5px solid var(--accent); }
-.cp-s__n .cp-i { width: 1.05rem; height: 1.05rem; vertical-align: 0; }
-.cp-s__t { color: var(--ink); font-weight: 550; }
-
 /* files */
 .cp-file { margin: 0 0 1rem; border-radius: 16px; background: var(--term); color: var(--term-ink); overflow: hidden; max-width: 36rem; }
 .cp-file figcaption { display: flex; align-items: center; gap: 0.45rem; padding: 0.6rem 1rem; font-family: var(--mono); font-size: 0.78rem; color: var(--term-mute); border-bottom: 1px solid rgba(255,255,255,0.08); }
 .cp-file figcaption .cp-i { width: 0.95rem; height: 0.95rem; vertical-align: 0; }
-.cp-file pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--mono); font-size: 0.88rem; line-height: 1.65; -webkit-overflow-scrolling: touch; user-select: all; }
+.cp-file pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--mono); font-size: 0.88rem; line-height: 1.65; -webkit-overflow-scrolling: touch; }
 .cp-file code { font-size: inherit; }
 .cp-file .k { color: var(--term-key); } .cp-file .s { color: var(--term-str); } .cp-file .n { color: var(--term-num); }
 .cp-file--wrap pre { white-space: pre-wrap; word-break: break-word; }
@@ -627,7 +505,9 @@ const css = `
 .cp-three__head .cp-i { color: var(--accent); }
 .cp-three__n { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; font-family: var(--mono); font-size: 0.85rem; font-weight: 600; }
 :is(.dark) .cp-three__n { color: #1a0f0a; }
-.cp-three__cmd { flex: 1; margin: 0; padding: 0.95rem 1rem; border-radius: 14px; background: var(--term); color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; word-break: break-word; user-select: all; }
+.cp-three__box { position: relative; flex: 1; display: flex; flex-direction: column; border-radius: 14px; background: var(--term); cursor: pointer; }
+.cp-three__cmd { flex: 1; margin: 0; padding: 0.95rem 1rem 0.2rem; color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.cp-three__box .cp-copy { align-self: flex-end; margin: 0 0.35rem 0.35rem; }
 .cp-three__cmd code { font-size: inherit; }
 
 /* light callout and badge */
@@ -663,4 +543,11 @@ const css = `
   .cp-hero > *:nth-child(4) { animation-delay: 0.18s; }
 }
 @keyframes cp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+`
+
+// Without JavaScript nothing can be tapped: show every tab panel and every slide, and hide the copy buttons.
+const noscriptCss = `
+.cp-cmd__panel { grid-area: auto; visibility: visible; }
+.cp-cmd__label { display: block; }
+.cp-cmd__tabs, .cp-copy { display: none; }
 `
