@@ -1,4 +1,4 @@
-import { For } from "solid-js"
+import { For, onMount } from "solid-js"
 import { withBasePath } from "@/utils/base-path"
 
 export const sidebar = false
@@ -26,7 +26,9 @@ const LUCIDE: Record<string, string> = {
  "rocket": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09\"/><path d=\"M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z\"/><path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05\"/></g>",
  "boxes": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3zM7 16.5l-4.74-2.85M7 16.5l5-3m-5 3v5.17m5-8.17V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5zm5 3l-5-3m5 3l4.74-2.85M17 16.5v5.17\"/><path d=\"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3l5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0zM12 8L7.26 5.15M12 8l4.74-2.85M12 13.5V8\"/></g>",
  "x": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 6L6 18M6 6l12 12\"/>",
- "circle-dashed": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M10.1 2.182a10 10 0 0 1 3.8 0m0 19.636a10 10 0 0 1-3.8 0m7.509-18.097a10 10 0 0 1 2.69 2.7M2.182 13.9a10 10 0 0 1 0-3.8m18.097 7.509a10 10 0 0 1-2.7 2.69M21.818 10.1a10 10 0 0 1 0 3.8M3.721 6.391a10 10 0 0 1 2.7-2.69m-.03 16.578a10 10 0 0 1-2.69-2.7\"/>"
+ "circle-dashed": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M10.1 2.182a10 10 0 0 1 3.8 0m0 19.636a10 10 0 0 1-3.8 0m7.509-18.097a10 10 0 0 1 2.69 2.7M2.182 13.9a10 10 0 0 1 0-3.8m18.097 7.509a10 10 0 0 1-2.7 2.69M21.818 10.1a10 10 0 0 1 0 3.8M3.721 6.391a10 10 0 0 1 2.7-2.69m-.03 16.578a10 10 0 0 1-2.69-2.7\"/>",
+ "copy": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></g>",
+ "timer": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M10 2h4m-2 12l3-3\"/><circle cx=\"12\" cy=\"14\" r=\"8\"/></g>"
 }
 const BRANDS: Record<string, string> = {
  "docker": "<path fill=\"currentColor\" d=\"M20.5 5A2.5 2.5 0 0 0 18 7.5A2.5 2.5 0 0 0 15.5 5H12v2a3 3 0 0 0 3 3h1.5v1.5H15A4.5 4.5 0 0 1 10.5 7V5H4a4 4 0 0 0-4 4v6a4 4 0 0 0 4 4h11a4 4 0 0 0 4-4v-5h2a3 3 0 0 0 3-3V5Z\"/>",
@@ -114,30 +116,116 @@ const DRY_RUN = `{
 }`
 
 export default function Page() {
+  let root: HTMLDivElement | undefined
+
+  onMount(() => {
+    if (!root) return
+    root.classList.add("cp--js")
+    const box = root.querySelector<HTMLElement>("[data-cmd]")
+    const btn = root.querySelector<HTMLButtonElement>("[data-copy]")
+    if (!box || !btn) return
+    const label = btn.querySelector("span")
+    let timer: number | undefined
+    btn.addEventListener("click", async () => {
+      const id = box.querySelector<HTMLInputElement>("input:checked")?.id
+      const panel = box.querySelector<HTMLElement>(id === "cp-cmd-client" ? ".cp-cmd__panel--client" : ".cp-cmd__panel--server")
+      const text = (panel?.innerText ?? "").trim()
+      try {
+        await navigator.clipboard.writeText(text)
+        if (label) label.textContent = "Copied"
+      } catch {
+        // No clipboard access: select the text so a long press or Ctrl+C works.
+        if (panel) {
+          const r = document.createRange()
+          r.selectNodeContents(panel)
+          const s = window.getSelection()
+          s?.removeAllRanges()
+          s?.addRange(r)
+        }
+        if (label) label.textContent = "Select and copy"
+      }
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (label) label.textContent = "Copy"
+      }, 1800)
+    })
+  })
+
   return (
-    <div class="cp">
+    <div class="cp" ref={root}>
       <style>{css}</style>
 
-      <div class="cp-hero cp-wrap">
-        <h1 class="cp-h1">
-          Deploy to <span class="cp-h1__alt">your own server.</span>
-        </h1>
-        <p class="cp-lede">Zero-downtime deploys, rollbacks and previews from your terminal.</p>
-        <div class="cp-actions">
-          <a class="cp-btn cp-btn--solid" href={withBasePath("/introduction")}>
-            Read the docs
-            <Icon name="arrow-right" />
-          </a>
-          <a class="cp-btn cp-btn--line" href="https://github.com/blankeos/crabploy" target="_blank" rel="noopener noreferrer">
-            <Brand name="github" />
-            GitHub
-            <span class="cp-sr">(opens in a new tab)</span>
-          </a>
+      <div class="cp-hero">
+        {/* Framing pieces. Static placeholders; the animated diagram may take their place. See DESIGN.md. */}
+        <div class="cp-art" aria-hidden="true">
+          <div class="cp-art__term">
+            <span class="cp-art__bar"><i /><i /><i /></span>
+            <code>
+              $ crabploy deploy{"\n"}
+              <span class="mut">health ok</span>{"\n"}
+              <span class="mut">swap ok</span>
+            </code>
+          </div>
+          <div class="cp-art__chips">
+            <span class="cp-chip cp-chip--ok"><i />v2 live</span>
+            <span class="cp-chip"><i />v1 standby</span>
+            <span class="cp-chip cp-chip--warn"><Icon name="timer" />pr-42 · 7d</span>
+          </div>
         </div>
-        <p class="cp-status">
-          <span class="cp-status__dot" aria-hidden="true" />
-          Tested in Linux. Not yet on a public server. <a href={withBasePath("/status")}>Details</a>
-        </p>
+
+        <div class="cp-wrap cp-hero__inner">
+          <h1 class="cp-h1">
+            Deploy to <span class="cp-h1__alt">your own server.</span>
+          </h1>
+          <p class="cp-lede">Zero-downtime deploys, rollbacks and previews from your terminal.</p>
+
+          <div class="cp-cmd" data-cmd>
+            <input type="radio" name="cp-cmd" id="cp-cmd-server" class="cp-cmd__radio" checked />
+            <input type="radio" name="cp-cmd" id="cp-cmd-client" class="cp-cmd__radio" />
+            <div class="cp-cmd__head">
+              <div class="cp-cmd__tabs">
+                <label for="cp-cmd-server">
+                  <Icon name="server" /> Server
+                </label>
+                <label for="cp-cmd-client">
+                  <Icon name="laptop" /> Laptop
+                </label>
+              </div>
+              <button type="button" class="cp-copy" data-copy aria-live="polite">
+                <Icon name="copy" />
+                <span>Copy</span>
+              </button>
+            </div>
+            <pre class="cp-cmd__panel cp-cmd__panel--server" data-text>
+              <code>curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com</code>
+            </pre>
+            <pre class="cp-cmd__panel cp-cmd__panel--client" data-text>
+              <code>
+                curl --proto '=https' --tlsv1.2 -LsSf &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
+                crabploy login https://deploy.example.com --code &lt;setup-code&gt;
+              </code>
+            </pre>
+          </div>
+          <p class="cp-small cp-small--c">
+            <code>&lt;release-url&gt;</code> is set when published. <a href={withBasePath("/install")}>Details</a>
+          </p>
+
+          <div class="cp-actions">
+            <a class="cp-btn cp-btn--line" href={withBasePath("/introduction")}>
+              Docs
+              <Icon name="arrow-right" />
+            </a>
+            <a class="cp-btn cp-btn--line" href="https://github.com/blankeos/crabploy" target="_blank" rel="noopener noreferrer">
+              <Brand name="github" />
+              GitHub
+              <span class="cp-sr">(opens in a new tab)</span>
+            </a>
+          </div>
+          <p class="cp-status">
+            <span class="cp-status__dot" aria-hidden="true" />
+            Tested in Linux. Not yet on a public server. <a href={withBasePath("/status")}>Details</a>
+          </p>
+        </div>
       </div>
 
       {/*
@@ -278,38 +366,6 @@ export default function Page() {
         </div>
         <div>
           <h2 class="cp-h2">
-            <Icon name="laptop" />
-            Install
-          </h2>
-          <p class="cp-p">One line on the server, one on your laptop.</p>
-          <figure class="cp-file cp-file--wrap">
-            <figcaption>
-              <Icon name="server" /> server, as root
-            </figcaption>
-            <pre>
-              <code>curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com</code>
-            </pre>
-          </figure>
-          <figure class="cp-file cp-file--wrap">
-            <figcaption>
-              <Icon name="laptop" /> laptop
-            </figcaption>
-            <pre>
-              <code>
-                curl --proto '=https' --tlsv1.2 -LsSf &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
-                crabploy login https://deploy.example.com --code &lt;setup-code&gt;
-              </code>
-            </pre>
-          </figure>
-          <p class="cp-small">
-            <code>&lt;release-url&gt;</code> is set when published. <a href={withBasePath("/install")}>Details</a>
-          </p>
-        </div>
-      </section>
-
-      <section class="cp-wrap cp-two cp-two--top">
-        <div>
-          <h2 class="cp-h2">
             <Icon name="minus" />
             Left out
           </h2>
@@ -323,9 +379,7 @@ export default function Page() {
               )}
             </For>
           </ul>
-        </div>
-        <div>
-          <h2 class="cp-h2">
+          <h2 class="cp-h2 cp-h2--gap">
             <Icon name="shield-check" />
             Status
           </h2>
@@ -439,22 +493,63 @@ const css = `
 .cp-i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 .cp-ok { color: var(--ok); } .cp-warn { color: var(--amber); }
 
-/* hero */
-.cp-hero { padding-top: clamp(1.8rem, 5vw, 3.4rem); }
-.cp-h1 { margin: 0; max-width: 14ch; color: var(--ink); font-size: clamp(2.7rem, 9.5vw, 5.4rem); font-weight: 750; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
+/* hero: centered, with framing pieces on the sides */
+.cp-hero { position: relative; overflow: hidden; padding: clamp(2.2rem, 6vw, 4.2rem) 0 clamp(1.6rem, 4vw, 2.6rem); text-align: center; }
+.cp-hero::before { content: ""; position: absolute; inset: 0; background-image: radial-gradient(var(--line) 1.3px, transparent 1.3px); background-size: 26px 26px; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 45%, #000 25%, transparent 75%); mask-image: radial-gradient(ellipse 70% 80% at 50% 45%, #000 25%, transparent 75%); opacity: 0.9; pointer-events: none; }
+.cp-hero__inner { position: relative; display: flex; flex-direction: column; align-items: center; }
+.cp-h1 { margin: 0; max-width: 12ch; color: var(--ink); font-size: clamp(2.8rem, 10vw, 5.6rem); font-weight: 750; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
 .cp-h1__alt { color: var(--accent); }
-.cp-lede { max-width: 30rem; margin: 1.1rem 0 0; font-size: clamp(1.1rem, 2.4vw, 1.3rem); color: var(--ink2); }
-.cp-actions { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.4rem; }
-.cp-btn { display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.78rem 1.15rem; border-radius: 12px; font-weight: 600; font-size: 0.98rem; text-decoration: none; border: 1.5px solid transparent; transition: transform 0.18s var(--ease), background-color 0.18s var(--ease), border-color 0.18s var(--ease); }
+.cp-lede { max-width: 26rem; margin: 1.1rem 0 0; font-size: clamp(1.1rem, 2.6vw, 1.3rem); color: var(--ink2); text-wrap: balance; }
+
+/* the install command */
+.cp-cmd { width: 100%; max-width: 44rem; margin-top: 1.8rem; border-radius: 18px; background: var(--term); color: var(--term-ink); text-align: left; box-shadow: 0 18px 40px -22px rgba(36, 26, 19, 0.55); overflow: hidden; }
+:is(.dark) .cp-cmd { box-shadow: 0 0 0 1px var(--line); }
+.cp-cmd__radio { position: absolute; opacity: 0; pointer-events: none; }
+.cp-cmd__head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0.55rem 0.45rem 0.45rem; border-bottom: 1px solid rgba(255,255,255,0.09); }
+.cp-cmd__tabs { display: flex; gap: 0.25rem; }
+.cp-cmd__tabs label { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.5rem; padding: 0 0.85rem; border-radius: 11px; font-size: 0.95rem; font-weight: 600; color: var(--term-mute); cursor: pointer; transition: background-color 0.18s var(--ease), color 0.18s var(--ease); }
+.cp-cmd__tabs label:hover { color: var(--term-ink); }
+.cp-cmd__tabs .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
+#cp-cmd-server:checked ~ .cp-cmd__head label[for="cp-cmd-server"],
+#cp-cmd-client:checked ~ .cp-cmd__head label[for="cp-cmd-client"] { background: rgba(255,255,255,0.1); color: var(--term-ink); }
+.cp-cmd__radio:focus-visible ~ .cp-cmd__head .cp-cmd__tabs { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
+.cp-cmd__panel { display: none; margin: 0; padding: 1.1rem 1.1rem 1.25rem; font-family: var(--mono); font-size: clamp(0.84rem, 2.5vw, 0.98rem); line-height: 1.7; white-space: pre-wrap; word-break: break-word; user-select: all; -webkit-user-select: all; }
+.cp-cmd__panel code { font-size: inherit; }
+#cp-cmd-server:checked ~ .cp-cmd__panel--server, #cp-cmd-client:checked ~ .cp-cmd__panel--client { display: block; }
+.cp-copy { display: none; align-items: center; gap: 0.45rem; min-height: 2.5rem; padding: 0 0.95rem; border: 0; border-radius: 11px; background: var(--accent); color: #fff; font: 600 0.95rem var(--sans); cursor: pointer; transition: transform 0.18s var(--ease), filter 0.18s var(--ease); }
+:is(.dark) .cp-copy { color: #1a0f0a; }
+.cp-copy:hover { filter: brightness(1.08); }
+.cp-copy:active { transform: translateY(1px); }
+.cp-copy .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
+.cp--js .cp-copy { display: inline-flex; }
+.cp-small--c { text-align: center; }
+
+.cp-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.7rem; margin-top: 1.3rem; }
+.cp-btn { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 2.75rem; padding: 0 1.1rem; border-radius: 12px; font-weight: 600; font-size: 0.98rem; text-decoration: none; border: 1.5px solid transparent; transition: transform 0.18s var(--ease), background-color 0.18s var(--ease), border-color 0.18s var(--ease); }
 .cp-btn:active { transform: translateY(1px); }
-.cp-btn--solid { background: var(--ink); color: var(--bg) !important; }
-.cp-btn--solid:hover { background: var(--accent); }
 .cp-btn--line { border-color: var(--line); color: var(--ink); background: var(--card); }
 .cp-btn--line:hover { border-color: var(--ink); }
 .cp-btn .cp-i, .cp-btn .cp-brand__svg { width: 1.05rem; height: 1.05rem; }
 .cp-brand__svg { width: 1.2rem; height: 1.2rem; flex: none; }
 .cp-status { margin: 1rem 0 0; font-size: 0.92rem; color: var(--mute); }
 .cp-status__dot { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.55rem; border-radius: 50%; border: 2px solid var(--amber); vertical-align: 0.04em; }
+
+/* framing pieces: only on wide screens, the phone layout shows the flow below instead */
+.cp-art { display: none; }
+@media (min-width: 1120px) {
+  .cp-art { display: block; position: absolute; inset: 0; pointer-events: none; }
+  .cp-art__term { position: absolute; left: max(1.5rem, calc(50% - 560px)); top: 26%; width: 13.5rem; padding: 0.7rem 0.9rem 0.9rem; border-radius: 14px; background: var(--term); color: var(--term-ink); text-align: left; transform: rotate(-2.2deg); box-shadow: 0 16px 34px -20px rgba(36,26,19,0.5); }
+  .cp-art__term code { display: block; margin-top: 0.55rem; white-space: pre; font-size: 0.82rem; line-height: 1.6; }
+  .cp-art__term .mut { color: var(--term-mute); }
+  .cp-art__bar { display: flex; gap: 0.3rem; } .cp-art__bar i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #4a3c33; } .cp-art__bar i:first-child { background: var(--accent); }
+  .cp-art__chips { position: absolute; right: max(1.5rem, calc(50% - 560px)); top: 24%; display: grid; gap: 0.8rem; justify-items: end; }
+  .cp-chip { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.9rem; border-radius: 999px; background: var(--card); border: 1.5px solid var(--line); color: var(--ink); font-size: 0.92rem; font-weight: 600; box-shadow: 0 10px 24px -18px rgba(36,26,19,0.6); }
+  .cp-chip i { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--mute); }
+  .cp-chip--ok i { background: var(--ok); }
+  .cp-chip--warn { color: var(--amber); }
+  .cp-chip--warn .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
+  .cp-chip:nth-child(2) { transform: translateX(-2.2rem); } .cp-chip:nth-child(3) { transform: translateX(0.4rem) rotate(1.5deg); }
+}
 
 /* sections */
 .cp section { padding-top: clamp(2.6rem, 6vw, 4.4rem); }
@@ -465,6 +560,7 @@ const css = `
 .cp-two { display: grid; gap: clamp(2rem, 5vw, 3.5rem); }
 @media (min-width: 880px) { .cp-two { grid-template-columns: 1fr 1fr; } }
 .cp-two--top { align-items: start; }
+.cp-h2--gap { margin-top: 2.2rem; }
 
 /* hero slot */
 .cp-slot { padding-top: clamp(1.8rem, 4vw, 2.6rem) !important; }

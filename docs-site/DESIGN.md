@@ -16,7 +16,7 @@ The landing page is `docs-site/docs/index.tsx`. This note records the goals, the
 - Section titles of 1 to 3 words.
 - No paragraph longer than 2 short sentences. Feature items are a title plus at most 8 words.
 - No filler adjectives, no "we" voice. The `crabploy.toml` example and the real `--dry-run --json` output do the explaining.
-- Current count: 128 words of prose on the page (code, command names and the logo row excluded). Keep it near 150 or lower when editing.
+- Current count: 114 words of prose on the page (code, command names, the logo row and the decorative framing pieces excluded). Keep it near 150 or lower when editing.
 - The docs pages keep the detail they need.
 
 ## What the page does not use
@@ -52,11 +52,19 @@ The logos remain trademarks of their owners. They are used only to say that Crab
 - **The maintainer's own sites** (crabcode, gittydocs, crabenv): a warm cream page with an orange accent, a friendly crab, short sentences. Borrowed: the palette family and the crab as the one character.
 - **Restrained tool pages** (Kamal, Fly, Zed, Ghostty, Bun, uv): a plain promise, real terminal output instead of dashboard screenshots, ruled lists instead of cards. Borrowed: the order "promise, proof, install, what it leaves out" and the ruled lists.
 
+## Hero layout
+
+Centered. The headline, one supporting line, the install command and the buttons sit in one column on the page's center axis; nothing sits in a separate column. The creative pieces frame that column instead of competing with it.
+
+- **Command box (the main call to action).** A dark terminal block directly under the supporting line, with two tabs, "Server" and "Laptop", for the two installers, and a Copy button. The tabs are radio inputs styled with CSS, so they work without JavaScript, and the command text is a selectable block (`user-select: all`, so one tap selects it on a phone). The Copy button is hidden until the page hydrates (`.cp--js` on the root) and then copies the visible panel with `navigator.clipboard`, falling back to selecting the text. Long lines wrap inside the box. The tabs and button are at least 2.5 rem tall. The base URL is the single placeholder `<release-url>`.
+- **Secondary links.** Docs and GitHub are outlined buttons under the command box, then one small status line.
+- **Framing pieces.** On screens of 1120 px and wider, a terminal fragment floats at the left and three status chips (`v2 live`, `v1 standby`, `pr-42 · 7d`) float at the right, on a faint dotted grid that fades toward the edges. They are decoration (`aria-hidden`) and are static. On narrower screens they are hidden, and the flow section below carries the story.
+
 ## Hero slot
 
 A first animated diagram was built and replaced. It is in the git history (commit `e5d046e`, `docs-site: redesign the landing page (animated deploy diagram, ...)`) and can be used as a reference for the keyframe approach (a 20 second loop of CSS keyframes, SMIL packets along the lines, a highlighted step list, a static fallback for reduced motion). The page now ships a static placeholder in its place.
 
-**Where.** `docs-site/docs/index.tsx`, the `<section id="hero-flow" class="cp-slot">` element, directly under the hero. Inside it:
+**Where.** `docs-site/docs/index.tsx`, the `<section id="hero-flow" class="cp-slot">` element, directly under the centered hero. The framing pieces (`.cp-art` inside `.cp-hero`) are static placeholders too: if the animation is better as part of the hero background or the sides, build it there (an absolutely positioned layer behind or beside the centered column, as `.cp-art` is) and keep this section for the text steps, or keep both. Either way the centered column must stay uncluttered and legible. Inside it:
 
 - `<div class="cp-slot__stage">` holds the diagram. It is a panel (paper background, 1 px border, 28 px radius).
 - Two sibling `<svg>` placeholders: `.cp-slot__svg--wide` and `.cp-slot__svg--tall`. Replace both. Only one is displayed at a time.
