@@ -23,6 +23,12 @@ USAGE:
   crabployd restore --bucket B --endpoint URL --identity FILE [--access-key K --secret-key S]
                     [--prefix P] [--region R] [--key OBJECT] [--config PATH]
                                       rebuild a fresh server from its newest state backup (stop crabployd first)
+  crabployd auth google set --client-id ID [--client-secret-stdin | --client-secret-file FILE]
+                          [--issuer URL] [--force] [--config PATH]
+                                      turn on Sign in with Google with your own OAuth client; the
+                                      secret is asked without echo (or read from stdin or a file)
+  crabployd auth google show [--config PATH]   the client ID and the redirect URL (never the secret)
+  crabployd auth google remove [--yes] [--config PATH]
   crabployd generated-host NAME IPV4  print the generated domain for an app name and a public IP
   crabployd --version
 ";
@@ -193,6 +199,148 @@ fn create_owner(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Read a secret line from the terminal without echoing it (stty), or from stdin when piped.
+fn read_secret(prompt: &str) -> Result<String, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let tty = std::io::stdin().is_terminal();
+    if tty {
+        eprint!("{prompt}");
+        let _ = std::io::stderr().flush();
+        let _ = std::process::Command::new("stty").arg("-echo").status();
+    }
+    let mut line = String::new();
+    let r = std::io::stdin().lock().read_line(&mut line);
+    if tty {
+        let _ = std::process::Command::new("stty").arg("echo").status();
+        eprintln!();
+    }
+    r.map_err(|e| format!("cannot read the client secret: {e}"))?;
+    Ok(line.trim().to_owned())
+}
+
+/// `crabployd auth google set|show|remove`: Sign in with Google with your own OAuth client
+/// (ADR 0032). Run on the server: it writes the setting to the server's database, the secret
+/// sealed with the master key.
+fn auth_cmd(args: &[String]) -> Result<(), String> {
+    let usage = "usage: crabployd auth google set|show|remove";
+    if args.get(1).map(String::as_str) != Some("google") {
+        return Err(usage.into());
+    }
+    let cfg = Config::load(&config_path(args))?;
+    let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
+    let redirect = crabployd::oidc::redirect_uri_for(&cfg);
+    match args.get(2).map(String::as_str) {
+        Some("set") => {
+            let client_id = flag(args, "--client-id")
+                .ok_or("--client-id is required (from Google Cloud Console > APIs & Services > Credentials)")?;
+            if client_id.trim().is_empty() || client_id.len() > 512 {
+                return Err("--client-id looks wrong".into());
+            }
+            let issuer =
+                flag(args, "--issuer").unwrap_or_else(|| crabployd::oidc::GOOGLE_ISSUER.into());
+            crabployd::oidc::issuer_allowed(&issuer)?;
+            if let Some(problem) = crabployd::oidc::redirect_problem(&cfg) {
+                if !has(args, "--force") {
+                    return Err(format!(
+                        "{problem}.\nGive the server your own domain (re-run the installer, or set host in server.toml), or pass --force to set it anyway."
+                    ));
+                }
+                eprintln!("warning: {problem} (continuing because of --force)");
+            }
+            let secret = if has(args, "--client-secret-stdin") {
+                let mut s = String::new();
+                std::io::stdin()
+                    .read_line(&mut s)
+                    .map_err(|e| e.to_string())?;
+                s.trim().to_owned()
+            } else if let Some(f) = flag(args, "--client-secret-file") {
+                std::fs::read_to_string(&f)
+                    .map_err(|e| format!("cannot read {f}: {e}"))?
+                    .trim()
+                    .to_owned()
+            } else {
+                println!(
+                    "Register this redirect URI in your Google OAuth client first:\n  {redirect}"
+                );
+                read_secret("Client secret: ")?
+            };
+            if secret.is_empty() {
+                return Err("the client secret is empty".into());
+            }
+            store
+                .oidc_set(&crabployd::store::OidcSettings {
+                    provider: "google".into(),
+                    issuer: issuer.trim_end_matches('/').to_owned(),
+                    client_id: client_id.trim().to_owned(),
+                    client_secret: secret,
+                    updated_at: crabployd::util::now_secs(),
+                })
+                .map_err(|e| e.to_string())?;
+            let _ = store.add_audit(
+                "local-admin",
+                None,
+                "auth.google.set",
+                "google",
+                "ok",
+                &format!("client {}", client_id.trim()),
+                None,
+            );
+            println!("Google sign-in is on.");
+            println!("Redirect URI (must be listed in your Google OAuth client): {redirect}");
+            println!(
+                "Invite people by email: crabploy user add someone@example.com --role developer"
+            );
+            println!(
+                "Then they run: crabploy login {}",
+                redirect.trim_end_matches(crabployd::oidc::CALLBACK_PATH)
+            );
+            Ok(())
+        }
+        Some("show") => {
+            match store.oidc_get().map_err(|e| e.to_string())? {
+                Some(o) => {
+                    println!("Google sign-in: on");
+                    println!("Client ID:     {}", o.client_id);
+                    println!("Issuer:        {}", o.issuer);
+                    println!("Redirect URI:  {redirect}");
+                    println!("Client secret: set (never shown)");
+                }
+                None => println!("Google sign-in: off. Turn it on with: sudo crabployd auth google set --client-id <id>"),
+            }
+            Ok(())
+        }
+        Some("remove") => {
+            if store.oidc_get().map_err(|e| e.to_string())?.is_none() {
+                println!("Google sign-in is already off.");
+                return Ok(());
+            }
+            if store.owners_with_password().map_err(|e| e.to_string())? == 0 && !has(args, "--yes")
+            {
+                let owner = store
+                    .owner_name()
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_else(|| "<name>".into());
+                return Err(format!(
+                    "no Owner has a password, so without Google nobody could sign in as the Owner.\nSet one first (`crabploy user passwd`), or pass --yes and recover later on this server with:\n  sudo crabployd reset-admin --username {owner}"
+                ));
+            }
+            store.oidc_remove().map_err(|e| e.to_string())?;
+            let _ = store.add_audit(
+                "local-admin",
+                None,
+                "auth.google.remove",
+                "google",
+                "ok",
+                "",
+                None,
+            );
+            println!("Google sign-in is off. Accounts without a password can no longer sign in until they get one.");
+            Ok(())
+        }
+        _ => Err(usage.into()),
+    }
+}
+
 /// `crabployd restore`: put a server's state back from an off-server backup. The server must be
 /// stopped. The credentials come from the flags or from `CRABPLOY_BACKUP_ACCESS_KEY` and
 /// `CRABPLOY_BACKUP_SECRET_KEY` (so they need not appear in the shell history).
@@ -253,6 +401,7 @@ fn main() {
         Some("init") => init(&args),
         Some("reset-admin") => reset_admin(&args),
         Some("create-owner") => create_owner(&args),
+        Some("auth") => auth_cmd(&args),
         Some("restore") => restore(&args),
         // used by the installer, so the provider name lives in one place (wildcard_dns.rs)
         Some("generated-host") => match (args.get(1), args.get(2)) {

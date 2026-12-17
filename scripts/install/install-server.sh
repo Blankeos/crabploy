@@ -442,6 +442,7 @@ UNIT
     laptop_steps ""
     say ""
     say "The login asks for the username and password."
+    say "Optional: Google sign-in -> sudo crabployd auth google set"
   elif [ -n "$key" ]; then
     if [ -n "$code" ]; then
       say ""

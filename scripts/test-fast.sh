@@ -17,6 +17,8 @@ cargo test -p crabployd \
   --test e2e_accounts \
   --test envs_api \
   --test lifecycle \
+  --test oidc \
+  --test oidc_cli \
   --test roles \
   --test roles_cli \
   --test secrets_never_stored \

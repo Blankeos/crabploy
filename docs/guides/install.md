@@ -92,6 +92,8 @@ Then, **in a new terminal**, log in with the account the wizard created on the s
 crabploy login https://deploy.example.com
 ```
 
+Optional: Sign in with Google. On the server run `sudo crabployd auth google set --client-id <id>` (it prints the redirect URI to register in Google and asks for the client secret), then invite people by email with `crabploy user add someone@example.com`. Their `crabploy login` opens Google instead of asking for a password. Details: the "Sign in with Google" section of the Roles and access docs page and ADR 0032.
+
 Logging in saves the server as a *profile* on your machine, named after its host; log in to more servers the same way, list them with `crabploy profiles` and switch with `crabploy use <name>` (or pick one per command with `--server <host>`).
 
 An automated server install without `--admin` makes no account; it prints a one-time setup code instead, and the first login creates the account: `crabploy login https://deploy.example.com --code <setup-code>` (you choose the username and password there).

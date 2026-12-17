@@ -17,6 +17,8 @@ pub struct State {
     pub router: Arc<Router>,
     pub certs: Arc<CertStore>,
     pub accounts: crate::accounts::Accounts,
+    /// Google sign-in in progress and the provider's keys (ADR 0032).
+    pub oidc: crate::oidc::Oidc,
     deploying: Mutex<HashSet<String>>,
     /// Woken when a preview is created or its expiry moves, so the scheduler re-arms.
     pub preview_wake: tokio::sync::Notify,
@@ -76,6 +78,7 @@ impl State {
             router,
             certs,
             accounts: crate::accounts::Accounts::new(),
+            oidc: crate::oidc::Oidc::new(),
             deploying: Mutex::new(HashSet::new()),
             preview_wake: tokio::sync::Notify::new(),
             backup_wake: tokio::sync::Notify::new(),

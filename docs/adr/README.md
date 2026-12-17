@@ -62,7 +62,7 @@ What we didn't pick, and why.
 | 0029 | Environment variables: three ways, production and preview | ✅ |
 | 0030 | Roles: Owner, Admin, Developer | ✅ |
 | 0031 | Build locally or in CI and upload the image (no registry) | ✅ |
-| 0032 | Sign in with Google (OpenID Connect, bring your own client; easy and passwordless) | 🟡 Proposed |
+| 0032 | Sign in with Google (OpenID Connect, bring your own client; easy and passwordless) | ✅ Accepted and built |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

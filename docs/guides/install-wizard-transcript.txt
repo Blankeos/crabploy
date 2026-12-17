@@ -70,6 +70,7 @@ On your laptop:
   2. In a new terminal:   crabploy login https://deploy.203-0-113-10.sslip.io
 
 The login asks for the username and password.
+Optional: Google sign-in -> sudo crabployd auth google set
 
 Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>
 

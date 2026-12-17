@@ -40,6 +40,8 @@ url = "2"
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto", "xml"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-tokio", "tls12"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# RS256 signatures of Google ID tokens (ADR 0032); already linked through rustls.
+ring = "0.17"
 
 [dev-dependencies]
 toml = "1.2.3"

@@ -7,10 +7,11 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use crabploy_types::{
-    code, exit, valid_password, valid_username, AuditResponse, Done, KeysResponse, LoginRequest,
-    LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
-    RollKeyResponse, SessionsResponse, SetPassword, SetRole, TransferOwner, UserRemoved,
-    UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
+    code, exit, valid_password, valid_username, AuditResponse, DevicePoll, DeviceStart,
+    DeviceStarted, Done, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse,
+    NewUser, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse,
+    SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
+    MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
 
@@ -184,7 +185,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
         Ok(s) => s,
         Err(m) => return out.fail("usage", m, None),
     };
-    let wants_password = a.code.is_some() || a.username.is_some();
+    let wants_password = a.code.is_some() || a.username.is_some() || a.password;
     // 1. a ready-made token (an API key, or the slice 1 bootstrap key)
     if !wants_password {
         if let Some(token) = a.token.clone().filter(|t| !t.is_empty()) {
@@ -215,15 +216,30 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
             }
             return code;
         }
+        // 2. Google, when the server has it: the default in a terminal (ADR 0032)
+        if a.google || interactive() {
+            match google_login(out, store, a, &server).await {
+                GoogleOutcome::Done(code) => return code,
+                GoogleOutcome::UsePassword => {}
+                GoogleOutcome::NotConfigured if a.google => {
+                    return out.fail(
+                        code::NOT_FOUND,
+                        "Google sign-in is not set up on this server",
+                        Some("Log in with a username and password, or ask the Owner to run `sudo crabployd auth google set` on the server."),
+                    )
+                }
+                GoogleOutcome::NotConfigured => {}
+            }
+        }
         if !interactive() {
             return out.fail(
                 "usage",
                 "nothing to log in with",
-                Some("Use --username with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>."),
+                Some("Use --username with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>, or --google."),
             );
         }
     }
-    // 2. username and password, or the setup code for the first admin
+    // 3. username and password, or the setup code for the first admin
     let first_admin = a.code.is_some();
     let username = match a.username.clone().or_else(|| {
         std::env::var("CRABPLOY_USERNAME")
@@ -296,6 +312,141 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
         Some(&resp),
         Some((resp.username.as_str(), resp.role.as_str())),
     )
+}
+
+enum GoogleOutcome {
+    Done(i32),
+    UsePassword,
+    NotConfigured,
+}
+
+fn machine_label() -> Option<String> {
+    std::env::var("HOSTNAME")
+        .ok()
+        .or_else(|| std::env::var("HOST").ok())
+        .or_else(|| {
+            std::process::Command::new("hostname")
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+        })
+        .map(|h| h.trim().to_owned())
+        .filter(|h| !h.is_empty())
+}
+
+/// Open a URL in the browser on this machine, quietly; false when there is none (SSH, headless).
+fn open_browser(url: &str) -> bool {
+    if std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some() {
+        return false;
+    }
+    let cmd = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(cmd)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+/// Sign in with Google through the server's approval page: start, show the link and the code,
+/// poll until the person has signed in (or types `p` for a password).
+async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> GoogleOutcome {
+    let api = Api::new(server, "");
+    let started: DeviceStarted = match api
+        .json(
+            Method::POST,
+            "/v1/login/device",
+            Some(&DeviceStart {
+                label: machine_label(),
+            }),
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(ApiError::Server { status: 404, .. }) => return GoogleOutcome::NotConfigured,
+        Err(e) => return GoogleOutcome::Done(api_failure(out, e)),
+    };
+    let opened = !a.no_browser && interactive() && open_browser(&started.verification_url);
+    eprintln!(
+        "Sign in with Google {}:\n  {}\nYour code: {}  (check that the page shows the same code)",
+        if opened {
+            "in the browser that just opened, or here"
+        } else {
+            "by opening this link on any device"
+        },
+        started.verification_url,
+        started.user_code
+    );
+    // a person can switch to a password: `p` then Enter
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    if interactive() && !a.google {
+        eprintln!("Waiting... (type p and Enter to use a password instead)");
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if std::io::stdin().lock().read_line(&mut s).is_ok() {
+                let _ = tx.send(s.trim().to_lowercase());
+            }
+        });
+    } else {
+        eprintln!("Waiting for the sign-in to finish in the browser...");
+        drop(tx);
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(started.expires_in_secs);
+    let every = std::time::Duration::from_secs(started.interval_secs.max(1));
+    loop {
+        if std::time::Instant::now() > deadline {
+            return GoogleOutcome::Done(out.fail(
+                code::UNAUTHORIZED,
+                "the sign-in timed out (codes last 10 minutes)",
+                Some("Run `crabploy login` again."),
+            ));
+        }
+        tokio::select! {
+            Some(line) = rx.recv() => {
+                if line == "p" || line == "password" {
+                    return GoogleOutcome::UsePassword;
+                }
+            }
+            _ = tokio::time::sleep(every) => {}
+        }
+        let r: Result<serde_json::Value, ApiError> = api
+            .json(
+                Method::POST,
+                "/v1/login/device/poll",
+                Some(&DevicePoll {
+                    device_code: started.device_code.clone(),
+                }),
+            )
+            .await;
+        match r {
+            Ok(v) if v.get("token").is_some() => {
+                let resp: LoginResponse = match serde_json::from_value(v) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return GoogleOutcome::Done(out.fail(code::INTERNAL, e.to_string(), None))
+                    }
+                };
+                return GoogleOutcome::Done(save_login(
+                    out,
+                    store,
+                    a,
+                    server,
+                    &resp.token,
+                    Some(&resp),
+                    Some((resp.username.as_str(), resp.role.as_str())),
+                ));
+            }
+            Ok(_) => continue,
+            Err(ApiError::Unreachable(_)) => continue,
+            Err(e) => return GoogleOutcome::Done(api_failure(out, e)),
+        }
+    }
 }
 
 /// What a command needs to call the server as the saved login.
@@ -427,15 +578,29 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 if out.json {
                     out.json_value(&r);
                 } else {
-                    println!("{:<20} {:<10} {:<22} LAST LOGIN", "NAME", "ROLE", "CREATED");
+                    println!(
+                        "{:<20} {:<10} {:<16} {:<22} LAST LOGIN",
+                        "NAME", "ROLE", "SIGN-IN", "CREATED"
+                    );
                     for u in r.users {
+                        let method = match (u.password, u.google, u.email.is_some()) {
+                            (true, true, _) => "password+google",
+                            (false, true, _) => "google",
+                            (false, false, true) => "google (invited)",
+                            (true, false, _) => "password",
+                            (false, false, false) => "none",
+                        };
                         println!(
-                            "{:<20} {:<10} {:<22} {}",
+                            "{:<20} {:<10} {:<16} {:<22} {}",
                             u.username,
                             u.role.as_str(),
+                            method,
                             u.created_at,
                             u.last_login.as_deref().unwrap_or("never")
                         );
+                        if let Some(e) = &u.email {
+                            println!("{:<20} {e}", "");
+                        }
                     }
                 }
                 exit::OK
@@ -446,31 +611,99 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
             name,
             role,
             password_stdin,
+            email,
+            no_password,
         } => {
-            if let Err(m) = valid_username(name) {
+            let invite = name.contains('@');
+            if invite {
+                if let Err(m) = crabploy_types::valid_email(name) {
+                    return out.fail("usage", m, None);
+                }
+            } else if let Err(m) = valid_username(name) {
                 return out.fail("usage", m, None);
+            }
+            if let Some(e) = email {
+                if let Err(m) = crabploy_types::valid_email(e) {
+                    return out.fail("usage", m, None);
+                }
             }
             let role = match user_role(out, role) {
                 Ok(r) => r,
                 Err(c) => return c,
             };
-            let password = match new_password(
-                &format!("Password for {name} (at least 10 characters): "),
-                "CRABPLOY_NEW_PASSWORD",
-                *password_stdin,
-                "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal.",
-            ) {
-                Ok(p) => p,
-                Err(m) => return out.fail("usage", m, None),
+            // an email invitation signs in with Google: no password unless one is piped in
+            let passwordless = *no_password || (invite && !*password_stdin);
+            if passwordless && !invite && email.is_none() {
+                return out.fail(
+                    "usage",
+                    "--no-password needs an email to sign in with Google: pass --email or use the email as the name",
+                    None,
+                );
+            }
+            let password = if passwordless {
+                String::new()
+            } else {
+                match new_password(
+                    &format!("Password for {name} (at least 10 characters): "),
+                    "CRABPLOY_NEW_PASSWORD",
+                    *password_stdin,
+                    "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal (or --no-password with an email for Google sign-in).",
+                ) {
+                    Ok(p) => p,
+                    Err(m) => return out.fail("usage", m, None),
+                }
             };
+            // an older server answers `{"ok":true}` only: fall back to what was asked for
             match api
-                .json::<Done>(
+                .json::<serde_json::Value>(
                     Method::POST,
                     "/v1/users",
                     Some(&NewUser {
                         username: name.clone(),
                         password,
                         role,
+                        email: email.clone(),
+                    }),
+                )
+                .await
+            {
+                Ok(v) => {
+                    let made = serde_json::from_value::<UserCreated>(v).unwrap_or(UserCreated {
+                        ok: true,
+                        username: name.clone(),
+                        email: email.clone(),
+                        password: !passwordless,
+                    });
+                    if out.json {
+                        out.json_value(&serde_json::json!({
+                            "ok": true,
+                            "username": made.username,
+                            "email": made.email,
+                            "role": role,
+                            "password": made.password,
+                        }));
+                    } else if !made.password {
+                        println!(
+                            "Invited {} as {} (username {}). They sign in with Google: `crabploy login <this server>`.",
+                            made.email.as_deref().unwrap_or(name),
+                            role.as_str(),
+                            made.username
+                        );
+                    } else {
+                        println!("Added {} as {}.", made.username, role.as_str());
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        UserAction::Email { name, email } => {
+            match api
+                .json::<Done>(
+                    Method::PUT,
+                    &format!("/v1/users/{name}/email"),
+                    Some(&SetEmail {
+                        email: email.clone(),
                     }),
                 )
                 .await
@@ -478,10 +711,13 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Ok(_) => {
                     if out.json {
                         out.json_value(
-                            &serde_json::json!({"ok": true, "username": name, "role": role}),
+                            &serde_json::json!({"ok": true, "username": name, "email": email}),
                         );
                     } else {
-                        println!("Added {name} as {}.", role.as_str());
+                        match email {
+                            Some(e) => println!("{name} now signs in with Google as {e}."),
+                            None => println!("Cleared the email of {name}."),
+                        }
                     }
                     exit::OK
                 }

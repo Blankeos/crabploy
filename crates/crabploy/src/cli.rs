@@ -198,6 +198,16 @@ pub struct LoginArgs {
     /// An API key (made with `crabploy key add`, for CI) instead of a password.
     #[arg(long, env = "CRABPLOY_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
+    /// Use a username and password even when the server has Google sign-in.
+    #[arg(long, conflicts_with = "google")]
+    pub password: bool,
+    /// Sign in with Google (the default in a terminal when the server has it): prints a link
+    /// and a code to open on any device, then waits.
+    #[arg(long)]
+    pub google: bool,
+    /// With Google sign-in: do not try to open a browser, only print the link.
+    #[arg(long)]
+    pub no_browser: bool,
 }
 
 #[derive(Subcommand)]
@@ -206,7 +216,8 @@ pub enum UserAction {
     Ls,
     /// Add an account. The password comes from a prompt, --password-stdin or CRABPLOY_NEW_PASSWORD.
     Add {
-        /// The new account's username.
+        /// The new account's username, or an email address to invite someone who signs in with
+        /// Google (no password; the username is made from the part before the @).
         name: String,
         /// developer (default) or admin. `member` is the old name of developer. The Owner role
         /// is handed over with `user transfer-owner`, never given to a new account.
@@ -215,7 +226,16 @@ pub enum UserAction {
         /// Read the password from one line of standard input (for scripts and agents).
         #[arg(long)]
         password_stdin: bool,
+        /// The email a Google sign-in must match to link this account.
+        #[arg(long)]
+        email: Option<String>,
+        /// No password: the account signs in with Google only (needs an email).
+        #[arg(long)]
+        no_password: bool,
     },
+    /// Set the email that links an account to Google sign-in (yours, or one you manage).
+    /// Without EMAIL it is cleared.
+    Email { name: String, email: Option<String> },
     /// Remove an account and end its sessions (its next request fails).
     Rm {
         /// The account to remove.

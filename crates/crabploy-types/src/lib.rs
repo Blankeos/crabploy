@@ -1148,10 +1148,71 @@ pub struct WhoAmI {
 /// `POST /v1/users`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NewUser {
+    /// A username, or an email address: then the email is stored for Google sign-in and the
+    /// username is made from the part before the `@`.
     pub username: String,
+    /// Empty for an account that signs in with Google only (ADR 0032).
+    #[serde(default)]
     pub password: String,
     #[serde(default = "default_role")]
     pub role: Role,
+    /// The email a Google sign-in must match to link this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+}
+
+/// `PUT /v1/users/{name}/email`: set or clear (`null`) the email used to link Google sign-in.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetEmail {
+    pub email: Option<String>,
+}
+
+/// The answer to `POST /v1/users`: the account that was made (its name when an email was given).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserCreated {
+    pub ok: bool,
+    pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// False for a Google-only account.
+    pub password: bool,
+}
+
+/// `POST /v1/login/device`: start a Google sign-in for the CLI (ADR 0032).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct DeviceStart {
+    /// The machine asking, shown on the approval page (for example its hostname).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceStarted {
+    pub ok: bool,
+    /// `google`.
+    pub provider: String,
+    /// The secret the CLI polls with. Never shown to the person.
+    pub device_code: String,
+    /// The short code shown in the terminal and on the approval page.
+    pub user_code: String,
+    /// Where the person signs in (it already carries the code).
+    pub verification_url: String,
+    pub interval_secs: u64,
+    pub expires_in_secs: u64,
+}
+
+/// `POST /v1/login/device/poll`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevicePoll {
+    pub device_code: String,
+}
+
+/// The answer while the person has not finished in the browser: `{"ok":true,"status":"pending"}`.
+/// When approved, the answer is a [`LoginResponse`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevicePending {
+    pub ok: bool,
+    pub status: String,
 }
 
 /// The role of a new account or key when none is named.
@@ -1190,6 +1251,31 @@ pub struct UserInfo {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_login: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// Signed in with Google at least once (the account is linked to a Google identity).
+    #[serde(default)]
+    pub google: bool,
+    /// Has a password (false for a Google-only account).
+    #[serde(default = "yes")]
+    pub password: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A plausible email address (it is only compared with what Google says, never mailed).
+pub fn valid_email(email: &str) -> Result<(), String> {
+    let ok = email.len() <= 254
+        && !email.chars().any(|c| c.is_whitespace() || c.is_control())
+        && matches!(email.split_once('@'), Some((local, domain))
+            if !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !domain.contains('@'));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{email:?} is not an email address"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

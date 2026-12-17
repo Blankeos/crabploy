@@ -10,8 +10,8 @@ use crabploy_types::{
     can, can_assign, can_manage_account, code, key_role_allowed, valid_password, valid_username,
     Action, AuditEntry, AuditResponse, Done, ErrorBody, KeyInfo, KeysResponse, LoginRequest,
     LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
-    RollKeyResponse, SessionInfo, SessionsResponse, SetPassword, SetRole, TransferOwner, UserInfo,
-    UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
+    RollKeyResponse, SessionInfo, SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner,
+    UserCreated, UserInfo, UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
@@ -530,10 +530,13 @@ pub fn list_users(state: &State) -> Response<ApiBody> {
                 users: rows
                     .into_iter()
                     .map(|u| UserInfo {
+                        password: u.has_password(),
+                        google: u.oidc_sub.is_some(),
                         username: u.username,
                         role: u.role,
                         created_at: rfc3339(u.created_at),
                         last_login: u.last_login.map(rfc3339),
+                        email: u.email,
                     })
                     .collect(),
             },
@@ -548,11 +551,41 @@ pub async fn add_user(
     ip: &PeerIp,
     req: Request<Incoming>,
 ) -> Response<ApiBody> {
-    let body: NewUser = match read_json(req).await {
+    let mut body: NewUser = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
-    if let Err(m) = valid_username(&body.username).and_then(|_| valid_password(&body.password)) {
+    // `crabploy user add carlo@example.com`: an invitation by email (ADR 0032)
+    if body.username.contains('@') {
+        if body.email.is_some() {
+            return bad("give either an email as the name or --email, not both");
+        }
+        let email = body.username.trim().to_lowercase();
+        if let Err(m) = crabploy_types::valid_email(&email) {
+            return bad(m);
+        }
+        body.username = match free_username_for(&state, &email) {
+            Ok(u) => u,
+            Err(e) => return internal(e),
+        };
+        body.email = Some(email);
+    }
+    if let Some(e) = &body.email {
+        if let Err(m) = crabploy_types::valid_email(e) {
+            return bad(m);
+        }
+    }
+    let passwordless = body.password.is_empty();
+    if passwordless && body.email.is_none() {
+        return bad("an account without a password needs an email to sign in with Google: `crabploy user add <email>` or --email");
+    }
+    if let Err(m) = valid_username(&body.username).and_then(|_| {
+        if passwordless {
+            Ok(())
+        } else {
+            valid_password(&body.password)
+        }
+    }) {
         return bad(m);
     }
     if body.role == Role::Owner {
@@ -568,12 +601,35 @@ pub async fn add_user(
             Action::ManageAdmins,
         );
     }
-    let hash = match hash_blocking(&state, body.password).await {
-        Ok(h) => h,
-        Err(e) => return error_for(e),
+    let hash = if passwordless {
+        String::new()
+    } else {
+        match hash_blocking(&state, body.password).await {
+            Ok(h) => h,
+            Err(e) => return error_for(e),
+        }
     };
     match state.store.create_user(&body.username, body.role, &hash) {
         Ok(Ok(())) => {
+            if let Some(email) = &body.email {
+                match state.store.set_email(&body.username, Some(email)) {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(_)) => {
+                        let _ = state.store.delete_user(&body.username);
+                        return error(
+                            StatusCode::CONFLICT,
+                            ErrorBody::new(
+                                code::ALREADY_EXISTS,
+                                format!("another account already has the email {email}"),
+                            ),
+                        );
+                    }
+                    Err(e) => {
+                        let _ = state.store.delete_user(&body.username);
+                        return internal(e);
+                    }
+                }
+            }
             record(
                 &state,
                 Some(who),
@@ -581,9 +637,25 @@ pub async fn add_user(
                 "user.add",
                 &body.username,
                 "ok",
-                body.role.as_str(),
+                &format!(
+                    "{}{}",
+                    body.role.as_str(),
+                    if passwordless {
+                        ", Google sign-in only"
+                    } else {
+                        ""
+                    }
+                ),
             );
-            json(StatusCode::CREATED, &Done { ok: true })
+            json(
+                StatusCode::CREATED,
+                &UserCreated {
+                    ok: true,
+                    username: body.username.clone(),
+                    email: body.email.clone(),
+                    password: !passwordless,
+                },
+            )
         }
         Ok(Err(_)) => error(
             StatusCode::CONFLICT,
@@ -718,8 +790,9 @@ pub async fn set_password(
         }
         Err(e) => return internal(e),
     };
-    // changing your own password needs the current one, even for an admin
-    if own {
+    // changing your own password needs the current one, even for an admin (a Google-only
+    // account has none: it adds its first password with its session alone)
+    if own && user.has_password() {
         let current = body.current.clone().unwrap_or_default();
         if !verify_blocking(&state, user.password_hash.clone(), current).await {
             record(
@@ -1415,6 +1488,153 @@ pub fn audit(state: &State, query: Option<&str>) -> Response<ApiBody> {
         ),
         Err(e) => internal(e),
     }
+}
+
+/// A free username made from an email's local part: `carlo.taleon@x.com` -> `carlo.taleon`,
+/// then `-2`, `-3`... when taken.
+fn free_username_for(state: &State, email: &str) -> Result<String, crate::store::StoreError> {
+    let local = email.split('@').next().unwrap_or("");
+    let mut base: String = local
+        .chars()
+        .map(|c| {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    base = base
+        .trim_matches(|c| c == '-' || c == '.')
+        .chars()
+        .take(28)
+        .collect();
+    if base.is_empty() {
+        base = "user".into();
+    }
+    if state.store.get_user(&base)?.is_none() {
+        return Ok(base);
+    }
+    for n in 2..1000 {
+        let cand = format!("{base}-{n}");
+        if state.store.get_user(&cand)?.is_none() {
+            return Ok(cand);
+        }
+    }
+    Ok(format!("{base}-{}", crate::util::random_hex(2)))
+}
+
+/// `PUT /v1/users/{name}/email`: set or clear the email that links Google sign-in. Your own
+/// account, or one your role manages.
+pub async fn set_email(
+    state: Arc<State>,
+    who: &Identity,
+    ip: &PeerIp,
+    name: &str,
+    req: Request<Incoming>,
+) -> Response<ApiBody> {
+    let body: SetEmail = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if !may_manage(&state, who, name) {
+        return refuse(
+            &state,
+            who,
+            ip,
+            "user.email",
+            name,
+            manage_action(&state, name),
+        );
+    }
+    let email = body
+        .email
+        .map(|e| e.trim().to_lowercase())
+        .filter(|e| !e.is_empty());
+    if let Some(e) = &email {
+        if let Err(m) = crabploy_types::valid_email(e) {
+            return bad(m);
+        }
+    }
+    let user = match state.store.get_user(name) {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, format!("no user named {name}")),
+            )
+        }
+        Err(e) => return internal(e),
+    };
+    if email.is_none() && !user.has_password() {
+        return bad("this account has no password, so it needs its email to sign in: set a password first with `crabploy user passwd`");
+    }
+    match state.store.set_email(name, email.as_deref()) {
+        Ok(Ok(_)) => {
+            record(
+                &state,
+                Some(who),
+                ip,
+                "user.email",
+                name,
+                "ok",
+                email.as_deref().unwrap_or("cleared"),
+            );
+            json(StatusCode::OK, &Done { ok: true })
+        }
+        Ok(Err(_)) => error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(
+                code::ALREADY_EXISTS,
+                "another account already has that email",
+            ),
+        ),
+        Err(e) => internal(e),
+    }
+}
+
+/// A session for an account that just signed in with Google (ADR 0032): the same session token
+/// a password login gets, recorded with the method.
+pub(crate) fn google_session(
+    state: &State,
+    user: &crate::store::UserRow,
+    label: Option<&str>,
+    ip: &PeerIp,
+    user_agent: Option<&str>,
+    linked: bool,
+) -> Result<LoginResponse, ErrorBody> {
+    let (token, expires) = session_for(state, &user.username, label, &Origin { ip, user_agent })?;
+    let _ = state.store.touch_login(&user.username);
+    let who = Identity {
+        username: user.username.clone(),
+        role: user.role,
+        token_id: "-".into(),
+        kind: "session".into(),
+        label: None,
+        expires_at: None,
+    };
+    record(
+        state,
+        Some(&who),
+        ip,
+        "login.google",
+        &user.username,
+        "ok",
+        if linked {
+            "first Google sign-in: account linked"
+        } else {
+            ""
+        },
+    );
+    Ok(LoginResponse {
+        ok: true,
+        token,
+        username: user.username.clone(),
+        role: user.role,
+        expires_at: rfc3339(expires),
+        first_admin: false,
+    })
 }
 
 #[cfg(test)]

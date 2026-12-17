@@ -13,7 +13,7 @@ crabploy login https://deploy.example.com
 
 An automated install without `--admin` prints a one-time setup code instead; the first `crabploy login https://deploy.example.com --code <setup-code>` creates the Owner (you choose the username and password then).
 
-After that, anyone you add signs in with a username and password. Each login is a *session*; you can see them and end them:
+After that, anyone you add signs in with a username and password, or with Google if the Owner turned it on ([Sign in with Google](/roles#-sign-in-with-google)). Each login is a *session*; you can see them and end them:
 
 ```bash
 crabploy user add dev                      # a Developer; an Admin or the Owner runs this; it asks for the password
@@ -73,4 +73,4 @@ Three roles: **Owner**, **Admin** and **Developer**. The full table, inviting pe
 Every write is recorded in an audit log: `crabploy audit --since 1h`. Secrets never appear in it.
 
 > [!NOTE]
-> ✅ Tested through the real binaries: two machines logging in as one user, one session ended while the other keeps working, a key rolled with a grace period (both secrets work, then only the new one), and a search of the daemon's log, database files, a backup archive and every list output for any secret. 🟡 Not yet tested on a public server. A browser-based login (device code) is not built.
+> ✅ Tested through the real binaries: two machines logging in as one user, one session ended while the other keeps working, a key rolled with a grace period (both secrets work, then only the new one), and a search of the daemon's log, database files, a backup archive and every list output for any secret. 🟡 Not yet tested on a public server. Sign in with Google (a browser sign-in with a code, which also works over SSH) is built; see [Roles](/roles#-sign-in-with-google).

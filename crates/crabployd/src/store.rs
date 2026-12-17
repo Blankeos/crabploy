@@ -318,6 +318,14 @@ ALTER TABLE deploys ADD COLUMN build_rev INTEGER NOT NULL DEFAULT 0;
 -- Who made a deploy, for `crabploy ls` (the username that called deploy, rollback or restart).
 ALTER TABLE deploys ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
 ",
+    "
+-- Sign in with Google (ADR 0032): the invited email, and the provider's stable subject id once
+-- the account has signed in with it. An account may have no password (an empty hash).
+ALTER TABLE users ADD COLUMN email TEXT;
+ALTER TABLE users ADD COLUMN oidc_sub TEXT;
+CREATE UNIQUE INDEX users_email ON users (lower(email)) WHERE email IS NOT NULL;
+CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL;
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -816,6 +824,27 @@ pub struct UserRow {
     pub password_hash: String,
     pub created_at: i64,
     pub last_login: Option<i64>,
+    /// The invited email, used once to link a Google sign-in (ADR 0032).
+    pub email: Option<String>,
+    /// The identity provider's stable subject id, once linked.
+    pub oidc_sub: Option<String>,
+}
+
+impl UserRow {
+    /// An account made for Google sign-in only has an empty password hash.
+    pub fn has_password(&self) -> bool {
+        !self.password_hash.is_empty()
+    }
+}
+
+/// What `crabployd auth google set` stores. The client secret is sealed with the master key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OidcSettings {
+    pub provider: String,
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -881,8 +910,12 @@ fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
         password_hash: r.get(2)?,
         created_at: r.get(3)?,
         last_login: r.get(4)?,
+        email: r.get(5)?,
+        oidc_sub: r.get(6)?,
     })
 }
+
+const USER_COLS: &str = "username, role, password_hash, created_at, last_login, email, oidc_sub";
 
 const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked, ip, user_agent, rolled_from, ttl_days";
 
@@ -1000,7 +1033,7 @@ impl Store {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn
             .query_row(
-                "SELECT username, role, password_hash, created_at, last_login FROM users WHERE username = ?1",
+                &format!("SELECT {USER_COLS} FROM users WHERE username = ?1"),
                 [username],
                 user_row,
             )
@@ -1009,9 +1042,7 @@ impl Store {
 
     pub fn list_users(&self) -> Result<Vec<UserRow>> {
         let conn = self.conn.lock().expect("store lock");
-        let mut st = conn.prepare(
-            "SELECT username, role, password_hash, created_at, last_login FROM users ORDER BY username",
-        )?;
+        let mut st = conn.prepare(&format!("SELECT {USER_COLS} FROM users ORDER BY username"))?;
         let rows = st
             .query_map([], user_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1096,6 +1127,122 @@ impl Store {
              WHERE kind = 'api_key' AND owner = ?1 AND role = 'admin' AND revoked = 0",
             [owner],
         )?)
+    }
+
+    /// The account invited with (or set to) this email, compared without case.
+    pub fn get_user_by_email(&self, email: &str) -> Result<Option<UserRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!("SELECT {USER_COLS} FROM users WHERE lower(email) = lower(?1)"),
+                [email],
+                user_row,
+            )
+            .optional()?)
+    }
+
+    /// The account linked to this provider subject id.
+    pub fn get_user_by_sub(&self, sub: &str) -> Result<Option<UserRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!("SELECT {USER_COLS} FROM users WHERE oidc_sub = ?1"),
+                [sub],
+                user_row,
+            )
+            .optional()?)
+    }
+
+    /// Set (or clear) an account's email. `Ok(Err(Exists))` when another account has it.
+    /// Changing the email also unlinks a Google identity, so the new address must sign in again.
+    pub fn set_email(
+        &self,
+        username: &str,
+        email: Option<&str>,
+    ) -> Result<std::result::Result<bool, Exists>> {
+        let conn = self.conn.lock().expect("store lock");
+        match conn.execute(
+            "UPDATE users SET email = ?2,
+                    oidc_sub = CASE WHEN lower(coalesce(email, '')) = lower(coalesce(?2, '')) THEN oidc_sub ELSE NULL END
+             WHERE username = ?1",
+            params![username, email],
+        ) {
+            Ok(n) => Ok(Ok(n > 0)),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Ok(Err(Exists))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Link a provider subject id to an account that has none yet. False when the account is
+    /// missing or already linked (to anyone).
+    pub fn link_sub(&self, username: &str, sub: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE users SET oidc_sub = ?2 WHERE username = ?1 AND oidc_sub IS NULL",
+            params![username, sub],
+        )? > 0)
+    }
+
+    pub fn unlink_sub(&self, username: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE users SET oidc_sub = NULL WHERE username = ?1 AND oidc_sub IS NOT NULL",
+            [username],
+        )? > 0)
+    }
+
+    /// Owners that have a password (so they can sign in without Google).
+    pub fn owners_with_password(&self) -> Result<i64> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE role = 'owner' AND password_hash <> ''",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    const OIDC_KEY: &'static str = "oidc_google";
+
+    /// The Google sign-in settings, with the client secret unsealed.
+    pub fn oidc_get(&self) -> Result<Option<OidcSettings>> {
+        let Some(text) = self.meta_get(Self::OIDC_KEY)? else {
+            return Ok(None);
+        };
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| StoreError::Corrupt(format!("oidc settings: {e}")))?;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+        let secret = self
+            .cipher
+            .open_text(Self::OIDC_KEY, &s("client_secret"))
+            .map_err(|e| StoreError::Corrupt(format!("oidc settings: {e}")))?
+            .unwrap_or_default();
+        Ok(Some(OidcSettings {
+            provider: s("provider"),
+            issuer: s("issuer"),
+            client_id: s("client_id"),
+            client_secret: secret,
+            updated_at: v.get("updated_at").and_then(|x| x.as_i64()).unwrap_or(0),
+        }))
+    }
+
+    pub fn oidc_set(&self, o: &OidcSettings) -> Result<()> {
+        let v = serde_json::json!({
+            "provider": o.provider,
+            "issuer": o.issuer,
+            "client_id": o.client_id,
+            "client_secret": self.cipher.seal_text(Self::OIDC_KEY, &o.client_secret),
+            "updated_at": o.updated_at,
+        });
+        self.meta_set(Self::OIDC_KEY, &v.to_string())
+    }
+
+    pub fn oidc_remove(&self) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute("DELETE FROM meta WHERE key = ?1", [Self::OIDC_KEY])? > 0)
     }
 
     pub fn touch_login(&self, username: &str) -> Result<()> {

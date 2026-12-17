@@ -100,12 +100,15 @@ pub enum Route {
     Destroy { app: String },
     Cleanup,
     Login,
+    LoginDevice,
+    LoginDevicePoll,
     Logout,
     WhoAmI,
     Users,
     UserOne { name: String },
     UserPassword { name: String },
     UserRole { name: String },
+    UserEmail { name: String },
     OwnerTransfer,
     Keys,
     KeyOne { id: String },
@@ -168,6 +171,8 @@ pub fn route(method: &Method, path: &str) -> Route {
         },
         (["cleanup"], &Method::POST) => Route::Cleanup,
         (["login"], &Method::POST) => Route::Login,
+        (["login", "device"], &Method::POST) => Route::LoginDevice,
+        (["login", "device", "poll"], &Method::POST) => Route::LoginDevicePoll,
         (["logout"], &Method::POST) => Route::Logout,
         (["whoami"], &Method::GET) => Route::WhoAmI,
         (["users"], &Method::GET | &Method::POST) => Route::Users,
@@ -178,6 +183,9 @@ pub fn route(method: &Method, path: &str) -> Route {
             name: name.to_string(),
         },
         (["users", name, "role"], &Method::PUT) => Route::UserRole {
+            name: name.to_string(),
+        },
+        (["users", name, "email"], &Method::PUT) => Route::UserEmail {
             name: name.to_string(),
         },
         (["owner", "transfer"], &Method::POST) => Route::OwnerTransfer,
@@ -202,6 +210,8 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["status"]
             | ["cleanup"]
             | ["login"]
+            | ["login", "device"]
+            | ["login", "device", "poll"]
             | ["logout"]
             | ["whoami"]
             | ["users"]
@@ -227,7 +237,7 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["keys", _]
             | ["sessions", _]
             | ["keys", _, "roll"]
-            | ["users", _, "password" | "sessions" | "role"],
+            | ["users", _, "password" | "sessions" | "role" | "email"],
             _,
         ) => Route::MethodNotAllowed,
         _ => Route::NotFound,
@@ -264,6 +274,9 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::Job { .. } => Some(Action::ServerAdmin),
         Route::Health
         | Route::Login
+        | Route::LoginDevice
+        | Route::LoginDevicePoll
+        | Route::UserEmail { .. }
         | Route::Logout
         | Route::WhoAmI
         | Route::UserPassword { .. }
@@ -298,6 +311,10 @@ fn result_for(status: StatusCode) -> &'static str {
 }
 
 pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<ApiBody> {
+    // the Google sign-in pages (ADR 0032): HTML for a browser, no token
+    if crate::oidc::is_web_path(req.uri().path()) {
+        return crate::oidc::web(state, req).await;
+    }
     let route_ = route(req.method(), req.uri().path());
     match route_ {
         Route::Health => {
@@ -317,6 +334,8 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         }
         // The one route that works without a token: it is how you get one.
         Route::Login => return accounts::login(state, req).await,
+        Route::LoginDevice => return crate::oidc::device_start(state, req).await,
+        Route::LoginDevicePoll => return crate::oidc::device_poll(state, req).await,
         _ => {}
     }
     // Everything else needs a valid token. Check it before even saying "wrong method".
@@ -384,6 +403,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::EnvChange { app } => envs::change(state.clone(), &who, &ip, app, req).await,
         Route::EnvOne { app, key } => envs::get(&state, &who, &ip, app, key, query.as_deref()),
         Route::UserRole { name } => accounts::set_role(state.clone(), &who, &ip, name, req).await,
+        Route::UserEmail { name } => accounts::set_email(state.clone(), &who, &ip, name, req).await,
         Route::OwnerTransfer => accounts::transfer_owner(state.clone(), &who, &ip, req).await,
         Route::Keys if req.method() == Method::GET => accounts::list_keys(&state, query.as_deref()),
         Route::Keys => accounts::add_key(state.clone(), &who, &ip, req).await,

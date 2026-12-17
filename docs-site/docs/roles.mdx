@@ -34,6 +34,7 @@ A read-only **Viewer** role may come later.
 
 ```bash
 crabploy user add dev                          # a Developer (the default); it asks for a password
+crabploy user add dana@example.com             # invite by email: she signs in with Google, no password
 crabploy user add ada --role admin             # an Admin (Owner only)
 crabploy user set-role dev admin               # change a role (Owner only); applies on their next request
 crabploy user ls                               # who has which role
@@ -55,21 +56,59 @@ It needs a login session (not an API key) and the Owner's password, and the swap
 
 ## 🔑 Sign in with Google
 
-<span className="fp-chip fp-chip--planned">Planned</span>
+<span className="fp-chip fp-chip--now">Available</span>
 
-**Easy, and passwordless if you want it.** Once the Owner connects their own Google OAuth client, invited people sign in with Google and never set a password:
+**Easy, and passwordless if you want it.** Connect your own Google OAuth client once, then invite people by email. They sign in with Google and never set a password.
+
+**1. On the server, once (Owner):**
 
 ```bash
-crabploy auth google set                         # Owner, once: prints the redirect URL, asks for the client ID and secret
-crabploy user add dev@example.com --role developer   # invite by email: nothing is sent, no password is asked for
-crabploy login https://deploy.example.com        # opens the browser, pick your Google account, done
+sudo crabployd auth google set --client-id 1234-abc.apps.googleusercontent.com
+# prints the redirect URI to register in Google, then asks for the client secret (hidden)
 ```
 
-- 🔒 **Invite-only.** A Google account works only if its verified email was invited. An optional allowed-domain setting can let a whole Google Workspace domain in as Developers.
-- 🧭 **Same roles, same sessions.** Google only replaces the password step; roles, sessions and API keys for CI do not change.
-- 🛟 **No lock-out.** If Google is down or misconfigured, `crabployd reset-admin --username <name>` on the server always gets the Owner back in.
+**2. Invite by email:**
 
-The design is written up in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md). Nothing here is built yet.
+```bash
+crabploy user add dev@example.com --role developer   # nothing is sent, no password is asked for
+crabploy user email carlo dev@example.com            # or give an existing account its Google email
+```
+
+**3. They log in:**
+
+```bash
+crabploy login https://deploy.example.com
+```
+
+```text
+Sign in with Google in the browser that just opened, or here:
+  https://deploy.example.com/login/device?code=K7M2Q-XW4RD
+Your code: K7M2Q-XW4RD  (check that the page shows the same code)
+Waiting... (type p and Enter to use a password instead)
+Logged in to https://deploy.example.com as carlo (developer).
+```
+
+The link works on any device, so it also works over SSH: open it on your phone. `--password` skips Google, `--google` asks for it explicitly.
+
+### Set up the Google client
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** of type **Web application**.
+2. Under **Authorized redirect URIs**, add the exact URI `auth google set` prints: `https://deploy.example.com/auth/oidc/google/callback`.
+3. On the **OAuth consent screen** (Google Auth Platform), choose External or Internal. Sign-in only asks for `openid email profile`, which needs no Google verification; you can leave it in Testing or publish it.
+4. Run `sudo crabployd auth google set --client-id <id>` and paste the client secret.
+5. Invite people with `crabploy user add <email>`.
+
+`sudo crabployd auth google show` prints the client ID and the redirect URI (never the secret). Setting it again rotates the secret. `sudo crabployd auth google remove` turns it off.
+
+### What to know
+
+- 🔒 **Invite-only.** A Google account gets in only if its **verified** email was invited. On the first sign-in the account is tied to Google's permanent account ID, so a later email change at Google does not lock anyone out, and someone else who takes over the address cannot take over the account.
+- 🌐 **Needs your own domain.** Google only redirects to HTTPS on a real domain, so a server on a generated `sslip.io` address or an IP cannot use it.
+- 🧭 **Same roles, same sessions.** Google only replaces the password step. Roles, `crabploy session ls`, and API keys for CI do not change. The audit log records `login.google`.
+- 🔐 **The client secret is encrypted** on the server with its master key and travels inside the encrypted backups. It is never printed or logged.
+- 🛟 **No lock-out.** Anyone can add a password later with `crabploy user passwd`. If Google is down or misconfigured, `sudo crabployd reset-admin --username <name>` on the server gets the Owner back in. `auth google remove` refuses to leave every Owner without a password unless you pass `--yes`.
+
+The design is in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md).
 
 ## 🚫 When a role is not enough
 

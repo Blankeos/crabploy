@@ -1,6 +1,6 @@
 //! The server never holds a usable secret (ADR 0010). After logins, API keys, rolls, revokes and
 //! password changes, every secret that was ever handed out (session tokens, API keys, rolled
-//! keys, passwords, the setup code) must be absent from: the SQLite store on disk (database,
+//! keys, passwords, the setup code, the Google sign-in client secret) must be absent from: the SQLite store on disk (database,
 //! write-ahead log and shared memory files), a snapshot of it, the backup state archive, the
 //! API's list and audit answers, and the daemon's log output.
 //!
@@ -75,6 +75,23 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
         PASSWORD3.into(),
         KEY.into(), // the bootstrap key (its hash is in the config, never the key)
     ];
+    // the Google sign-in client secret (ADR 0032): stored sealed with the master key
+    let google_secret = "GOCSPX-never-in-the-clear-0123456789";
+    state
+        .store
+        .oidc_set(&crabployd::store::OidcSettings {
+            provider: "google".into(),
+            issuer: "https://accounts.google.com".into(),
+            client_id: "id.apps.googleusercontent.com".into(),
+            client_secret: google_secret.into(),
+            updated_at: 1,
+        })
+        .unwrap();
+    assert_eq!(
+        state.store.oidc_get().unwrap().unwrap().client_secret,
+        google_secret
+    );
+    secrets.push(google_secret.into());
     let login = |body: serde_json::Value| async move {
         let r = call(
             addr,
