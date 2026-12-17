@@ -41,7 +41,10 @@ async fn proxy_for_a(limits: Limits, router_opts: RouterOpts) -> (Proxy, Backend
 /// Send raw bytes, read until the proxy closes or `wait` passes; returns what came back.
 async fn raw(addr: std::net::SocketAddr, bytes: &[u8], wait: Duration) -> String {
     let mut s = TcpStream::connect(addr).await.unwrap();
-    s.write_all(bytes).await.unwrap();
+    // The proxy may refuse and close before it has read everything (an oversized head): the
+    // write then fails with a reset, which is a refusal, not a test failure. What came back, if
+    // anything, is still read below.
+    let _ = s.write_all(bytes).await;
     let mut out = Vec::new();
     let _ = tokio::time::timeout(wait, s.read_to_end(&mut out)).await;
     String::from_utf8_lossy(&out).into_owned()

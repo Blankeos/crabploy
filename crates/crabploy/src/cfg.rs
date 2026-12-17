@@ -441,8 +441,15 @@ mod tests {
     use super::*;
 
     fn tmp() -> Store {
-        let dir =
-            std::env::temp_dir().join(format!("crabploy-cfg-{}-{}", std::process::id(), nanos()));
+        // the clock alone is not enough: on macOS it moves in microseconds, and tests run in
+        // parallel threads of one process
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "crabploy-cfg-{}-{}-{n}",
+            std::process::id(),
+            nanos()
+        ));
         Store::new(dir)
     }
     fn nanos() -> u128 {
