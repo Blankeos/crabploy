@@ -21,9 +21,13 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
   const [filtering, setFiltering] = useState(false);
   const seen = useRef(new Set<string>());
   const gen = useRef(0);
+  // the filter now on screen: a page asked for under another filter is never shown
+  const showing = useRef("");
+  const filter = `${kind}|${app}|${actor}`;
 
   const more = useCallback(
     async (reset: boolean) => {
+      if (!reset && showing.current !== filter) return;
       const g = reset ? ++gen.current : gen.current;
       // a new filter never shows the old list under it, even for a moment
       if (reset) {
@@ -34,7 +38,7 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
       try {
         const before = reset ? undefined : entries.at(-1)?.id;
         const r = await api.audit({ kind, app: app || undefined, actor: actor || undefined, before, limit: PAGE });
-        if (g !== gen.current) return; // a newer filter took over
+        if (g !== gen.current || showing.current !== filter) return; // a newer filter took over
         r.entries.forEach((e) => e.actor !== "-" && seen.current.add(e.actor));
         setEntries((old) => (reset ? r.entries : [...old, ...r.entries]));
         setDone(r.entries.length < PAGE);
@@ -45,12 +49,15 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
         if (g === gen.current) setBusy(false);
       }
     },
-    [kind, app, actor, entries],
+    [kind, app, actor, entries, filter],
   );
 
   // a new filter starts again from the newest
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => void more(true), [kind, app, actor]);
+  useEffect(() => {
+    showing.current = filter;
+    void more(true);
+  }, [filter]);
 
   // load the next page when the end of the list comes into view
   const end = useRef<HTMLDivElement>(null);
