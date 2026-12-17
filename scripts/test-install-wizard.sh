@@ -78,27 +78,39 @@ wiz docker-declined "$IP" n
 { [ $rc != 0 ] && has "$text" "Install Docker now" && has "$text" "Docker is missing or not running"; } && ok "declining Docker stops with the exact fix, installs nothing" || bad "declined Docker (exit $rc)" "$text"
 vm test ! -e /etc/crabploy/server.toml && ok "nothing was written" || bad "files were written after a declined Docker"
 
-echo "== wizard: free generated address, admin made on the laptop, no backup hint"
-wiz generated-laptop "$IP" y 1 1 n y
-{ [ $rc = 0 ] && has "$text" "Where will your server live?" && has "$text" "Your first admin" && has "$text" "Ready to install"; } && ok "the wizard asked its questions in order and finished" || bad "generated + laptop admin (exit $rc)" "$text"
+echo "== wizard: free generated address, admin account created here with a typed password, no backup hint"
+PW="correct-horse-42"
+# a too-short password, then two that do not match, then the same one twice
+wiz generated-own-password "$IP" y 1 carlo short "$PW" wrong-horse-42 "$PW" "$PW" n y
+{ [ $rc = 0 ] && has "$text" "Where will your server live?" && has "$text" "Create your admin account" && has "$text" "Ready to install"; } && ok "the wizard asked its questions in order and finished" || bad "generated + own password (exit $rc)" "$text"
+has "$text" "at least 10 characters" && has "$text" "do not match" && ok "a short password and a mismatch are refused, then accepted" || bad "password checks" "$text"
+has "$text" "created the admin account carlo (the Owner)" && ok "the account was created on the server as the Owner" || bad "no admin account created" "$text"
+{ ! has "$text" "$PW" && ! has "$text" "wrong-horse-42" && ! has "$text" "): short"; } && ok "no typed password ever appears in the terminal" || bad "a password was echoed" "$text"
 has "$text" "deploy.203-0-113-10.sslip.io" && ok "the address was generated from the public IP" || bad "no generated address" "$text"
-has "$text" "login https://deploy.203-0-113-10.sslip.io --code " && ok "the last screen has the laptop line with a one-time code" || bad "no laptop line with a code" "$text"
+{ has "$text" "1. Install the CLI:     curl -fsSL $base/crabploy-installer.sh | sh" && has "$text" "2. In a new terminal:   crabploy login https://deploy.203-0-113-10.sslip.io" && ! has "$text" "--code"; } && ok "the last screen has the two plain laptop steps, no code" || bad "laptop steps" "$text"
 ! has "$text" "backup init" && ok "no backup hint when it was declined" || bad "backup hint shown after declining" "$text"
 vm sh -c 'curl -fsS http://127.0.0.1:8787/v1/health >/dev/null' && ok "the daemon answers" || bad "the daemon does not answer"
 vm systemctl is-active crabployd >/dev/null && ok "systemd reports the service active" || bad "service not active"
 [ "$(vm stat -c %U /var/lib/crabploy)" = crabploy ] && ok "the data folder belongs to the service user" || bad "wrong owner for /var/lib/crabploy"
+if [ -n "$client" ]; then
+  vm sh -c "mkdir -p /tmp/cb && cd /tmp/cb && curl -fsS $base/$client | tar -xz && install -m 0755 \$(find . -name crabploy -type f | head -n1) /usr/local/bin/crabploy" >/dev/null 2>&1
+  who="$(printf '%s\n' "$PW" | vm sh -c 'HOME=/tmp/h1 crabploy login http://127.0.0.1:8787 --username carlo --password-stdin >/dev/null 2>&1 && HOME=/tmp/h1 crabploy whoami' 2>&1)"
+  has "$who" "carlo" && has "$who" "owner" && ok "the laptop login works with the typed username and password (Owner)" || bad "login with the typed password failed" "$who"
+fi
+out="$(printf 'another-pass-99\n' | vm runuser -u crabploy -- crabployd create-owner --username zed --config /etc/crabploy/server.toml 2>&1)"; rc2=$?
+{ [ $rc2 != 0 ] && has "$out" "already has an Owner (carlo)"; } && ok "create-owner refuses a second Owner" || bad "create-owner made a second Owner (exit $rc2)" "$out"
 
 echo "== wizard: running it again offers the upgrade and keeps the key"
 wiz rerun-upgrade "$IP" y
-{ [ $rc = 0 ] && has "$text" "already installed here" && has "$text" "is already installed" && ! has "$text" "--code" && ! has "$text" "Ready to install"; } && ok "re-run: upgrade offered, same version, no new key, no second question" || bad "re-run upgrade (exit $rc)" "$text"
+{ [ $rc = 0 ] && has "$text" "already installed here" && has "$text" "is already installed" && ! has "$text" "--code" && ! has "$text" "Ready to install" && ! has "$text" "Create your admin account"; } && ok "re-run: upgrade offered, same version, no new key, the account step is skipped" || bad "re-run upgrade (exit $rc)" "$text"
 wiz rerun-no "$IP" n
 { [ $rc = 0 ] && has "$text" "Nothing changed"; } && ok "re-run, answering no: nothing changes" || bad "re-run, no (exit $rc)" "$text"
 
-echo "== wizard: my own domain, admin made here, backup hint"
+echo "== wizard: my own domain, a generated password shown once, backup hint"
 plain purge uninstall --purge --yes
 { [ $rc = 0 ] && vm test ! -d /etc/crabploy; } && ok "purged for the next scenario" || bad "purge (exit $rc)" "$text"
-wiz domain-admin-here "$IP" 2 deploy.example.test me@example.test c 2 bob y y
-{ [ $rc = 0 ] && has "$text" "https://deploy.example.test (your domain)" && has "$text" "created the admin bob" && has "$text" "username  bob" && has "$text" "password  "; } && ok "own domain and an admin created here, with a password shown once" || bad "domain + admin here (exit $rc)" "$text"
+wiz domain-generated-password "$IP" 2 deploy.example.test me@example.test c bob "" y y
+{ [ $rc = 0 ] && has "$text" "https://deploy.example.test (your domain)" && has "$text" "created the admin account bob (the Owner)" && has "$text" "username  bob" && has "$text" "password  " && has "$text" "Save this password now"; } && ok "own domain; Enter at the password question generates one, shown once" || bad "domain + generated password (exit $rc)" "$text"
 has "$text" "Point an A record for your domain at this server (203.0.113.10) first" && has "$text" "doesn't point to this server yet" && ok "the domain step says to point DNS first, and the check says it does not yet (the test domain does not resolve)" || bad "no DNS note or check" "$text"
 has "$text" "crabploy backup init" && ok "the backup hint is on the last screen" || bad "no backup hint" "$text"
 vm grep -q '^host = "deploy.example.test"' /etc/crabploy/server.toml && vm grep -q 'me@example.test' /etc/crabploy/server.toml && ok "the config has the domain and the email" || bad "config is missing the domain or email"
@@ -106,22 +118,22 @@ if [ -n "$client" ]; then
   pw="$(printf '%s\n' "$text" | sed -n 's/^  password  //p' | head -n1)"
   vm sh -c "mkdir -p /tmp/cb && cd /tmp/cb && curl -fsS $base/$client | tar -xz && install -m 0755 \$(find . -name crabploy -type f | head -n1) /usr/local/bin/crabploy" >/dev/null 2>&1
   who="$(printf '%s' "$pw" | vm sh -c 'HOME=/tmp/h2 crabploy login http://127.0.0.1:8787 --username bob --password-stdin >/dev/null 2>&1 && HOME=/tmp/h2 crabploy whoami' 2>&1)"
-  has "$who" "bob (admin)" && ok "the admin created by the wizard can log in with the shown password" || bad "login with the shown password failed" "$who"
+  has "$who" "bob" && has "$who" "owner" && ok "the admin created by the wizard can log in with the shown password" || bad "login with the shown password failed" "$who"
 fi
 
 echo "== wizard: wrong answers are caught and cancelling installs nothing"
 plain purge2 uninstall --purge --yes
-wiz bad-answers "$IP" 9 2 nope deploy.example.test "" c 1 n n
+wiz bad-answers "$IP" 9 2 nope deploy.example.test "" c "" "" n n
 { [ $rc = 0 ] && has "$text" "type a number from 1 to 2" && has "$text" "'nope' does not look like a domain name"; } && ok "a bad menu number and a bad domain are refused with a plain message, then accepted" || bad "bad answers (exit $rc)" "$text"
 plain purge3 uninstall --purge --yes
-wiz declined-at-the-end "$IP" 1 1 n n
+wiz declined-at-the-end "$IP" 1 "" "" n n
 { [ $rc = 0 ] && has "$text" "Nothing was installed" && vm test ! -e /etc/crabploy/server.toml; } && ok "answering no at the summary installs nothing" || bad "declined at the summary (exit $rc)" "$text"
 wiz ctrl-d "$IP" 1 EOF
 { [ $rc != 0 ] && has "$text" "cancelled" && vm test ! -e /etc/crabploy/server.toml; } && ok "Ctrl-D cancels and installs nothing" || bad "Ctrl-D (exit $rc)" "$text"
 
 echo "== never asks: flags, --yes, no terminal"
 wiz flags-in-a-terminal "$IP --host deploy.example.test"
-{ [ $rc = 0 ] && ! has "$text" "Choose" && ! has "$text" "Install now?" && has "$text" "login https://deploy.example.test --code "; } && ok "with --host in a real terminal it asks nothing" || bad "--host in a terminal (exit $rc)" "$text"
+{ [ $rc = 0 ] && ! has "$text" "Choose" && ! has "$text" "Install now?" && has "$text" "crabploy login https://deploy.example.test --code " && has "$text" "No admin account was made"; } && ok "with --host in a real terminal it asks nothing; without --admin it falls back to a one-time code" || bad "--host in a terminal (exit $rc)" "$text"
 plain purge4 uninstall --purge --yes
 wiz yes-no-host "$IP --yes"
 { [ $rc != 0 ] && has "$text" "no host was given" && ! has "$text" "Choose"; } && ok "--yes without a host in a terminal: fails, asks nothing" || bad "--yes without host (exit $rc)" "$text"
@@ -130,6 +142,17 @@ plain flags-no-terminal --host deploy.example.test --admin carol $IP
 plain purge5 uninstall --purge --yes
 plain flags-admin --host deploy.example.test --admin carol $IP
 { [ $rc = 0 ] && has "$text" "username  carol" && has "$text" "password  "; } && ok "--admin NAME creates the admin without any question" || bad "--admin (exit $rc)" "$text"
+plain purge6 uninstall --purge --yes
+vm sh -c 'printf "%s\n" file-pass-1234 > /tmp/pw && chmod 600 /tmp/pw'
+plain flags-admin-file --host deploy.example.test --admin dave --admin-password-file /tmp/pw $IP
+{ [ $rc = 0 ] && has "$text" "username  dave" && ! has "$text" "password  " && ! has "$text" "file-pass-1234" && ! has "$text" "--code"; } && ok "--admin with --admin-password-file: the account is made with that password, nothing printed" || bad "--admin-password-file (exit $rc)" "$text"
+plain purge7 uninstall --purge --yes
+n=$((n+1))
+text="$(vm env CRABPLOY_BASE_URL="$base" sh -c 'curl -fsSL "$CRABPLOY_BASE_URL/install-server.sh" -o /tmp/inst.sh && printf "%s\n" stdin-pass-5678 | sh /tmp/inst.sh --host deploy.example.test --admin erin --admin-password-stdin --public-ip 203.0.113.10 --no-tls-wait' 2>&1)"; rc=$?
+[ -z "$OUT" ] || printf '%s\n' "$text" > "$OUT/$(printf '%02d' "$n")-flags-admin-stdin.txt"
+{ [ $rc = 0 ] && has "$text" "username  erin" && ! has "$text" "stdin-pass-5678"; } && ok "--admin-password-stdin (script run from a file) creates the account, password never printed" || bad "--admin-password-stdin (exit $rc)" "$text"
+plain short-pw --host deploy.example.test --admin frank --admin-password-file /dev/null $IP
+{ [ $rc != 0 ] && has "$text" "empty"; } && ok "an empty password file is refused" || bad "empty password file (exit $rc)" "$text"
 plain bad-admin --host deploy.example.test --admin 'Bad Name' $IP
 { [ $rc != 0 ] && has "$text" "not a valid username"; } && ok "an invalid --admin name is refused" || bad "invalid --admin (exit $rc)" "$text"
 plain help --help

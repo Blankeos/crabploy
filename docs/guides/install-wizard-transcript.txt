@@ -1,6 +1,7 @@
 # What the install wizard looks like. A real run in a throwaway Debian machine (scripts/test-install-wizard.sh),
-# answers typed at each question: Docker yes, generated address, admin on the laptop, no backup hint, install.
-# The version and the setup code are from a test build; the address is a documentation IP.
+# answers typed at each question: Docker yes, generated address, username carlo, a too-short password, two that
+# do not match, then the same one twice (the passwords are typed without echo, so the terminal shows nothing),
+# no backup hint, install. The version is a test build; the address is a documentation IP.
 
 🦀 Crabploy server setup
    A few questions, then it is installed. Press Enter to accept the answer in [brackets].
@@ -23,11 +24,17 @@ Installing Docker with get.docker.com (this takes a minute) ...
   Choose [1] 1
   ✓ generated address: the name is made from 203.0.113.10, so no DNS record is needed
 
-▸ Your first admin
-  1) Create it on your laptop        you choose the name and password there, with a one-time code
-  2) Create it here, now             I make the account and show you a random password once
-
-  Choose [1] 1
+▸ Create your admin account
+  You log in with it from your laptop. It is the Owner: it can do everything on this server.
+  Username [admin] carlo
+  Password (10+ characters, or Enter to generate one): 
+  ✗ a password needs at least 10 characters
+  Password (10+ characters, or Enter to generate one): 
+  Type it again: 
+  ✗ the two passwords do not match, try again
+  Password (10+ characters, or Enter to generate one): 
+  Type it again: 
+  ✓ password set
 
 ▸ Backups
   Crabploy can send an encrypted daily copy of this server's state to S3-compatible storage
@@ -36,15 +43,16 @@ Installing Docker with get.docker.com (this takes a minute) ...
 
 ▸ Ready to install
   • Server address: a free generated one for 203.0.113.10
-  • First admin: created from your laptop with a one-time code
+  • Admin account: carlo (the Owner), with the password you chose
   • Crabploy runs as a systemd service; apps and the proxy run in Docker
   Install now? [Y/n] y
 
 ▸ Installing
-  ✓ downloaded and checked crabployd 0.0.1 (checksum matches)
-  ✓ installed crabployd 0.0.1
+  ✓ downloaded and checked crabployd 0.0.1 (test build) (checksum matches)
+  ✓ installed crabployd 0.0.1 (test build)
   ✓ the API will be served at deploy.203-0-113-10.sslip.io
   ✓ user, directories, config and systemd unit are in place
+  ✓ created the admin account carlo (the Owner)
 
 ▸ Starting Crabploy
   ✓ crabployd is answering
@@ -52,15 +60,20 @@ Installing Docker with get.docker.com (this takes a minute) ...
 ▸ Done
   ✓ crabployd 0.0.1 is running at https://deploy.203-0-113-10.sslip.io
 
-Paste this on your laptop. It creates the first admin: you choose the username and password.
-The setup code works once.
+Your admin account:
 
-  curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh && "${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://deploy.203-0-113-10.sslip.io --code 9YMJB-859DV
+  username  carlo
+
+On your laptop:
+
+  1. Install the CLI:     curl -fsSL <release-url>/crabploy-installer.sh | sh
+  2. In a new terminal:   crabploy login https://deploy.203-0-113-10.sslip.io
+
+The login asks for the username and password.
 
 Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>
 
 No domain for an app yet? Put  domain = "auto"  in its crabploy.toml: it gets a generated name for 203.0.113.10 (no DNS needed).
-
 
 # ---------------------------------------------------------------------------------------------------
 # Your own domain: the DNS step. The domain step says to point the record first, then the wizard checks

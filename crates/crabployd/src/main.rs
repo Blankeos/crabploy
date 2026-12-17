@@ -1,5 +1,6 @@
 //! `crabployd`: the Crabploy daemon. Subcommands:
 //!   crabployd run  [--config PATH]
+//!   crabployd create-owner --username NAME [--config PATH]   (password on stdin)
 //!   crabployd init --host HOST [--email E] [--config PATH] [--data-dir D] [--no-tls] [--force]
 //!   crabployd --version
 
@@ -14,6 +15,9 @@ USAGE:
   crabployd run  [--config PATH]      run the daemon (default config: /etc/crabploy/server.toml)
   crabployd init --host HOST [--email EMAIL] [--config PATH] [--data-dir DIR] [--public-ip IP] [--no-tls] [--force]
                                       write server.toml; print the bootstrap key and the setup code (once)
+  crabployd create-owner --username NAME [--config PATH]
+                                      create the first account (the Owner); the password is read
+                                      from standard input; refused once an Owner exists
   crabployd reset-admin --username NAME [--config PATH]
                                       set a new random admin password on this server (account created if missing)
   crabployd restore --bucket B --endpoint URL --identity FILE [--access-key K --secret-key S]
@@ -140,6 +144,54 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The first account, made on the server by the install wizard: `crabployd create-owner --username
+/// NAME` reads the password from standard input (first line), so it never shows up in the process
+/// list, the shell history or a log. It becomes the Owner. Refused once an Owner exists, so a
+/// re-run or an upgrade cannot replace the account (`reset-admin` is the recovery path).
+fn create_owner(args: &[String]) -> Result<(), String> {
+    let name = flag(args, "--username").ok_or("--username is required, e.g. --username carlo")?;
+    crabploy_types::valid_username(&name)?;
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| format!("cannot read the password from standard input: {e}"))?;
+    let password = line.trim_end_matches(['\n', '\r']);
+    crabploy_types::valid_password(password)?;
+    let cfg = Config::load(&config_path(args))?;
+    let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
+    if store.count_owners().map_err(|e| e.to_string())? > 0 {
+        let owner = store
+            .owner_name()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        return Err(format!(
+            "this server already has an Owner ({owner}); to set a new password use: crabployd reset-admin --username {owner}"
+        ));
+    }
+    let hash = auth::hash_password(password)?;
+    if store
+        .create_user(&name, crabploy_types::Role::Developer, &hash)
+        .map_err(|e| e.to_string())?
+        .is_err()
+    {
+        return Err(format!("cannot create {name}: the name is taken"));
+    }
+    store.make_owner(&name).map_err(|e| e.to_string())?;
+    // the bootstrap key and the setup code are no longer a way in once an admin exists
+    let _ = store.meta_set("setup_code_spent", "create-owner");
+    let _ = store.add_audit(
+        "local-admin",
+        None,
+        "create-owner",
+        &name,
+        "ok",
+        "account created on the server",
+        None,
+    );
+    println!("Created {name}, the Owner.");
+    Ok(())
+}
+
 /// `crabployd restore`: put a server's state back from an off-server backup. The server must be
 /// stopped. The credentials come from the flags or from `CRABPLOY_BACKUP_ACCESS_KEY` and
 /// `CRABPLOY_BACKUP_SECRET_KEY` (so they need not appear in the shell history).
@@ -199,6 +251,7 @@ fn main() {
         }
         Some("init") => init(&args),
         Some("reset-admin") => reset_admin(&args),
+        Some("create-owner") => create_owner(&args),
         Some("restore") => restore(&args),
         // used by the installer, so the provider name lives in one place (wildcard_dns.rs)
         Some("generated-host") => match (args.get(1), args.get(2)) {

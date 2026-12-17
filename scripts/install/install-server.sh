@@ -16,8 +16,14 @@ Crabploy server installer
 Flags:   --host HOST        the server's address. 'auto' makes a free generated one (no DNS needed).
                             Given, the installer never asks anything (needed the first time without the wizard).
          --email EMAIL      contact address for Let's Encrypt (optional)
-         --admin NAME       create the first admin here, with a random password printed once
-                            (default: a one-time setup code to use on your laptop)
+         --admin NAME       the first account (the Owner), made here. Its password comes from
+                            --admin-password-stdin, --admin-password-file or CRABPLOY_ADMIN_PASSWORD;
+                            without one a strong password is generated and printed once.
+                            (The wizard asks for both. Automated installs without --admin get a
+                            one-time setup code instead, for creating the account from the laptop.)
+         --admin-password-stdin       read the admin password from one line of standard input
+                                      (when the script is run from a file, not piped from curl)
+         --admin-password-file PATH   read the admin password from the first line of PATH
          --version vX.Y     pin a release (default: latest)
          --install-docker   install Docker with get.docker.com if it is missing
          --new-key          make a new bootstrap key and setup code (replaces the old ones)
@@ -33,6 +39,7 @@ Remove:  ... | sudo sh -s -- uninstall            (keeps your data and config)
 Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
              CRABPLOY_DOWNLOAD_TOKEN (a GitHub token, only while the repository is private)
              CRABPLOY_SKIP_DNS_CHECK=1 (same as --skip-dns-check)
+             CRABPLOY_ADMIN_PASSWORD (the --admin password; read once, then removed from the environment)
              NO_COLOR (no colours)
 HELP
 }
@@ -42,6 +49,10 @@ main() {
   repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
   host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0 public_ip=""
   admin="" never_ask=0 verbose=0 wiz=0 want_backups=0 skip_dns=0
+  admin_pw="" admin_pw_stdin=0 admin_pw_file=""
+  # the admin password from the environment is read once and removed, so nothing started from here sees it
+  if [ -n "${CRABPLOY_ADMIN_PASSWORD:-}" ]; then admin_pw="$CRABPLOY_ADMIN_PASSWORD"; fi
+  unset CRABPLOY_ADMIN_PASSWORD
   case "${CRABPLOY_SKIP_DNS_CHECK:-}" in 1|y|yes|true) skip_dns=1 ;; esac
   bin=/usr/local/bin/crabployd
   conf=/etc/crabploy/server.toml
@@ -53,6 +64,8 @@ main() {
       --host) host="${2:-}"; shift 2 ;;
       --email) email="${2:-}"; shift 2 ;;
       --admin) admin="${2:-}"; shift 2 ;;
+      --admin-password-stdin) admin_pw_stdin=1; shift ;;
+      --admin-password-file) admin_pw_file="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
       --install-docker) install_docker=1; shift ;;
       --no-tls-wait) tls_wait=0; shift ;;
@@ -69,6 +82,18 @@ main() {
     esac
   done
   setup_output
+  if [ "$admin_pw_stdin" = 1 ]; then
+    IFS= read -r admin_pw || [ -n "$admin_pw" ] || pre_fail "--admin-password-stdin: nothing on standard input" "Pipe the password in, for example from a file: sudo sh install-server.sh --admin NAME --admin-password-stdin < pw.txt"
+  elif [ -n "$admin_pw_file" ]; then
+    [ -r "$admin_pw_file" ] || pre_fail "cannot read $admin_pw_file" "Check the path given to --admin-password-file."
+    IFS= read -r admin_pw < "$admin_pw_file" || [ -n "$admin_pw" ] || pre_fail "$admin_pw_file is empty" "Put the password on its first line."
+  fi
+  if [ -n "$admin_pw" ] && [ -z "$admin" ]; then
+    pre_fail "an admin password was given without --admin NAME" "Add --admin <username>."
+  fi
+  if [ -n "$admin_pw" ] && [ "${#admin_pw}" -lt 10 ]; then
+    pre_fail "the admin password needs at least 10 characters" "Choose a longer one."
+  fi
 
   # The wizard asks questions only when a person is there to answer them: a terminal can be opened
   # (stdin is the script itself when it is piped from curl, so questions go to /dev/tty), nothing
@@ -207,18 +232,28 @@ main() {
 
   # --- 3. the first admin and backups (first install only) ---------------------------------------
   if [ "$wiz" = 1 ] && [ "$fresh" = 1 ] && [ -z "$admin" ]; then
-    step "Your first admin"
-    say "  1) Create it on your laptop        you choose the name and password there, with a one-time code"
-    say "  2) Create it here, now             I make the account and show you a random password once"
-    choose 1 2
-    if [ "$REPLY" = 2 ]; then
-      n=0
-      while [ -z "$admin" ]; do
-        n=$((n+1)); [ "$n" -le 3 ] || fail "no valid username was given" "Run this again with --admin NAME, or choose the laptop option."
-        ask "Admin username" "admin"
-        if valid_username "$REPLY"; then admin="$REPLY"; else bad "a username uses lowercase letters, digits, dashes, underscores and dots (1 to 32)"; fi
-      done
-    fi
+    step "Create your admin account"
+    say "  You log in with it from your laptop. It is the Owner: it can do everything on this server."
+    # suggest the name of the person who ran sudo, when it is a valid username
+    suggest="admin"
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && valid_username "$SUDO_USER"; then suggest="$SUDO_USER"; fi
+    n=0
+    while [ -z "$admin" ]; do
+      n=$((n+1)); [ "$n" -le 3 ] || fail "no valid username was given" "Run this again, or use --admin NAME."
+      ask "Username" "$suggest"
+      if valid_username "$REPLY"; then admin="$REPLY"; else bad "a username uses lowercase letters, digits, dashes, underscores and dots (1 to 32)"; fi
+    done
+    n=0
+    while :; do
+      n=$((n+1)); [ "$n" -le 3 ] || fail "no password was set" "Run this again; press Enter at the password question to get a generated one."
+      ask_secret "Password (10+ characters, or Enter to generate one)"
+      if [ -z "$REPLY" ]; then admin_pw=""; note "a strong password will be generated and shown once at the end"; break; fi
+      if [ "${#REPLY}" -lt 10 ]; then bad "a password needs at least 10 characters"; continue; fi
+      first="$REPLY"
+      ask_secret "Type it again"
+      if [ "$REPLY" = "$first" ]; then admin_pw="$first"; first=""; ok "password set"; break; fi
+      first=""; bad "the two passwords do not match, try again"
+    done
   fi
   if [ -n "$admin" ] && ! valid_username "$admin"; then
     fail "--admin $admin is not a valid username" "Use lowercase letters, digits, dashes, underscores and dots (1 to 32)."
@@ -234,7 +269,8 @@ main() {
   if [ "$wiz" = 1 ] && [ "$fresh" = 1 ]; then
     step "Ready to install"
     if [ "$auto_host" = 1 ]; then say "  • Server address: a free generated one for $ip_val"; else say "  • Server address: https://$host (your domain)"; fi
-    if [ -n "$admin" ]; then say "  • First admin: $admin, created here with a random password"; else say "  • First admin: created from your laptop with a one-time code"; fi
+    if [ -n "$admin_pw" ]; then say "  • Admin account: $admin (the Owner), with the password you chose"
+    else say "  • Admin account: $admin (the Owner), with a generated password shown once at the end"; fi
     say "  • Crabploy runs as a systemd service; apps and the proxy run in Docker"
     ask_yn "Install now?" y || { say "Nothing was installed."; exit 0; }
   fi
@@ -281,7 +317,7 @@ main() {
   fi
   install -d -m 0700 -o crabploy -g crabploy "$data"
   install -d -m 0755 /etc/crabploy
-  key="" code="" admin_pw=""
+  key="" code=""
   if [ -f "$conf" ] && [ "$new_key" = 0 ]; then
     ok "$conf already exists (this server was set up before; the key is kept)"
   else
@@ -336,12 +372,21 @@ UNIT
 
   # the first admin, made here, before the daemon starts (as the service user, so the data files
   # belong to it). The bootstrap key and the setup code stop working once an admin exists.
+  admin_made=0 admin_pw_shown=""
   if [ -n "$admin" ] && [ -n "$key" ]; then
-    admin_out="$(as_crabploy "$bin" reset-admin --username "$admin" --config "$conf" 2>&1)" \
-      || fail "could not create the admin $admin" "Try by hand: $bin reset-admin --username $admin   ($admin_out)"
-    admin_pw="$(printf '%s\n' "$admin_out" | sed -n 's/.*after logging in): \(.*\)$/\1/p' | head -n1)"
-    [ -n "$admin_pw" ] || fail "the admin was created but its password could not be read" "Set a new one: $bin reset-admin --username $admin"
-    ok "created the admin $admin"
+    if [ -n "$admin_pw" ]; then
+      # the password goes in on standard input (printf is a shell builtin), never on a command line
+      admin_out="$(printf '%s\n' "$admin_pw" | as_crabploy "$bin" create-owner --username "$admin" --config "$conf" 2>&1)" \
+        || fail "could not create the admin $admin" "$admin_out"
+    else
+      admin_out="$(as_crabploy "$bin" reset-admin --username "$admin" --config "$conf" 2>&1)" \
+        || fail "could not create the admin $admin" "Try by hand: $bin reset-admin --username $admin   ($admin_out)"
+      admin_pw_shown="$(printf '%s\n' "$admin_out" | sed -n 's/.*after logging in): \(.*\)$/\1/p' | head -n1)"
+      [ -n "$admin_pw_shown" ] || fail "the admin was created but its password could not be read" "Set a new one: $bin reset-admin --username $admin"
+    fi
+    admin_pw="" admin_out=""
+    admin_made=1
+    ok "created the admin account $admin (the Owner)"
   elif [ -n "$admin" ]; then
     note "--admin only applies to a first setup (or with --new-key); this server already has its accounts"
   fi
@@ -374,29 +419,39 @@ UNIT
   # --- 8. the result ------------------------------------------------------------------------
   step "Done"
   ok "crabployd $("$bin" --version 2>/dev/null | awk '{print $2}') is running at https://$host"
-  inst_line="curl --proto '=https' --tlsv1.2 -LsSf $base/crabploy-installer.sh | sh"
-  cli="\"\${CARGO_HOME:-\$HOME/.cargo}/bin/crabploy\""
-  if [ -n "$admin_pw" ]; then
+  # the laptop: install the CLI, then log in. The installer adds its folder to PATH for NEW
+  # terminals, so the login runs in a new one (or after the `source` line the installer prints).
+  inst_line="curl -fsSL $base/crabploy-installer.sh | sh"
+  laptop_steps() { # laptop_steps LOGIN-ARGS
     say ""
-    say "Your admin account (the password is shown once, change it after logging in):"
+    say "On your laptop:"
+    say ""
+    say "  1. Install the CLI:     $inst_line"
+    say "  2. In a new terminal:   crabploy login https://$host$1"
+  }
+  if [ "$admin_made" = 1 ]; then
+    say ""
+    say "Your admin account:"
     say ""
     say "  username  $admin"
-    say "  password  $admin_pw"
+    if [ -n "$admin_pw_shown" ]; then
+      say "  password  $admin_pw_shown"
+      say ""
+      say "Save this password now: it is shown once. Change it after logging in: crabploy user passwd"
+    fi
+    laptop_steps ""
     say ""
-    say "On your laptop, install the client and log in (it asks for the username and password):"
-    say ""
-    say "  $inst_line && $cli login https://$host"
+    say "The login asks for the username and password."
   elif [ -n "$key" ]; then
-    say ""
     if [ -n "$code" ]; then
-      say "Paste this on your laptop. It creates the first admin: you choose the username and password."
-      say "The setup code works once."
       say ""
-      say "  $inst_line && $cli login https://$host --code $code"
+      say "No admin account was made (an automated install without --admin). The login below creates it:"
+      say "you choose the username and password there. The setup code works once."
+      laptop_steps " --code $code"
     else
-      say "Paste this on your laptop (the key is shown once):"
       say ""
-      say "  $inst_line && $cli login https://$host --token $key"
+      say "No admin account was made. Log in with the bootstrap key (shown once):"
+      laptop_steps " --token $key"
     fi
   else
     say ""
@@ -464,6 +519,19 @@ ask() { # ask QUESTION DEFAULT -> REPLY
   printf '  %s%s%s [%s] ' "$c_bold" "$1" "$c_off" "$2" >/dev/tty
   read_line
   [ -n "$REPLY" ] || REPLY="$2"
+}
+
+ask_secret() { # ask_secret QUESTION -> REPLY, typed without echo
+  # echo off before the prompt shows, so even fast typing (or a paste) is never displayed
+  stty -echo </dev/tty 2>/dev/null || true
+  printf '  %s%s%s: ' "$c_bold" "$1" "$c_off" >/dev/tty
+  if ! IFS= read -r REPLY </dev/tty; then
+    stty echo </dev/tty 2>/dev/null || true
+    printf '\n' >/dev/tty
+    fail "cancelled (no more input)" "Run it again when you are ready."
+  fi
+  stty echo </dev/tty 2>/dev/null || true
+  printf '\n' >/dev/tty
 }
 
 ask_yn() { # ask_yn QUESTION y|n -> exit status 0 for yes

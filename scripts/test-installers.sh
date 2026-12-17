@@ -133,7 +133,7 @@ else
 
   out="$(inst --host deploy.example.test --public-ip 203.0.113.10 --install-docker --no-tls-wait 2>&1)"; rc=$?
   if [ $rc = 0 ]; then ok "fresh install (Docker installed by --install-docker)"; else bad "fresh install (exit $rc)" "$out"; fi
-  has "$out" "crabploy-installer.sh | sh && " && has "$out" "crabploy\" login https://deploy.example.test --code " && ok "prints the laptop line with the one-time setup code" || bad "no laptop line" "$out"
+  has "$out" "crabploy-installer.sh | sh" && has "$out" "crabploy login https://deploy.example.test --code " && ok "prints the laptop line with the one-time setup code" || bad "no laptop line" "$out"
   check "daemon answers on its health endpoint" vm sh -c 'curl -fsS http://127.0.0.1:8787/v1/health'
   v="$(vm crabployd --version 2>&1)"
   has "$v" "aaaa11111111" && ok "installed daemon is stamped: $v" || bad "daemon version" "$v"

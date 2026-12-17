@@ -3,7 +3,7 @@
 Two one-paste installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing anything. Both are safe to re-run: re-running is the upgrade.
 
 - The **client installer** is the shell installer that [cargo-dist](https://axodotdev.github.io/cargo-dist/) generates for every release, the same as for the other Blankeos CLIs.
-- The **server installer** (`install-server.sh`) is ours, because it also sets up systemd, checks Docker and the ports, waits for TLS and creates the setup code for the first admin. It downloads the daemon archive that cargo-dist built.
+- The **server installer** (`install-server.sh`) is ours, because it also sets up systemd, checks Docker and the ports, waits for TLS and creates your admin account (or, for automated installs without `--admin`, a one-time setup code). It downloads the daemon archive that cargo-dist built.
 
 > **Where the commands come from.** The URLs below are the GitHub release of this repository. If the installers move to a domain later, only the base URL changes: `CRABPLOY_BASE_URL` overrides it for the server installer, and the client installer's address is the first part of the line.
 
@@ -17,10 +17,10 @@ In a terminal this is a **wizard**: a few plain questions, each with the answer 
 
 1. **Check this machine.** Linux, systemd, Docker (if it is missing it offers to install it), ports 80 and 443, the public address.
 2. **Where will your server live?** A free generated address (needs no domain and no DNS, uses the public IP) or your own domain (it asks for the domain, and an optional email for certificate notices, then checks where the name points and tells you what to add if it is not this server yet; see [Point your domain first](#-point-your-domain-first)).
-3. **Your first admin.** Create it on your laptop (you choose the name and password there with a one-time setup code, the default), or create it here now (you pick a username and it shows a random password once).
+3. **Create your admin account.** A username (it suggests the name you ran `sudo` as) and a password typed twice without echo, at least 10 characters. Press Enter at the password to get a strong generated one, shown once. The account is the Owner. The password goes to `crabployd create-owner` on standard input, so it never appears in a command line, the shell history or a log.
 4. **Backups.** A short explanation and a yes or no to print the `crabploy backup init` pointer on the last screen. Backups need a login, so they are set up from the laptop.
 5. **Install.** A summary of what will happen, a confirmation, then download (checksum checked), install, start and a health check. Output is short; use `--verbose` to see the Docker install.
-6. **The last screen** has the exact line to paste on your laptop, with the one-time code or the admin's username and password.
+6. **The last screen** has the two laptop steps: install the CLI, then `crabploy login https://<your server>` in a new terminal.
 
 A recorded run is in [`install-wizard-transcript.txt`](install-wizard-transcript.txt).
 
@@ -40,7 +40,7 @@ curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install
   | sudo sh -s -- --host auto
 ```
 
-At the end it prints the exact line to paste on your laptop, with a one-time key.
+At the end it prints the two laptop steps. Without `--admin` there is no account yet, so the login step carries a one-time setup code (`--code`).
 
 ### 🌐 Point your domain first
 
@@ -58,7 +58,7 @@ Without a terminal (`--host`, `--yes`, CI, an agent) the check never asks anythi
 | `--skip-dns-check` | Do not check that your domain points at this server (also `CRABPLOY_SKIP_DNS_CHECK=1`). The install never stops on DNS; this only silences the warning. |
 | `--public-ip IP` | The server's public IPv4, if detection fails (private, loopback and carrier-grade-NAT addresses are refused). |
 | `--email EMAIL` | Contact address for Let's Encrypt. |
-| `--admin NAME` | Create the first admin on the server with a random password shown once (the default is a one-time setup code to use on your laptop). Only on a first setup. |
+| `--admin NAME` | Create the admin account (the Owner) on the server. Only on a first setup. The password comes from `--admin-password-file PATH`, `--admin-password-stdin` (when the script runs from a file, not piped from curl) or `CRABPLOY_ADMIN_PASSWORD` (read once, then removed from the environment); without one a strong password is generated and printed once. Without `--admin`, automated installs print a one-time setup code for the first `crabploy login --code`. |
 | `--yes`, `-y` / `--non-interactive` | Never ask. A missing `--host` is then an error. |
 | `--verbose` | Show the output of the steps (the Docker install). |
 | `--version vX.Y.Z` | Pin a release instead of `latest`. |
@@ -80,14 +80,23 @@ What the installer checks, in order (the wizard shows each as a ✓ or ✗ line)
 
 ## 💻 Client (laptop or CI)
 
-Install `crabploy`, then log in to your server. The server installer prints this as one line with your server address and the one-time setup code filled in; the login asks you to choose the first admin's username and password: Logging in saves the server as a *profile* on your machine, named after its host; log in to more servers the same way, list them with `crabploy profiles` and switch with `crabploy use <name>` (or pick one per command with `--server <host>`).
+Two steps, the same two the server wizard prints at the end with your address filled in. First install `crabploy`:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh \
-  && "${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://deploy.example.com --code <setup-code>
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh
 ```
 
-The installer puts `crabploy` in `$CARGO_HOME/bin` (`~/.cargo/bin` by default), adds that folder to your shell's `PATH` for new terminals, and verifies the archive's checksum. Pin a version with a versioned URL (`.../releases/download/vX.Y.Z/crabploy-installer.sh`). To install to another folder, set `CRABPLOY_INSTALL_DIR`; to leave your shell profile alone, set `CRABPLOY_NO_MODIFY_PATH=1`. Other settings are listed in the installer's `--help`.
+Then, **in a new terminal**, log in with the account the wizard created on the server (it asks for the username and password):
+
+```sh
+crabploy login https://deploy.example.com
+```
+
+Logging in saves the server as a *profile* on your machine, named after its host; log in to more servers the same way, list them with `crabploy profiles` and switch with `crabploy use <name>` (or pick one per command with `--server <host>`).
+
+An automated server install without `--admin` makes no account; it prints a one-time setup code instead, and the first login creates the account: `crabploy login https://deploy.example.com --code <setup-code>` (you choose the username and password there).
+
+The installer puts `crabploy` in `$CARGO_HOME/bin` (`~/.cargo/bin` by default), adds that folder to your shell's `PATH` for new terminals (that is why the login runs in a new one; or run the `source` line the installer prints), and verifies the archive's checksum. The short `curl -fsSL` line is safe: the script itself downloads only over HTTPS and checks the checksum. A short domain such as `crabploy.dev/install` can replace the GitHub URL later; the release files stay the same. Pin a version with a versioned URL (`.../releases/download/vX.Y.Z/crabploy-installer.sh`). To install to another folder, set `CRABPLOY_INSTALL_DIR`; to leave your shell profile alone, set `CRABPLOY_NO_MODIFY_PATH=1`. Other settings are listed in the installer's `--help`.
 
 There is no uninstall command: delete the `crabploy` binary and, to remove your saved servers too, the config folder (`~/.config/crabploy`).
 
@@ -126,4 +135,4 @@ Built by cargo-dist from a `v*` tag (see `docs/guides/releasing.md`):
 
 See the status in `docs/spec/milestone-1-tasks.md` (task Z2). In short: the release workflow builds every target on GitHub runners, and `scripts/test-installers.sh` tests both installers locally, including a throwaway Debian machine for the server. The real one-liners against a real published release are not yet verified.
 
-The wizard has its own test, `scripts/test-install-wizard.sh DIST`. It types answers into a real terminal (a pty, through `expect`) in a throwaway Debian machine and checks the questions, wrong answers, Ctrl-D, the upgrade question, an admin created on the server (and a login with the password it printed), and the paths that must never ask (`--host`, `--yes`, no terminal). Not verified: a real VPS, a real release download, and the real Docker install on other distributions.
+The wizard has its own test, `scripts/test-install-wizard.sh DIST`. It types answers into a real terminal (a pty, through `expect`) in a throwaway Debian machine and checks the questions, wrong answers, Ctrl-D, the upgrade question, the admin account step (a short password and a mismatch refused, a typed password never echoed, a generated one shown once, a login with each), `--admin` with a password file and on standard input, `create-owner` refusing a second Owner, the setup-code fallback without `--admin`, and the paths that must never ask (`--host`, `--yes`, no terminal). Not verified: a real VPS, a real release download, and the real Docker install on other distributions.
