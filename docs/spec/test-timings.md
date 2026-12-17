@@ -78,7 +78,7 @@ They prove what only a real daemon with real containers can (zero failed request
 
 ## Known flaky test
 
-`status_notices_an_app_that_stops_and_one_that_comes_back` (engine.rs) passes alone and sometimes fails in the full run. The cause is in the product, not in the test: `status` (and the proxy route) keep the container address from the deploy, and Docker may give a restarted container a new address, or give a stopped container's address to another container. With many containers starting at once in the full run that happens often. A separate change makes the daemon follow address changes; once it lands this test should stop flaking.
+`status_notices_an_app_that_stops_and_one_that_comes_back` (engine.rs) passes alone and sometimes fails in the full run. The cause is in the product, not in the test: `status` (and the proxy route) keep the container address from the deploy, and Docker may give a restarted container a new address, or give a stopped container's address to another container. With many containers starting at once in the full run that happens often. A separate change (de6436a, "engine: follow containers that come back on a new IP") makes the daemon follow address changes and landed just after this run; the full run after it has not been repeated here.
 
 ## The audit (test-audit skill)
 
