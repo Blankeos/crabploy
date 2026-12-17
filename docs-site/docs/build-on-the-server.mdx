@@ -89,6 +89,18 @@ domain = "shop.example.com"
 
 [Kamal](/compare#why-not-kamal)'s default flow is this third one: build elsewhere, push to a registry, and the servers pull it. Crabploy supports it too, so you can keep that habit. An app can mix them, with one service built on the server and another pulled from a registry.
 
+## 🆚 How Dokploy does it
+
+Read from [Dokploy's docs](https://docs.dokploy.com) on 2026-12-17.
+
+- **Builds on the same server by default.** The docs say: "This is the default. When you install Dokploy, the UI, the builds, and your applications all run on the same server." ([deployment options](https://docs.dokploy.com/docs/core/deployment-options)). That matches option 1.
+- **A dedicated Build Server.** It is for applications, not Docker Compose. It builds, pushes the image to a registry, and the deploy servers pull it. A Docker registry is a prerequisite ([build server](https://docs.dokploy.com/docs/core/remote-servers/build-server)). That is close to option 3.
+- **A pre-built image from a registry.** The Docker provider deploys an image you built elsewhere ([providers](https://docs.dokploy.com/docs/core/providers)). That matches option 3.
+- **Build types.** Nixpacks (the default), Railpack, Dockerfile, Heroku and Paketo buildpacks, and Static. Crabploy builds Dockerfiles only for now.
+- **Option 2 is not documented.** We found no documented way to build in CI or on a laptop and push the image straight to the server without a registry. Its auto-deploy webhooks and API trigger a deploy, and the zip upload sends source that Dokploy builds ([auto deploy](https://docs.dokploy.com/docs/core/auto-deploy)). The CLI and API reference pages were not read, so we only say "not documented". Pushing straight to the server is Crabploy's own addition.
+
+💡 **Later idea, not planned:** a dedicated build node, like Dokploy's Build Server, could fit the [nodes](/failover) Crabploy has in mind.
+
 ## 1. Build on the server
 
 Have a Dockerfile? You do not need a registry. Put `build` in the file and `crabploy deploy` sends your folder to the server, which builds the image there and swaps it in.
