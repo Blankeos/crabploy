@@ -112,7 +112,7 @@ jobs:
           command -v crabploy
           test "$CRABPLOY_SERVER" = "http://127.0.0.1:8787"
           test -n "$CRABPLOY_TOKEN"
-          crabploy whoami --json | jq -e '.role == "admin"'
+          crabploy whoami --json | jq -e '.role == "member" and .kind == "api_key"'
           # the key never appears in a command's output
           if crabploy whoami --json | grep -F -- "$KEY"; then echo "the key was printed"; exit 1; fi
 
