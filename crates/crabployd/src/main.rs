@@ -16,6 +16,9 @@ USAGE:
                                       write server.toml; print the bootstrap key and the setup code (once)
   crabployd reset-admin --username NAME [--config PATH]
                                       set a new random admin password on this server (account created if missing)
+  crabployd restore --bucket B --endpoint URL --identity FILE [--access-key K --secret-key S]
+                    [--prefix P] [--region R] [--key OBJECT] [--config PATH]
+                                      rebuild a fresh server from its newest state backup (stop crabployd first)
   crabployd generated-host NAME IPV4  print the generated domain for an app name and a public IP
   crabployd --version
 ";
@@ -138,6 +141,54 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `crabployd restore`: put a server's state back from an off-server backup. The server must be
+/// stopped. The credentials come from the flags or from `CRABPLOY_BACKUP_ACCESS_KEY` and
+/// `CRABPLOY_BACKUP_SECRET_KEY` (so they need not appear in the shell history).
+fn restore(args: &[String]) -> Result<(), String> {
+    let need = |name: &str| flag(args, name).ok_or(format!("{name} is required"));
+    let env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    let access_key = flag(args, "--access-key")
+        .or_else(|| env("CRABPLOY_BACKUP_ACCESS_KEY"))
+        .ok_or("--access-key (or CRABPLOY_BACKUP_ACCESS_KEY) is required")?;
+    let secret_key = flag(args, "--secret-key")
+        .or_else(|| env("CRABPLOY_BACKUP_SECRET_KEY"))
+        .ok_or("--secret-key (or CRABPLOY_BACKUP_SECRET_KEY) is required")?;
+    let identity_path = need("--identity")?;
+    let identity_text = std::fs::read_to_string(&identity_path)
+        .map_err(|e| format!("cannot read the identity file {identity_path}: {e}"))?;
+    // the data directory is the one in server.toml when it exists, else the default
+    let data_dir = match Config::load(&config_path(args)) {
+        Ok(c) => c.data_dir,
+        Err(_) => flag(args, "--data-dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "/var/lib/crabploy".into()),
+    };
+    let r = crabployd::backup::FreshRestore {
+        endpoint: need("--endpoint")?,
+        region: flag(args, "--region").unwrap_or_else(|| "auto".into()),
+        bucket: need("--bucket")?,
+        prefix: flag(args, "--prefix"),
+        access_key,
+        secret_key,
+        path_style: flag(args, "--path-style").map(|v| v != "false").unwrap_or(true),
+        identity_text,
+        key: flag(args, "--key"),
+        data_dir,
+    };
+    let notes = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(crabployd::backup::restore_fresh(r))?;
+    for n in notes {
+        println!("{n}");
+    }
+    println!("Done. Start the daemon (`systemctl start crabployd`), then from your machine run:");
+    println!("  crabploy login <server>   (your existing accounts and API keys work again)");
+    println!("  crabploy restore --all --identity <identity file>");
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -147,6 +198,7 @@ fn main() {
         }
         Some("init") => init(&args),
         Some("reset-admin") => reset_admin(&args),
+        Some("restore") => restore(&args),
         // used by the installer, so the provider name lives in one place (wildcard_dns.rs)
         Some("generated-host") => match (args.get(1), args.get(2)) {
             (Some(name), Some(ip)) => ip

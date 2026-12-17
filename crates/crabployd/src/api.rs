@@ -100,6 +100,12 @@ pub enum Route {
     Keys,
     KeyOne { id: String },
     Audit,
+    BackupsList,
+    BackupsConfig,
+    BackupsRun,
+    BackupsVerify,
+    Restore,
+    Job { id: String },
     NotFound,
     MethodNotAllowed,
 }
@@ -141,6 +147,12 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["keys"], &Method::GET | &Method::POST) => Route::Keys,
         (["keys", id], &Method::DELETE) => Route::KeyOne { id: id.to_string() },
         (["audit"], &Method::GET) => Route::Audit,
+        (["backups"], &Method::GET) => Route::BackupsList,
+        (["backups", "config"], &Method::PUT) => Route::BackupsConfig,
+        (["backups", "run"], &Method::POST) => Route::BackupsRun,
+        (["backups", "verify"], &Method::POST) => Route::BackupsVerify,
+        (["restore"], &Method::POST) => Route::Restore,
+        (["jobs", id], &Method::GET) => Route::Job { id: id.to_string() },
         (
             ["health"]
             | ["status"]
@@ -150,9 +162,13 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["whoami"]
             | ["users"]
             | ["keys"]
-            | ["audit"],
+            | ["audit"]
+            | ["backups"]
+            | ["backups", "config" | "run" | "verify"]
+            | ["restore"],
             _,
         )
+        | (["jobs", _], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _], _)
         | (["users", _] | ["keys", _] | ["users", _, "password"], _) => Route::MethodNotAllowed,
@@ -169,7 +185,13 @@ fn min_role(route: &Route) -> Role {
         | Route::UserOne { .. }
         | Route::Keys
         | Route::KeyOne { .. }
-        | Route::Audit => Role::Admin,
+        | Route::Audit
+        | Route::BackupsList
+        | Route::BackupsConfig
+        | Route::BackupsRun
+        | Route::BackupsVerify
+        | Route::Restore
+        | Route::Job { .. } => Role::Admin,
         _ => Role::Member,
     }
 }
@@ -180,6 +202,9 @@ fn audit_action(route: &Route) -> Option<(&'static str, String)> {
         Route::Deploy { app } => Some(("deploy", app.clone())),
         Route::Rollback { app } => Some(("rollback", app.clone())),
         Route::Destroy { app } => Some(("destroy", app.clone())),
+        Route::BackupsRun => Some(("backup-run", String::new())),
+        Route::BackupsVerify => Some(("backup-verify", String::new())),
+        Route::Restore => Some(("restore", String::new())),
         _ => None,
     }
 }
@@ -274,6 +299,12 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::Keys => accounts::add_key(state.clone(), &who, &ip, req).await,
         Route::KeyOne { id } => accounts::revoke_key(&state, &who, &ip, id),
         Route::Audit => accounts::audit(&state, query.as_deref()),
+        Route::BackupsList => crate::backup_routes::list(&state).await,
+        Route::BackupsConfig => crate::backup_routes::put_config(state.clone(), &who, &ip, req).await,
+        Route::BackupsRun => crate::backup_routes::start_run(&state, req).await,
+        Route::BackupsVerify => crate::backup_routes::start_verify(&state, req).await,
+        Route::Restore => crate::backup_routes::start_restore(&state, req).await,
+        Route::Job { id } => crate::backup_routes::job(&state, id),
         _ => crate::routes::dispatch(state.clone(), route_.clone(), req).await,
     };
     if let Some((action, target)) = audit_action(&route_) {
