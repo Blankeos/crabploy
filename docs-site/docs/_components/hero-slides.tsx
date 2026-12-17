@@ -87,9 +87,9 @@ function Past(props: { text: string }) {
   )
 }
 
-function Out(props: { text: string; kind?: "ok" | "err"; past?: boolean }) {
+function Out(props: { text: string; kind?: "ok" | "err"; past?: boolean; steps?: string }) {
   return (
-    <div class={`sl-row sl-out ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o={props.past ? undefined : ""}>
+    <div class={`sl-row sl-out ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o={props.past ? undefined : ""} data-steps={props.steps}>
       <code>{props.text}</code>
     </div>
   )
@@ -157,10 +157,19 @@ const CLONE_CMD = "git clone https://github.com/you/my-app"
 const CD_CMD = "cd my-app"
 const DEPLOY_CMD = "crabploy deploy"
 const PREVIEW_CMD = "crabploy deploy --preview pr-42"
+const CLONE_PROGRESS = ["Receiving objects:  31% (66/214)", "Receiving objects:  74% (159/214)", "Receiving objects: 100% (214/214), done."]
+const CLONE_OUT = (past = false) => (
+  <>
+    <Out past={past} text="Cloning into 'my-app'..." />
+    <Out past={past} text="remote: Enumerating objects: 214, done." />
+    <Out past={past} text={CLONE_PROGRESS[2]} steps={past ? undefined : CLONE_PROGRESS.join("|")} />
+    <Out past={past} text="Resolving deltas: 100% (96/96), done." />
+  </>
+)
 const afterClone = () => (
   <>
     <Past text={CLONE_CMD} />
-    <Out past text="Cloning into 'my-app'..." />
+    {CLONE_OUT(true)}
   </>
 )
 const afterCd = () => (
@@ -198,7 +207,7 @@ const SLIDES: Slide[] = [
     body: () => (
       <Term title="Terminal" copy={CLONE_CMD}>
         <CmdRow text={CLONE_CMD} />
-        <Out text="Cloning into 'my-app'..." />
+        {CLONE_OUT()}
         <Idle />
       </Term>
     ),
@@ -319,7 +328,7 @@ function seeded(text: string) {
   }
 }
 
-const TYPE_BUDGET = 1300 // ms: a whole command never takes longer than this
+const TYPE_BUDGET = 900 // ms: a whole command never takes longer than this
 const TYPE_CAP = 160 // ms: no single gap is ever longer than this
 const PUNCT = new Set([" ", ".", "/", "-", "|", ":", "'", "=", "&", "_"])
 
@@ -354,7 +363,7 @@ export function typingGaps(text: string, seed = text): number[] {
 }
 
 /** The pause between output lines: quick, a little uneven. */
-const lineGap = (rnd: () => number) => 80 + rnd() * 60
+const lineGap = (rnd: () => number) => 60 + rnd() * 30
 
 /** The repo, as a small floating card: it grows with the story (decoration only; the commands say the same). */
 const TREE_FILES: Array<[string, string]> = [
@@ -363,22 +372,26 @@ const TREE_FILES: Array<[string, string]> = [
   ["package.json", "braces"],
   ["crabploy.toml", "file-cog"],
 ]
-const TREE_STEP = [0, 1, 2, 3, 4, 4, 4] // by slide: 0 hidden, 1 cloned, 2 inside, 3 new file, 4 quiet
+const TREE_STEP = [0, 1, 2, 3, 0, 0, 0] // by slide: 0 hidden, 1 cloned, 2 inside, 3 new file. Hidden from the deploy step on.
 
 function Tree() {
   return (
-    <div class="sl-tree" data-tree data-step="0" aria-hidden="true">
+    <div class="sl-tree" data-tree data-step="0" data-load="idle" aria-hidden="true">
       <div class="sl-tree__head">
         <Icon name="folder-open" />
         <span>my-app/</span>
+        <span class="sl-tree__st">
+          <i class="sl-spin" />
+          <DrawnCheck class="sl-tree__ok" />
+        </span>
       </div>
       <ul>
         <For each={TREE_FILES}>
           {([name, icon]) => (
             <li class={name === "crabploy.toml" ? "is-new" : ""}>
               <Icon name={icon} />
-              <span>{name}</span>
-              {name === "crabploy.toml" ? <b class="sl-tree__plus">+</b> : null}
+              <span class="n">{name}</span>
+              {name === "crabploy.toml" ? <b class="sl-tree__plus">+</b> : <i class="sk" />}
             </li>
           )}
         </For>
@@ -413,9 +426,9 @@ export function Slides() {
     const live = el.querySelector<HTMLElement>("[data-live]")
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-    /** How long a finished step rests before the next one: brisk, a little longer for longer output. */
-    const holdFor = (s: HTMLElement) =>
-      s.dataset.slide === "deploy" ? 650 : 1250 + 25 * s.querySelectorAll("[data-o]").length
+    /** How long a finished step rests before the next one (the deploy step is short: the pointer click follows). */
+    const HOLD: Record<string, number> = { install: 1300, clone: 1000, enter: 1100, config: 1300, deploy: 650, live: 1300, preview: 1400 }
+    const holdFor = (s: HTMLElement) => HOLD[s.dataset.slide ?? ""] ?? 1300
     /** After the visitor used a control, autoplay waits this long before it carries on. */
     const IDLE = 4000
 
@@ -429,24 +442,63 @@ export function Slides() {
     let lastUser = 0
 
     const tree = el.querySelector<HTMLElement>("[data-tree]")
+    const treeRows = Array.from(tree?.querySelectorAll<HTMLElement>("li:not(.is-new)") ?? [])
     const cursor = el.querySelector<HTMLElement>("[data-cursor]")
     const ripple = el.querySelector<HTMLElement>("[data-ripple]")
-    const setTree = (i: number) => tree?.setAttribute("data-step", String(TREE_STEP[i] ?? 4))
 
-    // Effects (the mouse pointer and the window morph) can be cut short by any control; this tidies up after them.
+    // Effects (the pointer, the window opening, the pan, the tree loading) can be cut short by any control; this tidies
+    // up after them.
     let fx = 0
+    let moving = false // a window is opening or panning right now
     const fxAnims: Animation[] = []
     const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
     const cancelFx = () => {
       fx++
+      moving = false
       for (const a of fxAnims.splice(0)) a.cancel()
-      for (const s of slides) s.classList.remove("is-leaving", "is-arriving", "is-arriving-go")
+      for (const s of slides) {
+        s.classList.remove("is-leaving", "is-arriving", "is-arriving-go")
+        s.querySelector<HTMLElement>(".sl-frame")?.style.removeProperty("transform-origin")
+      }
       el.querySelectorAll(".is-hover").forEach((n) => n.classList.remove("is-hover"))
     }
     const anim = (node: Element, frames: Keyframe[], opts: KeyframeAnimationOptions) => {
       const a = node.animate(frames, opts)
       fxAnims.push(a)
       return a.finished.catch(() => undefined)
+    }
+
+    /** The file tree, in its resting state for a slide (no loading animation). */
+    const treeFinal = (i: number) => {
+      if (!tree) return
+      const step = TREE_STEP[i] ?? 0
+      tree.dataset.step = String(step)
+      tree.dataset.load = step >= 1 ? "settled" : "idle"
+      treeRows.forEach((li) => li.classList.add("is-in"))
+    }
+    const treeHide = () => {
+      if (!tree) return
+      tree.dataset.step = "0"
+      tree.dataset.load = "idle"
+      treeRows.forEach((li) => li.classList.remove("is-in"))
+    }
+    /** The clone is done: the folder appears with a spinner, the files resolve one by one, the spinner turns into a check. */
+    const treeLoad = async (id: number) => {
+      if (!tree) return
+      tree.dataset.step = "1"
+      tree.dataset.load = "spin"
+      treeRows.forEach((li) => li.classList.remove("is-in"))
+      await sleep(240)
+      if (id !== fx) return
+      for (const li of treeRows) {
+        li.classList.add("is-in")
+        await sleep(105)
+        if (id !== fx) return
+      }
+      tree.dataset.load = "done"
+      await sleep(450)
+      if (id !== fx) return
+      tree.dataset.load = "settled"
     }
 
     const steps = (s: HTMLElement) => Array.from(s.querySelectorAll<HTMLElement>("[data-t],[data-o]"))
@@ -468,6 +520,10 @@ export function Slides() {
       window.clearTimeout(tick)
       for (const e of steps(s)) {
         if (e.dataset.t !== undefined) e.textContent = e.dataset.t
+        if (e.dataset.steps) {
+          const code = e.querySelector("code")
+          if (code) code.textContent = e.dataset.steps.split("|").pop() ?? ""
+        }
         e.classList.remove("is-typing", "is-hid", "is-in")
       }
       s.classList.remove("is-playing")
@@ -483,7 +539,7 @@ export function Slides() {
       hold = window.setTimeout(() => go(idx + 1), delay)
     }
 
-    const play = async (s: HTMLElement) => {
+    const play = async (s: HTMLElement, startDelay = 0) => {
       const my = ++run
       window.clearTimeout(tick)
       const list = steps(s)
@@ -494,6 +550,7 @@ export function Slides() {
       }
       s.classList.add("is-playing")
       const rnd = seeded(`${s.dataset.slide}:lines`)
+      if (startDelay) await wait(startDelay)
       for (const e of list) {
         if (my !== run) return false
         const text = e.dataset.t
@@ -513,6 +570,15 @@ export function Slides() {
           await wait(lineGap(rnd))
         } else {
           e.classList.remove("is-hid")
+          if (e.dataset.steps) {
+            // A progress line ticks through a few quick steps.
+            const code = e.querySelector("code")
+            for (const part of e.dataset.steps.split("|")) {
+              if (code) code.textContent = part
+              await wait(48)
+              if (my !== run) return false
+            }
+          }
           // The result card and the toast scale in; other lines just appear.
           if (e.dataset.anim !== undefined) e.classList.add("is-in")
           await wait(lineGap(rnd))
@@ -521,6 +587,11 @@ export function Slides() {
       if (my !== run) return false
       s.classList.remove("is-playing")
       return true
+    }
+
+    const mark = (i: number) => {
+      dots.forEach((d, j) => (j === i ? d.setAttribute("aria-current", "step") : d.removeAttribute("aria-current")))
+      if (live) live.textContent = `Step ${i + 1} of ${slides.length}: ${SLIDES[i].title}`
     }
 
     const show = (i: number) => {
@@ -532,12 +603,8 @@ export function Slides() {
         s.setAttribute("aria-hidden", String(!on))
         if (!on) finish(s)
       })
-      dots.forEach((d, j) => {
-        if (j === idx) d.setAttribute("aria-current", "step")
-        else d.removeAttribute("aria-current")
-      })
-      if (live) live.textContent = `Step ${idx + 1} of ${n}: ${SLIDES[idx].title}`
-      setTree(idx)
+      mark(idx)
+      treeFinal(idx)
       fit(slides[idx])
     }
 
@@ -575,34 +642,103 @@ export function Slides() {
       await sleep(120)
     }
 
-    /** One window turns into the other: the first fades its text out while the second fades in (its address slides in). */
-    const morph = async (from: number, to: number, ms: number, id: number) => {
+    const frameOf = (s: HTMLElement) => s.querySelector<HTMLElement>(".sl-frame")!
+    const capOf = (s: HTMLElement) => s.querySelector<HTMLElement>(".sl-cap")!
+
+    /**
+     * Opening a window, the way a desktop does it: the browser grows from the bottom of the stage (small, low, see-through,
+     * then full size with a tiny overshoot) while the terminal behind it shrinks a little and dims. Going back reverses it.
+     */
+    const openWindow = async (from: number, to: number, ms: number, id: number, opening: boolean) => {
       const a = slides[from]
       const b = slides[to]
       finish(b)
-      dots.forEach((d, j) => (j === to ? d.setAttribute("aria-current", "step") : d.removeAttribute("aria-current")))
-      if (live) live.textContent = `Step ${to + 1} of ${slides.length}: ${SLIDES[to].title}`
-      setTree(to)
-      b.classList.add("is-arriving")
-      void b.offsetWidth
-      a.classList.add("is-leaving")
-      b.classList.add("is-arriving-go")
+      finish(a)
+      mark(to)
+      treeFinal(to)
+      idx = to
+      moving = true
+      const small = "translateY(54px) scale(0.35)"
+      const fb = frameOf(b)
+      const fa = frameOf(a)
+      fa.style.transformOrigin = "50% 100%"
+      fb.style.transformOrigin = "50% 100%"
+      b.classList.add("is-active")
+      const ease = opening ? "cubic-bezier(0.2, 0.9, 0.25, 1.05)" : "cubic-bezier(0.4, 0, 0.8, 0.4)"
+      if (opening) {
+        void anim(fb, [{ opacity: 0, transform: small }, { opacity: 1, transform: "none" }], { duration: ms, easing: ease, fill: "both" })
+        void anim(fa, [{ transform: "none", opacity: 1 }, { transform: "scale(0.96)", opacity: 0.55 }], { duration: ms, easing: "ease-out", fill: "both" })
+        void anim(b.querySelector(".sl-site")!, [{ opacity: 0 }, { opacity: 1 }], { duration: ms * 0.5, delay: ms * 0.5, easing: "ease-out", fill: "both" })
+        void anim(capOf(a), [{ opacity: 1 }, { opacity: 0 }], { duration: ms * 0.35, fill: "both" })
+        void anim(capOf(b), [{ opacity: 0 }, { opacity: 1 }], { duration: ms * 0.5, delay: ms * 0.45, fill: "both" })
+      } else {
+        // The browser (a, on top) shrinks toward the bottom; the terminal (b) comes back up.
+        void anim(fa, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: small }], { duration: ms, easing: ease, fill: "both" })
+        void anim(fb, [{ transform: "scale(0.96)", opacity: 0.55 }, { transform: "none", opacity: 1 }], { duration: ms, easing: "ease-out", fill: "both" })
+        void anim(capOf(a), [{ opacity: 1 }, { opacity: 0 }], { duration: ms * 0.35, fill: "both" })
+        void anim(capOf(b), [{ opacity: 0 }, { opacity: 1 }], { duration: ms * 0.5, delay: ms * 0.45, fill: "both" })
+      }
       fit(b)
       await sleep(ms)
       if (id !== fx) return false
-      a.classList.remove("is-active", "is-leaving")
+      for (const x of fxAnims.splice(0)) x.cancel()
+      fa.style.removeProperty("transform-origin")
+      fb.style.removeProperty("transform-origin")
+      a.classList.remove("is-active")
       a.setAttribute("aria-hidden", "true")
-      b.classList.remove("is-arriving", "is-arriving-go")
+      b.setAttribute("aria-hidden", "false")
+      moving = false
+      return true
+    }
+
+    /**
+     * Swiping between desktops: the outgoing window slides off to one side (a touch smaller and dimmer) while the next
+     * slides in from the other, as one continuous move. The stage clips it, so nothing leaves the page.
+     */
+    const pan = async (from: number, to: number, dir: 1 | -1, ms: number, id: number, replay = true) => {
+      const a = slides[from]
+      const b = slides[to]
+      finish(b)
+      mark(to)
+      treeFinal(to)
+      const gap = 24
       b.classList.add("is-active")
       b.setAttribute("aria-hidden", "false")
+      fit(b)
       idx = to
+      moving = true
+      const ease = "cubic-bezier(0.45, 0, 0.2, 1)"
+      void anim(b, [{ transform: `translateX(calc(${dir * 100}% + ${dir * gap}px))` }, { transform: "none" }], { duration: ms, easing: ease, fill: "both" })
+      void anim(
+        a,
+        [
+          { transform: "none", opacity: 1 },
+          { transform: `translateX(calc(${-dir * 100}% + ${-dir * gap}px)) scale(0.97)`, opacity: 0.5 },
+        ],
+        { duration: ms, easing: ease, fill: "both" },
+      )
+      // The next window types its command while it settles into place (not when going back to a finished one).
+      if (replay) {
+        void play(b, Math.round(ms * 0.7)).then((done) => {
+          if (done && id === fx) schedule()
+        })
+      }
+      await sleep(ms)
+      if (id !== fx) return false
+      for (const x of fxAnims.splice(0)) x.cancel()
+      a.classList.remove("is-active")
+      a.setAttribute("aria-hidden", "true")
+      moving = false
       return true
     }
 
     const go = (i: number, user = false) => {
       if (user) lastUser = Date.now()
       window.clearTimeout(hold)
+      // A tap in the middle of a move finishes that move at once (no swallowed taps), then goes on from there.
+      const wasMoving = moving
       cancelFx()
+      if (wasMoving) show(idx)
       const id = fx
       // Moving on while a step is still typing skips the typing: the next step appears finished. Going back
       // takes the newest lines away, so the earlier step is shown finished as well.
@@ -610,33 +746,47 @@ export function Slides() {
       const target = (i + n) % n
       const back = user && (target < idx || (idx === 0 && target === n - 1))
       const skip = user && slides[idx].classList.contains("is-playing")
+      const animated = !reduced && !skip
 
-      // Deploy -> Live: the mouse pointer clicks the address and the terminal window turns into the browser. By hand
-      // (next) only the window change plays, quickly; going back from Live reverses it. Not in reduced motion.
-      const toLive = idx === 4 && target === 5
-      const fromLive = idx === 5 && target === 4 && user
-      if (!reduced && (toLive || fromLive)) {
-        if (toLive) {
-          if (skip) finish(slides[4])
-          void (async () => {
-            if (!user) {
-              await clickAddress(slides[4], id)
-              if (id !== fx) return
-              // The pointer fades away while the window changes.
-              if (cursor) void anim(cursor, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" })
-            }
-            if (!(await morph(4, 5, user ? 260 : 400, id))) return
-            slides[5].querySelector(".sl-toast")?.classList.add("is-in")
-            schedule()
-          })()
-        } else {
-          void (async () => {
-            if (!(await morph(5, 4, 240, id))) return
-            schedule()
-          })()
-        }
+      // Deploy -> Live: the pointer clicks the address, then the browser opens over the terminal. By hand (next) only
+      // the window opens, quickly. Going back from Live closes it.
+      if (animated && idx === 4 && target === 5) {
+        void (async () => {
+          if (!user) {
+            await clickAddress(slides[4], id)
+            if (id !== fx) return
+            // The pointer fades away while the window opens.
+            if (cursor) void anim(cursor, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" })
+          }
+          if (!(await openWindow(4, 5, user ? 320 : 420, id, true))) return
+          slides[5].querySelector(".sl-toast")?.classList.add("is-in")
+          schedule()
+        })()
         return
       }
+      if (animated && idx === 5 && target === 4 && user) {
+        void (async () => {
+          if (!(await openWindow(5, 4, 300, id, false))) return
+          schedule()
+        })()
+        return
+      }
+      // Live -> Preview and Preview -> Install (the loop): pan to the right. Preview -> Live by hand: pan back.
+      if (animated && ((idx === 5 && target === 6) || (idx === 6 && target === 0))) {
+        void (async () => {
+          if (await pan(idx, target, 1, 500, id)) {
+            /* the next window schedules the next step when it has finished typing */
+          }
+        })()
+        return
+      }
+      if (animated && idx === 6 && target === 5 && user) {
+        void (async () => {
+          if (await pan(6, 5, -1, 440, id, false)) schedule()
+        })()
+        return
+      }
+
       show(i)
       const s = slides[idx]
       if (reduced || skip || back) {
@@ -644,8 +794,13 @@ export function Slides() {
         schedule()
         return
       }
+      // The file tree loads in once the clone has finished; before that it is hidden.
+      const cloning = s.dataset.slide === "clone"
+      if (cloning) treeHide()
       void play(s).then((done) => {
-        if (done) schedule()
+        if (!done) return
+        if (cloning) void treeLoad(id)
+        schedule()
       })
     }
 
@@ -728,6 +883,7 @@ export function Slides() {
       } else {
         window.clearTimeout(hold)
         cancelFx()
+        show(idx)
         finish(slides[idx])
       }
     }
@@ -920,22 +1076,29 @@ export const slidesCss = `
 }
 @media (max-width: 360px) { .sl-dot { min-width: 1.95rem; } .sl-dot__n { width: 1.7rem; height: 1.7rem; } }
 
-/* the repo, as a small card that floats over the bottom-right corner of the window */
-.sl-stage { position: relative; padding-bottom: var(--tree-pad); --tree-pad: 3.1rem; }
-@media (min-width: 640px) { .sl-stage { --tree-pad: 4rem; } }
-.sl-tree { position: absolute; z-index: 4; right: max(0.7rem, calc((100% - 46rem) / 2 + 0.8rem)); bottom: 0; width: 16.6rem; padding: 0.45rem 0.6rem 0.5rem; border-radius: 14px; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: 0 14px 30px -14px rgba(36, 26, 19, 0.55); font-family: var(--mono); font-size: 0.68rem; line-height: 1.45; pointer-events: none; opacity: 0; transform: translateY(8px) scale(0.96); }
+/* the repo, as a small card that floats over the bottom-right corner inside the window (it takes no room of its own) */
+.sl-tree { position: absolute; z-index: 4; right: max(0.9rem, calc((100% - 46rem) / 2 + 0.9rem)); bottom: 0.9rem; width: 16.6rem; padding: 0.45rem 0.6rem 0.5rem; border-radius: 14px; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: 0 14px 30px -14px rgba(36, 26, 19, 0.55); font-family: var(--mono); font-size: 0.68rem; line-height: 1.45; pointer-events: none; opacity: 0; transform: translateY(8px) scale(0.96); }
 @media (min-width: 640px) { .sl-tree { width: 11.2rem; font-size: 0.8rem; padding: 0.5rem 0.65rem 0.55rem; } }
 .sl-tree__head { display: flex; align-items: center; gap: 0.4rem; padding-bottom: 0.3rem; margin-bottom: 0.15rem; border-bottom: 1px solid var(--line); font-weight: 600; }
 .sl-tree__head .cp-i, .sl-tree li .cp-i { width: 0.9rem; height: 0.9rem; flex: none; vertical-align: 0; color: var(--accent); }
+.sl-tree__st { position: relative; margin-left: auto; width: 0.95rem; height: 0.95rem; flex: none; }
+.sl-spin { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); opacity: 0; }
+.sl-tree__st .sl-tree__ok { position: absolute; inset: 0; width: 100%; height: 100%; color: #2b9a57; opacity: 0; }
+.sl-tree[data-load="spin"] .sl-spin { opacity: 1; }
+.sl-tree[data-load="done"] .sl-tree__ok { opacity: 1; }
 .sl-tree ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.3rem; }
 @media (min-width: 640px) { .sl-tree ul { grid-template-columns: 1fr; } }
-.sl-tree li { display: flex; align-items: center; gap: 0.3rem; padding: 0.08rem 0.25rem; border-radius: 7px; min-width: 0; white-space: nowrap; }
+.sl-tree li { position: relative; display: flex; align-items: center; gap: 0.3rem; padding: 0.08rem 0.25rem; border-radius: 7px; min-width: 0; white-space: nowrap; }
 .sl-tree li .cp-i { color: var(--mute); }
+/* a file that has not loaded yet is a grey bar */
+.sl-tree li .sk { position: absolute; left: 1.45rem; right: 0.4rem; top: 50%; height: 0.55em; margin-top: -0.275em; border-radius: 4px; background: var(--line); }
+.sl-tree li.is-in .sk, .sl-tree li.is-new .sk { display: none; }
+.sl-tree li:not(.is-in):not(.is-new) .cp-i, .sl-tree li:not(.is-in):not(.is-new) .n { opacity: 0; }
 .sl-tree li.is-new { opacity: 0; transform: translateX(-4px); }
 .sl-tree__plus { margin-left: auto; color: var(--accent); font-weight: 700; opacity: 0; }
 .sl-tree[data-step]:not([data-step="0"]) { opacity: 1; transform: none; }
 .sl-tree[data-step="2"] .sl-tree__head { color: var(--accent); }
-.sl-tree[data-step="3"] li.is-new, .sl-tree[data-step="4"] li.is-new { opacity: 1; transform: none; }
+.sl-tree[data-step="3"] li.is-new { opacity: 1; transform: none; }
 .sl-tree[data-step="3"] li.is-new { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
 .sl-tree[data-step="3"] li.is-new .cp-i { color: var(--accent); }
 .sl-tree[data-step="3"] .sl-tree__plus { opacity: 1; }
@@ -946,22 +1109,12 @@ export const slidesCss = `
 .sl-ripple { position: absolute; left: 0; top: 0; z-index: 5; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; border: 2px solid rgba(127, 212, 154, 0.9); pointer-events: none; opacity: 0; }
 .sl-result__url.is-hover { background: rgba(255, 255, 255, 0.2); text-decoration-color: var(--term-str); }
 
-/* one window turns into the other */
-.sl-slide.is-arriving { visibility: visible; opacity: 0; }
-.sl-slide.is-arriving-go { opacity: 1; transition: opacity 0.3s ease 0.08s; }
-.sl-slide.is-leaving { opacity: 0; transition: opacity 0.26s ease; }
-.sl-slide.is-leaving .sl-body, .sl-slide.is-leaving .sl-chrome__t { opacity: 0; transition: opacity 0.14s ease; }
-@media (prefers-reduced-motion: no-preference) {
-  .sl-slide.is-arriving-go .sl-frame { animation: sl-frame-in 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-  .sl-slide.is-arriving-go .sl-url { animation: sl-url-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both; }
-  .sl-slide.is-arriving-go .sl-site { animation: sl-site-in 0.34s ease 0.16s both; }
-  .sl-tree { transition: opacity 0.26s ease, transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
-  .sl-tree li.is-new { transition: opacity 0.24s ease 0.1s, transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.1s, background-color 0.3s ease 0.2s; }
-  .sl-tree__plus { transition: opacity 0.2s ease 0.2s; }
-}
-@keyframes sl-frame-in { from { transform: scale(0.985); } to { transform: none; } }
-@keyframes sl-url-in { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
-@keyframes sl-site-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+/* the stage clips the windows while they pan or open, so nothing can leave the page */
+.sl-stage { position: relative; overflow-x: clip; }
+
+/* quick taps: no double-tap zoom on the controls, no text selection, no callout. Pinch zoom of the page is untouched. */
+.sl-nav, .sl-dot, .sl-chrome .cp-copy { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.sl-stage { touch-action: pan-y pinch-zoom; }
 
 /* motion */
 @media (prefers-reduced-motion: no-preference) {
@@ -973,6 +1126,8 @@ export const slidesCss = `
   .sl-result.is-in .sl-result__ck { animation: sl-ck-pop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.5) 0.06s both; }
   .sl-result.is-in .cp-check path { animation: sl-draw 0.28s ease-out 0.14s both; }
 }
+@keyframes sl-turn { to { transform: rotate(360deg); } }
+@keyframes sl-shimmer { from { opacity: 0.55; } to { opacity: 1; } }
 @keyframes sl-blink { to { visibility: hidden; } }
 @keyframes sl-pop { from { opacity: 0; transform: translateY(6px) scale(0.8); } to { opacity: 1; transform: none; } }
 @keyframes sl-result-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: none; } }

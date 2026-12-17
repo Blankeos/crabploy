@@ -423,6 +423,7 @@ const css = `
 .cp-cmd__panel .mut { color: var(--term-mute); }
 .cp-copy { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.95rem; border: 0; border-radius: 11px; background: var(--accent); color: #fff; font: 600 0.95rem var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: transform 0.18s var(--ease), filter 0.18s var(--ease), background-color 0.18s var(--ease); }
 :is(.dark) .cp-copy { color: #1a0f0a; }
+.cp-copy, .cp-tab, .cp-btn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .cp-copy:hover { filter: brightness(1.08); }
 .cp-copy:active { transform: translateY(1px); }
 .cp-copy .cp-i { width: 1.05rem; height: 1.05rem; vertical-align: 0; }
