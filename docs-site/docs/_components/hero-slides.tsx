@@ -1,9 +1,11 @@
 import { For, onMount, type JSX } from "solid-js"
 import { CopyButton, useCopy } from "./copy"
+import { withBasePath } from "@/utils/base-path"
 import { DrawnCheck, Icon } from "./icons"
 
 /*
- * The "How it works" slideshow: eight steps from installing the server to a live site, pasted and typed into a terminal.
+ * The "How it works" slideshow: eight steps from installing the server to a live site, pasted and typed into a terminal,
+ * then a last card, "That's all", with a little celebration. (It does not loop by itself: after that card it rests.)
  *
  * Markup: every slide is real HTML in its finished state (the server renders it that way, so the first paint
  * is the final layout; the first slide is shown, the rest are stacked in the same grid cell and hidden by CSS, and
@@ -427,6 +429,40 @@ const SLIDES: Slide[] = [
       </Term>
     ),
   },
+  {
+    id: "done",
+    label: "Done",
+    title: "That's all.",
+    line: "Your app is live. Every push deploys it.",
+    body: () => (
+      <div class="sl-frame sl-frame--done" data-done>
+        {/* the confetti is made when the card is reached (never in the server's HTML) and clipped to the card */}
+        <div class="sl-confetti" data-confetti aria-hidden="true" />
+        <div class="sl-done__mark" data-mark aria-hidden="true">
+          <span class="sl-done__ring" data-ring />
+          <PixelCrab class="sl-done__crab" />
+          <span class="sl-done__ck" data-ck>
+            <DrawnCheck />
+          </span>
+        </div>
+        <p class="sl-done__t">Live on your own server.</p>
+        <div class="sl-done__cta">
+          <a class="cp-btn sl-btn--go" href={withBasePath("/introduction")}>
+            Read the docs
+            <Icon name="arrow-right" />
+          </a>
+          <a class="cp-btn cp-btn--line" href="https://github.com/blankeos/crabploy" target="_blank" rel="noopener noreferrer">
+            View on GitHub
+            <span class="cp-sr">(opens in a new tab)</span>
+          </a>
+        </div>
+        <button type="button" class="sl-replay" data-replay>
+          <Icon name="rotate-ccw" />
+          Replay
+        </button>
+      </div>
+    ),
+  },
 ]
 
 /** A small seeded random generator (mulberry32): the same slide always types the same way, so tests are stable. */
@@ -571,7 +607,7 @@ export function Slides() {
     const IDLE = 4000
 
     const at = (id: string) => SLIDES.findIndex((x) => x.id === id)
-    const I = { server: at("server"), laptop: at("laptop"), deploy: at("deploy"), live: at("live"), preview: at("preview") }
+    const I = { server: at("server"), laptop: at("laptop"), deploy: at("deploy"), live: at("live"), preview: at("preview"), done: at("done") }
     let idx = 0
     let visible = false
     let run = 0
@@ -579,6 +615,9 @@ export function Slides() {
     // Playing is gated by being on screen: nothing runs until the show is about 40 % in view (and nothing runs again once it
     // is out of view or the tab is hidden); it then carries on where it stopped.
     let started = false // the show has been started (by scrolling to it, or by a control)
+    // The show does not loop by itself: once the last card ("That's all") has been reached, autoplay is over until Replay.
+    let ended = false
+    let lastBurst = 0
     let paused = false
     let pausedAt = 0
     let touching = false
@@ -768,6 +807,10 @@ export function Slides() {
         fb.scrollTop = fb.scrollHeight
         markScrolled(fb, fb.scrollTop > 2)
       }
+      if (s.dataset.slide === "done") {
+        clearDone(s)
+        s.querySelector("[data-ck]")?.classList.add("is-in")
+      }
       if (s.dataset.slide === "config") {
         // The config step rests on the finished file: the editor and the terminal are put away.
         const cfg = s.querySelector<HTMLElement>(".sl-cfg")
@@ -784,7 +827,7 @@ export function Slides() {
     /** Autoplay: when the current step is finished and nobody is holding it, move to the next after a short rest. */
     const schedule = () => {
       window.clearTimeout(hold)
-      if (reduced || !visible || paused || document.hidden || touching || hovering) return
+      if (reduced || ended || !visible || paused || document.hidden || touching || hovering) return
       if (slides[idx].classList.contains("is-playing")) return
       const sinceUser = Date.now() - lastUser
       const delay = Math.max(holdFor(slides[idx]), IDLE - sinceUser)
@@ -882,8 +925,91 @@ export function Slides() {
       return true
     }
 
+    /**
+     * The last card. The pixel crab pops in (scale and twist, like the step circles), a ring pulses once, the check draws
+     * itself, the text and buttons rise in, and a little confetti bursts out of the crab (about 50 pieces, in the page's
+     * colours, only transform and opacity). It is not repeated more than once every 6 s, and only plays while the show is on
+     * screen; finishing the card (skip, back, reduced motion) shows it at rest with no confetti.
+     */
+    const doneAnims: Animation[] = []
+    const calm = (n: Element, frames: Keyframe[], opts: KeyframeAnimationOptions) => {
+      const a = n.animate(frames, opts)
+      doneAnims.push(a)
+      return a
+    }
+    const clearDone = (s: HTMLElement) => {
+      for (const a of doneAnims.splice(0)) a.cancel()
+      s.querySelector<HTMLElement>("[data-confetti]")?.replaceChildren()
+      s.querySelector("[data-ck]")?.classList.remove("is-in")
+    }
+    const COLORS = ["#e0674b", "#c2381f", "#fff4e6", "#1f1712", "#6dbb82", "#ff8a6a"]
+    const burst = (s: HTMLElement) => {
+      const layer = s.querySelector<HTMLElement>("[data-confetti]")
+      const mark = s.querySelector<HTMLElement>("[data-mark]")
+      const card = s.querySelector<HTMLElement>("[data-done]")
+      if (!layer || !mark || !card) return
+      layer.replaceChildren()
+      const c = card.getBoundingClientRect()
+      const m = mark.getBoundingClientRect()
+      const ox = m.left - c.left + m.width / 2
+      const oy = m.top - c.top + m.height / 2
+      for (let i = 0; i < 52; i++) {
+        const p = document.createElement("i")
+        const w = 5 + Math.random() * 5
+        p.style.cssText = `position:absolute;left:${ox}px;top:${oy}px;width:${w}px;height:${w * (1.3 + Math.random() * 0.9)}px;background:${COLORS[i % COLORS.length]};border-radius:${Math.random() < 0.25 ? "50%" : "1px"};will-change:transform,opacity`
+        layer.appendChild(p)
+        const ang = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.25 // mostly upward, a wide fan
+        const v = 90 + Math.random() * 170
+        const dx = Math.cos(ang) * v
+        const up = Math.sin(ang) * v * 0.9 // negative: upwards
+        const fall = c.height * (0.35 + Math.random() * 0.5)
+        const rot = (Math.random() - 0.5) * 900
+        const dur = 1600 + Math.random() * 600
+        const a = calm(
+          p,
+          [
+            { transform: "translate(-50%, -50%) rotate(0deg) scale(0.4)", opacity: 1, easing: "cubic-bezier(0.15, 0.7, 0.3, 1)" },
+            { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${up}px)) rotate(${rot * 0.5}deg) scale(1)`, opacity: 1, offset: 0.38, easing: "cubic-bezier(0.5, 0, 0.9, 0.6)" },
+            { transform: `translate(calc(-50% + ${dx * 1.15}px), calc(-50% + ${up + fall + 80}px)) rotate(${rot}deg) scale(0.9)`, opacity: 0 },
+          ],
+          { duration: dur, delay: Math.random() * 120, fill: "both" },
+        )
+        a.onfinish = () => p.remove()
+      }
+    }
+    const playDone = async (s: HTMLElement, startDelay = 0) => {
+      const my = ++run
+      clearWaits()
+      clearDone(s)
+      s.classList.add("is-playing")
+      // Everything starts hidden at once (the card may still be panning in), and the pop-ins are timed from `d`.
+      const d = startDelay
+      const q = (sel: string) => s.querySelector<HTMLElement>(sel)!
+      const ease = "cubic-bezier(0.2, 0.9, 0.25, 1.15)"
+      calm(q(".sl-done__crab"), [{ transform: "scale(0.3) rotate(-180deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 520, delay: d, easing: ease, fill: "backwards" })
+      calm(q("[data-ring]"), [{ transform: "scale(0.6)", opacity: 0.55 }, { transform: "scale(1.9)", opacity: 0 }], { duration: 950, delay: d + 220, easing: "ease-out", fill: "backwards" })
+      q("[data-ck]").classList.add("is-in")
+      calm(q("[data-ck]"), [{ transform: "scale(0) rotate(-120deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 440, delay: d + 360, easing: ease, fill: "backwards" })
+      const rise = [{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }]
+      calm(q(".sl-done__t"), rise, { duration: 380, delay: d + 480, easing: "ease-out", fill: "backwards" })
+      calm(q(".sl-done__cta"), rise, { duration: 380, delay: d + 580, easing: "ease-out", fill: "backwards" })
+      calm(q(".sl-replay"), rise, { duration: 380, delay: d + 680, easing: "ease-out", fill: "backwards" })
+      if (d) await wait(d)
+      if (my !== run) return false
+      const now = Date.now()
+      if (visible && !paused && !document.hidden && now - lastBurst > 6000) {
+        lastBurst = now
+        burst(s)
+      }
+      await wait(1100)
+      if (my !== run) return false
+      s.classList.remove("is-playing")
+      return true
+    }
+
     const play = async (s: HTMLElement, startDelay = 0) => {
       if (s.dataset.slide === "config" && !reduced) return playConfig(s)
+      if (s.dataset.slide === "done" && !reduced) return playDone(s, startDelay)
       const my = ++run
       clearWaits()
       const list = steps(s)
@@ -993,7 +1119,8 @@ export function Slides() {
     }
     const mark = (i: number) => {
       dots.forEach((d, j) => (j === i ? d.setAttribute("aria-current", "step") : d.removeAttribute("aria-current")))
-      if (live) live.textContent = `Step ${i + 1} of ${slides.length}: ${SLIDES[i].title}. ${SLIDES[i].line}`
+      if (live) live.textContent = SLIDES[i].id === "done" ? `${SLIDES[i].title} ${SLIDES[i].line}` : `Step ${i + 1} of ${slides.length - 1}: ${SLIDES[i].title}. ${SLIDES[i].line}`
+      if (SLIDES[i].id === "done") ended = true
       if (marked !== i) {
         const first = marked < 0
         marked = i
@@ -1157,7 +1284,8 @@ export function Slides() {
       // takes the newest lines away, so the earlier step is shown finished as well.
       const n = slides.length
       const target = (i + n) % n
-      const back = user && (target < idx || (idx === 0 && target === n - 1))
+      // (Next on the last card wraps round to the first: that is going on, not back.)
+      const back = user && ((target < idx && !(idx === n - 1 && target === 0)) || (idx === 0 && target === n - 1))
       const skip = user && slides[idx].classList.contains("is-playing")
       const animated = !reduced && !skip
 
@@ -1184,9 +1312,9 @@ export function Slides() {
         })()
         return
       }
-      // Server -> Laptop (another machine), Live -> Preview and Preview -> Server (the loop): pan to the right. By hand
-      // the other way (Laptop -> Server, Preview -> Live): pan back.
-      if (animated && ((idx === I.live && target === I.preview) || (idx === I.preview && target === I.server) || (idx === I.server && target === I.laptop))) {
+      // Server -> Laptop (another machine), Live -> Preview, Preview -> That's all and That's all -> Server (next on the last
+      // card wraps round): pan to the right. By hand the other way (Laptop -> Server, Preview -> Live, That's all -> Preview): pan back.
+      if (animated && ((idx === I.live && target === I.preview) || (idx === I.preview && target === I.done) || (idx === I.done && target === I.server) || (idx === I.server && target === I.laptop))) {
         void (async () => {
           if (await pan(idx, target, 1, 500, id)) {
             /* the next window schedules the next step when it has finished typing */
@@ -1194,7 +1322,7 @@ export function Slides() {
         })()
         return
       }
-      if (animated && ((idx === I.preview && target === I.live) || (idx === I.laptop && target === I.server)) && user) {
+      if (animated && ((idx === I.preview && target === I.live) || (idx === I.laptop && target === I.server) || (idx === I.done && target === I.preview)) && user) {
         void (async () => {
           if (await pan(idx, target, -1, 440, id, false)) schedule()
         })()
@@ -1218,6 +1346,13 @@ export function Slides() {
       })
     }
 
+    // Replay: from the first step again, with autoplay running (it had ended after the last card).
+    el.querySelector("[data-replay]")?.addEventListener("click", () => {
+      ended = false
+      started = true
+      go(0, true)
+      lastUser = 0
+    })
     // Controls
     el.querySelector("[data-prev]")?.addEventListener("click", () => go(idx - 1, true))
     el.querySelector("[data-next]")?.addEventListener("click", () => go(idx + 1, true))
@@ -1265,7 +1400,7 @@ export function Slides() {
     })
     stage.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
-      if (t.closest("button, .sl-cmdrow")) return
+      if (t.closest("button, a, .sl-cmdrow")) return
       cancelFx()
       show(idx)
       lastUser = Date.now()
@@ -1352,6 +1487,7 @@ export function Slides() {
       }
       for (const a of heldAnims.splice(0)) a.cancel()
       paused = false
+      ended = false
       cancelFx()
       show(0)
       idleFrame(slides[0])
@@ -1361,7 +1497,7 @@ export function Slides() {
       if (reduced || !started) return
       const should = visible && !document.hidden
       if (should && paused) {
-        if (Date.now() - pausedAt > 30000) restart()
+        if (Date.now() - pausedAt > 30000 && !ended) restart()
         else resumeAll()
       } else if (!should && !paused) pauseAll()
     }
@@ -1394,14 +1530,14 @@ export function Slides() {
         <Icon name="rocket" />
         How it works
       </h2>
-      <div class="sl-box" role="group" aria-roledescription="slideshow" aria-label="From installing the server to a live site, in eight steps">
+      <div class="sl-box" role="group" aria-roledescription="slideshow" aria-label={`From installing the server to a live site, in ${SLIDES.length - 1} steps, then a last card`}>
         <div class="sl-stage" data-stage>
           <For each={SLIDES}>
             {(s, i) => (
               <div class={`sl-slide ${i() === 0 ? "is-active" : ""}`} data-slide={s.id} aria-hidden={i() === 0 ? "false" : "true"}>
                 <div class="sl-cap">
                   <span class="sl-n" aria-hidden="true">
-                    <b class="sl-n__t">{i() + 1}</b>
+                    <b class="sl-n__t">{s.id === "done" ? <Icon name="check" /> : i() + 1}</b>
                   </span>
                   <h3>{s.title}</h3>
                   <p>{s.line}</p>
@@ -1425,12 +1561,12 @@ export function Slides() {
                     type="button"
                     class="sl-dot"
                     data-dot
-                    aria-label={`Step ${i() + 1} of ${SLIDES.length}: ${s.title}`}
+                    aria-label={s.id === "done" ? "Done: that's all" : `Step ${i() + 1} of ${SLIDES.length - 1}: ${s.title}`}
                     title={s.title}
                     aria-current={i() === 0 ? "step" : undefined}
                   >
                     <span class="sl-dot__n">
-                      <b class="sl-dot__nt">{i() + 1}</b>
+                      <b class="sl-dot__nt">{s.id === "done" ? <Icon name="flag" /> : i() + 1}</b>
                     </span>
                     <span class="sl-dot__t">{s.label}</span>
                   </button>
@@ -1612,13 +1748,34 @@ export const slidesCss = `
 .sl-dot[aria-current="step"] .sl-dot__n { background: var(--accent); border-color: var(--accent); color: #fff; }
 :is(.dark) .sl-dot[aria-current="step"] .sl-dot__n { color: #1a0f0a; }
 .sl-dot__t { display: none; }
+.sl-dot__nt .cp-i { width: 0.9rem; height: 0.9rem; vertical-align: 0; }
+.sl-n__t .cp-i { width: 1.15rem; height: 1.15rem; vertical-align: 0; }
 @media (min-width: 760px) {
   .sl-dot { grid-auto-flow: column; gap: 0.45rem; padding: 0 0.75rem; border-radius: 12px; font: 600 0.95rem var(--sans); }
   .sl-dot__n { width: 1.6rem; height: 1.6rem; font: 600 0.8rem var(--mono); }
   .sl-dot__t { display: inline; }
   .sl-dot[aria-current="step"] { color: var(--ink); }
 }
-@media (max-width: 380px) { .sl-dot { min-width: 1.55rem; padding: 0; } .sl-dot__n { width: 1.45rem; height: 1.45rem; font-size: 0.74rem; } }
+@media (max-width: 520px) { .sl-dot { min-width: 1.45rem; padding: 0; } .sl-dot__n { width: 1.4rem; height: 1.4rem; font-size: 0.72rem; } .sl-dot__nt .cp-i { width: 0.8rem; height: 0.8rem; } }
+@media (max-width: 350px) { .sl-ctrl { gap: 0.1rem; } .sl-nav { width: 2.4rem; } .sl-dot { min-width: 1.3rem; } .sl-dot__n { width: 1.25rem; height: 1.25rem; font-size: 0.68rem; } }
+
+/* the last card: "That's all" (a plain card, the same height as every other step) */
+.sl-frame--done { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.85rem; padding: 1.1rem 1rem; text-align: center; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: none; }
+.sl-confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; }
+.sl-done__mark { position: relative; width: 6.2rem; height: 4.6rem; display: grid; place-items: center; flex: none; }
+.sl-done__crab { width: 4.9rem; height: auto; color: var(--accent); }
+.sl-done__ring { position: absolute; left: 50%; top: 50%; width: 4.6rem; height: 4.6rem; margin: -2.3rem 0 0 -2.3rem; border-radius: 50%; border: 2px solid #2b9a57; opacity: 0; pointer-events: none; }
+.sl-done__ck { position: absolute; right: 0.05rem; bottom: -0.2rem; width: 1.9rem; height: 1.9rem; display: grid; place-items: center; border-radius: 50%; background: #2b9a57; color: #fff; box-shadow: 0 0 0 3px var(--card); }
+.sl-done__ck .cp-i { width: 1.1rem; height: 1.1rem; }
+.sl-done__t { margin: 0; font-size: clamp(1.05rem, 4.6vw, 1.3rem); font-weight: 650; letter-spacing: -0.01em; }
+.sl-done__cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.55rem; }
+.sl-frame--done a.sl-btn--go { background: var(--accent); border-color: var(--accent); color: #fff; text-decoration: none; }
+.sl-frame--done a.sl-btn--go:hover { filter: brightness(1.06); }
+:is(.dark) .sl-frame--done a.sl-btn--go { color: #1a0f0a; }
+.sl-replay { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; padding: 0 0.8rem; border: 0; background: transparent; color: var(--mute); font: 600 0.9rem var(--sans); cursor: pointer; border-radius: 10px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.sl-replay:hover { color: var(--ink); }
+.sl-replay .cp-i { width: 1rem; height: 1rem; }
+.sl-frame--done::after { display: none; }
 
 /* the repo, as a small card that floats over the bottom-right corner inside the window (it takes no room of its own) */
 .sl-tree { position: absolute; z-index: 4; right: max(0.9rem, calc((100% - 46rem) / 2 + 0.9rem)); bottom: 0.9rem; width: 16.6rem; padding: 0.45rem 0.6rem 0.5rem; border-radius: 14px; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: 0 14px 30px -14px rgba(36, 26, 19, 0.55); font-family: var(--mono); font-size: 0.68rem; line-height: 1.45; pointer-events: none; opacity: 0; transform: translateY(8px) scale(0.96); }
