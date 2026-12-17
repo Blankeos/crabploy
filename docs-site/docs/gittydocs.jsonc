@@ -33,9 +33,7 @@
         { "label": "Deploy your first app", "path": "/first-app", "icon": "rocket" },
         { "label": "Templates", "path": "/templates", "icon": "folder" },
         { "label": "Build on the server", "path": "/build-on-the-server", "icon": "package" },
-        { "label": "crabploy.toml reference", "path": "/config", "icon": "file" },
         { "label": "Commands", "path": "/commands", "icon": "code" },
-        { "label": "CLI reference", "path": "/cli", "icon": "terminal" },
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },
         { "label": "Environment variables", "path": "/env", "icon": "settings" },
         { "label": "Login and API keys", "path": "/access", "icon": "settings" },
@@ -46,6 +44,14 @@
         { "label": "Game servers", "path": "/game-servers", "icon": "terminal" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },
         { "label": "Backups and recovery", "path": "/recovery", "icon": "package" }
+      ]
+    },
+    {
+      "label": "Reference",
+      "icon": "code",
+      "items": [
+        { "label": "crabploy.toml", "path": "/config", "icon": "file" },
+        { "label": "CLI reference", "path": "/cli", "icon": "terminal" }
       ]
     },
     {
