@@ -151,4 +151,3 @@ Old files keep working: each old key prints one warning with the exact replaceme
 
 > [!NOTE]
 > ✅ Tested with real containers: single services, volumes, shipped files, `tcp` health, `${VAR}`, multi-service apps (an app with Postgres and Redis, an app with Postgres and ClickHouse), `build = "Dockerfile.prod"`, and `build` + `image` pushed to a registry and pulled by the server. 🟡 Routes with a different port per route on a real multi-port app are not yet tested.
-| `health_timeout` | Seconds a new version may take to become healthy, when longer than the server's default (60). For apps with a slow first start, such as database migrations. |
