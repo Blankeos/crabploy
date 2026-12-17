@@ -811,11 +811,12 @@ mod tests {
                 Route::ServerUpgrade => 43,
                 Route::ServerUpgradeStatus => 44,
                 Route::GithubToken => 45,
-                Route::NotFound => 46,
-                Route::MethodNotAllowed => 47,
+                Route::AuthMethods => 46,
+                Route::NotFound => 47,
+                Route::MethodNotAllowed => 48,
             }
         }
-        const ROUTES: usize = 46; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 47; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -871,6 +872,8 @@ mod tests {
                 "/v1/server/github-token",
                 Some(A::ServerAdmin),
             ),
+            // how people can sign in here (the dashboard's sign-in screen asks before anyone is)
+            (Method::GET, "/v1/auth/methods", None),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {

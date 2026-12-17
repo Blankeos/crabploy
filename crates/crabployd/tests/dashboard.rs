@@ -604,12 +604,13 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
     ] {
         call(addr, method, path, Some(token), Some("{}")).await;
     }
+    let dev_ = &dev;
     let feed = |q: &'static str| async move {
         let r = call(
             addr,
             Method::GET,
             &format!("/v1/audit?{q}"),
-            Some(&dev),
+            Some(dev_),
             None,
         )
         .await;
