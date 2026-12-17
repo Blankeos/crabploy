@@ -1,19 +1,86 @@
 ---
-title: Recovery
-description: What survives a restart, and what is planned for rebuilding a server.
+title: Backups and recovery
+description: Encrypted off-server backups, restoring a service, and rebuilding a lost server.
 ---
 
-## ✅ What exists
+The server is the source of truth for what runs on it. To survive losing it, the daemon backs up **its own state and your databases** to a bucket, **encrypted**, and a fresh server is rebuilt from that bucket. There is no registry file to keep in sync.
 
-- **Restart safety.** After a daemon restart (tested with a real `kill -9`, including in the middle of a deploy) the old version serves again, a half-deployed container is removed and the deploy is marked interrupted. Apps that were live are put back behind the proxy.
-- **Rollback.** The last five deploys of each app are kept, with their environment. `crabploy rollback` returns to one through the normal health-checked swap.
-- **Upgrade and reinstall.** Re-running the server installer upgrades in place and keeps data. `uninstall` keeps data and containers; `--purge` removes them.
-- **Keep the intent in git.** Your `crabploy.toml` files live in your repositories, so the definition of every app can be redeployed to a new server.
+## 💾 What is backed up
 
-## 🚧 Planned, not built
+| What | How |
+| --- | --- |
+| **Server state**: accounts, API-key hashes, app definitions with their environment and deploy history, shipped files, audit log, certificates | A consistent copy of the daemon's database, every day |
+| **A service's data**, declared in its `crabploy.toml` | `pg_dump` for Postgres, or a tar of one named volume |
 
-- **Database backups** to object storage on a schedule, and a `restore` command that is tested.
-- **Rebuilding a whole server** onto a fresh VPS from git plus off-server backups. This is a goal for the next milestone. Until then, data in volumes is **not** backed up by Crabploy.
+Everything is encrypted with [age](https://age-encryption.org) before it leaves the server. The server holds only the **public** key: it can write backups and cannot read them. Previews are never backed up.
+
+## 🔧 Set it up once
+
+Mark what to back up in the app's file (`[services.<name>.backup]` in a multi-service file), then deploy again:
+
+```toml
+[backup]
+engine = "postgres"      # or "volume"
+```
+
+Make a bucket (Cloudflare R2 or any S3-compatible storage) and a key that can list, write and delete objects, then, as an admin:
+
+```sh
+export CRABPLOY_BACKUP_ACCESS_KEY=...  CRABPLOY_BACKUP_SECRET_KEY=...
+crabploy backup init --endpoint https://<account>.r2.cloudflarestorage.com --bucket my-backups
+```
+
+This makes a key pair **on your machine**, saves the secret half as `crabploy-backup-identity.txt`, sends only the public half to the server (after proving the storage works), and runs the first backup.
 
 > [!WARNING]
-> Do not rely on Crabploy for database backups yet. Back up your volumes yourself.
+> Keep three things safe, **away from the server**: the identity file, the storage keys, and the prefix (`crabploy backup ls` shows it). Without them a lost server cannot be rebuilt. The identity file also works with the plain `age` tool.
+
+## 🗓️ Day to day
+
+```sh
+crabploy backup ls                                 # settings, last run, every backup
+crabploy backup now [--state-only | --data-only] [--app NAME]
+crabploy backup verify -i crabploy-backup-identity.txt
+```
+
+The daemon's own timer runs a backup every 24 hours by default, retries in an hour after a failure, and keeps the newest 7 daily and 4 weekly backups (never deleting the newest). Only objects it made under its own prefix are ever deleted.
+
+## ↩️ Restore one service
+
+```sh
+crabploy restore <app> -i crabploy-backup-identity.txt --yes
+```
+
+A Postgres service has its dump checked, then its database replaced with the backup. A volume service is stopped, gets the backup's files, and is started again.
+
+## 🏗️ Rebuild a lost server
+
+On a new VPS with the same host name, install the server the usual way, then:
+
+```sh
+sudo systemctl stop crabployd
+export CRABPLOY_BACKUP_ACCESS_KEY=... CRABPLOY_BACKUP_SECRET_KEY=...
+sudo -E crabployd restore --endpoint https://<account>.r2.cloudflarestorage.com --bucket my-backups \
+  --identity ./crabploy-backup-identity.txt
+sudo systemctl start crabployd
+crabploy restore --all -i crabploy-backup-identity.txt --yes     # from your machine
+```
+
+Your accounts, API keys and app definitions come back first. `restore --all` then starts the databases, restores their data, and starts everything else.
+
+## 📏 Limits you should know
+
+- Images from a **private registry** are not restored by `restore --all` (the server does not keep registry logins): run `crabploy deploy` for them.
+- **Generated domains** contain the old server's IP: redeploy those apps.
+- Data in a volume **without** a `[backup]` section is not backed up.
+- A volume restore **adds** the backup's files; files created later stay. A `volume` backup of a running database is crash-consistent at best: use `postgres` for databases.
+- One backup object is limited to about 5 GB for now.
+
+> [!NOTE]
+> ✅ Tested in Linux with real Docker, a real S3 server, real Postgres and the real binaries: set up, encrypted backups (the bucket holds no plaintext), verify (a wrong key fails), restoring a service, the timer, retention, and **rebuilding a deleted server from the bucket**. 🟡 Not yet run against **Cloudflare R2** or on a real VPS.
+
+## 🧱 Also kept from before
+
+- **Restart safety**: after a daemon restart, even `kill -9` in the middle of a deploy, the old version serves again and live apps are put back behind the proxy.
+- **Rollback**: the last five deploys of each app are kept with their environment.
+- **Upgrade and reinstall**: re-running the installer upgrades in place and keeps data.

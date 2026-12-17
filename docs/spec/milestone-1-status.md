@@ -60,7 +60,7 @@ Where each part of milestone 1 stands, and what is left to check on a real serve
 - ⏳ A start-up failure of the rybbit template (task T6 notes).
 - 🧑 Haloy idle-RAM reading, to compare with ours.
 - 🧑 Decision: a public repository or a domain for the installer URLs (task Z2), and a licence (N6).
-- Out of milestone 1 by design: a web UI (ADR 0024 describes an optional one), automatic failover, backups and restore (next milestone), the registry overview across servers.
+- Out of milestone 1 by design: a web UI (ADR 0024 describes an optional one), automatic failover, and an overview across servers. Backups and restore were built right after the milestone: see backups-status.md.
 
 ## 🧑 Verification checklist for a real VPS
 

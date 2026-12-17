@@ -36,6 +36,18 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | GitHub Actions example | 🟡 never run on GitHub |
 | HTTPS on preview hosts | 🟡 not tested on real Let's Encrypt |
 
+## 💾 Backups
+
+| | |
+| --- | --- |
+| Encrypted state and Postgres backups to an S3 server; the bucket holds no plaintext | ✅ real S3 server (Versity), real Postgres |
+| Verify (a wrong identity fails), restore of a Postgres service and of a volume | ✅ |
+| Timer runs when due and not before; failure retried within the hour; retention keeps the newest | ✅ |
+| **A deleted server rebuilt** from the bucket, the identity and the storage keys | ✅ state, accounts and API keys, and the database back with its rows |
+| Cloudflare R2 | 🟡 same protocol, not run against R2 |
+| A real fresh VPS with real certificates | 🧑 |
+| Backups larger than about 5 GB | 🟡 not built (multipart) |
+
 ## 🌐 Proxy and TLS
 
 | | |
@@ -58,4 +70,4 @@ The daemon with its proxy used about 2 MB resident when idle after one deploy, a
 
 ## ⏭️ After milestone 1
 
-Backups and restore, an overview across servers, a read-only role, a browser login, and an optional small web dashboard.
+An overview across servers, a read-only role, a browser login, an optional small web dashboard, and more backup engines (MySQL, ClickHouse).

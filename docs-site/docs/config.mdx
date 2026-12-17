@@ -39,6 +39,18 @@ DATABASE_URL = "postgres://app:${DB_PASSWORD}@mydb:5432/app"   # a value, with $
 
 Names are listed once. The values come from the process that runs `crabploy deploy`, so `varlock run -- crabploy deploy` delivers them and nothing else. Values are stored with the deploy so a rollback brings the old ones back; they never appear in `--dry-run` output.
 
+## 💾 Backups
+
+```toml
+[backup]                        # in a multi-service file: [services.db.backup]
+engine = "postgres"             # or "volume"
+database = "app"                # postgres: default POSTGRES_DB, else the user name
+user = "app"                    # postgres: default POSTGRES_USER, else postgres
+# volume = "data"               # volume engine: which volume (default: the first)
+```
+
+Only the data of a service with this table is backed up. See [Backups and recovery](/recovery).
+
 ## 🧩 Several services
 
 Use one table per service. Each app gets its own private network, and services reach each other by the name of the table.

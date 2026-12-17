@@ -27,8 +27,10 @@ description: Every command of the crabploy CLI.
 | `user add \| ls \| rm \| passwd` | Manage accounts (admin). |
 | `key add \| ls \| revoke` | Manage API keys for CI (admin). |
 | `audit [--since 1d] [--limit N]` | Who did what (admin). |
+| `backup init \| now \| ls \| verify` | Encrypted off-server backups of the server state and your databases (admin). See [Backups and recovery](/recovery). |
+| `restore <app> -i <identity> [--key <backup>]`, `restore --all -i <identity>` | Put a service's data back from a backup, or rebuild a whole server. |
 
-On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), and `crabployd reset-admin --username <name>` recovers a lost admin password.
+On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), `crabployd reset-admin --username <name>` recovers a lost admin password, and `crabployd restore` rebuilds a fresh server's state from a backup.
 
 ## 🧪 Status of each command
 

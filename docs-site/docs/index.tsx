@@ -150,9 +150,9 @@ export default function Page() {
             <p class="cp-kicker">Recovery</p>
             <h2 class="cp-h2">Lose a server. Keep your apps.</h2>
             <p class="cp-sub cp-sub--left">
-              A VPS can vanish for days. Crabploy keeps what you intend in git and restores running apps after a
-              restart. Rebuilding a whole server from off-server backups is the next milestone:
-              backups are not built yet. No clusters, no failover puzzle.
+              A VPS can vanish for days. Crabploy backs up the server's own state and your databases to a
+              bucket, encrypted so the server cannot read them, and rebuilds a fresh VPS from that bucket.
+              No clusters, no failover puzzle.
             </p>
             <a class="cp-link" href={withBasePath("/recovery")}>
               How recovery works
@@ -163,15 +163,15 @@ export default function Page() {
           <ol class="cp-steps" data-reveal style="--i:1">
             <li>
               <b>1</b>
-              <span>Git says what should run.</span>
+              <span>The server knows what runs.</span>
             </li>
             <li>
               <b>2</b>
-              <span>The server says what is running.</span>
+              <span>Encrypted backups leave the server every day.</span>
             </li>
             <li>
               <b>3</b>
-              <span>Backups bring your data back.</span>
+              <span>A fresh VPS and the backups bring it all back.</span>
             </li>
           </ol>
         </div>

@@ -36,7 +36,7 @@
         { "label": "Login and API keys", "path": "/access", "icon": "settings" },
         { "label": "Preview deployments", "path": "/previews", "icon": "rocket" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },
-        { "label": "Recovery", "path": "/recovery", "icon": "package" }
+        { "label": "Backups and recovery", "path": "/recovery", "icon": "package" }
       ]
     },
     {
