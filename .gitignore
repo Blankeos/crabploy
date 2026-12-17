@@ -5,3 +5,4 @@ dist/
 dist-v1/
 dist-v2/
 crates/crabploy-proxy/pebble/certs/
+.wrangler/
