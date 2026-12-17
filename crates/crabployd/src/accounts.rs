@@ -7,15 +7,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crabploy_types::{
-    code, valid_password, valid_username, AuditEntry, AuditResponse, Done, ErrorBody, KeyInfo,
-    KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys,
-    RevokedResponse, Role, RollKey, RollKeyResponse, SessionInfo, SessionsResponse, SetPassword,
-    UserInfo, UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
+    can, can_assign, can_manage_account, code, key_role_allowed, valid_password, valid_username,
+    Action, AuditEntry, AuditResponse, Done, ErrorBody, KeyInfo, KeysResponse, LoginRequest,
+    LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
+    RollKeyResponse, SessionInfo, SessionsResponse, SetPassword, SetRole, TransferOwner, UserInfo,
+    UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 
-use crate::api::{error, error_for, json, read_json, ApiBody};
+use crate::api::{error, error_for, json, read_json, refuse, ApiBody};
 use crate::auth;
 use crate::state::State;
 use crate::store::NewToken;
@@ -142,7 +143,7 @@ pub fn authenticate(state: &State, header: Option<&str>) -> Result<Identity, Err
         if state.store.count_admins().map_err(store_err)? == 0 {
             return Ok(Identity {
                 username: "bootstrap".into(),
-                role: Role::Admin,
+                role: Role::Owner,
                 token_id: "bootstrap".into(),
                 kind: "bootstrap".into(),
                 label: None,
@@ -252,7 +253,7 @@ fn session_for(
             kind: "session",
             owner: username,
             label: label.unwrap_or(""),
-            role: Role::Member, // unused for sessions: the account's current role applies
+            role: Role::Developer, // unused for sessions: the account's current role applies
             expires_at: Some(expires),
             ip: origin.ip.0.as_deref(),
             user_agent: origin.user_agent,
@@ -449,7 +450,7 @@ async fn first_admin(
         Ok(h) => h,
         Err(e) => return error_for(e),
     };
-    match state.store.create_user(&body.username, Role::Admin, &hash) {
+    match state.store.create_user(&body.username, Role::Owner, &hash) {
         Ok(Ok(())) => {}
         Ok(Err(_)) => {
             return error(
@@ -464,7 +465,7 @@ async fn first_admin(
     let r = login_ok(
         &state,
         &body.username,
-        Role::Admin,
+        Role::Owner,
         body.label.as_deref(),
         true,
         &Origin {
@@ -474,7 +475,7 @@ async fn first_admin(
     );
     let who = Identity {
         username: body.username.clone(),
-        role: Role::Admin,
+        role: Role::Owner,
         token_id: "-".into(),
         kind: "session".into(),
         label: None,
@@ -487,7 +488,7 @@ async fn first_admin(
         "setup",
         &body.username,
         "ok",
-        "first admin created with the setup code",
+        "the Owner was created with the setup code",
     );
     r
 }
@@ -554,6 +555,19 @@ pub async fn add_user(
     if let Err(m) = valid_username(&body.username).and_then(|_| valid_password(&body.password)) {
         return bad(m);
     }
+    if body.role == Role::Owner {
+        return bad("the Owner role is not given to a new account: make the account, then `crabploy user transfer-owner <name>`");
+    }
+    if !can_assign(who.role, body.role) {
+        return refuse(
+            &state,
+            who,
+            ip,
+            "user.add",
+            &body.username,
+            Action::ManageAdmins,
+        );
+    }
     let hash = match hash_blocking(&state, body.password).await {
         Ok(h) => h,
         Err(e) => return error_for(e),
@@ -596,14 +610,17 @@ pub fn remove_user(
         }
         Err(e) => return internal(e),
     };
-    if user.role == Role::Admin && state.store.count_admins().unwrap_or(0) <= 1 {
+    if user.role == Role::Owner && who.username == name {
         return error(
             StatusCode::CONFLICT,
             ErrorBody::new(
                 code::STATE_CONFLICT,
-                "that is the last admin; add another admin first",
+                "that is the Owner, and there is always an Owner: hand the server over first with `crabploy user transfer-owner <name>`",
             ),
         );
+    }
+    if !can_manage_account(who.role, user.role) {
+        return refuse(state, who, ip, "user.rm", name, Action::ManageAdmins);
     }
     let revoke_keys = query.is_some_and(|q| {
         q.split('&')
@@ -666,17 +683,27 @@ pub async fn set_password(
         Err(r) => return r,
     };
     let own = who.kind == "session" && who.username == name;
-    if who.role != Role::Admin && !own {
-        record(
+    // someone else's password: only a role that manages that account's role may reset it
+    if !own && !may_manage(&state, who, name) {
+        return refuse(
             &state,
-            Some(who),
+            who,
             ip,
             "user.passwd",
             name,
-            "denied",
-            "not your account",
+            manage_action(&state, name),
         );
-        return forbidden("members can change only their own password");
+    }
+    if !own && who.username == name {
+        // an API key of this account asking to change its own password: not a session
+        return refuse(
+            &state,
+            who,
+            ip,
+            "user.passwd",
+            name,
+            manage_action(&state, name),
+        );
     }
     if let Err(m) = valid_password(&body.password) {
         return bad(m);
@@ -728,6 +755,185 @@ pub async fn set_password(
             json(StatusCode::OK, &Done { ok: true })
         }
         Err(e) => internal(e),
+    }
+}
+
+/// `PUT /v1/users/{name}/role` (Owner only, checked by the route): change an account's role.
+/// The Owner role itself moves only with [`transfer_owner`].
+pub async fn set_role(
+    state: Arc<State>,
+    who: &Identity,
+    ip: &PeerIp,
+    name: &str,
+    req: Request<Incoming>,
+) -> Response<ApiBody> {
+    let body: SetRole = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if body.role == Role::Owner {
+        return bad(
+            "the Owner role moves with `crabploy user transfer-owner <name>`, not with set-role",
+        );
+    }
+    let user = match state.store.get_user(name) {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, format!("no user named {name}")),
+            )
+        }
+        Err(e) => return internal(e),
+    };
+    if user.role == Role::Owner {
+        return error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(
+                code::STATE_CONFLICT,
+                "that is the Owner, and there is always an Owner: hand the server over first with `crabploy user transfer-owner <name>`",
+            ),
+        );
+    }
+    if user.role == body.role {
+        return json(StatusCode::OK, &Done { ok: true });
+    }
+    if let Err(e) = state.store.set_role(name, body.role) {
+        return internal(e);
+    }
+    // a key never outranks the account that made it: a demotion lowers that account's keys too
+    let lowered = state.store.cap_keys_of(name, body.role).unwrap_or(0);
+    record(
+        &state,
+        Some(who),
+        ip,
+        "user.set-role",
+        name,
+        "ok",
+        &format!(
+            "{} -> {}{}",
+            user.role.as_str(),
+            body.role.as_str(),
+            if lowered > 0 {
+                format!("; {lowered} API keys lowered to developer")
+            } else {
+                String::new()
+            }
+        ),
+    );
+    json(StatusCode::OK, &Done { ok: true })
+}
+
+/// `POST /v1/owner/transfer`: the Owner hands the server to another account and becomes an
+/// Admin. Needs a login session (not an API key) and the Owner's password again.
+pub async fn transfer_owner(
+    state: Arc<State>,
+    who: &Identity,
+    ip: &PeerIp,
+    req: Request<Incoming>,
+) -> Response<ApiBody> {
+    let body: TransferOwner = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if who.role != Role::Owner || who.kind != "session" {
+        record(
+            &state,
+            Some(who),
+            ip,
+            "owner.transfer",
+            &body.to,
+            "denied",
+            "needs the Owner's own login session",
+        );
+        return forbidden(
+            "ownership is handed over by the Owner, logged in with their password (not with an API key)",
+        );
+    }
+    let now = state.now();
+    let key = format!("u:{}", who.username);
+    if state
+        .accounts
+        .blocked(&key, MAX_FAILS_ACCOUNT, FAIL_WINDOW_SECS, now)
+    {
+        return rate_limited("password attempts");
+    }
+    let me = match state.store.get_user(&who.username) {
+        Ok(Some(u)) => u,
+        _ => return forbidden("this account no longer exists"),
+    };
+    if !verify_blocking(&state, me.password_hash, body.password).await {
+        state.accounts.fail(&key, FAIL_WINDOW_SECS, now);
+        record(
+            &state,
+            Some(who),
+            ip,
+            "owner.transfer",
+            &body.to,
+            "failed",
+            "wrong password",
+        );
+        return error(
+            StatusCode::UNAUTHORIZED,
+            ErrorBody::new(code::UNAUTHORIZED, "the password is wrong"),
+        );
+    }
+    state.accounts.clear(&key);
+    if body.to == who.username {
+        return bad("you already are the Owner");
+    }
+    match state.store.get_user(&body.to) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, format!("no user named {}", body.to)),
+            )
+        }
+        Err(e) => return internal(e),
+    }
+    match state.store.transfer_owner(&who.username, &body.to) {
+        Ok(true) => {
+            record(
+                &state,
+                Some(who),
+                ip,
+                "owner.transfer",
+                &body.to,
+                "ok",
+                &format!("{} is now an Admin, {} the Owner", who.username, body.to),
+            );
+            json(StatusCode::OK, &Done { ok: true })
+        }
+        Ok(false) => error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(
+                code::STATE_CONFLICT,
+                "the hand-over did not apply: try again",
+            ),
+        ),
+        Err(e) => internal(e),
+    }
+}
+
+/// The permission that managing the account `name` needs: managing Developers, or (for an Admin
+/// or the Owner) managing Admins. Used to word the refusal.
+fn manage_action(state: &State, name: &str) -> Action {
+    match state.store.get_user(name) {
+        Ok(Some(u)) if u.role != Role::Developer => Action::ManageAdmins,
+        _ => Action::ManageDevelopers,
+    }
+}
+
+/// May `who` act on the account `name`: their own, or one whose role they may manage?
+fn may_manage(state: &State, who: &Identity, name: &str) -> bool {
+    if who.username == name {
+        return true;
+    }
+    match state.store.get_user(name) {
+        Ok(Some(u)) => can_manage_account(who.role, u.role),
+        // no such account: an Admin gets the "no such user" answer, anyone else a refusal
+        _ => can(who.role, Action::ManageDevelopers),
     }
 }
 
@@ -791,6 +997,30 @@ pub async fn add_key(
     }
     if body.expires_in_days.is_some_and(|d| d == 0 || d > 3650) {
         return bad("expires_in_days is between 1 and 3650");
+    }
+    if !key_role_allowed(who.role, body.role) {
+        record(
+            &state,
+            Some(who),
+            ip,
+            "key.add",
+            label,
+            "denied",
+            &format!(
+                "a {} key was asked for by a {}",
+                body.role.as_str(),
+                who.role.as_str()
+            ),
+        );
+        return forbidden(&if body.role == Role::Owner {
+            "an API key is never an Owner: use `--role admin` or `--role developer`".to_owned()
+        } else {
+            format!(
+                "a key cannot have more power than the account that makes it: you are a {}, so use `--role {}` or lower",
+                who.role.title(),
+                who.role.as_str()
+            )
+        });
     }
     let key = auth::new_api_key();
     let id = auth::new_token_id();
@@ -1038,12 +1268,12 @@ pub fn list_sessions(state: &State, who: &Identity, query: Option<&str>) -> Resp
     };
     let all = query.is_some_and(|q| q.split('&').any(|kv| kv == "all" || kv == "all=1"));
     let wanted = param("user");
-    let owner = if who.role == Role::Admin {
+    let owner = if can(who.role, Action::ManageDevelopers) {
         wanted
     } else {
         match wanted {
             Some(u) if u != who.username => {
-                return forbidden("members can list only their own sessions")
+                return forbidden("a Developer can list only their own sessions")
             }
             _ => Some(who.username.clone()),
         }
@@ -1077,17 +1307,15 @@ pub fn revoke_session(state: &State, who: &Identity, ip: &PeerIp, id: &str) -> R
         }
         Err(e) => return internal(e),
     };
-    if who.role != Role::Admin && row.owner != who.username {
-        record(
+    if !may_manage(state, who, &row.owner) {
+        return refuse(
             state,
-            Some(who),
+            who,
             ip,
             "session.revoke",
             id,
-            "denied",
-            "not your session",
+            manage_action(state, &row.owner),
         );
-        return forbidden("members can end only their own sessions");
     }
     match state.store.revoke_token(id) {
         Ok(_) => {
@@ -1114,17 +1342,15 @@ pub fn revoke_user_sessions(
     name: &str,
     query: Option<&str>,
 ) -> Response<ApiBody> {
-    if who.role != Role::Admin && who.username != name {
-        record(
+    if !may_manage(state, who, name) {
+        return refuse(
             state,
-            Some(who),
+            who,
             ip,
             "session.revoke-all",
             name,
-            "denied",
-            "not your account",
+            manage_action(state, name),
         );
-        return forbidden("members can sign out only their own account");
     }
     let keep = query.is_some_and(|q| {
         q.split('&')

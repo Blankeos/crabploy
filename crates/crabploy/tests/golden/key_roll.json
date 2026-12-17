@@ -1,1 +1,1 @@
-{"ok":true,"id":"t_1a2b3c4d5e","key":"cbk_rolled_secret","label":"github-ci","role":"member","expires_at":"2027-03-18T00:00:00Z","rolled_from":"t_9f8e7d6c5b","old_revoked":false,"old_valid_until":"2026-12-18T01:10:00Z"}
+{"ok":true,"id":"t_1a2b3c4d5e","key":"cbk_rolled_secret","label":"github-ci","role":"developer","expires_at":"2027-03-18T00:00:00Z","rolled_from":"t_9f8e7d6c5b","old_revoked":false,"old_valid_until":"2026-12-18T01:10:00Z"}

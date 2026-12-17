@@ -57,7 +57,7 @@ Honest cost: it needs a tiny **approval page served by the daemon**. That is the
 - Token hashes live in the embedded store, so moving or exporting them is a normal data task.
 
 ## Decided while building (2026-12-18)
-1. **Roles ✅:** **admin and member only in v1**. Read-only comes later.
+1. **Roles ✅ (extended by [ADR 0030](0030-roles-owner-admin-developer.md): Owner, Admin and Developer replace admin and member):** **admin and member only in v1**. Read-only comes later.
    - **admin:** everything: accounts, API keys, the audit log, destroying apps (including protected ones with the explicit flag).
    - **member:** deploy, roll back, status, logs, previews and cleanup, and destroying **previews**. Cannot manage accounts or keys, read the audit log, or destroy a real app.
    - An API key carries a role (default **member**). A login session always has the account's *current* role, so demoting someone applies immediately.

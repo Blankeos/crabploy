@@ -32,6 +32,8 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | Roll a key (immediate, or with a grace period); revoke keys by user or label | ✅ API tests with a movable clock, real binaries with a 4 second grace period |
 | No secret is stored, listed or logged | ✅ a search of the database files, a snapshot, the backup archive, every list and audit answer, and the daemon's log |
 | macOS keychain storage | 🟡 built, not covered by tests |
+| [Roles](/roles): Owner, Admin, Developer. Every cell of the permission matrix; every API route checked per role; the Owner cannot be removed or demoted and there is always one; hand-over with a password; a key never outranks its maker; a demotion applies on the next request and lowers the account's keys; role changes and refused attempts in the audit log; an old server's accounts migrated (first account to Owner, admins to Admin, members to Developer) | ✅ in-process API tests and the real binaries |
+| Roles: environment values (read and edit rules for Admin and Developer) | 🟡 the rules are in the permission table and tested there, but no environment route exists yet |
 
 ## 🔖 Preview deployments
 

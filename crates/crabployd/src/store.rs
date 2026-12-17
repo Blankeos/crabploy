@@ -188,6 +188,54 @@ ALTER TABLE tokens ADD COLUMN user_agent TEXT;
 ALTER TABLE tokens ADD COLUMN rolled_from TEXT;
 ALTER TABLE tokens ADD COLUMN ttl_days INTEGER;
 ",
+    "
+-- Roles (ADR 0030): admin and member become owner, admin and developer. SQLite cannot change a
+-- CHECK constraint, so both tables are rebuilt. The first account that was made (the one the setup
+-- code created) becomes the Owner; every other admin stays an Admin; member becomes developer.
+-- API keys keep their power: an admin key stays admin (a key is never an Owner), member becomes
+-- developer. Sessions carry no role of their own: the account's current one always applies.
+CREATE TABLE users_v2 (
+    username      TEXT PRIMARY KEY,
+    role          TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'developer')),
+    password_hash TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    last_login    INTEGER
+);
+INSERT INTO users_v2 (username, role, password_hash, created_at, last_login)
+    SELECT username, CASE role WHEN 'member' THEN 'developer' ELSE role END,
+           password_hash, created_at, last_login FROM users;
+UPDATE users_v2 SET role = 'owner'
+    WHERE username = (SELECT username FROM users_v2 WHERE role = 'admin'
+                      ORDER BY created_at ASC, rowid ASC LIMIT 1)
+      AND NOT EXISTS (SELECT 1 FROM users_v2 WHERE role = 'owner');
+DROP TABLE users;
+ALTER TABLE users_v2 RENAME TO users;
+
+CREATE TABLE tokens_v2 (
+    id         TEXT PRIMARY KEY,
+    hash       TEXT NOT NULL UNIQUE,
+    kind       TEXT NOT NULL CHECK (kind IN ('session', 'api_key')),
+    owner      TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'developer')),
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER,
+    expires_at INTEGER,
+    revoked    INTEGER NOT NULL DEFAULT 0,
+    ip         TEXT,
+    user_agent TEXT,
+    rolled_from TEXT,
+    ttl_days   INTEGER
+);
+INSERT INTO tokens_v2 (id, hash, kind, owner, label, role, created_at, last_used, expires_at,
+                       revoked, ip, user_agent, rolled_from, ttl_days)
+    SELECT id, hash, kind, owner, label, CASE role WHEN 'admin' THEN 'admin' ELSE 'developer' END,
+           created_at, last_used, expires_at, revoked, ip, user_agent, rolled_from, ttl_days
+    FROM tokens;
+DROP TABLE tokens;
+ALTER TABLE tokens_v2 RENAME TO tokens;
+CREATE INDEX tokens_owner ON tokens(owner);
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -668,7 +716,8 @@ pub struct AuditRow {
 }
 
 fn role_of(s: &str) -> crabploy_types::Role {
-    crabploy_types::Role::parse(s).unwrap_or(crabploy_types::Role::Member)
+    // an unreadable role gets the least power, never more
+    crabploy_types::Role::parse(s).unwrap_or(crabploy_types::Role::Developer)
 }
 
 fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
@@ -711,13 +760,64 @@ impl Store {
         Ok(conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?)
     }
 
+    /// Accounts that can manage the server: Owners and Admins. While there are none, the slice 1
+    /// bootstrap key still works.
     pub fn count_admins(&self) -> Result<i64> {
         let conn = self.conn.lock().expect("store lock");
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE role IN ('owner', 'admin')",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn count_owners(&self) -> Result<i64> {
+        let conn = self.conn.lock().expect("store lock");
         Ok(
-            conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| {
+            conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'owner'", [], |r| {
                 r.get(0)
             })?,
         )
+    }
+
+    /// The name of the Owner (the oldest one, should there ever be several).
+    pub fn owner_name(&self) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                "SELECT username FROM users WHERE role = 'owner' ORDER BY created_at, rowid LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Hand the Owner role from `from` to `to` in one step: there is never a moment with no
+    /// Owner, or with the role on neither account. `from` becomes an Admin. False when either
+    /// account is missing or `from` is not an Owner.
+    pub fn transfer_owner(&self, from: &str, to: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let is_owner: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM users WHERE username = ?1 AND role = 'owner'",
+            [from],
+            |r| r.get(0),
+        )?;
+        let target_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM users WHERE username = ?1",
+            [to],
+            |r| r.get(0),
+        )?;
+        if is_owner == 0 || target_exists == 0 || from == to {
+            return Ok(false);
+        }
+        tx.execute("UPDATE users SET role = 'owner' WHERE username = ?1", [to])?;
+        tx.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?1",
+            [from],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// `Ok(Err(Exists))` when the username is taken.
@@ -809,6 +909,39 @@ impl Store {
             "UPDATE users SET role = ?2 WHERE username = ?1",
             params![username, role.as_str()],
         )? > 0)
+    }
+
+    /// Make `username` the only Owner (`crabployd reset-admin`, on the server itself): any other
+    /// Owner becomes an Admin. False when the account does not exist.
+    pub fn make_owner(&self, username: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE users SET role = 'owner' WHERE username = ?1",
+            [username],
+        )?;
+        if n > 0 {
+            tx.execute(
+                "UPDATE users SET role = 'admin' WHERE role = 'owner' AND username <> ?1",
+                [username],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// A key never has more power than the account that made it. When `owner` is demoted, its
+    /// keys that now exceed their role are lowered to it. Returns how many were lowered.
+    pub fn cap_keys_of(&self, owner: &str, role: crabploy_types::Role) -> Result<usize> {
+        let conn = self.conn.lock().expect("store lock");
+        if role >= crabploy_types::Role::Admin {
+            return Ok(0);
+        }
+        Ok(conn.execute(
+            "UPDATE tokens SET role = 'developer'
+             WHERE kind = 'api_key' AND owner = ?1 AND role = 'admin' AND revoked = 0",
+            [owner],
+        )?)
     }
 
     pub fn touch_login(&self, username: &str) -> Result<()> {
@@ -1120,6 +1253,146 @@ mod tests {
         s.create_deploy(id, sp, &format!("{}:{id}", sp.image), &env)
             .unwrap();
         // created_at has second resolution; keep ordering deterministic via id
+    }
+
+    /// A database as an earlier crabployd left it (schema 5: admin and member), opened by this one.
+    fn old_database(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "crabploy-roles-{tag}-{}",
+            crate::util::random_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        let conn = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn old_admins_and_members_become_owner_admin_and_developer() {
+        use crabploy_types::Role;
+        let (dir, path) = old_database("migrate");
+        {
+            let c = Connection::open(&path).unwrap();
+            // alice was created first (the setup code), bob later; carol is a member
+            for (name, role, at) in [
+                ("bob", "admin", 200),
+                ("alice", "admin", 100),
+                ("carol", "member", 300),
+            ] {
+                c.execute(
+                    "INSERT INTO users (username, role, password_hash, created_at) VALUES (?1, ?2, 'h', ?3)",
+                    params![name, role, at],
+                )
+                .unwrap();
+            }
+            for (id, kind, owner, role) in [
+                ("s1", "session", "alice", "admin"),
+                ("k1", "api_key", "alice", "admin"),
+                ("k2", "api_key", "bob", "member"),
+            ] {
+                c.execute(
+                    "INSERT INTO tokens (id, hash, kind, owner, label, role, created_at, ip, ttl_days)
+                     VALUES (?1, ?2, ?3, ?4, 'ci', ?5, 1, '1.2.3.4', 90)",
+                    params![id, format!("hash-{id}"), kind, owner, role],
+                )
+                .unwrap();
+            }
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version(), MIGRATIONS.len());
+        let role = |n: &str| s.get_user(n).unwrap().unwrap().role;
+        assert_eq!(
+            role("alice"),
+            Role::Owner,
+            "the first account made becomes the Owner"
+        );
+        assert_eq!(role("bob"), Role::Admin);
+        assert_eq!(role("carol"), Role::Developer, "member becomes developer");
+        assert_eq!(s.count_owners().unwrap(), 1);
+        assert_eq!(s.owner_name().unwrap().as_deref(), Some("alice"));
+        let key = |id: &str| s.get_token(id).unwrap().unwrap();
+        assert_eq!(
+            key("k1").role,
+            Role::Admin,
+            "an admin key stays admin and is never an Owner"
+        );
+        assert_eq!(key("k2").role, Role::Developer);
+        assert_eq!(
+            key("k2").ip.as_deref(),
+            Some("1.2.3.4"),
+            "other columns survive the rebuild"
+        );
+        assert_eq!(key("k2").ttl_days, Some(90));
+        // the lookup by hash still works, and nothing else changed
+        assert!(s.token_by_hash("hash-k1").unwrap().is_some());
+        // a new database cannot hold the old names any more
+        let c = Connection::open(&path).unwrap();
+        assert!(c
+            .execute(
+                "UPDATE users SET role = 'member' WHERE username = 'carol'",
+                []
+            )
+            .is_err());
+        drop(c);
+        drop(s);
+        // opening it again changes nothing (the migration ran once)
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.get_user("alice").unwrap().unwrap().role, Role::Owner);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_server_with_no_admin_yet_gets_no_owner_and_members_are_developers() {
+        use crabploy_types::Role;
+        let (dir, path) = old_database("noadmin");
+        Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO users (username, role, password_hash, created_at) VALUES ('m', 'member', 'h', 1)",
+                [],
+            )
+            .unwrap();
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.count_owners().unwrap(), 0);
+        assert_eq!(
+            s.count_admins().unwrap(),
+            0,
+            "so the bootstrap key still works"
+        );
+        assert_eq!(s.get_user("m").unwrap().unwrap().role, Role::Developer);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn transferring_ownership_is_one_step_and_never_leaves_none() {
+        use crabploy_types::Role;
+        let s = Store::open_memory().unwrap();
+        for (n, r) in [
+            ("o", Role::Owner),
+            ("a", Role::Admin),
+            ("d", Role::Developer),
+        ] {
+            s.create_user(n, r, "h").unwrap().unwrap();
+        }
+        assert!(
+            !s.transfer_owner("a", "d").unwrap(),
+            "only an Owner can hand it over"
+        );
+        assert!(!s.transfer_owner("o", "nobody").unwrap());
+        assert!(!s.transfer_owner("o", "o").unwrap());
+        assert_eq!(s.count_owners().unwrap(), 1);
+        assert!(s.transfer_owner("o", "d").unwrap());
+        assert_eq!(s.get_user("d").unwrap().unwrap().role, Role::Owner);
+        assert_eq!(s.get_user("o").unwrap().unwrap().role, Role::Admin);
+        assert_eq!(
+            s.count_owners().unwrap(),
+            1,
+            "exactly one Owner after the hand-over"
+        );
     }
 
     #[test]

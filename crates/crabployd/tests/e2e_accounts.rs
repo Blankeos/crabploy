@@ -171,7 +171,7 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
         ],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
-    assert_eq!(field(&r.stdout, "role"), "admin");
+    assert_eq!(field(&r.stdout, "role"), "owner");
     assert!(r.stdout.contains("\"first_admin\":true"));
     assert!(
         !r.stdout.contains("cbs_") && !r.stderr.contains("cbs_"),

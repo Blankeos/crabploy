@@ -1,0 +1,941 @@
+//! Roles (ADR 0030) through the real HTTP API, in process (no Docker needed): the Owner made by
+//! the setup code, inviting an Admin and a Developer, what each can and cannot do on every route,
+//! the protection of the Owner, the hand-over, API key limits, demotion that applies at once, and
+//! the audit trail.
+
+mod common;
+
+use common::*;
+use crabploy_types::{
+    AuditResponse, ErrorResponse, KeysResponse, LoginResponse, NewKeyResponse, Role, UsersResponse,
+    WhoAmI,
+};
+use crabployd::auth::hash_key;
+use hyper::Method;
+
+const CODE: &str = "ABCDE-23456";
+const PASSWORD: &str = "a long enough password";
+
+struct Rig {
+    addr: std::net::SocketAddr,
+    state: std::sync::Arc<crabployd::state::State>,
+    owner: String,
+    admin: String,
+    dev: String,
+}
+
+fn json(v: serde_json::Value) -> String {
+    v.to_string()
+}
+
+async fn call_as(
+    addr: std::net::SocketAddr,
+    m: Method,
+    path: &str,
+    token: &str,
+    body: Option<serde_json::Value>,
+) -> Reply {
+    let text = body.map(json);
+    call(addr, m, path, Some(token), text.as_deref()).await
+}
+
+async fn login_as(addr: std::net::SocketAddr, user: &str, pw: &str) -> String {
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&json(serde_json::json!({"username": user, "password": pw}))),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    serde_json::from_str::<LoginResponse>(&r.body)
+        .unwrap()
+        .token
+}
+
+fn code_of(r: &Reply) -> String {
+    serde_json::from_str::<ErrorResponse>(&r.body)
+        .unwrap_or_else(|e| panic!("not an error body ({e}): {}", r.body))
+        .error
+        .code
+}
+
+fn message_of(r: &Reply) -> String {
+    serde_json::from_str::<ErrorResponse>(&r.body)
+        .unwrap()
+        .error
+        .message
+}
+
+/// A server where the Owner (`carlo`) was made with the setup code and invited an Admin (`ada`)
+/// and a Developer (`dev`).
+async fn rig() -> Rig {
+    let mut cfg = test_config(18080);
+    cfg.setup_code_hash = Some(hash_key(CODE));
+    let state = test_state(cfg);
+    let addr = start_api(state.clone()).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&json(
+            serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}),
+        )),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        l.first_admin && l.role == Role::Owner,
+        "the setup code makes the Owner"
+    );
+    let owner = l.token;
+    for (name, role) in [("ada", "admin"), ("dev", "developer")] {
+        let r = call_as(
+            addr,
+            Method::POST,
+            "/v1/users",
+            &owner,
+            Some(serde_json::json!({"username": name, "password": PASSWORD, "role": role})),
+        )
+        .await;
+        assert_eq!(r.status, 201, "{name}: {}", r.body);
+    }
+    let admin = login_as(addr, "ada", PASSWORD).await;
+    let dev = login_as(addr, "dev", PASSWORD).await;
+    Rig {
+        addr,
+        state,
+        owner,
+        admin,
+        dev,
+    }
+}
+
+async fn whoami(addr: std::net::SocketAddr, token: &str) -> WhoAmI {
+    let r = call(addr, Method::GET, "/v1/whoami", Some(token), None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    serde_json::from_str(&r.body).unwrap()
+}
+
+async fn audit(rig: &Rig) -> AuditResponse {
+    let r = call(
+        rig.addr,
+        Method::GET,
+        "/v1/audit?limit=500",
+        Some(&rig.owner),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    serde_json::from_str(&r.body).unwrap()
+}
+
+#[tokio::test]
+async fn every_route_gives_each_role_exactly_what_the_matrix_says() {
+    let r = rig().await;
+    // (what it is, method, path, body, owner may, admin may, developer may). "may" means the
+    // answer is not a 403: a route that is allowed can still answer 400 or 404 for these dummy
+    // requests, which is fine, it only has to get past the permission check.
+    type Row = (
+        &'static str,
+        Method,
+        &'static str,
+        Option<serde_json::Value>,
+        bool,
+        bool,
+        bool,
+    );
+    let rows: Vec<Row> = vec![
+        ("status", Method::GET, "/v1/status", None, true, true, true),
+        (
+            "deploys list",
+            Method::GET,
+            "/v1/apps/nope/deploys",
+            None,
+            true,
+            true,
+            true,
+        ),
+        (
+            "deploy",
+            Method::POST,
+            "/v1/apps/nope/deploys",
+            Some(serde_json::json!({})),
+            true,
+            true,
+            true,
+        ),
+        (
+            "rollback",
+            Method::POST,
+            "/v1/apps/nope/rollback",
+            Some(serde_json::json!({})),
+            true,
+            true,
+            true,
+        ),
+        (
+            "logs",
+            Method::GET,
+            "/v1/apps/nope/logs",
+            None,
+            true,
+            true,
+            true,
+        ),
+        (
+            "cleanup previews",
+            Method::POST,
+            "/v1/cleanup",
+            Some(serde_json::json!({})),
+            true,
+            true,
+            true,
+        ),
+        (
+            "destroy a real app",
+            Method::DELETE,
+            "/v1/apps/nope",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "list accounts",
+            Method::GET,
+            "/v1/users",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "invite a developer",
+            Method::POST,
+            "/v1/users",
+            Some(
+                serde_json::json!({"username": "newdev", "password": PASSWORD, "role": "developer"}),
+            ),
+            true,
+            true,
+            false,
+        ),
+        (
+            "list keys",
+            Method::GET,
+            "/v1/keys",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "create a key",
+            Method::POST,
+            "/v1/keys",
+            Some(serde_json::json!({"label": "ci", "role": "developer"})),
+            true,
+            true,
+            false,
+        ),
+        (
+            "read the audit log",
+            Method::GET,
+            "/v1/audit",
+            None,
+            true,
+            true,
+            false,
+        ),
+        (
+            "change a role",
+            Method::PUT,
+            "/v1/users/dev/role",
+            Some(serde_json::json!({"role": "developer"})),
+            true,
+            false,
+            false,
+        ),
+        (
+            "hand over the server",
+            Method::POST,
+            "/v1/owner/transfer",
+            Some(serde_json::json!({"to": "nobody", "password": "x"})),
+            true,
+            false,
+            false,
+        ),
+        (
+            "list backups",
+            Method::GET,
+            "/v1/backups",
+            None,
+            true,
+            false,
+            false,
+        ),
+        (
+            "run a backup",
+            Method::POST,
+            "/v1/backups/run",
+            Some(serde_json::json!({})),
+            true,
+            false,
+            false,
+        ),
+        (
+            "restore",
+            Method::POST,
+            "/v1/restore",
+            Some(serde_json::json!({})),
+            true,
+            false,
+            false,
+        ),
+        (
+            "a backup job",
+            Method::GET,
+            "/v1/jobs/j1",
+            None,
+            true,
+            false,
+            false,
+        ),
+        // things every signed-in account may do
+        ("whoami", Method::GET, "/v1/whoami", None, true, true, true),
+        (
+            "own sessions",
+            Method::GET,
+            "/v1/sessions",
+            None,
+            true,
+            true,
+            true,
+        ),
+    ];
+    for (what, method, path, body, owner, admin, dev) in rows {
+        for (who, token, may) in [
+            ("owner", &r.owner, owner),
+            ("admin", &r.admin, admin),
+            ("developer", &r.dev, dev),
+        ] {
+            let reply = call_as(r.addr, method.clone(), path, token, body.clone()).await;
+            if may {
+                assert_ne!(
+                    reply.status, 403,
+                    "{who} should be allowed to {what}: {}",
+                    reply.body
+                );
+            } else {
+                assert_eq!(reply.status, 403, "{who} must not {what}: {}", reply.body);
+                assert_eq!(code_of(&reply), "forbidden");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_names_the_permission_the_role_needed_and_the_owner_to_ask() {
+    let r = rig().await;
+    let reply = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.dev,
+        Some(serde_json::json!({"label": "ci", "role": "developer"})),
+    )
+    .await;
+    assert_eq!(reply.status, 403);
+    let m = message_of(&reply);
+    assert!(
+        m.contains("Admin role") && m.contains("manage API keys"),
+        "{m}"
+    );
+    assert!(
+        m.contains("you are a Developer") && m.contains("carlo"),
+        "{m}"
+    );
+    let reply = call_as(r.addr, Method::GET, "/v1/backups", &r.admin, None).await;
+    let m = message_of(&reply);
+    assert!(
+        m.contains("Owner role") && m.contains("Ask the Owner, carlo"),
+        "{m}"
+    );
+}
+
+#[tokio::test]
+async fn a_developer_ships_code_and_sees_status_but_manages_nothing() {
+    let r = rig().await;
+    // deploy gets past the permission check (it fails on the empty body, not with a 403)
+    let deploy = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/apps/x/deploys",
+        &r.dev,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(deploy.status, 400, "{}", deploy.body);
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/status", &r.dev, None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/apps/nope/logs", &r.dev, None)
+            .await
+            .status,
+        404,
+        "logs: past the permission check, then no such app"
+    );
+    // not accounts, keys, roles, the audit log, backups
+    for (m, p) in [
+        (Method::GET, "/v1/users"),
+        (Method::GET, "/v1/keys"),
+        (Method::GET, "/v1/audit"),
+        (Method::GET, "/v1/backups"),
+    ] {
+        assert_eq!(call_as(r.addr, m, p, &r.dev, None).await.status, 403, "{p}");
+    }
+    // the developer's own password and sessions are theirs to manage
+    let own = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/dev/password",
+        &r.dev,
+        Some(serde_json::json!({"password": "another long password", "current": PASSWORD})),
+    )
+    .await;
+    assert_eq!(own.status, 200, "{}", own.body);
+}
+
+#[tokio::test]
+async fn an_admin_runs_projects_and_developers_but_cannot_touch_admins_or_the_owner() {
+    let r = rig().await;
+    // invites and removes Developers, resets their passwords
+    let add = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/users",
+        &r.admin,
+        Some(serde_json::json!({"username": "newdev", "password": PASSWORD, "role": "developer"})),
+    )
+    .await;
+    assert_eq!(add.status, 201, "{}", add.body);
+    let reset = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/newdev/password",
+        &r.admin,
+        Some(serde_json::json!({"password": "a brand new password"})),
+    )
+    .await;
+    assert_eq!(reset.status, 200, "{}", reset.body);
+    let rm = call_as(r.addr, Method::DELETE, "/v1/users/newdev", &r.admin, None).await;
+    assert_eq!(rm.status, 200, "{}", rm.body);
+    // cannot invite an Admin or an Owner
+    for role in ["admin", "owner"] {
+        let reply = call_as(
+            r.addr,
+            Method::POST,
+            "/v1/users",
+            &r.admin,
+            Some(serde_json::json!({"username": "x", "password": PASSWORD, "role": role})),
+        )
+        .await;
+        assert!(
+            reply.status == 403 || reply.status == 400,
+            "{role}: {}",
+            reply.body
+        );
+    }
+    // cannot remove or demote the Owner, reset the Owner's password, or end the Owner's sessions
+    let attempts = [
+        (Method::DELETE, "/v1/users/carlo", None),
+        (
+            Method::PUT,
+            "/v1/users/carlo/role",
+            Some(serde_json::json!({"role": "developer"})),
+        ),
+        (
+            Method::PUT,
+            "/v1/users/carlo/password",
+            Some(serde_json::json!({"password": "a hijacked password"})),
+        ),
+        (Method::DELETE, "/v1/users/carlo/sessions", None),
+    ];
+    for (m, p, b) in attempts {
+        let reply = call_as(r.addr, m, p, &r.admin, b).await;
+        assert_eq!(reply.status, 403, "{p}: {}", reply.body);
+    }
+    // the Owner still has their account, role and a working session
+    assert_eq!(whoami(r.addr, &r.owner).await.role, Role::Owner);
+    // the Owner's session list cannot be used to end the Owner's sessions either
+    let sessions = call_as(
+        r.addr,
+        Method::GET,
+        "/v1/sessions?user=carlo",
+        &r.admin,
+        None,
+    )
+    .await;
+    let list: serde_json::Value = serde_json::from_str(&sessions.body).unwrap();
+    let id = list["sessions"][0]["id"].as_str().unwrap().to_owned();
+    let end = call_as(
+        r.addr,
+        Method::DELETE,
+        &format!("/v1/sessions/{id}"),
+        &r.admin,
+        None,
+    )
+    .await;
+    assert_eq!(end.status, 403, "{}", end.body);
+    // an Admin cannot manage another Admin either: the Owner makes a second one
+    let second = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/users",
+        &r.owner,
+        Some(serde_json::json!({"username": "bea", "password": PASSWORD, "role": "admin"})),
+    )
+    .await;
+    assert_eq!(second.status, 201);
+    for (m, p) in [
+        (Method::DELETE, "/v1/users/bea"),
+        (Method::PUT, "/v1/users/bea/password"),
+    ] {
+        let b = (m == Method::PUT).then(|| serde_json::json!({"password": "a hijacked password"}));
+        assert_eq!(call_as(r.addr, m, p, &r.admin, b).await.status, 403, "{p}");
+    }
+    // but reads keys, the audit log and destroys apps
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/keys", &r.admin, None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/audit", &r.admin, None)
+            .await
+            .status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn the_owner_cannot_be_removed_or_demoted_and_there_is_always_one() {
+    let r = rig().await;
+    // the Owner cannot delete themself, demote themself, or give away the role with set-role
+    let rm = call_as(r.addr, Method::DELETE, "/v1/users/carlo", &r.owner, None).await;
+    assert_eq!(rm.status, 409, "{}", rm.body);
+    assert!(
+        message_of(&rm).contains("transfer-owner"),
+        "{}",
+        message_of(&rm)
+    );
+    let demote = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/carlo/role",
+        &r.owner,
+        Some(serde_json::json!({"role": "admin"})),
+    )
+    .await;
+    assert_eq!(demote.status, 409, "{}", demote.body);
+    let to_owner = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/ada/role",
+        &r.owner,
+        Some(serde_json::json!({"role": "owner"})),
+    )
+    .await;
+    assert_eq!(
+        to_owner.status, 400,
+        "the Owner role only moves by transfer: {}",
+        to_owner.body
+    );
+    // nobody can be created as an Owner
+    let made = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/users",
+        &r.owner,
+        Some(serde_json::json!({"username": "x", "password": PASSWORD, "role": "owner"})),
+    )
+    .await;
+    assert_eq!(made.status, 400, "{}", made.body);
+    assert_eq!(r.state.store.count_owners().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn handing_over_the_server_needs_the_owners_password_and_swaps_the_roles_at_once() {
+    let r = rig().await;
+    let transfer = |token: String, to: &'static str, pw: &'static str| {
+        let addr = r.addr;
+        async move {
+            call_as(
+                addr,
+                Method::POST,
+                "/v1/owner/transfer",
+                &token,
+                Some(serde_json::json!({"to": to, "password": pw})),
+            )
+            .await
+        }
+    };
+    // a wrong password is refused and changes nothing
+    let bad = transfer(r.owner.clone(), "ada", "not my password").await;
+    assert_eq!(bad.status, 401, "{}", bad.body);
+    assert_eq!(whoami(r.addr, &r.owner).await.role, Role::Owner);
+    // to someone who does not exist, or to yourself
+    assert_eq!(
+        transfer(r.owner.clone(), "ghost", PASSWORD).await.status,
+        404
+    );
+    assert_eq!(
+        transfer(r.owner.clone(), "carlo", PASSWORD).await.status,
+        400
+    );
+    // an API key of the Owner's account is not enough, even with the right password
+    let key = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.owner,
+        Some(serde_json::json!({"label": "ci", "role": "admin"})),
+    )
+    .await;
+    let key: NewKeyResponse = serde_json::from_str(&key.body).unwrap();
+    assert_eq!(transfer(key.key.clone(), "ada", PASSWORD).await.status, 403);
+    // an Admin cannot hand over what they do not have
+    assert_eq!(transfer(r.admin.clone(), "ada", PASSWORD).await.status, 403);
+    // the real hand-over
+    let ok = transfer(r.owner.clone(), "ada", PASSWORD).await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    // both sessions see their new role on the very next request
+    assert_eq!(whoami(r.addr, &r.admin).await.role, Role::Owner);
+    assert_eq!(whoami(r.addr, &r.owner).await.role, Role::Admin);
+    assert_eq!(
+        r.state.store.count_owners().unwrap(),
+        1,
+        "there is always exactly one"
+    );
+    assert_eq!(r.state.store.owner_name().unwrap().as_deref(), Some("ada"));
+    // the new Owner can do Owner things; the old one cannot any more
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/backups", &r.admin, None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/backups", &r.owner, None)
+            .await
+            .status,
+        403
+    );
+    // and the old Owner is now an ordinary Admin: the new Owner can manage them
+    let rm = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/carlo/role",
+        &r.admin,
+        Some(serde_json::json!({"role": "developer"})),
+    )
+    .await;
+    assert_eq!(rm.status, 200, "{}", rm.body);
+    // the audit log says who handed what to whom, without the password
+    let log = call_as(r.addr, Method::GET, "/v1/audit?limit=500", &r.admin, None).await;
+    assert!(log.body.contains("owner.transfer"), "{}", log.body);
+    assert!(
+        log.body.contains("carlo is now an Admin, ada the Owner"),
+        "{}",
+        log.body
+    );
+    assert!(!log.body.contains(PASSWORD) && !log.body.contains("not my password"));
+}
+
+#[tokio::test]
+async fn an_api_key_never_has_more_power_than_the_account_that_made_it() {
+    let r = rig().await;
+    let make = |token: String, role: &'static str| {
+        let addr = r.addr;
+        async move {
+            call_as(
+                addr,
+                Method::POST,
+                "/v1/keys",
+                &token,
+                Some(serde_json::json!({"label": "ci", "role": role})),
+            )
+            .await
+        }
+    };
+    // nobody makes an Owner key, the Owner included
+    let k = make(r.owner.clone(), "owner").await;
+    assert_eq!(k.status, 403, "{}", k.body);
+    assert!(
+        message_of(&k).contains("never an Owner"),
+        "{}",
+        message_of(&k)
+    );
+    // the Owner and an Admin make Admin and Developer keys
+    for token in [&r.owner, &r.admin] {
+        for role in ["admin", "developer"] {
+            let k = make(token.clone(), role).await;
+            assert_eq!(k.status, 201, "{role}: {}", k.body);
+            assert_eq!(
+                serde_json::from_str::<NewKeyResponse>(&k.body)
+                    .unwrap()
+                    .role
+                    .as_str(),
+                role
+            );
+        }
+    }
+    // a key made with no role is a Developer key
+    let k = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.admin,
+        Some(serde_json::json!({"label": "plain"})),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<NewKeyResponse>(&k.body)
+            .unwrap()
+            .role,
+        Role::Developer
+    );
+    // a Developer makes none at all
+    assert_eq!(make(r.dev.clone(), "developer").await.status, 403);
+    // and a Developer KEY cannot make keys either, nor can an Admin key make an Owner key
+    let dev_key =
+        serde_json::from_str::<NewKeyResponse>(&make(r.admin.clone(), "developer").await.body)
+            .unwrap();
+    assert_eq!(make(dev_key.key.clone(), "developer").await.status, 403);
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/status", &dev_key.key, None)
+            .await
+            .status,
+        200
+    );
+    let admin_key =
+        serde_json::from_str::<NewKeyResponse>(&make(r.admin.clone(), "admin").await.body).unwrap();
+    assert_eq!(make(admin_key.key.clone(), "developer").await.status, 201);
+    assert_eq!(make(admin_key.key.clone(), "owner").await.status, 403);
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/backups", &admin_key.key, None)
+            .await
+            .status,
+        403
+    );
+    assert_eq!(whoami(r.addr, &admin_key.key).await.role, Role::Admin);
+}
+
+#[tokio::test]
+async fn a_demotion_applies_to_the_next_request_and_lowers_the_accounts_keys() {
+    let r = rig().await;
+    // ada makes an Admin key, and her session reads the audit log
+    let k = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.admin,
+        Some(serde_json::json!({"label": "ada-ci", "role": "admin"})),
+    )
+    .await;
+    let key: NewKeyResponse = serde_json::from_str(&k.body).unwrap();
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/audit", &r.admin, None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/audit", &key.key, None)
+            .await
+            .status,
+        200
+    );
+    // the Owner demotes her
+    let d = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/ada/role",
+        &r.owner,
+        Some(serde_json::json!({"role": "developer"})),
+    )
+    .await;
+    assert_eq!(d.status, 200, "{}", d.body);
+    // the same session token, no new login: now a Developer
+    assert_eq!(whoami(r.addr, &r.admin).await.role, Role::Developer);
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/audit", &r.admin, None)
+            .await
+            .status,
+        403
+    );
+    // her key was lowered with her: it no longer outranks its maker
+    assert_eq!(
+        call_as(r.addr, Method::GET, "/v1/audit", &key.key, None)
+            .await
+            .status,
+        403
+    );
+    assert_eq!(whoami(r.addr, &key.key).await.role, Role::Developer);
+    let keys: KeysResponse = serde_json::from_str(
+        &call_as(r.addr, Method::GET, "/v1/keys", &r.owner, None)
+            .await
+            .body,
+    )
+    .unwrap();
+    assert_eq!(
+        keys.keys.iter().find(|k| k.label == "ada-ci").unwrap().role,
+        Role::Developer
+    );
+    // promoting works the same way, at once
+    let u = call_as(
+        r.addr,
+        Method::PUT,
+        "/v1/users/ada/role",
+        &r.owner,
+        Some(serde_json::json!({"role": "admin"})),
+    )
+    .await;
+    assert_eq!(u.status, 200);
+    assert_eq!(whoami(r.addr, &r.admin).await.role, Role::Admin);
+    // the audit log records both changes: who, what, from and to
+    let a = audit(&r).await;
+    let changes: Vec<_> = a
+        .entries
+        .iter()
+        .filter(|e| e.action == "user.set-role")
+        .map(|e| {
+            (
+                e.actor.as_str(),
+                e.target.as_str(),
+                e.result.as_str(),
+                e.detail.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(changes
+        .iter()
+        .any(|c| c.0 == "carlo" && c.1 == "ada" && c.3.starts_with("admin -> developer")));
+    assert!(changes.iter().any(|c| c.3 == "developer -> admin"));
+}
+
+#[tokio::test]
+async fn refused_attempts_are_in_the_audit_log_with_the_missing_role_and_no_secrets() {
+    let r = rig().await;
+    let _ = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/keys",
+        &r.dev,
+        Some(serde_json::json!({"label": "sneaky", "role": "admin"})),
+    )
+    .await;
+    let _ = call_as(r.addr, Method::GET, "/v1/backups", &r.admin, None).await;
+    let _ = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/users",
+        &r.admin,
+        Some(serde_json::json!({"username": "boss2", "password": "super secret value 1", "role": "admin"})),
+    )
+    .await;
+    let a = audit(&r).await;
+    let denied: Vec<_> = a.entries.iter().filter(|e| e.result == "denied").collect();
+    assert!(
+        denied.iter().any(|e| e.actor == "dev"
+            && e.detail.contains("Admin role")
+            && e.detail.contains("was developer")),
+        "{denied:?}"
+    );
+    assert!(
+        denied
+            .iter()
+            .any(|e| e.actor == "ada" && e.detail.contains("Owner role")),
+        "{denied:?}"
+    );
+    assert!(
+        denied
+            .iter()
+            .any(|e| e.actor == "ada" && e.action == "user.add" && e.target == "boss2"),
+        "{denied:?}"
+    );
+    let raw = serde_json::to_string(&a).unwrap();
+    assert!(
+        !raw.contains("super secret value 1") && !raw.contains(PASSWORD),
+        "no secret in the audit log"
+    );
+}
+
+#[tokio::test]
+async fn the_old_role_name_member_still_works_and_means_developer() {
+    let r = rig().await;
+    let add = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/users",
+        &r.owner,
+        Some(serde_json::json!({"username": "old", "password": PASSWORD, "role": "member"})),
+    )
+    .await;
+    assert_eq!(add.status, 201, "{}", add.body);
+    // no role at all is a Developer
+    let add = call_as(
+        r.addr,
+        Method::POST,
+        "/v1/users",
+        &r.owner,
+        Some(serde_json::json!({"username": "plain", "password": PASSWORD})),
+    )
+    .await;
+    assert_eq!(add.status, 201, "{}", add.body);
+    let users: UsersResponse = serde_json::from_str(
+        &call_as(r.addr, Method::GET, "/v1/users", &r.owner, None)
+            .await
+            .body,
+    )
+    .unwrap();
+    let role_of = |n: &str| users.users.iter().find(|u| u.username == n).unwrap().role;
+    assert_eq!(role_of("old"), Role::Developer);
+    assert_eq!(role_of("plain"), Role::Developer);
+    assert_eq!(role_of("carlo"), Role::Owner);
+    assert_eq!(role_of("ada"), Role::Admin);
+    // the JSON the server sends says developer, never member
+    let raw = call_as(r.addr, Method::GET, "/v1/users", &r.owner, None)
+        .await
+        .body;
+    assert!(
+        raw.contains("\"developer\"") && !raw.contains("\"member\""),
+        "{raw}"
+    );
+}
+
+#[tokio::test]
+async fn recovering_on_the_server_makes_one_account_the_only_owner() {
+    let r = rig().await;
+    // what `crabployd reset-admin --username ada` does to the roles
+    assert!(r.state.store.make_owner("ada").unwrap());
+    assert_eq!(r.state.store.count_owners().unwrap(), 1);
+    assert_eq!(whoami(r.addr, &r.admin).await.role, Role::Owner);
+    assert_eq!(
+        whoami(r.addr, &r.owner).await.role,
+        Role::Admin,
+        "the former Owner is an Admin"
+    );
+    assert!(!r.state.store.make_owner("ghost").unwrap());
+    assert_eq!(r.state.store.count_owners().unwrap(), 1);
+}

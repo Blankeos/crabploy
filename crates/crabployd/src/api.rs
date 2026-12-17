@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use crabploy_types::{code, ErrorBody, ErrorResponse, HealthResponse, Role};
+use crabploy_types::{code, Action, ErrorBody, ErrorResponse, HealthResponse};
 use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -99,6 +99,8 @@ pub enum Route {
     Users,
     UserOne { name: String },
     UserPassword { name: String },
+    UserRole { name: String },
+    OwnerTransfer,
     Keys,
     KeyOne { id: String },
     KeyRoll { id: String },
@@ -155,6 +157,10 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["users", name, "password"], &Method::PUT) => Route::UserPassword {
             name: name.to_string(),
         },
+        (["users", name, "role"], &Method::PUT) => Route::UserRole {
+            name: name.to_string(),
+        },
+        (["owner", "transfer"], &Method::POST) => Route::OwnerTransfer,
         (["keys"], &Method::GET | &Method::POST) => Route::Keys,
         (["keys", "revoke"], &Method::POST) => Route::KeysRevoke,
         (["keys", id], &Method::DELETE) => Route::KeyOne { id: id.to_string() },
@@ -185,6 +191,7 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["audit"]
             | ["backups"]
             | ["backups", "config" | "run" | "verify"]
+            | ["owner", "transfer"]
             | ["restore"],
             _,
         )
@@ -197,32 +204,46 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["keys", _]
             | ["sessions", _]
             | ["keys", _, "roll"]
-            | ["users", _, "password" | "sessions"],
+            | ["users", _, "password" | "sessions" | "role"],
             _,
         ) => Route::MethodNotAllowed,
         _ => Route::NotFound,
     }
 }
 
-/// The least role that may call a route. Members may deploy, roll back and read; managing
-/// accounts and keys, reading the audit log and destroying apps are admin only (ADR 0010).
-fn min_role(route: &Route) -> Role {
+/// What a route needs, from the one permission table (`crabploy_types::Action`). `None` means
+/// any signed-in account: those handlers check ownership themselves (your own sessions, your own
+/// password), with the same table.
+fn action_for(route: &Route) -> Option<Action> {
     match route {
-        Route::Destroy { .. }
-        | Route::Users
-        | Route::UserOne { .. }
-        | Route::Keys
-        | Route::KeyOne { .. }
-        | Route::KeyRoll { .. }
-        | Route::KeysRevoke
-        | Route::Audit
-        | Route::BackupsList
+        Route::Status | Route::Deploys { .. } => Some(Action::Status),
+        Route::Deploy { .. } | Route::Context { .. } => Some(Action::Deploy),
+        Route::Rollback { .. } => Some(Action::Rollback),
+        Route::Logs { .. } => Some(Action::Logs),
+        Route::Cleanup => Some(Action::Previews),
+        Route::Destroy { .. } => Some(Action::DestroyApp),
+        Route::Users | Route::UserOne { .. } => Some(Action::ManageDevelopers),
+        Route::UserRole { .. } | Route::OwnerTransfer => Some(Action::ManageAdmins),
+        Route::Keys | Route::KeyOne { .. } | Route::KeyRoll { .. } | Route::KeysRevoke => {
+            Some(Action::ManageKeys)
+        }
+        Route::Audit => Some(Action::ReadAudit),
+        Route::BackupsList
         | Route::BackupsConfig
         | Route::BackupsRun
         | Route::BackupsVerify
         | Route::Restore
-        | Route::Job { .. } => Role::Admin,
-        _ => Role::Member,
+        | Route::Job { .. } => Some(Action::ServerAdmin),
+        Route::Health
+        | Route::Login
+        | Route::Logout
+        | Route::WhoAmI
+        | Route::UserPassword { .. }
+        | Route::Sessions
+        | Route::SessionOne { .. }
+        | Route::UserSessions { .. }
+        | Route::NotFound
+        | Route::MethodNotAllowed => None,
     }
 }
 
@@ -289,8 +310,8 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
             ErrorBody::new(code::BAD_REQUEST, "method not allowed"),
         );
     }
-    // Members may destroy previews (CI closing a pull request) but never a real app (ADR 0005).
-    let member_destroys_preview = matches!(
+    // Developers may destroy previews (CI closing a pull request) but never a real app (ADR 0005).
+    let destroys_preview = matches!(
         &route_,
         Route::Destroy { app } if state
             .store
@@ -299,20 +320,18 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
             .flatten()
             .is_some_and(|row| !row.spec.preview.is_empty())
     );
-    if who.role < min_role(&route_) && !member_destroys_preview {
-        let action = audit_action(&route_)
-            .map(|(a, t)| (a.to_owned(), t))
-            .unwrap_or_else(|| (format!("{route_:?}").to_lowercase(), String::new()));
-        accounts::record(
-            &state,
-            Some(&who),
-            &ip,
-            &action.0,
-            &action.1,
-            "denied",
-            "admin only",
-        );
-        return accounts::forbidden("this needs an admin account");
+    let needed = if destroys_preview {
+        Some(Action::Previews)
+    } else {
+        action_for(&route_)
+    };
+    if let Some(action) = needed {
+        if !crabploy_types::can(who.role, action) {
+            let name = audit_action(&route_)
+                .map(|(a, t)| (a.to_owned(), t))
+                .unwrap_or_else(|| (format!("{route_:?}").to_lowercase(), String::new()));
+            return refuse(&state, &who, &ip, &name.0, &name.1, action);
+        }
     }
     req.extensions_mut().insert(who.clone());
     let query = req.uri().query().map(str::to_owned);
@@ -332,6 +351,8 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::UserPassword { name } => {
             accounts::set_password(state.clone(), &who, &ip, name, req).await
         }
+        Route::UserRole { name } => accounts::set_role(state.clone(), &who, &ip, name, req).await,
+        Route::OwnerTransfer => accounts::transfer_owner(state.clone(), &who, &ip, req).await,
         Route::Keys if req.method() == Method::GET => accounts::list_keys(&state, query.as_deref()),
         Route::Keys => accounts::add_key(state.clone(), &who, &ip, req).await,
         Route::KeyOne { id } => accounts::revoke_key(&state, &who, &ip, id),
@@ -366,6 +387,38 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         );
     }
     resp
+}
+
+/// Answer a refused action: say which permission was missing and who can do it, and write it to
+/// the audit log (who, what, which role was needed; nothing secret).
+pub fn refuse(
+    state: &State,
+    who: &accounts::Identity,
+    ip: &accounts::PeerIp,
+    audit_name: &str,
+    target: &str,
+    action: Action,
+) -> Response<ApiBody> {
+    let owner = state.store.owner_name().ok().flatten();
+    accounts::record(
+        state,
+        Some(who),
+        ip,
+        audit_name,
+        target,
+        "denied",
+        &format!(
+            "needs the {} role to {} (was {})",
+            action.min_role().title(),
+            action.describe(),
+            who.role.as_str()
+        ),
+    );
+    accounts::forbidden(&crabploy_types::denied_message(
+        who.role,
+        action,
+        owner.as_deref(),
+    ))
 }
 
 pub async fn serve(listener: TcpListener, state: Arc<State>) {

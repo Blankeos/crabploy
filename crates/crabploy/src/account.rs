@@ -9,8 +9,8 @@ use std::io::{BufRead, IsTerminal, Write};
 use crabploy_types::{
     code, exit, valid_password, valid_username, AuditResponse, Done, KeysResponse, LoginRequest,
     LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
-    RollKeyResponse, SessionsResponse, SetPassword, UserRemoved, UsersResponse, WhoAmI,
-    MAX_ROLL_GRACE_SECS,
+    RollKeyResponse, SessionsResponse, SetPassword, SetRole, TransferOwner, UserRemoved,
+    UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
 
@@ -427,10 +427,10 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 if out.json {
                     out.json_value(&r);
                 } else {
-                    println!("{:<20} {:<8} {:<22} LAST LOGIN", "NAME", "ROLE", "CREATED");
+                    println!("{:<20} {:<10} {:<22} LAST LOGIN", "NAME", "ROLE", "CREATED");
                     for u in r.users {
                         println!(
-                            "{:<20} {:<8} {:<22} {}",
+                            "{:<20} {:<10} {:<22} {}",
                             u.username,
                             u.role.as_str(),
                             u.created_at,
@@ -450,9 +450,9 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
             if let Err(m) = valid_username(name) {
                 return out.fail("usage", m, None);
             }
-            let role = match Role::parse(role) {
-                Some(r) => r,
-                None => return out.fail("usage", "--role is admin or member", None),
+            let role = match user_role(out, role) {
+                Ok(r) => r,
+                Err(c) => return c,
             };
             let password = match new_password(
                 &format!("Password for {name} (at least 10 characters): "),
@@ -538,6 +538,81 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Err(e) => api_failure(out, e),
             }
         }
+        UserAction::SetRole { name, role } => {
+            let role = match user_role(out, role) {
+                Ok(r) => r,
+                Err(c) => return c,
+            };
+            match api
+                .json::<Done>(
+                    Method::PUT,
+                    &format!("/v1/users/{name}/role"),
+                    Some(&SetRole { role }),
+                )
+                .await
+            {
+                Ok(_) => {
+                    if out.json {
+                        out.json_value(
+                            &serde_json::json!({"ok": true, "username": name, "role": role}),
+                        );
+                    } else {
+                        println!("{name} is now {}.", role.as_str());
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        UserAction::TransferOwner {
+            name,
+            password_stdin,
+        } => {
+            let password = match secret(
+                "Your password (to hand over the server): ",
+                "CRABPLOY_PASSWORD",
+                *password_stdin,
+                "Pass --password-stdin, or set CRABPLOY_PASSWORD, or run in a terminal.",
+            ) {
+                Ok(p) => p,
+                Err(m) => return out.fail("usage", m, None),
+            };
+            if !cli.yes && interactive() {
+                let a = prompt_line(&format!(
+                    "{name} becomes the Owner and you become an Admin. Type {name} to confirm: "
+                ));
+                if a != *name {
+                    return out.fail("usage", "not confirmed, nothing changed", None);
+                }
+            } else if !cli.yes {
+                return out.fail(
+                    "usage",
+                    format!("refusing to hand the server to {name} without --yes in a non-interactive session"),
+                    Some("Add --yes if you are sure."),
+                );
+            }
+            match api
+                .json::<Done>(
+                    Method::POST,
+                    "/v1/owner/transfer",
+                    Some(&TransferOwner {
+                        to: name.clone(),
+                        password,
+                    }),
+                )
+                .await
+            {
+                Ok(_) => {
+                    if out.json {
+                        out.json_value(&serde_json::json!({"ok": true, "owner": name}));
+                    } else {
+                        println!("{name} is now the Owner. You are an Admin.");
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
         UserAction::Passwd {
             name,
             password_stdin,
@@ -597,6 +672,20 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
     }
 }
 
+/// The role named on the command line for an account: developer or admin (`member` is the old
+/// name of developer). The Owner role is only ever handed over.
+fn user_role(out: &Out, name: &str) -> Result<Role, i32> {
+    match Role::parse(name) {
+        Some(Role::Owner) => Err(out.fail(
+            "usage",
+            "the Owner role is not given with --role: make the account, then `crabploy user transfer-owner <name>`",
+            None,
+        )),
+        Some(r) => Ok(r),
+        None => Err(out.fail("usage", "the role is developer or admin", None)),
+    }
+}
+
 /// `90d` or `2w` as whole days. The server stores whole days.
 pub fn parse_days(s: &str) -> Result<u32, String> {
     let s = s.trim();
@@ -651,8 +740,17 @@ pub async fn key(cli: &Cli, out: &Out, store: &Store, action: &KeyAction) -> i32
             expires,
         } => {
             let role = match Role::parse(role) {
+                Some(Role::Owner) => {
+                    return out.fail(
+                        "usage",
+                        "an API key is never an Owner: use --role admin or --role developer",
+                        None,
+                    )
+                }
                 Some(r) => r,
-                None => return out.fail("usage", "--role is admin or member", None),
+                None => {
+                    return out.fail("usage", "--role is developer or admin", None);
+                }
             };
             let expires_in_days = match expires.as_deref().map(parse_days).transpose() {
                 Ok(d) => d,

@@ -1,18 +1,16 @@
 ---
 title: Roles and access
-description: Who can do what on a Crabploy server. Two roles exist today; three (Owner, Admin, Developer) are planned.
+description: Who can do what on a Crabploy server: Owner, Admin and Developer.
 ---
 
 **Every account and every API key has one role.** A role decides what a person or a CI job may do.
 
 > [!NOTE]
-> 🟡 **Today the server has two roles: `admin` and `member`.** The three roles below (Owner, Admin, Developer) are **planned**, because environment values need an answer to "who may read them". The mapping from today's roles is at the bottom.
+> ✅ **Built and tested:** the three roles, the permission checks on every API route, hand-over of the Owner role, API key limits, and role changes that apply on the next request. 🟡 **Not built yet:** environment variables kept on the server. The env rows in the table below are the rules they will follow ([Environment variables](/env)); today no route reads or edits them.
 
 ## 👥 The three roles
 
-<span className="fp-chip fp-chip--planned">Planned</span> Not built yet.
-
-- 👑 **Owner.** The first account, made with the setup code. Everything an Admin can do, plus managing admins, server settings, backups and restores. There is always at least one Owner.
+- 👑 **Owner.** The first account, made with the setup code. Everything an Admin can do, plus managing Admins, changing roles, backups and restores. There is always exactly one Owner, and the role moves only by a hand-over.
 - 🛠️ **Admin.** Runs the projects: deploys, edits and reads envs, manages API keys, invites Developers, reads the audit log.
 - 🚀 **Developer.** Ships code: deploy, redeploy, rollback, logs, previews. Sees env **names**, not values.
 
@@ -35,16 +33,43 @@ A read-only **Viewer** role may come later.
 ## ➕ Invite someone and create keys
 
 ```bash
-crabploy user add dev --role member        # today: an admin runs this; it asks for a password
-crabploy key add --label github-ci --expires 90d     # a key for CI, shown once
+crabploy user add dev                          # a Developer (the default); it asks for a password
+crabploy user add ada --role admin             # an Admin (Owner only)
+crabploy user set-role dev admin               # change a role (Owner only); applies on their next request
+crabploy user ls                               # who has which role
+crabploy key add --label github-ci --expires 90d   # a key for CI, shown once (Admin and Owner)
+crabploy key add --label ops --role admin          # a key never has more power than you, and is never an Owner
 ```
 
-Planned names: `--role developer|admin|owner` (and `--role developer|admin` for keys, default `developer`). `member` keeps working as another name for `developer`. A key can never be an Owner. More on sessions, keys and recovery: [Login and API keys](/access).
+`--role developer|admin`, default `developer`. `member` still works as another name for `developer`. Roles take effect on the **next request**: a demoted account's open sessions lose the extra power at once, and its API keys are lowered to match. More on sessions, keys and recovery: [Login and API keys](/access).
 
-## 🔁 From today to three roles
+## 👑 Handing over the server
 
-- **First admin** (made with the setup code) → **Owner**
-- **Any other `admin`** → **Admin**
+The Owner role is never given to a new account. The Owner hands it over, and becomes an Admin:
+
+```bash
+crabploy user transfer-owner ada       # asks for your password again
+```
+
+It needs a login session (not an API key) and the Owner's password, and the swap is one step: there is no moment with no Owner. If the Owner's password is lost, `crabployd reset-admin --username <name>` on the server makes that account the Owner (any other Owner becomes an Admin).
+
+## 🚫 When a role is not enough
+
+A refused command says which role it needed, which permission, and who to ask:
+
+```text
+error: This needs the Admin role to manage API keys (you are a Developer). Ask an Admin or the Owner, carlo.
+```
+
+The exit code is 3, like every "not allowed", and `--json` carries the same message. Refused attempts are written to the audit log with the role that was missing (never a password or a token), and so is every role change.
+
+## 🔁 From earlier servers
+
+A server made before roles existed is migrated the first time the new version starts:
+
+- the **first account that was made** (the one the setup code created) → **Owner**
+- **any other `admin`** → **Admin**
 - **`member`** → **Developer**
+- **API keys** keep their power: an admin key stays an Admin key (a key is never an Owner), a member key becomes a Developer key.
 
-Today's rules, built and tested: an `admin` can do everything; a `member` can deploy, roll back, read logs, make previews and destroy previews, but cannot destroy a real app, manage accounts or keys, or read the audit log.
+Nothing needs to be done by hand, and nobody loses access.

@@ -54,7 +54,7 @@ async fn first_admin(addr: std::net::SocketAddr, name: &str) -> String {
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
-    assert!(l.first_admin && l.role == Role::Admin);
+    assert!(l.first_admin && l.role == Role::Owner);
     l.token
 }
 
@@ -94,7 +94,7 @@ async fn the_bootstrap_key_works_until_the_first_admin_exists_then_stops() {
     let w: WhoAmI = serde_json::from_str(&r.body).unwrap();
     assert_eq!(
         (w.username.as_str(), w.role, w.kind.as_str()),
-        ("carlo", Role::Admin, "session")
+        ("carlo", Role::Owner, "session")
     );
     assert!(w.expires_at.is_some());
     // the bootstrap key no longer does, and the message says why
@@ -185,7 +185,7 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
     add_member(addr, &admin, "dev").await;
     let l: LoginResponse = serde_json::from_str(&login(addr, "dev", PASSWORD).await.body).unwrap();
     let member = l.token;
-    assert_eq!(l.role, Role::Member);
+    assert_eq!(l.role, Role::Developer);
 
     // allowed: read routes
     assert_eq!(
@@ -261,7 +261,7 @@ async fn api_keys_are_created_listed_used_and_revoked_and_the_next_call_fails() 
     .unwrap();
     assert_eq!(
         (w.kind.as_str(), w.role, w.label.as_deref()),
-        ("api_key", Role::Member, Some("github-ci"))
+        ("api_key", Role::Developer, Some("github-ci"))
     );
     assert_eq!(
         call(addr, Method::GET, "/v1/keys", Some(&k.key), None)
@@ -327,7 +327,7 @@ async fn expired_tokens_fail_and_a_session_ends_at_logout() {
             kind: "api_key",
             owner: "carlo",
             label: "old",
-            role: Role::Member,
+            role: Role::Developer,
             expires_at: Some(crabployd::util::now_secs() - 60),
             ip: None,
             user_agent: None,

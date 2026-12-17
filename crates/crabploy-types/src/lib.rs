@@ -9,6 +9,8 @@ mod backup;
 pub use backup::*;
 mod ports;
 pub use ports::*;
+mod roles;
+pub use roles::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -988,31 +990,6 @@ pub struct HealthResponse {
 // Slice 2: accounts, tokens, audit (ADR 0010)
 // ---------------------------------------------------------------------------------------------
 
-/// What an account or token may do. `Admin` can do everything; `Member` can deploy, roll back and
-/// read, but cannot manage users or keys and cannot destroy.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Member,
-    Admin,
-}
-
-impl Role {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Role::Admin => "admin",
-            Role::Member => "member",
-        }
-    }
-    pub fn parse(s: &str) -> Option<Role> {
-        match s {
-            "admin" => Some(Role::Admin),
-            "member" => Some(Role::Member),
-            _ => None,
-        }
-    }
-}
-
 /// Longest username and the allowed characters, shared by the client and the daemon.
 pub fn valid_username(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 32 {
@@ -1094,7 +1071,28 @@ pub struct WhoAmI {
 pub struct NewUser {
     pub username: String,
     pub password: String,
+    #[serde(default = "default_role")]
     pub role: Role,
+}
+
+/// The role of a new account or key when none is named.
+pub fn default_role() -> Role {
+    Role::Developer
+}
+
+/// `PUT /v1/users/{name}/role`: change an account's role (Owner only). The Owner role is moved
+/// with [`TransferOwner`], not set here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetRole {
+    pub role: Role,
+}
+
+/// `POST /v1/owner/transfer`: make `to` the Owner and the caller an Admin. Needs the caller's
+/// password, even with a valid session: a stolen session must not be able to hand the server away.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransferOwner {
+    pub to: String,
+    pub password: String,
 }
 
 /// `PUT /v1/users/{name}/password`: an admin sets any password; a member may only change their own.
@@ -1125,6 +1123,7 @@ pub struct UsersResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NewKey {
     pub label: String,
+    #[serde(default = "default_role")]
     pub role: Role,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_days: Option<u32>,

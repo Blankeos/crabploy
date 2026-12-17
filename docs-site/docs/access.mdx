@@ -5,7 +5,7 @@ description: How people and CI sign in, and what each role may do.
 
 ## 👤 For people
 
-The first admin is created with the one-time setup code the server installer prints:
+The first account, the **Owner**, is created with the one-time setup code the server installer prints:
 
 ```bash
 crabploy login https://deploy.example.com --code <setup-code>
@@ -14,7 +14,7 @@ crabploy login https://deploy.example.com --code <setup-code>
 After that, anyone you add signs in with a username and password. Each login is a *session*; you can see them and end them:
 
 ```bash
-crabploy user add dev --role member        # an admin runs this; it asks for the password
+crabploy user add dev                      # a Developer; an Admin or the Owner runs this; it asks for the password
 crabploy login https://deploy.example.com --username dev
 crabploy whoami
 ```
@@ -27,13 +27,13 @@ crabploy session revoke <id>              # sign one out: its next request fails
 crabploy session revoke --all --keep-current   # sign out everywhere else
 ```
 
-An admin can do the same for anyone: `crabploy session ls --user dev`, `crabploy session revoke --user dev --all`. Removing an account (`crabploy user rm dev`) or changing a password ends that account's sessions on the next request. A member sees and ends only their own.
+An Admin can do the same for Developers (the Owner for anyone but themselves): `crabploy session ls --user dev`, `crabploy session revoke --user dev --all`. Removing an account (`crabploy user rm dev`) or changing a password ends that account's sessions on the next request. A Developer sees and ends only their own.
 
-A lost admin password is reset on the server itself: `crabployd reset-admin --username <name>`.
+A lost Owner password is reset on the server itself: `crabployd reset-admin --username <name>`. That account becomes the Owner.
 
 ## 🤖 For CI
 
-Create a key on the server side with an admin account. It is shown once:
+Create a key with an Admin or Owner account. It is shown once:
 
 ```bash
 crabploy key add --label github-ci --expires 90d
@@ -59,14 +59,14 @@ All of these, passwords, sessions and keys, are the same kind of token on the se
 
 ## 🛡️ Roles
 
-Three roles (Owner, Admin, Developer) are planned: see [Roles and access](/roles). What is built today:
+Three roles: **Owner**, **Admin** and **Developer**. The full table, inviting people and handing over the server are on [Roles and access](/roles). In short:
 
-| | admin | member |
-| --- | --- | --- |
-| deploy, rollback, status, logs | ✅ | ✅ |
-| destroy a preview | ✅ | ✅ |
-| destroy a real app | ✅ | ❌ |
-| manage users, keys, read the audit log | ✅ | ❌ |
+| | Owner | Admin | Developer |
+| --- | --- | --- | --- |
+| deploy, rollback, status, logs, previews | ✅ | ✅ | ✅ |
+| destroy a real app | ✅ | ✅ | ❌ |
+| API keys, audit log, invite Developers | ✅ | ✅ | ❌ |
+| manage Admins, change roles, backups and restore | ✅ | ❌ | ❌ |
 
 Every write is recorded in an audit log: `crabploy audit --since 1h`. Secrets never appear in it.
 

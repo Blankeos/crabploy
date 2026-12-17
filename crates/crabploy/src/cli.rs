@@ -194,8 +194,9 @@ pub enum UserAction {
     Add {
         /// The new account's username.
         name: String,
-        /// admin or member.
-        #[arg(long, default_value = "member")]
+        /// developer (default) or admin. `member` is the old name of developer. The Owner role
+        /// is handed over with `user transfer-owner`, never given to a new account.
+        #[arg(long, default_value = "developer")]
         role: String,
         /// Read the password from one line of standard input (for scripts and agents).
         #[arg(long)]
@@ -209,6 +210,20 @@ pub enum UserAction {
         /// to CI, not to a login.
         #[arg(long)]
         revoke_keys: bool,
+    },
+    /// Change an account's role: developer or admin (Owner only). Takes effect at once; a demoted
+    /// account's API keys are lowered to match.
+    SetRole {
+        name: String,
+        /// developer or admin.
+        role: String,
+    },
+    /// Hand the Owner role to another account and become an Admin (Owner only). Asks for your
+    /// password again: from a prompt, --password-stdin or CRABPLOY_PASSWORD.
+    TransferOwner {
+        name: String,
+        #[arg(long)]
+        password_stdin: bool,
     },
     /// Change a password (yours, if no name is given). Ends that account's sessions.
     Passwd {
@@ -226,8 +241,8 @@ pub enum KeyAction {
     Add {
         #[arg(long)]
         label: String,
-        /// admin or member.
-        #[arg(long, default_value = "member")]
+        /// developer (default) or admin. A key never has more power than you, and is never an Owner.
+        #[arg(long, default_value = "developer")]
         role: String,
         /// Lifetime in days or weeks, like 90d or 12w (default: no expiry).
         #[arg(long)]

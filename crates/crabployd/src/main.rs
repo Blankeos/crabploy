@@ -93,8 +93,8 @@ fn init(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Recovery on the server itself: set a new random password for an admin (creating the account if
-/// it does not exist), revoking its sessions. Needs read and write access to the data directory,
+/// Recovery on the server itself: set a new random password for the Owner (creating the account if
+/// it does not exist; any other Owner becomes an Admin), revoking its sessions. Needs read and write access to the data directory,
 /// which is the same trust as root on this machine.
 fn reset_admin(args: &[String]) -> Result<(), String> {
     let name = flag(args, "--username").ok_or("--username is required, e.g. --username carlo")?;
@@ -108,16 +108,15 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
         store
             .set_password(&name, &hash)
             .map_err(|e| e.to_string())?;
-        store
-            .set_role(&name, crabploy_types::Role::Admin)
-            .map_err(|e| e.to_string())?;
     } else if store
-        .create_user(&name, crabploy_types::Role::Admin, &hash)
+        .create_user(&name, crabploy_types::Role::Developer, &hash)
         .map_err(|e| e.to_string())?
         .is_err()
     {
         return Err(format!("cannot create {name}"));
     }
+    // recovery gives the account back the whole server: it becomes the Owner, and is the only one
+    store.make_owner(&name).map_err(|e| e.to_string())?;
     // the bootstrap key and the setup code are no longer a way in once an admin exists
     let _ = store.meta_set("setup_code_spent", "reset-admin");
     let _ = store.add_audit(
@@ -134,7 +133,7 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
         None,
     );
     println!(
-        "{} admin {name}. New password (shown once, change it after logging in): {password}",
+        "{} {name}, now the Owner. New password (shown once, change it after logging in): {password}",
         if existed { "Reset" } else { "Created" }
     );
     println!("Failed-login counters live in memory: restart crabployd (`systemctl restart crabployd`) to clear a lockout.");

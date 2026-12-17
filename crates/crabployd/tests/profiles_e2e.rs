@@ -236,11 +236,11 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
         .expect("a profile named after the host");
     assert_eq!(
         (pa["username"].as_str(), pa["role"].as_str()),
-        (Some("alice"), Some("admin"))
+        (Some("alice"), Some("owner"))
     );
     assert_eq!(
         list.iter().find(|p| p["name"] == "bravo").unwrap()["role"],
-        "admin"
+        "owner"
     );
     // the profile list holds no secret
     let cfg_text = std::fs::read_to_string(dir.join("cfg/config.toml")).unwrap();

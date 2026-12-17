@@ -623,7 +623,7 @@ async fn several_servers_are_remembered_switched_and_chosen_per_command() {
                 get("second")["role"].as_str(),
                 get("second")["current"].as_bool()
             ),
-            (Some("bob"), Some("member"), Some(true))
+            (Some("bob"), Some("developer"), Some(true))
         );
         assert_eq!(
             (
@@ -1082,7 +1082,7 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
     )
     .unwrap();
     assert_eq!(sent["label"], "github-ci");
-    assert_eq!(sent["role"], "member");
+    assert_eq!(sent["role"], "developer");
     assert_eq!(sent["expires_in_days"], 90);
     // human output prints the key once with the warning
     let r = run(vec![], vec!["key", "add", "--label", "github-ci"], "").await;

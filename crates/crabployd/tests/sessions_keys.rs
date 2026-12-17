@@ -477,7 +477,7 @@ async fn rolling_a_key_revokes_the_old_secret_at_once_and_keeps_label_role_and_e
     assert_ne!(rolled.key, old.key);
     assert_eq!(
         (rolled.label.as_str(), rolled.role.as_str()),
-        ("github-ci", "member")
+        ("github-ci", "developer")
     );
     assert_eq!(rolled.rolled_from, old.id);
     assert!(rolled.old_revoked && rolled.old_valid_until.is_none());
