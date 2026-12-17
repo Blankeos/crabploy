@@ -7,7 +7,7 @@ The landing page is `docs-site/docs/index.tsx`. This note records the goals, the
 - Say what the product is in one line and let terminal text carry the explanation.
 - Feel like the maintainer's other projects: warm paper background, one red-orange accent, a friendly crab, plain language.
 - Look hand-made. No default "AI landing page" patterns.
-- Be honest: the status line and the Status section say what has and has not been run.
+- Sell: every section answers "why do I need this?" with a benefit, stated with confidence. Claims are limited to what is built and true. Status, limits and the roadmap live in the docs, not on the landing page.
 - Work first on a phone, then on a desktop; light and dark; without JavaScript; with reduced motion.
 
 ## Copy rules
@@ -16,7 +16,9 @@ The landing page is `docs-site/docs/index.tsx`. This note records the goals, the
 - Section titles of 1 to 3 words.
 - No paragraph longer than 2 short sentences. Feature items are a title plus at most 8 words.
 - No filler adjectives, no "we" voice. The `crabploy.toml` example and the real `--dry-run --json` output do the explaining.
-- Current count: 114 words of prose on the page (code, command names, the logo row and the decorative framing pieces excluded). Keep it near 150 or lower when editing.
+- Lead with outcomes: ship in one command, roll back instantly, bad deploys never go live, a preview for every PR, backups and recovery, 800+ templates, logins and API keys, JSON for agents. Each benefit is a plain headline plus at most 8 words and an icon.
+- No hedging, limitations, roadmap or status language on the page (no "currently", "not yet", "planned", "coming soon", "in progress", "tested in"). A feature that is not built or not ready is not mentioned. A footprint or speed claim appears only with a measured number; none is on the page today.
+- Current count: 124 words of prose on the page (code, command names, the logo row and the decorative framing pieces excluded). Keep it near 150 or lower when editing.
 - The docs pages keep the detail they need.
 
 ## What the page does not use
@@ -57,7 +59,7 @@ The logos remain trademarks of their owners. They are used only to say that Crab
 Centered. The headline, one supporting line, the install command and the buttons sit in one column on the page's center axis; nothing sits in a separate column. The creative pieces frame that column instead of competing with it.
 
 - **Command box (the main call to action).** A dark terminal block directly under the supporting line, with two tabs, "Server" and "Laptop", for the two installers, and a Copy button. The tabs are radio inputs styled with CSS, so they work without JavaScript, and the command text is a selectable block (`user-select: all`, so one tap selects it on a phone). The Copy button is hidden until the page hydrates (`.cp--js` on the root) and then copies the visible panel with `navigator.clipboard`, falling back to selecting the text. Long lines wrap inside the box. The tabs and button are at least 2.5 rem tall. The base URL is the single placeholder `<release-url>`.
-- **Secondary links.** Docs and GitHub are outlined buttons under the command box, then one small status line.
+- **Secondary links.** Docs and GitHub are outlined buttons under the command box, after a small "Install guide" link.
 - **Framing pieces.** On screens of 1120 px and wider, a terminal fragment floats at the left and three status chips (`v2 live`, `v1 standby`, `pr-42 · 7d`) float at the right, on a faint dotted grid that fades toward the edges. They are decoration (`aria-hidden`) and are static. On narrower screens they are hidden, and the flow section below carries the story.
 
 ## Hero slot

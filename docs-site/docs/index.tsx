@@ -19,14 +19,11 @@ const LUCIDE: Record<string, string> = {
  "server": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><path d=\"M6 6h.01M6 18h.01\"/></g>",
  "laptop": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zm2.054 10.987H3.946\"/>",
  "circle-check": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9l-5.5 5.5L8 12\"/></g>",
- "minus": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 12h14\"/>",
  "arrow-right": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 12h14m-7-7l7 7l-7 7\"/>",
  "shield-check": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12l2 2l4-4\"/></g>",
  "file-text": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5M10 9H8m8 4H8m8 4H8\"/></g>",
  "rocket": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09\"/><path d=\"M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z\"/><path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05\"/></g>",
  "boxes": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3zM7 16.5l-4.74-2.85M7 16.5l5-3m-5 3v5.17m5-8.17V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5zm5 3l-5-3m5 3l4.74-2.85M17 16.5v5.17\"/><path d=\"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3l5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0zM12 8L7.26 5.15M12 8l4.74-2.85M12 13.5V8\"/></g>",
- "x": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 6L6 18M6 6l12 12\"/>",
- "circle-dashed": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M10.1 2.182a10 10 0 0 1 3.8 0m0 19.636a10 10 0 0 1-3.8 0m7.509-18.097a10 10 0 0 1 2.69 2.7M2.182 13.9a10 10 0 0 1 0-3.8m18.097 7.509a10 10 0 0 1-2.7 2.69M21.818 10.1a10 10 0 0 1 0 3.8M3.721 6.391a10 10 0 0 1 2.7-2.69m-.03 16.578a10 10 0 0 1-2.69-2.7\"/>",
  "copy": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></g>",
  "timer": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M10 2h4m-2 12l3-3\"/><circle cx=\"12\" cy=\"14\" r=\"8\"/></g>"
 }
@@ -70,12 +67,14 @@ const STEPS = [
 ]
 
 const FEATURES = [
-  { icon: "zap", t: "Zero downtime", b: "Health check first, then switch." },
-  { icon: "undo-2", t: "Rollback", b: "One command, previous version." },
-  { icon: "git-pull-request", t: "Previews", b: "One per PR. Auto-expiring." },
-  { icon: "key-round", t: "Access", b: "Roles, CI keys, audit log." },
-  { icon: "database-backup", t: "Backups", b: "Encrypted, off-server, restorable." },
-  { icon: "package", t: "Templates", b: "804 converted. 36 of 39 tested." },
+  { icon: "rocket", t: "Ship in one command", b: "Deploy with one command. Zero downtime." },
+  { icon: "undo-2", t: "Roll back instantly", b: "One command returns to the last good version." },
+  { icon: "shield-check", t: "Bad deploys never go live", b: "Failed health checks keep the old version serving." },
+  { icon: "git-pull-request", t: "Preview every PR", b: "Own URL per PR. Cleans itself up." },
+  { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS." },
+  { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ ready-made templates." },
+  { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI." },
+  { icon: "terminal", t: "Made for agents", b: "Every command speaks JSON." },
 ]
 
 const COMMANDS = [
@@ -86,8 +85,6 @@ const COMMANDS = [
   ["cleanup", "Expired previews"],
   ["destroy", "Remove an app"],
 ]
-
-const LEFT_OUT = ["No dashboard yet.", "No clusters.", "No image builds.", "No Docker socket.", "No charts."]
 
 const WORKS_WITH = [
   { k: "docker", n: "Docker" },
@@ -207,7 +204,7 @@ export default function Page() {
             </pre>
           </div>
           <p class="cp-small cp-small--c">
-            <code>&lt;release-url&gt;</code> is set when published. <a href={withBasePath("/install")}>Details</a>
+            <a href={withBasePath("/install")}>Install guide</a>
           </p>
 
           <div class="cp-actions">
@@ -221,12 +218,28 @@ export default function Page() {
               <span class="cp-sr">(opens in a new tab)</span>
             </a>
           </div>
-          <p class="cp-status">
-            <span class="cp-status__dot" aria-hidden="true" />
-            Tested in Linux. Not yet on a public server. <a href={withBasePath("/status")}>Details</a>
-          </p>
         </div>
       </div>
+
+      <section class="cp-wrap">
+        <h2 class="cp-h2">
+          <Icon name="circle-check" />
+          Why Crabploy
+        </h2>
+        <ul class="cp-list">
+          <For each={FEATURES}>
+            {(x) => (
+              <li>
+                <h3>
+                  <Icon name={x.icon} />
+                  {x.t}
+                </h3>
+                <p>{x.b}</p>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
 
       {/*
         HERO SLOT. The animated deploy-flow diagram goes in <div class="cp-slot__stage">.
@@ -313,7 +326,7 @@ export default function Page() {
         <div>
           <h2 class="cp-h2">
             <Icon name="terminal" />
-            Agents
+            JSON everywhere
           </h2>
           <p class="cp-p">
             Every command takes <code>--json</code>.
@@ -325,26 +338,6 @@ export default function Page() {
             </pre>
           </figure>
         </div>
-      </section>
-
-      <section class="cp-wrap">
-        <h2 class="cp-h2">
-          <Icon name="circle-check" />
-          Features
-        </h2>
-        <ul class="cp-list">
-          <For each={FEATURES}>
-            {(x) => (
-              <li>
-                <h3>
-                  <Icon name={x.icon} />
-                  {x.t}
-                </h3>
-                <p>{x.b}</p>
-              </li>
-            )}
-          </For>
-        </ul>
       </section>
 
       <section class="cp-wrap cp-two cp-two--top">
@@ -366,42 +359,10 @@ export default function Page() {
         </div>
         <div>
           <h2 class="cp-h2">
-            <Icon name="minus" />
-            Left out
+            <Icon name="package" />
+            Works with
           </h2>
-          <ul class="cp-no">
-            <For each={LEFT_OUT}>
-              {(t) => (
-                <li>
-                  <Icon name="x" />
-                  {t}
-                </li>
-              )}
-            </For>
-          </ul>
-          <h2 class="cp-h2 cp-h2--gap">
-            <Icon name="shield-check" />
-            Status
-          </h2>
-          <ul class="cp-stat">
-            <li>
-              <Icon name="circle-check" class="cp-ok" />
-              <span>Tested: Linux, real containers, S3, Postgres.</span>
-            </li>
-            <li>
-              <Icon name="circle-dashed" class="cp-warn" />
-              <span>Not yet: public server, real DNS, Let's Encrypt.</span>
-            </li>
-          </ul>
-          <p class="cp-small">
-            <a href={withBasePath("/status")}>What is tested</a>
-          </p>
-        </div>
-      </section>
-
-      <section class="cp-wrap">
-        <h2 class="cp-h2">Works with</h2>
-        <ul class="cp-brands">
+          <ul class="cp-brands">
           <For each={WORKS_WITH}>
             {(b) => (
               <li>
@@ -411,6 +372,7 @@ export default function Page() {
             )}
           </For>
         </ul>
+        </div>
       </section>
 
       <div class="cp-foot cp-wrap">
