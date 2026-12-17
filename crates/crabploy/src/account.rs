@@ -1,0 +1,724 @@
+//! Logins, accounts, API keys and the audit log from the client side (slice 2, ADR 0010).
+//!
+//! Secrets are never printed except a newly created API key, once. Prompts go to stderr so
+//! stdout stays clean for `--json`. Everything has a non-interactive form for agents and CI:
+//! flags, `--password-stdin`, or environment variables.
+
+use std::io::{BufRead, IsTerminal, Write};
+
+use crabploy_types::{
+    code, exit, valid_password, valid_username, AuditResponse, Done, KeysResponse, LoginRequest,
+    LoginResponse, NewKey, NewKeyResponse, NewUser, Role, SetPassword, UsersResponse, WhoAmI,
+};
+use hyper::Method;
+
+use crate::cfg::{self, Config, Context, Store};
+use crate::cli::{Cli, KeyAction, LoginArgs, UserAction};
+use crate::http::{Api, ApiError};
+use crate::output::{exit_code_for, Out};
+
+fn api_failure(out: &Out, e: ApiError) -> i32 {
+    match e {
+        ApiError::Unreachable(m) => out.fail(
+            "unreachable",
+            format!("cannot reach the server: {m}"),
+            Some("Check the server URL (`crabploy context ls`) and your network."),
+        ),
+        ApiError::Server { error, .. } => {
+            out.error(&error);
+            exit_code_for(&error.code)
+        }
+        ApiError::Other(m) => out.fail(code::INTERNAL, m, None),
+    }
+}
+
+fn interactive() -> bool {
+    std::io::stdin().is_terminal()
+}
+
+/// Ask for a line on stderr; empty answer when stdin is closed.
+fn prompt_line(label: &str) -> String {
+    eprint!("{label}");
+    let _ = std::io::stderr().flush();
+    let mut s = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut s);
+    s.trim().to_owned()
+}
+
+/// A secret from, in order: stdin (when asked), an environment variable, a hidden prompt.
+fn secret(prompt: &str, env_name: &str, from_stdin: bool, why_not: &str) -> Result<String, String> {
+    if from_stdin {
+        let mut s = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut s)
+            .map_err(|e| e.to_string())?;
+        let s = s.trim_end_matches(['\r', '\n']).to_owned();
+        if s.is_empty() {
+            return Err("--password-stdin got an empty line".into());
+        }
+        return Ok(s);
+    }
+    if let Some(v) = std::env::var(env_name).ok().filter(|v| !v.is_empty()) {
+        return Ok(v);
+    }
+    if interactive() {
+        return rpassword::prompt_password(prompt).map_err(|e| e.to_string());
+    }
+    Err(why_not.to_owned())
+}
+
+/// A new password, asked twice when typed by a person.
+fn new_password(
+    prompt: &str,
+    env_name: &str,
+    from_stdin: bool,
+    why_not: &str,
+) -> Result<String, String> {
+    let typed = !from_stdin && std::env::var(env_name).map_or(true, |v| v.is_empty());
+    let pw = secret(prompt, env_name, from_stdin, why_not)?;
+    valid_password(&pw)?;
+    if typed && interactive() {
+        let again = rpassword::prompt_password("Repeat it: ").map_err(|e| e.to_string())?;
+        if again != pw {
+            return Err("the two passwords differ".into());
+        }
+    }
+    Ok(pw)
+}
+
+const NO_PASSWORD_HINT: &str =
+    "Pass --password-stdin, or set CRABPLOY_PASSWORD, or run in a terminal.";
+
+fn save_login(
+    cli: &Cli,
+    out: &Out,
+    store: &Store,
+    a: &LoginArgs,
+    server: &str,
+    token: &str,
+    who: Option<&LoginResponse>,
+) -> i32 {
+    let name = a
+        .name
+        .clone()
+        .unwrap_or_else(|| cfg::default_context_name(server));
+    let mut config: Config = match store.load() {
+        Ok(c) => c,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    config.contexts.insert(
+        name.clone(),
+        Context {
+            server: server.to_owned(),
+        },
+    );
+    if config.current.is_none() || cli.context.is_none() {
+        config.current = Some(name.clone());
+    }
+    let stored = match store
+        .save(&config)
+        .and_then(|_| store.set_token(&name, token))
+    {
+        Ok(w) => w,
+        Err(m) => return out.fail(code::INTERNAL, m, None),
+    };
+    let stored_key = match stored {
+        cfg::TokenWhere::Keychain => "keychain",
+        cfg::TokenWhere::File => "file",
+    };
+    if out.json {
+        out.json_value(&serde_json::json!({
+            "ok": true,
+            "context": name,
+            "server": server,
+            "username": who.map(|w| w.username.clone()),
+            "role": who.map(|w| w.role),
+            "expires_at": who.map(|w| w.expires_at.clone()),
+            "first_admin": who.is_some_and(|w| w.first_admin),
+            "token_stored": stored_key,
+        }));
+    } else {
+        match who {
+            Some(w) => println!(
+                "Logged in to {server} as {} ({}). Saved as {name:?}; the token is in {}.",
+                w.username,
+                w.role.as_str(),
+                stored.describe()
+            ),
+            None => println!(
+                "Logged in. Saved {server} as {name:?}; the token is in {}.",
+                stored.describe()
+            ),
+        }
+        if who.is_some_and(|w| w.first_admin) {
+            println!("You are the first admin. Add teammates with `crabploy user add <name>` and CI keys with `crabploy key add --label <name>`.");
+        }
+    }
+    exit::OK
+}
+
+/// `crabploy login <url>`: with a password (or the first-admin setup code), or with a token.
+pub async fn login(cli: &Cli, out: &Out, store: &Store, a: &LoginArgs) -> i32 {
+    let server = match cfg::normalize_server(&a.url) {
+        Ok(s) => s,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    let wants_password = a.code.is_some() || a.username.is_some();
+    // 1. a ready-made token (an API key, or the slice 1 bootstrap key)
+    if !wants_password {
+        if let Some(token) = a.token.clone().filter(|t| !t.is_empty()) {
+            let api = Api::new(&server, &token);
+            let who = match api
+                .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
+                .await
+            {
+                Ok(w) => w,
+                Err(e) => return api_failure(out, e),
+            };
+            let code = save_login(cli, out, store, a, &server, &token, None);
+            if code == exit::OK && !out.json {
+                println!(
+                    "It is a {} for {} ({}).",
+                    who.kind,
+                    who.username,
+                    who.role.as_str()
+                );
+            }
+            return code;
+        }
+        if !interactive() {
+            return out.fail(
+                "usage",
+                "nothing to log in with",
+                Some("Use --username with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>."),
+            );
+        }
+    }
+    // 2. username and password, or the setup code for the first admin
+    let first_admin = a.code.is_some();
+    let username = match a.username.clone().or_else(|| {
+        std::env::var("CRABPLOY_USERNAME")
+            .ok()
+            .filter(|v| !v.is_empty())
+    }) {
+        Some(u) => u,
+        None if interactive() => prompt_line(if first_admin {
+            "Choose an admin username: "
+        } else {
+            "Username: "
+        }),
+        None => {
+            return out.fail(
+                "usage",
+                "a username is needed: pass --username (or set CRABPLOY_USERNAME)",
+                None,
+            )
+        }
+    };
+    if let Err(m) = valid_username(&username) {
+        return out.fail("usage", m, None);
+    }
+    let password = if first_admin {
+        new_password(
+            "Choose a password (at least 10 characters): ",
+            "CRABPLOY_PASSWORD",
+            a.password_stdin,
+            NO_PASSWORD_HINT,
+        )
+    } else {
+        secret(
+            "Password: ",
+            "CRABPLOY_PASSWORD",
+            a.password_stdin,
+            NO_PASSWORD_HINT,
+        )
+    };
+    let password = match password {
+        Ok(p) => p,
+        Err(m) => return out.fail("usage", m, Some(NO_PASSWORD_HINT)),
+    };
+    let label = std::env::var("HOSTNAME")
+        .ok()
+        .or_else(|| std::env::var("HOST").ok())
+        .filter(|h| !h.is_empty());
+    let api = Api::new(&server, "");
+    let resp: LoginResponse = match api
+        .json(
+            Method::POST,
+            "/v1/login",
+            Some(&LoginRequest {
+                username,
+                password,
+                code: a.code.clone(),
+                label,
+            }),
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return api_failure(out, e),
+    };
+    save_login(cli, out, store, a, &server, &resp.token, Some(&resp))
+}
+
+/// What a command needs to call the server as the saved login.
+fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32> {
+    let env_server = std::env::var("CRABPLOY_SERVER").ok();
+    let env_token = std::env::var("CRABPLOY_TOKEN").ok();
+    match cfg::resolve(
+        store,
+        cli.context.as_deref(),
+        env_server.as_deref(),
+        env_token.as_deref(),
+    ) {
+        Ok(t) => {
+            let api = Api::new(&t.server, &t.token);
+            Ok((t, api))
+        }
+        Err(cfg::ResolveError::Other(m)) => Err(out.fail("usage", m, None)),
+        Err(e) => Err(out.fail(code::UNAUTHORIZED, e.to_string(), None)),
+    }
+}
+
+/// `crabploy logout`: revoke the session on the server and forget the token here.
+pub async fn logout(cli: &Cli, out: &Out, store: &Store) -> i32 {
+    let (t, api) = match target(cli, out, store) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    // best effort: if the server is unreachable we still forget the token locally
+    let server_side = api
+        .json::<Done>(Method::POST, "/v1/logout", None::<&()>)
+        .await
+        .is_ok();
+    let had = if t.name == "env" {
+        false
+    } else {
+        match store.clear_token(&t.name) {
+            Ok(h) => h,
+            Err(m) => return out.fail(code::INTERNAL, m, None),
+        }
+    };
+    if out.json {
+        out.json_value(&serde_json::json!({
+            "ok": true, "context": t.name, "revoked_on_server": server_side, "forgot_local_token": had
+        }));
+    } else {
+        println!(
+            "Logged out of {}{}.",
+            t.server,
+            if server_side {
+                ""
+            } else {
+                " (the server could not be told, so the session may stay valid until it expires)"
+            }
+        );
+    }
+    exit::OK
+}
+
+pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
+    let (t, api) = match target(cli, out, store) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    match api
+        .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
+        .await
+    {
+        Ok(w) => {
+            if out.json {
+                out.json_value(&serde_json::json!({
+                    "ok": true, "server": t.server, "context": t.name, "username": w.username,
+                    "role": w.role, "kind": w.kind, "token_id": w.token_id, "label": w.label,
+                    "expires_at": w.expires_at
+                }));
+            } else {
+                println!(
+                    "{} ({}) on {}, using a {}{}",
+                    w.username,
+                    w.role.as_str(),
+                    t.server,
+                    w.kind,
+                    w.expires_at
+                        .as_deref()
+                        .map(|e| format!(", valid until {e}"))
+                        .unwrap_or_default()
+                );
+            }
+            exit::OK
+        }
+        Err(e) => api_failure(out, e),
+    }
+}
+
+pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i32 {
+    let (_, api) = match target(cli, out, store) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    match action {
+        UserAction::Ls => match api
+            .json::<UsersResponse>(Method::GET, "/v1/users", None::<&()>)
+            .await
+        {
+            Ok(r) => {
+                if out.json {
+                    out.json_value(&r);
+                } else {
+                    println!("{:<20} {:<8} {:<22} LAST LOGIN", "NAME", "ROLE", "CREATED");
+                    for u in r.users {
+                        println!(
+                            "{:<20} {:<8} {:<22} {}",
+                            u.username,
+                            u.role.as_str(),
+                            u.created_at,
+                            u.last_login.as_deref().unwrap_or("never")
+                        );
+                    }
+                }
+                exit::OK
+            }
+            Err(e) => api_failure(out, e),
+        },
+        UserAction::Add {
+            name,
+            role,
+            password_stdin,
+        } => {
+            if let Err(m) = valid_username(name) {
+                return out.fail("usage", m, None);
+            }
+            let role = match Role::parse(role) {
+                Some(r) => r,
+                None => return out.fail("usage", "--role is admin or member", None),
+            };
+            let password = match new_password(
+                &format!("Password for {name} (at least 10 characters): "),
+                "CRABPLOY_NEW_PASSWORD",
+                *password_stdin,
+                "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal.",
+            ) {
+                Ok(p) => p,
+                Err(m) => return out.fail("usage", m, None),
+            };
+            match api
+                .json::<Done>(
+                    Method::POST,
+                    "/v1/users",
+                    Some(&NewUser {
+                        username: name.clone(),
+                        password,
+                        role,
+                    }),
+                )
+                .await
+            {
+                Ok(_) => {
+                    if out.json {
+                        out.json_value(
+                            &serde_json::json!({"ok": true, "username": name, "role": role}),
+                        );
+                    } else {
+                        println!("Added {name} as {}.", role.as_str());
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        UserAction::Rm { name } => {
+            if !cli.yes && interactive() {
+                let a = prompt_line(&format!(
+                    "Remove {name} and end their sessions? Type the name to confirm: "
+                ));
+                if a != *name {
+                    return out.fail("usage", "not confirmed, nothing was removed", None);
+                }
+            } else if !cli.yes {
+                return out.fail(
+                    "usage",
+                    format!("refusing to remove {name} without --yes in a non-interactive session"),
+                    Some("Add --yes if you are sure."),
+                );
+            }
+            match api
+                .json::<Done>(Method::DELETE, &format!("/v1/users/{name}"), None::<&()>)
+                .await
+            {
+                Ok(_) => {
+                    if out.json {
+                        out.json_value(&serde_json::json!({"ok": true, "removed": name}));
+                    } else {
+                        println!("Removed {name}.");
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        UserAction::Passwd {
+            name,
+            password_stdin,
+        } => {
+            // no name: your own account
+            let (own, name) = match name {
+                Some(n) => (false, n.clone()),
+                None => match api
+                    .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
+                    .await
+                {
+                    Ok(w) => (true, w.username),
+                    Err(e) => return api_failure(out, e),
+                },
+            };
+            let current = if own {
+                match secret(
+                    "Current password: ",
+                    "CRABPLOY_PASSWORD",
+                    false,
+                    "Set CRABPLOY_PASSWORD to the current password, or run in a terminal.",
+                ) {
+                    Ok(p) => Some(p),
+                    Err(m) => return out.fail("usage", m, None),
+                }
+            } else {
+                None
+            };
+            let password = match new_password(
+                &format!("New password for {name} (at least 10 characters): "),
+                "CRABPLOY_NEW_PASSWORD",
+                *password_stdin,
+                "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal.",
+            ) {
+                Ok(p) => p,
+                Err(m) => return out.fail("usage", m, None),
+            };
+            match api
+                .json::<Done>(
+                    Method::PUT,
+                    &format!("/v1/users/{name}/password"),
+                    Some(&SetPassword { password, current }),
+                )
+                .await
+            {
+                Ok(_) => {
+                    if out.json {
+                        out.json_value(&serde_json::json!({"ok": true, "username": name, "sessions_revoked": true}));
+                    } else {
+                        println!("Password changed for {name}. Their sessions ended, so log in again with `crabploy login`.");
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+    }
+}
+
+/// `90d` or `2w` as whole days. The server stores whole days.
+pub fn parse_days(s: &str) -> Result<u32, String> {
+    let s = s.trim();
+    let (num, mult) = if let Some(n) = s.strip_suffix('d') {
+        (n, 1)
+    } else if let Some(n) = s.strip_suffix('w') {
+        (n, 7)
+    } else {
+        return Err(format!(
+            "{s:?} is not a length of time: use days or weeks, like 90d or 12w"
+        ));
+    };
+    let n: u32 = num.parse().map_err(|_| {
+        format!("{s:?} is not a length of time: use days or weeks, like 90d or 12w")
+    })?;
+    n.checked_mul(mult)
+        .filter(|d| (1..=3650).contains(d))
+        .ok_or_else(|| "the expiry is between 1 day and 10 years".into())
+}
+
+/// `30m`, `12h`, `1d`, `2w` as seconds, for `audit --since`.
+pub fn parse_since(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    let split = s.len().saturating_sub(1);
+    let (num, unit) = s.split_at(split);
+    let n: u64 = num
+        .parse()
+        .map_err(|_| format!("{s:?} is not a length of time: use 30m, 12h, 1d or 2w"))?;
+    let mult = match unit {
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        "w" => 604_800,
+        _ => {
+            return Err(format!(
+                "{s:?} is not a length of time: use 30m, 12h, 1d or 2w"
+            ))
+        }
+    };
+    Ok(n * mult)
+}
+
+pub async fn key(cli: &Cli, out: &Out, store: &Store, action: &KeyAction) -> i32 {
+    let (_, api) = match target(cli, out, store) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    match action {
+        KeyAction::Add {
+            label,
+            role,
+            expires,
+        } => {
+            let role = match Role::parse(role) {
+                Some(r) => r,
+                None => return out.fail("usage", "--role is admin or member", None),
+            };
+            let expires_in_days = match expires.as_deref().map(parse_days).transpose() {
+                Ok(d) => d,
+                Err(m) => return out.fail("usage", m, None),
+            };
+            match api
+                .json::<NewKeyResponse>(
+                    Method::POST,
+                    "/v1/keys",
+                    Some(&NewKey {
+                        label: label.clone(),
+                        role,
+                        expires_in_days,
+                    }),
+                )
+                .await
+            {
+                Ok(k) => {
+                    if out.json {
+                        out.json_value(&k);
+                    } else {
+                        println!("API key {} ({}, {}):", k.id, k.label, k.role.as_str());
+                        println!("{}", k.key);
+                        println!(
+                            "Shown once: copy it now. {}Use it as CRABPLOY_TOKEN (CI) or `crabploy login <url> --token <key>`.",
+                            k.expires_at
+                                .as_deref()
+                                .map(|e| format!("It expires {e}. "))
+                                .unwrap_or_default()
+                        );
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        KeyAction::Ls { all } => {
+            let path = if *all { "/v1/keys?all=1" } else { "/v1/keys" };
+            match api
+                .json::<KeysResponse>(Method::GET, path, None::<&()>)
+                .await
+            {
+                Ok(r) => {
+                    if out.json {
+                        out.json_value(&r);
+                    } else if r.keys.is_empty() {
+                        println!("No API keys. Create one with `crabploy key add --label <name>`.");
+                    } else {
+                        println!(
+                            "{:<14} {:<20} {:<8} {:<10} {:<22} STATUS",
+                            "ID", "LABEL", "ROLE", "OWNER", "EXPIRES"
+                        );
+                        for k in r.keys {
+                            println!(
+                                "{:<14} {:<20} {:<8} {:<10} {:<22} {}",
+                                k.id,
+                                k.label,
+                                k.role.as_str(),
+                                k.owner,
+                                k.expires_at.as_deref().unwrap_or("never"),
+                                if k.revoked {
+                                    "revoked".to_owned()
+                                } else {
+                                    format!(
+                                        "last used {}",
+                                        k.last_used.as_deref().unwrap_or("never")
+                                    )
+                                }
+                            );
+                        }
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        KeyAction::Revoke { id } => {
+            match api
+                .json::<Done>(Method::DELETE, &format!("/v1/keys/{id}"), None::<&()>)
+                .await
+            {
+                Ok(_) => {
+                    if out.json {
+                        out.json_value(&serde_json::json!({"ok": true, "revoked": id}));
+                    } else {
+                        println!("Revoked {id}. Its next call will fail.");
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+    }
+}
+
+pub async fn audit(cli: &Cli, out: &Out, store: &Store, since: Option<&str>, limit: usize) -> i32 {
+    let (_, api) = match target(cli, out, store) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let mut path = format!("/v1/audit?limit={limit}");
+    if let Some(s) = since {
+        match parse_since(s) {
+            Ok(secs) => path.push_str(&format!("&since={secs}")),
+            Err(m) => return out.fail("usage", m, None),
+        }
+    }
+    match api
+        .json::<AuditResponse>(Method::GET, &path, None::<&()>)
+        .await
+    {
+        Ok(r) => {
+            if out.json {
+                out.json_value(&r);
+            } else if r.entries.is_empty() {
+                println!("Nothing recorded in that time.");
+            } else {
+                for e in r.entries {
+                    println!(
+                        "{}  {:<10} {:<12} {:<18} {:<7} {}",
+                        e.at, e.actor, e.action, e.target, e.result, e.detail
+                    );
+                }
+            }
+            exit::OK
+        }
+        Err(e) => api_failure(out, e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiry_and_since_parsing() {
+        assert_eq!(parse_days("90d"), Ok(90));
+        assert_eq!(parse_days("2w"), Ok(14));
+        assert!(parse_days("0d").is_err());
+        assert!(parse_days("90").is_err());
+        assert!(parse_days("5000d").is_err());
+        assert!(parse_days("x").is_err());
+        assert_eq!(parse_since("30m"), Ok(1800));
+        assert_eq!(parse_since("1d"), Ok(86_400));
+        assert_eq!(parse_since("2w"), Ok(1_209_600));
+        assert!(parse_since("1y").is_err());
+        assert!(parse_since("").is_err());
+    }
+}

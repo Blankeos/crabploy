@@ -621,8 +621,7 @@ fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
     })
 }
 
-const TOKEN_COLS: &str =
-    "id, kind, owner, label, role, created_at, last_used, expires_at, revoked";
+const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked";
 
 fn token_row(r: &Row) -> rusqlite::Result<TokenRow> {
     Ok(TokenRow {
@@ -650,9 +649,11 @@ impl Store {
 
     pub fn count_admins(&self) -> Result<i64> {
         let conn = self.conn.lock().expect("store lock");
-        Ok(conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| {
-            r.get(0)
-        })?)
+        Ok(
+            conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| {
+                r.get(0)
+            })?,
+        )
     }
 
     /// `Ok(Err(Exists))` when the username is taken.
@@ -693,7 +694,9 @@ impl Store {
         let mut st = conn.prepare(
             "SELECT username, role, password_hash, created_at, last_login FROM users ORDER BY username",
         )?;
-        let rows = st.query_map([], user_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = st
+            .query_map([], user_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
@@ -760,7 +763,16 @@ impl Store {
         conn.execute(
             "INSERT INTO tokens (id, hash, kind, owner, label, role, created_at, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![id, hash, kind, owner, label, role.as_str(), now_secs(), expires_at],
+            params![
+                id,
+                hash,
+                kind,
+                owner,
+                label,
+                role.as_str(),
+                now_secs(),
+                expires_at
+            ],
         )?;
         Ok(())
     }
@@ -823,7 +835,9 @@ impl Store {
             format!("SELECT {TOKEN_COLS} FROM tokens WHERE kind = 'api_key' ORDER BY created_at DESC, id")
         };
         let mut st = conn.prepare(&sql)?;
-        let rows = st.query_map([], token_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = st
+            .query_map([], token_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
@@ -842,7 +856,16 @@ impl Store {
         conn.execute(
             "INSERT INTO audit (at, actor, token_id, action, target, result, detail, ip)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![now_secs(), actor, token_id, action, target, result, detail, ip],
+            params![
+                now_secs(),
+                actor,
+                token_id,
+                action,
+                target,
+                result,
+                detail,
+                ip
+            ],
         )?;
         // keep the log bounded: every 1000th record, drop everything but the newest 200 000
         let id = conn.last_insert_rowid();

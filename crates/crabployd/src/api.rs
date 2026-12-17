@@ -141,7 +141,18 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["keys"], &Method::GET | &Method::POST) => Route::Keys,
         (["keys", id], &Method::DELETE) => Route::KeyOne { id: id.to_string() },
         (["audit"], &Method::GET) => Route::Audit,
-        (["health"] | ["status"] | ["cleanup"] | ["login"] | ["logout"] | ["whoami"] | ["users"] | ["keys"] | ["audit"], _)
+        (
+            ["health"]
+            | ["status"]
+            | ["cleanup"]
+            | ["login"]
+            | ["logout"]
+            | ["whoami"]
+            | ["users"]
+            | ["keys"]
+            | ["audit"],
+            _,
+        )
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _], _)
         | (["users", _] | ["keys", _] | ["users", _, "password"], _) => Route::MethodNotAllowed,
@@ -212,7 +223,11 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Ok(w) => w,
         Err(e) => return error(StatusCode::UNAUTHORIZED, e),
     };
-    let ip = req.extensions().get::<PeerIp>().cloned().unwrap_or_default();
+    let ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .cloned()
+        .unwrap_or_default();
     if matches!(route_, Route::MethodNotAllowed) {
         return error(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -223,7 +238,15 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         let action = audit_action(&route_)
             .map(|(a, t)| (a.to_owned(), t))
             .unwrap_or_else(|| (format!("{route_:?}").to_lowercase(), String::new()));
-        accounts::record(&state, Some(&who), &ip, &action.0, &action.1, "denied", "admin only");
+        accounts::record(
+            &state,
+            Some(&who),
+            &ip,
+            &action.0,
+            &action.1,
+            "denied",
+            "admin only",
+        );
         return accounts::forbidden("this needs an admin account");
     }
     req.extensions_mut().insert(who.clone());
@@ -245,12 +268,22 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     };
     if let Some((action, target)) = audit_action(&route_) {
         let status = resp.status();
-        let detail = if status.is_success() && matches!(route_, Route::Deploy { .. } | Route::Rollback { .. }) {
+        let detail = if status.is_success()
+            && matches!(route_, Route::Deploy { .. } | Route::Rollback { .. })
+        {
             "accepted; the outcome is in the stream and in `crabploy status`"
         } else {
             ""
         };
-        accounts::record(&state, Some(&who), &ip, action, &target, result_for(status), detail);
+        accounts::record(
+            &state,
+            Some(&who),
+            &ip,
+            action,
+            &target,
+            result_for(status),
+            detail,
+        );
     }
     resp
 }

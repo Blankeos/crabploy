@@ -3,6 +3,7 @@
 //! Rule (ADR 0018, 0020): no Docker, proxy, ACME or store code in here. The client only talks
 //! to the daemon's API.
 
+pub mod account;
 pub mod appfile;
 pub mod cfg;
 pub mod cli;

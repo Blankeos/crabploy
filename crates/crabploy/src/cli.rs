@@ -13,7 +13,7 @@ use hyper::Method;
 use serde::Serialize;
 
 use crate::appfile::{parse_dotenv, AppFile, Plan};
-use crate::cfg::{self, Config, Context, ResolveError, Store};
+use crate::cfg::{self, ResolveError, Store};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
 
@@ -42,8 +42,31 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Save a server and its key, and check that they work.
+    /// Log in to a server with your username and password (or an API key), and save it.
     Login(LoginArgs),
+    /// Log out: revoke this session on the server and forget the saved token.
+    Logout,
+    /// Show who you are logged in as and what you may do.
+    Whoami,
+    /// Manage accounts (admin only, except changing your own password).
+    User {
+        #[command(subcommand)]
+        action: UserAction,
+    },
+    /// Manage API keys for CI (admin only).
+    Key {
+        #[command(subcommand)]
+        action: KeyAction,
+    },
+    /// Show who did what on this server (admin only).
+    Audit {
+        /// Only the last while, like 30m, 12h, 1d or 2w.
+        #[arg(long)]
+        since: Option<String>,
+        /// Most entries to show.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
     /// List or switch saved servers.
     Context {
         #[command(subcommand)]
@@ -104,9 +127,64 @@ pub struct LoginArgs {
     /// Name to save it under (default: the host name).
     #[arg(long)]
     pub name: Option<String>,
-    /// The key the server printed when it was installed.
+    /// Your username (asked for when you are in a terminal).
+    #[arg(long, short = 'u')]
+    pub username: Option<String>,
+    /// Read the password from one line of standard input (for scripts and agents).
+    #[arg(long)]
+    pub password_stdin: bool,
+    /// The one-time setup code the server installer printed: creates the first admin.
+    #[arg(long, env = "CRABPLOY_SETUP_CODE", hide_env_values = true)]
+    pub code: Option<String>,
+    /// An API key (or the key a slice 1 server printed) instead of a password.
     #[arg(long, env = "CRABPLOY_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum UserAction {
+    /// List accounts.
+    Ls,
+    /// Add an account. The password comes from a prompt, --password-stdin or CRABPLOY_NEW_PASSWORD.
+    Add {
+        name: String,
+        /// admin or member.
+        #[arg(long, default_value = "member")]
+        role: String,
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Remove an account and end its sessions.
+    Rm { name: String },
+    /// Change a password (yours, if no name is given). Ends that account's sessions.
+    Passwd {
+        name: Option<String>,
+        #[arg(long)]
+        password_stdin: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum KeyAction {
+    /// Create an API key. It is shown once.
+    Add {
+        #[arg(long)]
+        label: String,
+        /// admin or member.
+        #[arg(long, default_value = "member")]
+        role: String,
+        /// Lifetime in days or weeks, like 90d or 12w (default: no expiry).
+        #[arg(long)]
+        expires: Option<String>,
+    },
+    /// List API keys.
+    Ls {
+        /// Include login sessions too.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Revoke a key: its next call fails.
+    Revoke { id: String },
 }
 
 #[derive(Subcommand)]
@@ -170,7 +248,14 @@ pub async fn run(args: Vec<String>) -> i32 {
         Err(m) => return out.fail("usage", m, None),
     };
     match &cli.command {
-        Command::Login(a) => login(&cli, &out, &store, a).await,
+        Command::Login(a) => crate::account::login(&cli, &out, &store, a).await,
+        Command::Logout => crate::account::logout(&cli, &out, &store).await,
+        Command::Whoami => crate::account::whoami(&cli, &out, &store).await,
+        Command::User { action } => crate::account::user(&cli, &out, &store, action).await,
+        Command::Key { action } => crate::account::key(&cli, &out, &store, action).await,
+        Command::Audit { since, limit } => {
+            crate::account::audit(&cli, &out, &store, since.as_deref(), *limit).await
+        }
         Command::Context { action } => context(&out, &store, action),
         Command::Env { action } => env_cmd(&out, action),
         _ => with_api(&cli, &out, &store).await,
@@ -235,7 +320,14 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             destroy(cli, out, &api, &name, *force_protected).await
         }
         Command::Cleanup { dry_run } => cleanup(out, &api, *dry_run).await,
-        Command::Login(_) | Command::Context { .. } | Command::Env { .. } => {
+        Command::Login(_)
+        | Command::Logout
+        | Command::Whoami
+        | Command::User { .. }
+        | Command::Key { .. }
+        | Command::Audit { .. }
+        | Command::Context { .. }
+        | Command::Env { .. } => {
             unreachable!("handled before")
         }
     }
@@ -255,57 +347,6 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
         }
         ApiError::Other(m) => out.fail(code::INTERNAL, m, None),
     }
-}
-
-async fn login(cli: &Cli, out: &Out, store: &Store, a: &LoginArgs) -> i32 {
-    let Some(token) = a.token.clone().filter(|t| !t.is_empty()) else {
-        return out.fail(
-            "usage",
-            "a key is needed: pass --token <key> (or set CRABPLOY_TOKEN)",
-            Some("The server installer printed the key. Interactive login with a password arrives with accounts."),
-        );
-    };
-    let server = match cfg::normalize_server(&a.url) {
-        Ok(s) => s,
-        Err(m) => return out.fail("usage", m, None),
-    };
-    // Check the key before saving anything.
-    let api = Api::new(&server, &token);
-    if let Err(e) = api
-        .json::<StatusResponse>(Method::GET, "/v1/status", None::<&()>)
-        .await
-    {
-        return api_failure(out, e);
-    }
-    let name = a
-        .name
-        .clone()
-        .unwrap_or_else(|| cfg::default_context_name(&server));
-    let mut config: Config = match store.load() {
-        Ok(c) => c,
-        Err(m) => return out.fail("usage", m, None),
-    };
-    config.contexts.insert(
-        name.clone(),
-        Context {
-            server: server.clone(),
-        },
-    );
-    if config.current.is_none() || cli.context.is_none() {
-        config.current = Some(name.clone());
-    }
-    if let Err(m) = store
-        .save(&config)
-        .and_then(|_| store.set_token(&name, &token))
-    {
-        return out.fail(code::INTERNAL, m, None);
-    }
-    if out.json {
-        out.json_value(&serde_json::json!({"ok": true, "context": name, "server": server}));
-    } else {
-        println!("Logged in. Saved {server} as {name:?} and made it the current server.");
-    }
-    exit::OK
 }
 
 fn context(out: &Out, store: &Store, action: &ContextAction) -> i32 {

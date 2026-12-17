@@ -755,9 +755,7 @@ pub fn valid_password(pw: &str) -> Result<(), String> {
         ));
     }
     if pw.len() > MAX_PASSWORD_LEN {
-        return Err(format!(
-            "a password has at most {MAX_PASSWORD_LEN} bytes"
-        ));
+        return Err(format!("a password has at most {MAX_PASSWORD_LEN} bytes"));
     }
     Ok(())
 }

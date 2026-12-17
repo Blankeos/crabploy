@@ -12,10 +12,12 @@ pub struct Out {
 /// The exit code for an error code the daemon (or the CLI itself) reported.
 pub fn exit_code_for(code_str: &str) -> i32 {
     match code_str {
-        code::UNAUTHORIZED | code::FORBIDDEN | code::PROTECTED => exit::NOT_ALLOWED,
+        code::UNAUTHORIZED | code::FORBIDDEN | code::PROTECTED | code::RATE_LIMITED => {
+            exit::NOT_ALLOWED
+        }
         c if code::is_deploy_rejection(c) => exit::DEPLOY_REJECTED,
         code::CONFLICT => exit::DEPLOY_REJECTED,
-        code::BAD_REQUEST | "usage" => exit::USAGE,
+        code::BAD_REQUEST | code::ALREADY_EXISTS | code::STATE_CONFLICT | "usage" => exit::USAGE,
         _ => exit::UNEXPECTED,
     }
 }

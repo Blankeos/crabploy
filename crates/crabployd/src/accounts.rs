@@ -273,7 +273,11 @@ fn rate_limited(what: &str) -> Response<ApiBody> {
 
 /// `POST /v1/login`: password login, or first-admin creation with the setup code.
 pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
-    let ip = req.extensions().get::<PeerIp>().cloned().unwrap_or_default();
+    let ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .cloned()
+        .unwrap_or_default();
     let body: LoginRequest = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -368,15 +372,19 @@ async fn first_admin(
     }
     // one first admin at a time, so two clients cannot both spend the same code
     let _one_at_a_time = state.accounts.setup.lock().await;
-    let spent = match (state.store.meta_get("setup_code_spent"), state.store.count_admins()) {
+    let spent = match (
+        state.store.meta_get("setup_code_spent"),
+        state.store.count_admins(),
+    ) {
         (Ok(m), Ok(n)) => m.is_some() || n > 0,
         (Err(e), _) | (_, Err(e)) => return internal(e),
     };
     if spent {
         return error(
             StatusCode::CONFLICT,
-            ErrorBody::new(code::ALREADY_EXISTS, "the setup code was already used")
-                .hint("Log in with your account, or ask an admin to add you with `crabploy user add`."),
+            ErrorBody::new(code::ALREADY_EXISTS, "the setup code was already used").hint(
+                "Log in with your account, or ask an admin to add you with `crabploy user add`.",
+            ),
         );
     }
     let Some(expected) = state.cfg.setup_code_hash.as_deref() else {
@@ -416,7 +424,13 @@ async fn first_admin(
     }
     let _ = state.store.meta_set("setup_code_spent", &rfc3339(now));
     let _ = state.store.touch_login(&body.username);
-    let r = login_ok(&state, &body.username, Role::Admin, body.label.as_deref(), true);
+    let r = login_ok(
+        &state,
+        &body.username,
+        Role::Admin,
+        body.label.as_deref(),
+        true,
+    );
     let who = Identity {
         username: body.username.clone(),
         role: Role::Admin,
@@ -524,12 +538,7 @@ pub async fn add_user(
     }
 }
 
-pub fn remove_user(
-    state: &State,
-    who: &Identity,
-    ip: &PeerIp,
-    name: &str,
-) -> Response<ApiBody> {
+pub fn remove_user(state: &State, who: &Identity, ip: &PeerIp, name: &str) -> Response<ApiBody> {
     let user = match state.store.get_user(name) {
         Ok(Some(u)) => u,
         Ok(None) => {
@@ -543,7 +552,10 @@ pub fn remove_user(
     if user.role == Role::Admin && state.store.count_admins().unwrap_or(0) <= 1 {
         return error(
             StatusCode::CONFLICT,
-            ErrorBody::new(code::STATE_CONFLICT, "that is the last admin; add another admin first"),
+            ErrorBody::new(
+                code::STATE_CONFLICT,
+                "that is the last admin; add another admin first",
+            ),
         );
     }
     match state.store.delete_user(name) {
@@ -568,7 +580,15 @@ pub async fn set_password(
     };
     let own = who.kind == "session" && who.username == name;
     if who.role != Role::Admin && !own {
-        record(&state, Some(who), ip, "user.passwd", name, "denied", "not your account");
+        record(
+            &state,
+            Some(who),
+            ip,
+            "user.passwd",
+            name,
+            "denied",
+            "not your account",
+        );
         return forbidden("members can change only their own password");
     }
     if let Err(m) = valid_password(&body.password) {
@@ -588,7 +608,15 @@ pub async fn set_password(
     if own {
         let current = body.current.clone().unwrap_or_default();
         if !verify_blocking(&state, user.password_hash.clone(), current).await {
-            record(&state, Some(who), ip, "user.passwd", name, "failed", "wrong current password");
+            record(
+                &state,
+                Some(who),
+                ip,
+                "user.passwd",
+                name,
+                "failed",
+                "wrong current password",
+            );
             return error(
                 StatusCode::UNAUTHORIZED,
                 ErrorBody::new(code::UNAUTHORIZED, "the current password is wrong"),
@@ -601,7 +629,15 @@ pub async fn set_password(
     };
     match state.store.set_password(name, &hash) {
         Ok(_) => {
-            record(&state, Some(who), ip, "user.passwd", name, "ok", "sessions revoked");
+            record(
+                &state,
+                Some(who),
+                ip,
+                "user.passwd",
+                name,
+                "ok",
+                "sessions revoked",
+            );
             json(StatusCode::OK, &Done { ok: true })
         }
         Err(e) => internal(e),
@@ -609,10 +645,7 @@ pub async fn set_password(
 }
 
 pub fn forbidden(msg: &str) -> Response<ApiBody> {
-    error(
-        StatusCode::FORBIDDEN,
-        ErrorBody::new(code::FORBIDDEN, msg),
-    )
+    error(StatusCode::FORBIDDEN, ErrorBody::new(code::FORBIDDEN, msg))
 }
 
 // ---- API keys -------------------------------------------------------------------------------

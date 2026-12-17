@@ -1,9 +1,9 @@
 //! Client config: contexts (named servers) and tokens (spec 1.5).
 //!
 //! `~/.config/crabploy/config.toml` holds `current` and the contexts. Tokens never go in that
-//! file: slice 1 keeps them in `tokens.toml` next to it with `0600` permissions (the OS
-//! keychain arrives with slice 2, ADR 0010). `CRABPLOY_SERVER` and `CRABPLOY_TOKEN` override
-//! everything, for CI.
+//! file: they go to the macOS keychain when there is one, otherwise to `tokens.toml` next to it
+//! with `0600` permissions (ADR 0010), and the CLI says which. `CRABPLOY_SERVER` and
+//! `CRABPLOY_TOKEN` override everything, for CI.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,15 +67,22 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
 
 pub struct Store {
     dir: PathBuf,
+    /// May this store use the OS keychain? Only the real, default config directory may.
+    allow_keychain: bool,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self {
+            dir,
+            allow_keychain: false,
+        }
     }
 
     pub fn from_env() -> Result<Self, String> {
-        Ok(Self::new(config_dir()?))
+        let mut s = Self::new(config_dir()?);
+        s.allow_keychain = std::env::var_os("CRABPLOY_CONFIG_DIR").is_none();
+        Ok(s)
     }
 
     fn config_path(&self) -> PathBuf {
@@ -96,18 +103,123 @@ impl Store {
         )
     }
 
+    /// Should tokens go to the OS keychain? Only on macOS, and not when the config directory was
+    /// overridden (tests, CI and containers want an isolated, file-only setup).
+    /// `CRABPLOY_TOKEN_STORE=file|keychain` forces the choice.
+    fn keychain_wanted(&self) -> bool {
+        match std::env::var("CRABPLOY_TOKEN_STORE").ok().as_deref() {
+            Some("file") => false,
+            Some("keychain") => cfg!(target_os = "macos") && self.allow_keychain,
+            _ => cfg!(target_os = "macos") && self.allow_keychain,
+        }
+    }
+
     pub fn token(&self, context: &str) -> Result<Option<String>, String> {
+        if self.keychain_wanted() {
+            if let Some(t) = keychain::get(context)? {
+                return Ok(Some(t));
+            }
+        }
         let t: Tokens = read_toml(&self.tokens_path())?;
         Ok(t.tokens.get(context).cloned())
     }
 
-    pub fn set_token(&self, context: &str, token: &str) -> Result<(), String> {
+    /// Save a token and say where it went. The keychain is preferred where there is one; if it
+    /// refuses (locked, no GUI session), the owner-only file is used instead.
+    pub fn set_token(&self, context: &str, token: &str) -> Result<TokenWhere, String> {
+        if self.keychain_wanted() && keychain::set(context, token).is_ok() {
+            // do not leave an older copy in the file
+            let _ = self.remove_file_token(context);
+            return Ok(TokenWhere::Keychain);
+        }
         let mut t: Tokens = read_toml(&self.tokens_path())?;
         t.tokens.insert(context.to_owned(), token.to_owned());
         write_private(
             &self.tokens_path(),
             &toml::to_string_pretty(&t).map_err(|e| e.to_string())?,
-        )
+        )?;
+        Ok(TokenWhere::File)
+    }
+
+    fn remove_file_token(&self, context: &str) -> Result<bool, String> {
+        let mut t: Tokens = read_toml(&self.tokens_path())?;
+        let had = t.tokens.remove(context).is_some();
+        if had {
+            write_private(
+                &self.tokens_path(),
+                &toml::to_string_pretty(&t).map_err(|e| e.to_string())?,
+            )?;
+        }
+        Ok(had)
+    }
+
+    /// Forget the saved token for a context, wherever it is. True when there was one.
+    pub fn clear_token(&self, context: &str) -> Result<bool, String> {
+        let mut had = self.remove_file_token(context)?;
+        if self.keychain_wanted() {
+            had |= keychain::delete(context)?;
+        }
+        Ok(had)
+    }
+}
+
+/// Where a saved token lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenWhere {
+    Keychain,
+    File,
+}
+
+impl TokenWhere {
+    pub fn describe(self) -> &'static str {
+        match self {
+            TokenWhere::Keychain => "the macOS keychain",
+            TokenWhere::File => "a private file (owner-only permissions)",
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod keychain {
+    const SERVICE: &str = "crabploy";
+
+    pub fn get(context: &str) -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(SERVICE, context).map_err(|e| e.to_string())?;
+        match entry.get_password() {
+            Ok(p) => Ok(Some(p)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn set(context: &str, token: &str) -> Result<(), String> {
+        keyring::Entry::new(SERVICE, context)
+            .and_then(|e| e.set_password(token))
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn delete(context: &str) -> Result<bool, String> {
+        let entry = keyring::Entry::new(SERVICE, context).map_err(|e| e.to_string())?;
+        match entry.delete_credential() {
+            Ok(()) => Ok(true),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// Linux and other systems have no dependable keychain on a server or in CI, so tokens stay in
+/// the owner-only file there (ADR 0010).
+#[cfg(not(target_os = "macos"))]
+mod keychain {
+    pub fn get(_: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    pub fn set(_: &str, _: &str) -> Result<(), String> {
+        Err("no keychain on this system".into())
+    }
+    pub fn delete(_: &str) -> Result<bool, String> {
+        Ok(false)
     }
 }
 

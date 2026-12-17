@@ -14,7 +14,10 @@ use hyper::Method;
 const CODE: &str = "ABCDE-23456";
 const PASSWORD: &str = "a long enough password";
 
-async fn server() -> (std::net::SocketAddr, std::sync::Arc<crabployd::state::State>) {
+async fn server() -> (
+    std::net::SocketAddr,
+    std::sync::Arc<crabployd::state::State>,
+) {
     let mut cfg = test_config(18080);
     cfg.setup_code_hash = Some(hash_key(CODE));
     let state = test_state(cfg);
@@ -61,7 +64,9 @@ async fn add_member(addr: std::net::SocketAddr, admin: &str, name: &str) {
         Method::POST,
         "/v1/users",
         Some(admin),
-        Some(&json(serde_json::json!({"username": name, "password": PASSWORD, "role": "member"}))),
+        Some(&json(
+            serde_json::json!({"username": name, "password": PASSWORD, "role": "member"}),
+        )),
     )
     .await;
     assert_eq!(r.status, 201, "{}", r.body);
@@ -78,14 +83,19 @@ fn error_code(r: &Reply) -> String {
 async fn the_bootstrap_key_works_until_the_first_admin_exists_then_stops() {
     let (addr, _) = server().await;
     assert_eq!(
-        call(addr, Method::GET, "/v1/whoami", Some(KEY), None).await.status,
+        call(addr, Method::GET, "/v1/whoami", Some(KEY), None)
+            .await
+            .status,
         200
     );
     let admin = first_admin(addr, "carlo").await;
     // the admin's session works
     let r = call(addr, Method::GET, "/v1/whoami", Some(&admin), None).await;
     let w: WhoAmI = serde_json::from_str(&r.body).unwrap();
-    assert_eq!((w.username.as_str(), w.role, w.kind.as_str()), ("carlo", Role::Admin, "session"));
+    assert_eq!(
+        (w.username.as_str(), w.role, w.kind.as_str()),
+        ("carlo", Role::Admin, "session")
+    );
     assert!(w.expires_at.is_some());
     // the bootstrap key no longer does, and the message says why
     let r = call(addr, Method::GET, "/v1/status", Some(KEY), None).await;
@@ -123,7 +133,10 @@ async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are
     let wrong = login(addr, "carlo", "not the password").await;
     let unknown = login(addr, "nobody", "not the password").await;
     assert_eq!((wrong.status, unknown.status), (401, 401));
-    assert_eq!(wrong.body, unknown.body, "no hint about which accounts exist");
+    assert_eq!(
+        wrong.body, unknown.body,
+        "no hint about which accounts exist"
+    );
     // 5 failures per account in a window: the 6th attempt is refused, even with the right password
     for _ in 0..4 {
         assert_eq!(login(addr, "carlo", "not the password").await.status, 401);
@@ -144,7 +157,9 @@ async fn setup_code_guessing_is_rate_limited() {
             Method::POST,
             "/v1/login",
             None,
-            Some(&json(serde_json::json!({"code": "AAAAA-AAAAA", "username": "x", "password": PASSWORD}))),
+            Some(&json(
+                serde_json::json!({"code": "AAAAA-AAAAA", "username": "x", "password": PASSWORD}),
+            )),
         )
         .await;
         assert_eq!(r.status, 401);
@@ -155,7 +170,9 @@ async fn setup_code_guessing_is_rate_limited() {
         Method::POST,
         "/v1/login",
         None,
-        Some(&json(serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}))),
+        Some(&json(
+            serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}),
+        )),
     )
     .await;
     assert_eq!(r.status, 429, "{}", r.body);
@@ -171,15 +188,33 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
     assert_eq!(l.role, Role::Member);
 
     // allowed: read routes
-    assert_eq!(call(addr, Method::GET, "/v1/status", Some(&member), None).await.status, 200);
-    assert_eq!(call(addr, Method::GET, "/v1/whoami", Some(&member), None).await.status, 200);
+    assert_eq!(
+        call(addr, Method::GET, "/v1/status", Some(&member), None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        call(addr, Method::GET, "/v1/whoami", Some(&member), None)
+            .await
+            .status,
+        200
+    );
     // forbidden: everything that manages the server
     for (m, path, body) in [
         (Method::GET, "/v1/users", None),
-        (Method::POST, "/v1/users", Some(r#"{"username":"x","password":"a long enough password","role":"admin"}"#)),
+        (
+            Method::POST,
+            "/v1/users",
+            Some(r#"{"username":"x","password":"a long enough password","role":"admin"}"#),
+        ),
         (Method::DELETE, "/v1/users/carlo", None),
         (Method::GET, "/v1/keys", None),
-        (Method::POST, "/v1/keys", Some(r#"{"label":"ci","role":"member"}"#)),
+        (
+            Method::POST,
+            "/v1/keys",
+            Some(r#"{"label":"ci","role":"member"}"#),
+        ),
         (Method::DELETE, "/v1/keys/t_whatever", None),
         (Method::GET, "/v1/audit", None),
         (Method::DELETE, "/v1/apps/myapp", None),
@@ -192,9 +227,10 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
     let r = call(addr, Method::GET, "/v1/audit?limit=50", Some(&admin), None).await;
     let a: AuditResponse = serde_json::from_str(&r.body).unwrap();
     assert!(
-        a.entries
-            .iter()
-            .any(|e| e.actor == "dev" && e.action == "destroy" && e.target == "myapp" && e.result == "denied"),
+        a.entries.iter().any(|e| e.actor == "dev"
+            && e.action == "destroy"
+            && e.target == "myapp"
+            && e.result == "denied"),
         "{:?}",
         a.entries
     );
@@ -217,32 +253,63 @@ async fn api_keys_are_created_listed_used_and_revoked_and_the_next_call_fails() 
     assert!(k.key.starts_with("cbk_") && k.expires_at.is_some());
 
     // CI uses it as a bearer token; it has the role it was created with
-    let w: WhoAmI =
-        serde_json::from_str(&call(addr, Method::GET, "/v1/whoami", Some(&k.key), None).await.body)
-            .unwrap();
-    assert_eq!((w.kind.as_str(), w.role, w.label.as_deref()), ("api_key", Role::Member, Some("github-ci")));
-    assert_eq!(call(addr, Method::GET, "/v1/keys", Some(&k.key), None).await.status, 403);
+    let w: WhoAmI = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/whoami", Some(&k.key), None)
+            .await
+            .body,
+    )
+    .unwrap();
+    assert_eq!(
+        (w.kind.as_str(), w.role, w.label.as_deref()),
+        ("api_key", Role::Member, Some("github-ci"))
+    );
+    assert_eq!(
+        call(addr, Method::GET, "/v1/keys", Some(&k.key), None)
+            .await
+            .status,
+        403
+    );
 
     // the list shows it, never the secret
     let r = call(addr, Method::GET, "/v1/keys", Some(&admin), None).await;
     assert!(!r.body.contains(&k.key));
     let list: KeysResponse = serde_json::from_str(&r.body).unwrap();
-    assert!(list.keys.iter().any(|x| x.id == k.id && x.label == "github-ci" && !x.revoked));
+    assert!(list
+        .keys
+        .iter()
+        .any(|x| x.id == k.id && x.label == "github-ci" && !x.revoked));
 
     // revoke: the very next call with it fails
-    let r = call(addr, Method::DELETE, &format!("/v1/keys/{}", k.id), Some(&admin), None).await;
+    let r = call(
+        addr,
+        Method::DELETE,
+        &format!("/v1/keys/{}", k.id),
+        Some(&admin),
+        None,
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let r = call(addr, Method::GET, "/v1/whoami", Some(&k.key), None).await;
     assert_eq!(r.status, 401);
     assert!(r.body.contains("revoked"), "{}", r.body);
     // revoking something that does not exist is a 404
     assert_eq!(
-        call(addr, Method::DELETE, "/v1/keys/t_nope", Some(&admin), None).await.status,
+        call(addr, Method::DELETE, "/v1/keys/t_nope", Some(&admin), None)
+            .await
+            .status,
         404
     );
     // bad input
-    for body in [r#"{"label":"","role":"member"}"#, r#"{"label":"x","role":"member","expires_in_days":0}"#] {
-        assert_eq!(call(addr, Method::POST, "/v1/keys", Some(&admin), Some(body)).await.status, 400);
+    for body in [
+        r#"{"label":"","role":"member"}"#,
+        r#"{"label":"x","role":"member","expires_in_days":0}"#,
+    ] {
+        assert_eq!(
+            call(addr, Method::POST, "/v1/keys", Some(&admin), Some(body))
+                .await
+                .status,
+            400
+        );
     }
 }
 
@@ -271,9 +338,24 @@ async fn expired_tokens_fail_and_a_session_ends_at_logout() {
     // logout revokes this session only
     let other: LoginResponse =
         serde_json::from_str(&login(addr, "carlo", PASSWORD).await.body).unwrap();
-    assert_eq!(call(addr, Method::POST, "/v1/logout", Some(&other.token), None).await.status, 200);
-    assert_eq!(call(addr, Method::GET, "/v1/whoami", Some(&other.token), None).await.status, 401);
-    assert_eq!(call(addr, Method::GET, "/v1/whoami", Some(&admin), None).await.status, 200);
+    assert_eq!(
+        call(addr, Method::POST, "/v1/logout", Some(&other.token), None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        call(addr, Method::GET, "/v1/whoami", Some(&other.token), None)
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        call(addr, Method::GET, "/v1/whoami", Some(&admin), None)
+            .await
+            .status,
+        200
+    );
 }
 
 #[tokio::test]
@@ -287,7 +369,9 @@ async fn passwords_users_and_the_last_admin() {
         Method::POST,
         "/v1/users",
         Some(&admin),
-        Some(&json(serde_json::json!({"username": "dev", "password": PASSWORD, "role": "member"}))),
+        Some(&json(
+            serde_json::json!({"username": "dev", "password": PASSWORD, "role": "member"}),
+        )),
     )
     .await;
     assert_eq!((r.status, error_code(&r).as_str()), (409, "already_exists"));
@@ -296,32 +380,89 @@ async fn passwords_users_and_the_last_admin() {
         serde_json::from_str(&login(addr, "dev", PASSWORD).await.body).unwrap();
     // a member changes their own password only with the current one, and not anyone else's
     let path = "/v1/users/dev/password";
-    let wrong = call(addr, Method::PUT, path, Some(&member.token), Some(&json(serde_json::json!({"password": "another long password", "current": "wrong"})))).await;
+    let wrong = call(
+        addr,
+        Method::PUT,
+        path,
+        Some(&member.token),
+        Some(&json(
+            serde_json::json!({"password": "another long password", "current": "wrong"}),
+        )),
+    )
+    .await;
     assert_eq!(wrong.status, 401);
-    let other = call(addr, Method::PUT, "/v1/users/carlo/password", Some(&member.token), Some(&json(serde_json::json!({"password": "another long password"})))).await;
+    let other = call(
+        addr,
+        Method::PUT,
+        "/v1/users/carlo/password",
+        Some(&member.token),
+        Some(&json(
+            serde_json::json!({"password": "another long password"}),
+        )),
+    )
+    .await;
     assert_eq!(other.status, 403);
-    let ok = call(addr, Method::PUT, path, Some(&member.token), Some(&json(serde_json::json!({"password": "another long password", "current": PASSWORD})))).await;
+    let ok = call(
+        addr,
+        Method::PUT,
+        path,
+        Some(&member.token),
+        Some(&json(
+            serde_json::json!({"password": "another long password", "current": PASSWORD}),
+        )),
+    )
+    .await;
     assert_eq!(ok.status, 200, "{}", ok.body);
     // sessions were revoked, the old password no longer works, the new one does
-    assert_eq!(call(addr, Method::GET, "/v1/whoami", Some(&member.token), None).await.status, 401);
+    assert_eq!(
+        call(addr, Method::GET, "/v1/whoami", Some(&member.token), None)
+            .await
+            .status,
+        401
+    );
     assert_eq!(login(addr, "dev", PASSWORD).await.status, 401);
-    assert_eq!(login(addr, "dev", "another long password").await.status, 200);
+    assert_eq!(
+        login(addr, "dev", "another long password").await.status,
+        200
+    );
     // an admin can set anyone's password without the current one
-    let r = call(addr, Method::PUT, path, Some(&admin), Some(&json(serde_json::json!({"password": "set by the admin ok"})))).await;
+    let r = call(
+        addr,
+        Method::PUT,
+        path,
+        Some(&admin),
+        Some(&json(
+            serde_json::json!({"password": "set by the admin ok"}),
+        )),
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
 
     // listing
     let r = call(addr, Method::GET, "/v1/users", Some(&admin), None).await;
     let users: UsersResponse = serde_json::from_str(&r.body).unwrap();
     assert_eq!(users.users.len(), 2);
-    assert!(!r.body.contains("argon2"), "password hashes never leave the server");
+    assert!(
+        !r.body.contains("argon2"),
+        "password hashes never leave the server"
+    );
 
     // the last admin cannot be removed; a member can
     let r = call(addr, Method::DELETE, "/v1/users/carlo", Some(&admin), None).await;
     assert_eq!((r.status, error_code(&r).as_str()), (409, "conflict"));
-    assert_eq!(call(addr, Method::DELETE, "/v1/users/dev", Some(&admin), None).await.status, 200);
+    assert_eq!(
+        call(addr, Method::DELETE, "/v1/users/dev", Some(&admin), None)
+            .await
+            .status,
+        200
+    );
     assert_eq!(login(addr, "dev", "set by the admin ok").await.status, 401);
-    assert_eq!(call(addr, Method::DELETE, "/v1/users/dev", Some(&admin), None).await.status, 404);
+    assert_eq!(
+        call(addr, Method::DELETE, "/v1/users/dev", Some(&admin), None)
+            .await
+            .status,
+        404
+    );
 }
 
 #[tokio::test]
@@ -329,23 +470,44 @@ async fn the_audit_log_records_logins_setup_and_key_changes_newest_first() {
     let (addr, _) = server().await;
     let admin = first_admin(addr, "carlo").await;
     let _ = login(addr, "carlo", "wrong wrong wrong").await;
-    let r = call(addr, Method::POST, "/v1/keys", Some(&admin), Some(r#"{"label":"ci","role":"member"}"#)).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/keys",
+        Some(&admin),
+        Some(r#"{"label":"ci","role":"member"}"#),
+    )
+    .await;
     let k: NewKeyResponse = serde_json::from_str(&r.body).unwrap();
     let r = call(addr, Method::GET, "/v1/audit", Some(&admin), None).await;
     let a: AuditResponse = serde_json::from_str(&r.body).unwrap();
-    let find = |action: &str, result: &str| a.entries.iter().find(|e| e.action == action && e.result == result);
+    let find = |action: &str, result: &str| {
+        a.entries
+            .iter()
+            .find(|e| e.action == action && e.result == result)
+    };
     assert!(find("setup", "ok").is_some(), "{:?}", a.entries);
     let failed = find("login", "failed").expect("failed login is recorded");
     assert_eq!(failed.target, "carlo");
     assert_eq!(failed.actor, "-", "an unauthenticated attempt has no actor");
     let added = find("key.add", "ok").expect("key creation is recorded");
-    assert_eq!((added.actor.as_str(), added.target.as_str()), ("carlo", k.id.as_str()));
+    assert_eq!(
+        (added.actor.as_str(), added.target.as_str()),
+        ("carlo", k.id.as_str())
+    );
     // newest first
     assert!(a.entries.windows(2).all(|w| w[0].id > w[1].id));
     // neither the key secret nor any password is ever written to it
     assert!(!r.body.contains(&k.key) && !r.body.contains(PASSWORD));
     // `since` and `limit` filter
-    let r = call(addr, Method::GET, "/v1/audit?since=3600&limit=2", Some(&admin), None).await;
+    let r = call(
+        addr,
+        Method::GET,
+        "/v1/audit?since=3600&limit=2",
+        Some(&admin),
+        None,
+    )
+    .await;
     let few: AuditResponse = serde_json::from_str(&r.body).unwrap();
     assert_eq!(few.entries.len(), 2);
     assert_eq!(few.entries[0].id, a.entries[0].id.max(few.entries[0].id));
@@ -356,12 +518,21 @@ async fn method_and_route_errors_keep_the_agreed_shape() {
     let (addr, _) = server().await;
     let admin = first_admin(addr, "carlo").await;
     // login needs no token but only accepts POST
-    assert_eq!(call(addr, Method::GET, "/v1/login", Some(&admin), None).await.status, 405);
+    assert_eq!(
+        call(addr, Method::GET, "/v1/login", Some(&admin), None)
+            .await
+            .status,
+        405
+    );
     // a bad login body is a 400 in the standard shape
     let r = call(addr, Method::POST, "/v1/login", None, Some("{nope")).await;
     assert_eq!((r.status, error_code(&r).as_str()), (400, "bad_request"));
     // no token at all
-    for (m, p) in [(Method::GET, "/v1/whoami"), (Method::GET, "/v1/users"), (Method::GET, "/v1/audit")] {
+    for (m, p) in [
+        (Method::GET, "/v1/whoami"),
+        (Method::GET, "/v1/users"),
+        (Method::GET, "/v1/audit"),
+    ] {
         assert_eq!(call(addr, m, p, None, None).await.status, 401);
     }
 }

@@ -452,7 +452,17 @@ async fn env_forwarding_sends_only_the_named_variables() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn login_checks_the_key_then_saves_the_context_and_context_commands_work() {
-    let (addr, _) = mock(Arc::new(|_, _| (200, "{\"apps\":[]}".into()))).await;
+    let (addr, _) = mock(Arc::new(|_, path| {
+        if path == "/v1/whoami" {
+            (
+                200,
+                "{\"ok\":true,\"username\":\"carlo\",\"role\":\"admin\",\"kind\":\"api_key\",\"token_id\":\"t_1\"}".into(),
+            )
+        } else {
+            (200, "{\"apps\":[]}".into())
+        }
+    }))
+    .await;
     let dir = workdir("login");
     let url = format!("http://{addr}");
     let (d1, u1) = (dir.clone(), url.clone());
@@ -530,4 +540,409 @@ async fn login_checks_the_key_then_saves_the_context_and_context_commands_work()
         (v["current"].as_str(), v["contexts"][0]["name"].as_str()),
         (Some("prod"), Some("prod"))
     );
+}
+
+// ---- slice 2: accounts, keys, audit ----------------------------------------------------------
+
+const WHOAMI: &str = "{\"ok\":true,\"username\":\"carlo\",\"role\":\"admin\",\"kind\":\"session\",\"token_id\":\"t_ab12\",\"expires_at\":\"2027-01-16T03:48:19Z\"}";
+const LOGIN_OK: &str = "{\"ok\":true,\"token\":\"cbs_secret_session_token\",\"username\":\"carlo\",\"role\":\"admin\",\"expires_at\":\"2027-01-16T03:48:19Z\",\"first_admin\":false}";
+
+/// Run the CLI with the given environment and (optionally) lines on stdin.
+fn run_with(dir: &std::path::Path, envs: &[(&str, &str)], stdin: &str, args: &[&str]) -> Run {
+    use std::io::Write;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_crabploy"));
+    cmd.current_dir(dir)
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("CRABPLOY_CONFIG_DIR", dir.join("cfg"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let o = child.wait_with_output().unwrap();
+    Run {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_login_sends_the_credentials_saves_the_token_and_never_prints_it() {
+    let (addr, seen) = mock(fixed(200, LOGIN_OK)).await;
+    let dir = workdir("pwlogin");
+    let url = format!("http://{addr}");
+    let d = dir.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(
+            &d,
+            &[],
+            "correct horse battery\n",
+            &[
+                "login",
+                &url,
+                "--username",
+                "carlo",
+                "--password-stdin",
+                "--name",
+                "prod",
+                "--json",
+            ],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden(
+        "login_password.json",
+        &r.stdout.replace(&format!("http://{addr}"), "http://SERVER"),
+    );
+    assert!(!r.stdout.contains("cbs_secret") && !r.stderr.contains("cbs_secret"));
+    let tokens = std::fs::read_to_string(dir.join("cfg/tokens.toml")).unwrap();
+    assert!(tokens.contains("cbs_secret_session_token"));
+    let cfg_text = std::fs::read_to_string(dir.join("cfg/config.toml")).unwrap();
+    assert!(!cfg_text.contains("cbs_secret"));
+    let reqs = seen.requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(
+        (reqs[0].0.as_str(), reqs[0].1.as_str()),
+        ("POST", "/v1/login")
+    );
+    let body: serde_json::Value = serde_json::from_str(&reqs[0].3).unwrap();
+    assert_eq!(body["username"], "carlo");
+    assert_eq!(body["password"], "correct horse battery");
+    assert!(body.get("code").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_admin_logs_in_with_the_setup_code_and_the_code_is_sent() {
+    let first = LOGIN_OK.replace("\"first_admin\":false", "\"first_admin\":true");
+    let (addr, seen) = mock(fixed(200, &first)).await;
+    let dir = workdir("firstadmin");
+    let url = format!("http://{addr}");
+    let d = dir.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(
+            &d,
+            &[],
+            "a long enough password\n",
+            &[
+                "login",
+                &url,
+                "--code",
+                "ABCDE-23456",
+                "--username",
+                "carlo",
+                "--password-stdin",
+                "--json",
+            ],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(r.stdout.contains("\"first_admin\":true"), "{}", r.stdout);
+    let reqs = seen.requests.lock().unwrap().clone();
+    let body: serde_json::Value = serde_json::from_str(&reqs[0].3).unwrap();
+    assert_eq!(body["code"], "ABCDE-23456");
+    // a weak first password never leaves the machine
+    let (addr2, seen2) = mock(fixed(200, &first)).await;
+    let url2 = format!("http://{addr2}");
+    let d = workdir("firstadmin-weak");
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(
+            &d,
+            &[],
+            "short\n",
+            &[
+                "login",
+                &url2,
+                "--code",
+                "ABCDE-23456",
+                "--username",
+                "carlo",
+                "--password-stdin",
+                "--json",
+            ],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 2, "{}", r.stdout);
+    assert!(seen2.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usage_error() {
+    let (addr, _) = mock(fixed(
+        401,
+        "{\"ok\":false,\"error\":{\"code\":\"unauthorized\",\"message\":\"wrong username or password\"}}",
+    ))
+    .await;
+    let dir = workdir("badpw");
+    let (d, url) = (dir.clone(), format!("http://{addr}"));
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(
+            &d,
+            &[],
+            "wrong password here\n",
+            &["login", &url, "-u", "carlo", "--password-stdin", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 3);
+    assert!(r.stdout.contains("wrong username or password"));
+    assert!(!dir.join("cfg/config.toml").exists());
+
+    // rate limited is also exit 3
+    let (addr, _) = mock(fixed(
+        429,
+        "{\"ok\":false,\"error\":{\"code\":\"rate_limited\",\"message\":\"too many failed logins\"}}",
+    ))
+    .await;
+    let (d, url) = (workdir("limited"), format!("http://{addr}"));
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(
+            &d,
+            &[],
+            "x\n",
+            &["login", &url, "-u", "carlo", "--password-stdin", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 3);
+
+    // no terminal, no password source: a clear usage error (exit 2) and no request
+    let (addr, seen) = mock(fixed(200, LOGIN_OK)).await;
+    let (d, url) = (workdir("nopw"), format!("http://{addr}"));
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(&d, &[], "", &["login", &url, "-u", "carlo", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 2, "{}", r.stdout);
+    assert!(seen.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoami_users_keys_and_audit_have_stable_json() {
+    let handler: Handler = Arc::new(|m, path| {
+        match (m, path) {
+        ("GET", "/v1/whoami") => (200, WHOAMI.into()),
+        ("GET", "/v1/users") => (200, "{\"ok\":true,\"users\":[{\"username\":\"carlo\",\"role\":\"admin\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_login\":\"2026-12-18T02:00:00Z\"},{\"username\":\"dev\",\"role\":\"member\",\"created_at\":\"2026-12-18T01:30:00Z\"}]}".into()),
+        ("POST", "/v1/users") => (201, "{\"ok\":true}".into()),
+        ("DELETE", "/v1/users/dev") => (200, "{\"ok\":true}".into()),
+        ("POST", "/v1/keys") => (201, "{\"ok\":true,\"id\":\"t_9f8e7d6c5b\",\"key\":\"cbk_new_key_secret\",\"label\":\"github-ci\",\"role\":\"member\",\"expires_at\":\"2027-03-18T00:00:00Z\"}".into()),
+        ("GET", "/v1/keys") => (200, "{\"ok\":true,\"keys\":[{\"id\":\"t_9f8e7d6c5b\",\"label\":\"github-ci\",\"role\":\"member\",\"kind\":\"api_key\",\"owner\":\"carlo\",\"created_at\":\"2026-12-18T01:00:00Z\",\"revoked\":false}]}".into()),
+        ("DELETE", "/v1/keys/t_9f8e7d6c5b") => (200, "{\"ok\":true}".into()),
+        ("POST", "/v1/logout") => (200, "{\"ok\":true}".into()),
+        (_, p) if p.starts_with("/v1/audit") => (200, "{\"ok\":true,\"entries\":[{\"id\":2,\"at\":\"2026-12-18T02:00:00Z\",\"actor\":\"dev\",\"action\":\"destroy\",\"target\":\"myapp\",\"result\":\"denied\",\"detail\":\"admin only\"},{\"id\":1,\"at\":\"2026-12-18T01:00:00Z\",\"actor\":\"-\",\"action\":\"login\",\"target\":\"carlo\",\"result\":\"failed\",\"detail\":\"wrong username or password\",\"ip\":\"203.0.113.9\"}]}".into()),
+        _ => (404, "{\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"no such route\"}}".into()),
+    }
+    });
+    let (addr, seen) = mock(handler).await;
+    let dir = workdir("accounts");
+    let run = |envs: Vec<(&'static str, String)>, args: Vec<&'static str>, stdin: &'static str| {
+        let (d, url) = (dir.clone(), format!("http://{addr}"));
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let mut e: Vec<(&str, &str)> = vec![("CRABPLOY_TOKEN", "tok")];
+                let owned: Vec<(String, String)> = envs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect();
+                for (k, v) in &owned {
+                    e.push((k.as_str(), v.as_str()));
+                }
+                e.push(("CRABPLOY_SERVER", url.as_str()));
+                run_with(&d, &e, stdin, &args)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let r = run(vec![], vec!["whoami", "--json"], "").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden(
+        "whoami.json",
+        &r.stdout.replace(&format!("http://{addr}"), "http://SERVER"),
+    );
+
+    let r = run(vec![], vec!["user", "ls", "--json"], "").await;
+    assert_eq!(r.code, 0);
+    golden("user_ls.json", &r.stdout);
+
+    let r = run(
+        vec![],
+        vec![
+            "key",
+            "add",
+            "--label",
+            "github-ci",
+            "--expires",
+            "90d",
+            "--json",
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("key_add.json", &r.stdout);
+    let sent: serde_json::Value = serde_json::from_str(
+        &seen
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|x| x.1 == "/v1/keys" && x.0 == "POST")
+            .unwrap()
+            .3,
+    )
+    .unwrap();
+    assert_eq!(sent["label"], "github-ci");
+    assert_eq!(sent["role"], "member");
+    assert_eq!(sent["expires_in_days"], 90);
+    // human output prints the key once with the warning
+    let r = run(vec![], vec!["key", "add", "--label", "github-ci"], "").await;
+    assert!(
+        r.stdout.contains("cbk_new_key_secret") && r.stdout.contains("Shown once"),
+        "{}",
+        r.stdout
+    );
+
+    let r = run(vec![], vec!["key", "ls", "--json"], "").await;
+    assert_eq!(r.code, 0);
+    assert!(!r.stdout.contains("cbk_"), "listing never shows secrets");
+    golden("key_ls.json", &r.stdout);
+    assert_eq!(
+        run(vec![], vec!["key", "revoke", "t_9f8e7d6c5b", "--json"], "")
+            .await
+            .code,
+        0
+    );
+
+    let r = run(
+        vec![],
+        vec!["audit", "--since", "1d", "--limit", "10", "--json"],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 0);
+    golden("audit.json", &r.stdout);
+    assert!(seen
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|x| x.1 == "/v1/audit?limit=10&since=86400"));
+
+    // user add: the password comes from the environment, a weak one never reaches the server
+    let r = run(
+        vec![("CRABPLOY_NEW_PASSWORD", "a long enough password".into())],
+        vec!["user", "add", "dev", "--json"],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let r = run(
+        vec![("CRABPLOY_NEW_PASSWORD", "short".into())],
+        vec!["user", "add", "dev2", "--json"],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 2);
+    assert!(!seen
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|x| x.3.contains("dev2")));
+    // removing needs --yes when there is no terminal
+    assert_eq!(
+        run(vec![], vec!["user", "rm", "dev", "--json"], "")
+            .await
+            .code,
+        2
+    );
+    assert_eq!(
+        run(vec![], vec!["user", "rm", "dev", "--yes", "--json"], "")
+            .await
+            .code,
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logout_revokes_on_the_server_and_forgets_the_token_here() {
+    let (addr, seen) = mock(Arc::new(|_, path| {
+        if path == "/v1/whoami" {
+            (200, WHOAMI.into())
+        } else {
+            (200, "{\"ok\":true}".into())
+        }
+    }))
+    .await;
+    let dir = workdir("logout");
+    let url = format!("http://{addr}");
+    let d = dir.clone();
+    let u = url.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        run_with(
+            &d,
+            &[],
+            "",
+            &[
+                "login",
+                &u,
+                "--token",
+                "cbk_ci_key",
+                "--name",
+                "prod",
+                "--json",
+            ],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(std::fs::read_to_string(dir.join("cfg/tokens.toml"))
+        .unwrap()
+        .contains("cbk_ci_key"));
+    let d = dir.clone();
+    let r = tokio::task::spawn_blocking(move || run_with(&d, &[], "", &["logout", "--json"]))
+        .await
+        .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.contains("\"revoked_on_server\":true"),
+        "{}",
+        r.stdout
+    );
+    assert!(!std::fs::read_to_string(dir.join("cfg/tokens.toml"))
+        .unwrap()
+        .contains("cbk_ci_key"));
+    assert!(seen
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|x| x.0 == "POST" && x.1 == "/v1/logout"));
+    // after logout, commands say you are not logged in (exit 3)
+    let d = dir.clone();
+    let r = tokio::task::spawn_blocking(move || run_with(&d, &[], "", &["status", "--json"]))
+        .await
+        .unwrap();
+    assert_eq!(r.code, 3);
 }

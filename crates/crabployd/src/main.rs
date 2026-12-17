@@ -102,7 +102,9 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     let hash = auth::hash_password(&password)?;
     let existed = store.get_user(&name).map_err(|e| e.to_string())?.is_some();
     if existed {
-        store.set_password(&name, &hash).map_err(|e| e.to_string())?;
+        store
+            .set_password(&name, &hash)
+            .map_err(|e| e.to_string())?;
         store
             .set_role(&name, crabploy_types::Role::Admin)
             .map_err(|e| e.to_string())?;
@@ -121,7 +123,11 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
         "reset-admin",
         &name,
         "ok",
-        if existed { "password reset" } else { "account created" },
+        if existed {
+            "password reset"
+        } else {
+            "account created"
+        },
         None,
     );
     println!(
