@@ -108,6 +108,19 @@ Order: (1) slice 1 engine end to end, (2) `crabploy.toml` expressive enough for 
 | **N9** | 🧑 **Real Let's Encrypt certificate for a generated name.** On a public VPS: install with `--host auto`, deploy an app with `domain = "auto"`, and check that `https://deploy.<ip>.sslip.io` and the app's name get valid certificates. Also read sslip.io's own page (the fetch only returned a redirect) and check Let's Encrypt IP-address certificates as an alternative. | ADR 0023: nothing about real issuance for these names is verified yet, and they share one rate limit with all of the provider's users. This is the quickest test on a bare VPS with no domain. |
 | **N8** | 🦀 **CI: also run the Pebble and installer tests.** CI already runs the Docker tests on GitHub's Linux; the Pebble test needs the `ghcr.io/letsencrypt/pebble` image and port 5002. | Keep the TLS path from rotting. |
 
+## 👥 Several servers: profiles (decided 2026-12-18, ADR 0018)
+The CLI can be logged in to any number of servers and remembers them locally as profiles. `login` creates the profile (no separate add step), the last login is current, `profiles` (alias `servers`) lists them, `use` switches, `logout [<name>]` removes one. A server is chosen by `--server`/`--profile`, then `CRABPLOY_SERVER`/`CRABPLOY_PROFILE`, then the app file's `server =`, then the current profile.
+
+| Item | Status |
+| --- | --- |
+| Profiles replace contexts; the old `context ls/use`, `--context`, `-c`, `CRABPLOY_CONTEXT` keep working; an old `[contexts.*]` config is migrated on first use and its logins keep working | ✅ unit tests, golden tests with a migration case |
+| Selection order, host matching by `host[:port]`, a host with no profile says `crabploy login <host>` and sends nothing, CI with a host and `CRABPLOY_TOKEN` and no profile | ✅ unit tests and golden tests against two mock servers |
+| `profiles --json` shape, user and role, no secret in the profile list, `use`, `logout <name>` (only that profile and token go; the one left becomes current) | ✅ golden tests |
+| Two real daemons and one client: login to one with the setup code and to the other with a key, switch, a deploy with a real container to each (one chosen by the app file, one by `--server`), neither accepts the other's key, logout of one | ✅ `profiles_e2e.rs`, real binaries and real Docker, on macOS (OrbStack, `CRABPLOY_ALLOW_MACOS=1`) and in Linux |
+| Existing real-binary e2e tests (`e2e`, `e2e_accounts`, `examples_postgres`, `backups_e2e`) | ✅ rerun in Linux, unchanged |
+| macOS keychain entries for a renamed profile | 🟡 entries are keyed by the profile name, which migration keeps; not covered by a test |
+| Server installer output with the new hint line | 🟡 `sh -n` only; `scripts/test-installers.sh` was not rerun |
+
 ## 💾 Backups and rebuild (after milestone 1)
 Built: see [backups-status.md](backups-status.md) for what was run and the real-server checklist. Needs from the owner: a bucket on R2 and, for the full test, a second VPS (steps 1 to 4 of that checklist).
 
