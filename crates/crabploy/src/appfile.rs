@@ -578,6 +578,7 @@ fn plan_service(
         files,
         preview: String::new(),
         preview_ttl_secs: 0,
+        backup: None,
         routes,
     };
     // Shape check now, unless a variable is still missing (its value could change the result).

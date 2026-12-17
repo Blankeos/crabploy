@@ -8,9 +8,9 @@ Data is the hard part (0008) and backups are required for rebuild (0007). Dokplo
 
 ## Decision
 - 🗓️ Per-database **schedule** in config.
-- 📦 Dump (`pg_dump` for Postgres), then upload with **rclone to an S3-compatible bucket (R2)**.
+- 📦 Dump (`pg_dump` for Postgres), then upload to an **S3-compatible bucket (R2)**, encrypted with age. How the upload, encryption, scheduling and retention work is decided in 0025 (no `rclone` is needed).
 - 🔐 Backups go **off the server**, to a bucket on a personal account (never a Bilby one).
-- 🧪 A **restore command** exists and is **tested** (`crabploy restore <app> --from <backup>`). A backup that was never restored is not a backup.
+- 🧪 A **restore command** exists and is **tested** (`crabploy restore <app> [--from <backup>]`). A backup that was never restored is not a backup.
 - A **retention** rule (for example 7 daily, 4 weekly) so the bucket doesn't grow forever.
 - Databases are **protected** (0006).
 - 🐘 **Postgres first.** ClickHouse (Rybbit) comes later; each engine needs its own dump/restore recipe.

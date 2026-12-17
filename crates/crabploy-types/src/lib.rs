@@ -5,6 +5,9 @@
 
 use std::collections::BTreeMap;
 
+mod backup;
+pub use backup::*;
+
 use serde::{Deserialize, Serialize};
 
 /// Exit codes of the `crabploy` CLI (spec 1.3). Agents rely on these.
@@ -200,6 +203,9 @@ pub struct AppSpec {
     /// routes (`claims`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<AppRoute>,
+    /// How this service's data is backed up (`[services.<name>.backup]`), if at all (0025).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupSpec>,
 }
 
 /// One extra public route of a service, as written under `[[services.<name>.routes]]`.
@@ -545,6 +551,9 @@ impl AppSpec {
                     self.service
                 ));
             }
+        }
+        if let Some(b) = &self.backup {
+            b.validate()?;
         }
         if self.kind != "app" && self.kind != "database" {
             return Err(format!(

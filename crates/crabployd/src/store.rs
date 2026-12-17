@@ -246,6 +246,7 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
             files: Vec::new(),
             preview: String::new(),
             preview_ttl_secs: 0,
+            backup: None,
             routes: vec![],
         },
     };
@@ -966,6 +967,7 @@ mod tests {
             files: Vec::new(),
             preview: String::new(),
             preview_ttl_secs: 0,
+            backup: None,
             routes: vec![],
         }
     }

@@ -339,6 +339,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         files: Vec::new(),
         preview: String::new(),
         preview_ttl_secs: 0,
+        backup: None,
         routes: vec![],
     }
 }
