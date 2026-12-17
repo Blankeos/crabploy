@@ -3,48 +3,85 @@ title: crabploy.toml reference
 description: Every key of the app file, from one service to a multi-service app.
 ---
 
-`crabploy.toml` describes one app. It lives in your app's repository.
+`crabploy.toml` describes one app. It lives in your app's repository. It says **what** runs, not who deploys it or from where: the server comes from your login (`crabploy use`, `--profile`), and where a build runs comes from the keys below and `--build`.
 
 ## 1️⃣ One service
 
+A typical app is four lines:
+
 ```toml
 name   = "myapp"                  # lowercase letters, digits, dashes
-image  = "ghcr.io/you/myapp"      # the tag comes from --tag, or write it here (image:tag)
+build  = "."                      # the folder with your Dockerfile (or image = "ghcr.io/you/myapp")
 domain = "myapp.example.com"      # leave out for an internal app; "auto" for a generated name
 port   = 3000                     # the port inside the container (default 3000)
-health = "/up"                    # a path that returns 2xx, or "tcp" (default /up)
 ```
+
+### The core keys
 
 | Key | Meaning |
 | --- | --- |
 | `name` | App name, unique on the server. |
-| `image` | Image name, with a tag if you want to pin one. Building in CI and pushing to a registry is the [recommended way](/build-on-the-server). Use `build` instead to build from a Dockerfile (see [where builds happen](/build-on-the-server)). |
-| `build` | A folder with a Dockerfile, relative to this file (`"."`). The server builds the image, or your machine does with `--build local`. Instead of `image`, never together. |
-| `dockerfile` | With `build`: the Dockerfile inside the folder (default `Dockerfile`). |
-| `build_args` | With `build`: a table of build arguments. `${VAR}` is filled in from the environment. |
-| `build_where` | With `build`: `server` (the default) or `local`, where it is built when the command does not say. `crabploy deploy --build server\|local` and `CRABPLOY_BUILD` win over it. See [where builds happen](/build-on-the-server). |
+| `image` | An image to pull, with a tag if you want to pin one (`ghcr.io/you/myapp:1.4.2`). Next to `build`, it is where the image you build is **pushed** (see below). |
+| `build` | What to build: a folder with a `Dockerfile` (`"."`, `"web"`), or the path of a Dockerfile (`"Dockerfile.prod"`, `"docker/web.Dockerfile"`; the folder it is in is the build context). |
 | `domain` | Public hostname. Empty means internal: no route, no certificate, reachable by other apps as `<name>:<port>`. `auto` asks the server for a [generated name](/domains). |
-| `port`, `health` | Container port and health check. `tcp` only checks that the port accepts connections. `running` only checks that the container stays up for a few seconds (a service that only speaks UDP). |
-| `ports` | Raw TCP and UDP ports to open on the server, like `["8890", "8809/udp"]`. For [game servers and relays](/game-servers). The service uses `recreate` and checks `tcp` unless told otherwise. |
-| `protected` | Refuses `destroy` without `--force-protected`. Databases are protected by default. |
+| `port` | The port inside the container (default 3000). |
+
+### Where it builds follows the keys
+
+| You write | Where it builds | How it ships |
+| --- | --- | --- |
+| `image` | nowhere: it is already built | the server pulls it |
+| `build` | on the server | your folder is uploaded |
+| `build`, deploy with `--build local` | on this machine | the image is uploaded, no registry |
+| `build` **and** `image` | on this machine or in CI | pushed to `image`, the server pulls it |
+
+Details, the exact line each deploy prints and the tags it pushes: [Where builds happen and how they ship](/build-on-the-server).
+
+### More keys
+
+| Key | Meaning |
+| --- | --- |
+| `[build]` | For the rare cases, instead of `build = "..."`: `context` (folder, default `.`), `dockerfile` (inside it, default `Dockerfile`) and `args` (build arguments, `${VAR}` filled in from the environment). |
+| `health` | A path that returns 2xx (default `/up`), `tcp` (the port accepts connections) or `running` (the container stays up for a few seconds; a service that only speaks UDP). |
+| `publish` | Raw TCP and UDP ports to open on the server, like `["8890", "8809/udp"]`. For [game servers and relays](/game-servers). The service uses `recreate` and checks `tcp` unless told otherwise. |
+| `env`, `forward` | Values and forwarded names, see [Environment](#-environment) below. |
 | `volumes` | `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship files from next to the file. |
+| `protected` | Refuses `destroy` without `--force-protected`. Databases are protected by default. |
 | `strategy` | `bluegreen` (default) or `recreate`. An app with volumes uses `recreate`, because two copies cannot share one volume. |
 | `command`, `entrypoint` | Replace the image's, as a list of arguments (no shell). |
-| `server` | Which saved server to deploy to (default: the current one). |
+
+```toml
+# a Dockerfile in another folder, with build arguments
+name = "shop"
+port = 3000
+
+[build]
+context    = "web"
+dockerfile = "docker/Dockerfile.prod"
+args       = { NODE_VERSION = "22", NPM_TOKEN = "${NPM_TOKEN}" }
+```
 
 ## 🌱 Environment
 
+You list no names. What a deploy sends:
+
+1. **Your files.** Every key in `.env`, then `.env.production` (or `.env.preview` for a preview) and `--env-file` files. If there is a varlock `.env.schema` next to `crabploy.toml`, exactly its keys instead (items marked `@internal` are left out).
+2. **Shell variables, only when named:** `forward = ["GIT_SHA"]` in the file, or `crabploy deploy --env GIT_SHA` (or `--env GIT_SHA=abc`) for one deploy.
+3. **Values written in the file:** the `env` table, with `${VAR}` filled in.
+4. **[Server envs](/server-envs)**, added on the server for names the deploy does not send.
+
 ```toml
-env = ["DATABASE_URL", "SECRET_KEY"]   # names only: values come from the environment of the deploy
-env_names_from = ".env.schema"         # or read the names from a varlock schema
+forward = ["GIT_SHA"]                                            # a shell variable to send
 
 [env]
 DATABASE_URL = "postgres://app:${DB_PASSWORD}@mydb:5432/app"   # a value, with ${VAR} filled in
 ```
 
-Names are listed once. The values come from the process that runs `crabploy deploy` (so `varlock run -- crabploy deploy` delivers them), then from `.env` next to the file, with `.env.production` or `.env.preview` on top for that kind of deploy ([precedence](/env#env-files)). Nothing else is read or sent. Values are stored with the deploy so a rollback brings the old ones back; `--dry-run` shows the files it read and the names, never the values.
+A later source wins: your files, then `forward`, then the `env` table, then `--env`. Nothing else from your shell is sent. Values are stored with the deploy so a rollback brings the old ones back; `--dry-run` shows the sources and the names for each service, never the values.
 
-Three ways to supply the values (we recommend a secrets manager), and the difference between static (build) and runtime variables, are on [Environment variables](/env).
+In a multi-service app, a database or infrastructure service (`kind = "database"`, or an image like postgres, mysql, mariadb, redis, valkey, clickhouse, mongo, rabbitmq) gets **only its own `env` table**, so your app's secrets don't land in it.
+
+Three ways to supply the values (we recommend a secrets manager), and static (build) versus runtime variables, are on [Environment variables](/env).
 
 ## 💾 Backups
 
@@ -66,7 +103,7 @@ Use one table per service. Each app gets its own private network, and services r
 name = "shop"
 
 [services.web]
-image = "ghcr.io/you/web"
+build = "."
 domain = "shop.example.com"
 depends_on = ["db"]
 
@@ -92,7 +129,23 @@ path = "/api"
 strip_prefix = true
 ```
 
-Check a file without sending anything: `crabploy deploy --dry-run`. It prints what would be sent, with variable **names** only.
+## 🩺 Check a file
+
+- `crabploy config check` parses the file, says how each service gets to the server, and lists deprecated keys with what to write instead. It needs no server.
+- `crabploy deploy --dry-run` shows what would be sent, with variable **names** only.
+
+## 🔁 Renamed and removed keys
+
+Old files keep working: each old key prints one warning with the exact replacement.
+
+| Old | Now |
+| --- | --- |
+| `ports = [...]` | `publish = [...]` (so it is not confused with `port`) |
+| `env = ["A", "B"]` | nothing for names in `.env` or `.env.schema`; `forward = ["A"]` for a shell variable |
+| `env_names_from = ".env.schema"` | nothing: a `.env.schema` next to the file is read by itself |
+| `dockerfile`, `build_args` | `build = "web/Dockerfile.prod"`, or a `[build]` table |
+| `build_where = "local"` | `crabploy deploy --build local` or `CRABPLOY_BUILD=local` |
+| `server = "prod"` | `crabploy use prod`, `--profile prod` or `CRABPLOY_SERVER` |
 
 > [!NOTE]
-> ✅ Tested with real containers: single services, volumes, shipped files, `tcp` health, `${VAR}`, multi-service apps (an app with Postgres and Redis, an app with Postgres and ClickHouse). 🟡 Routes with a different port per route on a real multi-port app are not yet tested.
+> ✅ Tested with real containers: single services, volumes, shipped files, `tcp` health, `${VAR}`, multi-service apps (an app with Postgres and Redis, an app with Postgres and ClickHouse), `build = "Dockerfile.prod"`, and `build` + `image` pushed to a registry and pulled by the server. 🟡 Routes with a different port per route on a real multi-port app are not yet tested.

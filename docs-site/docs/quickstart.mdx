@@ -3,7 +3,7 @@ title: Quickstart
 description: From a blank VPS to a deployed app.
 ---
 
-You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at it (or use a [generated one](/domains)), and an app published as a container image in a registry.
+You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at it (or use a [generated one](/domains)), and an app with a Dockerfile, or already published as a container image in a registry.
 
 > [!NOTE]
 > The commands use `<release-url>` for the place the release files live. It is the same one placeholder everywhere. Until the host is decided, use the GitHub release URL of the repository. See [Install](/install) for the details and the options.
@@ -47,11 +47,14 @@ domain = "myapp.example.com"
 port   = 3000
 ```
 
+Only a Dockerfile, no image yet? Write `build = "."` instead of `image` and the server builds it; write both to build here and push to your registry. Variables come from a `.env` next to the file, with no list of names to keep. All the keys: [crabploy.toml reference](/config).
+
   </Step>
   <Step title="Deploy">
 
 ```bash
 crabploy deploy --tag v1
+# ▸ Image: pull ghcr.io/you/myapp:v1 from the registry
 crabploy ls            # see what you have deployed: one line per app
 crabploy status        # the same in more detail
 ```
@@ -61,7 +64,7 @@ NAME   STATE    SVC  URL                    DEPLOYED  BY     IMAGE
 hello  running  1    hello.example.com      just now  carlo  v1
 ```
 
-`crabploy ls --all-servers` lists every server you are logged in to. Add `--json` to any command for output that scripts and agents can parse.
+The first line of every deploy says where the image comes from ([all four](/build-on-the-server)). `crabploy ls --all-servers` lists every server you are logged in to. Add `--json` to any command for output that scripts and agents can parse.
 
   </Step>
   <Step title="Roll back if it goes wrong">

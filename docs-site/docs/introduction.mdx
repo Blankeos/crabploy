@@ -22,7 +22,7 @@ description: What Crabploy is, what it is not, and where it stands today.
 
 - Not a cluster. Each server runs its own daemon. There is no Swarm-style scheduling and no automatic failover.
 - Not a dashboard. There is no web UI in milestone 1.
-- Not a build pipeline. The recommended way is to build in CI and push to a registry, which the server pulls (`image = "…"`). It can also take an image straight from your laptop or CI with no registry, or [build your Dockerfile on the server](/build-on-the-server#3-build-on-the-server) (`build = "."`). See [where builds happen](/build-on-the-server). There are no buildpacks and no Git integration yet.
+- Not a build pipeline. The recommended way is to build in CI and push to a registry, which the server pulls (`image = "…"`), or let `crabploy deploy` build and push for you (`build` + `image`). It can also take an image straight from your laptop or CI with no registry, or [build your Dockerfile on the server](/build-on-the-server#3-build-on-the-server) (`build = "."`). See [where builds happen](/build-on-the-server). There are no buildpacks and no Git integration yet.
 
 ## 📚 Where to go next
 

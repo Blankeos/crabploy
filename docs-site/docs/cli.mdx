@@ -147,10 +147,10 @@ crabploy deploy [OPTIONS]
 - `--preview <LABEL>`: Deploy a separate, temporary copy of the app under this label (for example pr-42): its own containers, volumes and host (pr-42.&lt;domain&gt;). It is deleted after `--ttl`.
 - `--ttl <DURATION>`: How long a preview lives after its last deploy: 90s, 30m, 12h or 7d (default 7d).
 - `--no-cache`: For a service that builds on the server: build without the layer cache.
-- `--build <WHERE>`: Where a service with `build = ...` is built: `server` (upload the folder and build there, the default) or `local` (build here with Docker, for the server's platform, and upload the image; no registry). Wins over `build_where` in crabploy.toml. One of `server`, `local`. Environment: `CRABPLOY_BUILD`.
+- `--build <WHERE>`: Where a service with `build` (and no `image`) is built: `server` (upload the folder and build there, the default) or `local` (build here with Docker, for the server's platform, and upload the image; no registry). A service with both `build` and `image` is always built here and pushed to that registry name. One of `server`, `local`. Environment: `CRABPLOY_BUILD`.
 - `--local-build`: The same as `--build local`.
-- `--env <KEY=value>`: A value for this deploy only, as KEY=value (repeat for several). It wins over a server env of the same name and is kept only with this deploy: a preview's overrides go away with it.
-- `--env-file <PATH>`: Also read values from this dotenv file (repeat for several; a later file wins). It is read after `.env` and `.env.production` (or `.env.preview` for a preview), before your shell.
+- `--env <KEY[=value]>`: A value for this deploy only, as KEY=value, or KEY alone to send KEY from your shell (repeat for several). It wins over a server env of the same name and is kept only with this deploy: a preview's overrides go away with it.
+- `--env-file <PATH>`: Also read values from this dotenv file (repeat for several; a later file wins). It is read after `.env` and `.env.production` (or `.env.preview` for a preview), before your shell. Every key in it is sent.
 
 #### status
 
@@ -753,6 +753,7 @@ crabploy restore [OPTIONS] \
 More commands.
 
 - [`ls`](#ls): List your apps, one line each: state, URL, last deploy, who deployed.
+- [`config`](#config): Check a crabploy.toml: that it parses, what each service does (pull, build on the server, build here), and keys that are deprecated, with what to write instead.
 
 #### ls
 
@@ -775,4 +776,26 @@ Also called `list`, `projects`.
 - `-A, --all-servers`: List every server you are logged in to, asked at the same time with each login's own credentials. A server that does not answer in 3 seconds is shown as unreachable and does not fail the command; it fails only when none answers.
 - `--state <STATE>`: Only apps in this state: running, building, queued, failed, stopped, restart-needed, rebuild-needed, unknown or no-version.
 - `--sort <ORDER>`: Order: `name` (the default) or `deployed` (newest first).
+
+#### config
+
+Check a crabploy.toml: that it parses, what each service does (pull, build on the server, build here), and keys that are deprecated, with what to write instead.
+
+```sh
+crabploy config [OPTIONS] <COMMAND>
+```
+
+**Subcommands:** [`check`](#config-check)
+
+##### config check
+
+Check the file and print each deprecated key with its replacement. Needs no server.
+
+```sh
+crabploy config check [OPTIONS]
+```
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file. Default: `crabploy.toml`.
 

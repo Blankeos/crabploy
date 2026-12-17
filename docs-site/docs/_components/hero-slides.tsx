@@ -177,12 +177,13 @@ function Term(props: { title: string; copy: string; follow?: boolean; children: 
 }
 
 /**
- * What `crabploy deploy` prints for a service that builds on the server: the upload, the build log as BuildKit prints it
+ * What `crabploy deploy` prints for a service that builds on the server: the mode line (where it builds, shortened), the upload, the build log as BuildKit prints it
  * (a few representative steps, the rest is left out), then the same health check and swap as any deploy. A second
  * deploy of the same app (the preview) finds its layers cached.
  */
 const DEPLOY_LINES = (url: string, app: string, past = false, cached = false) => (
   <>
+    <Out past={past} kind="h" text="▸ Build: on the server" />
     <Out past={past} text={`-> uploading build context (${cached ? "26" : "24"} KB)`} />
     <Out past={past} text="-> building the image on the server" />
     <Out past={past} text="   | #4 [1/4] FROM node:22-alpine" />

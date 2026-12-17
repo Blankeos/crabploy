@@ -19,10 +19,9 @@ The first rule that matches wins:
 
 1. `--server <host>` or `--profile <name>` on the command
 2. `CRABPLOY_SERVER` or `CRABPLOY_PROFILE` in the environment (for CI and agents)
-3. `server = "..."` in the app's `crabploy.toml`
-4. The current profile (the last one you logged in to, or switched to with `use`)
+3. The current profile (the last one you logged in to, or switched to with `use`)
 
-If the file names a server you are not logged in to, the command stops before sending anything and prints the `crabploy login` to run.
+`crabploy.toml` does not name a server: the same app file deploys to staging or production depending on who runs it. An older file with `server = "..."` still works (between rules 2 and 3) and prints a warning saying to use `crabploy use`, `--profile` or `CRABPLOY_SERVER` instead.
 
 ## 🧩 What each server keeps to itself
 

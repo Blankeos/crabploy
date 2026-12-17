@@ -3,5 +3,5 @@
 name = "noray"
 image = "ghcr.io/blankeos/noray-go"
 port = 8890                                    # the TCP port Crabploy checks before it calls the deploy healthy
-ports = ["8890", "8809/udp", "49152-49351/udp"]
+publish = ["8890", "8809/udp", "49152-49351/udp"]
 env = { NORAY_UDP_RELAY_PORTS = "49152-49351" }  # the relay range inside the container, same numbers

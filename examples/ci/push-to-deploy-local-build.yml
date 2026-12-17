@@ -15,8 +15,8 @@
 #        name   = "myapp"
 #        build  = "."
 #        domain = "myapp.example.com"
-#      (add `build_where = "local"` to make every deploy, from a laptop too, build locally;
-#      this workflow passes `--build local` instead)
+#      (`--build local` below builds it here; set CRABPLOY_BUILD=local in your shell to do the
+#      same from a laptop. To push to a registry instead, add `image`: push-to-deploy-registry.yml)
 #
 # The whole image is uploaded on every deploy (no registry, no layer reuse yet), so a large image
 # on a slow server link takes a while. A build or health check that fails is rejected, the
@@ -59,6 +59,7 @@ jobs:
 
       - name: Deploy (builds here, uploads the image)
         run: crabploy deploy --build local
-        # build arguments named in `build_args` of crabploy.toml come from the environment:
+        # build arguments in crabploy.toml (`[build] args = { NPM_TOKEN = "${NPM_TOKEN}" }`) take
+        # their values from the environment:
         # env:
         #   NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

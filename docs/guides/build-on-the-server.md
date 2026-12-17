@@ -45,20 +45,25 @@ The rest is the same as any deploy: the new version starts next to the old one, 
 
 ## ⚙️ The keys
 
-| Key | Meaning |
+| You write | It builds |
 | --- | --- |
-| `build` | The folder to build from, relative to `crabploy.toml`. `"."` is the folder the file is in. Use it instead of `image`, never together. |
-| `dockerfile` | The Dockerfile inside that folder. Default `Dockerfile`. |
-| `build_args` | Build arguments, like `NODE_ENV = "production"`. `${VAR}` is filled in from the environment of the deploy. |
+| `build = "."` | the `Dockerfile` in the folder `crabploy.toml` is in |
+| `build = "web"` | `web/Dockerfile`, with `web` as the build context |
+| `build = "Dockerfile.prod"` | that Dockerfile, with its folder as the build context |
+| `build = "docker/web.Dockerfile"` | that Dockerfile, with `docker` as the build context |
+
+For a Dockerfile outside the context, or build arguments, use the table:
 
 ```toml
-name  = "shop"
-build = "web"
-dockerfile = "docker/Dockerfile.prod"
+name = "shop"
 
-[build_args]
-NPM_TOKEN = "${NPM_TOKEN}"
+[build]
+context    = "web"
+dockerfile = "docker/Dockerfile.prod"
+args       = { NPM_TOKEN = "${NPM_TOKEN}" }
 ```
+
+With `image` next to `build`, the image is built where the deploy runs and pushed to that registry name, and the server pulls it (ADR 0033); see the docs site page "Where builds happen and how they ship".
 
 In a multi-service app each service chooses: `[services.web]` can use `build` while `[services.db]` uses `image`.
 
@@ -76,7 +81,7 @@ The server builds one image at a time. A second deploy that needs a build waits 
 
 ## 🔐 Build arguments are not secrets
 
-Crabploy keeps the values of `build_args` out of its own records: they are not stored with the app, not in the audit log (which lists only the names), and any exact occurrence in the build output is replaced with `***`. Docker itself still writes build arguments into the image history, so do not use them for secrets that must stay inside the image's reach. Pass real secrets with `env` at run time.
+Crabploy keeps the values of build arguments (`[build] args`) out of its own records: they are not stored with the app, not in the audit log (which lists only the names), and any exact occurrence in the build output is replaced with `***`. Docker itself still writes build arguments into the image history, so do not use them for secrets that must stay inside the image's reach. Pass real secrets with `env` at run time.
 
 ## 🧹 Disk
 

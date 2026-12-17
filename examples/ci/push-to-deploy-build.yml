@@ -49,6 +49,7 @@ jobs:
 
       - name: Deploy (uploads the repository, builds on the server)
         run: crabploy deploy --yes
-        # build arguments named in `build_args` of crabploy.toml come from the environment:
+        # build arguments in crabploy.toml (`[build] args = { NPM_TOKEN = "${NPM_TOKEN}" }`) take
+        # their values from the environment:
         # env:
         #   NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
