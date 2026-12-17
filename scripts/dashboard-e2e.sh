@@ -64,6 +64,8 @@ api_listen = \"127.0.0.1:$API_PORT\"
 data_dir = \"\$D\"
 drain_secs = 2
 health_deadline_secs = 15
+# samples every 5 s (points stay one a minute) so the Server screen has data quickly
+metrics_interval_secs = 5
 EOF
     printf '$PASSWORD\n' | /target/debug/crabployd create-owner --username carlo --config \$D/server.toml
     exec /target/debug/crabployd run --config \$D/server.toml

@@ -409,6 +409,26 @@ for (const [browserType, opts, label, b] of [
     });
   }
 
+  await check(`${label}: the Server screen shows the machine's CPU and memory over time, and memory by app`, async () => {
+    await page.goto(`${BASE}/server`);
+    // the sparkline's name carries its latest value, low and high once there is data
+    const cpu = page.getByRole("img", { name: /^CPU, last 24 hours: now \d/ });
+    await cpu.waitFor({ timeout: 30000 });
+    await page.getByRole("img", { name: /^Memory in use, last 24 hours: now \d/ }).waitFor();
+    await page.getByRole("meter", { name: "Disk in use" }).waitFor();
+    await page.getByRole("list", { name: "Memory by app" }).getByText(shop).waitFor();
+    // the crosshair answers the keyboard
+    await cpu.focus();
+    await page.keyboard.press("ArrowLeft");
+    await page.locator(".spark-tip").first().waitFor();
+    await axe(page, "server");
+    await shot("server");
+    // the Apps list carries each app's CPU line and memory
+    await page.goto(`${BASE}/`);
+    await row(shop).getByRole("img", { name: new RegExp(`^${shop} CPU, last 24 hours`) }).waitFor();
+    await axe(page, "apps with usage");
+  });
+
   await check(`${label}: no console errors or CSP violations`, async () => {
     expect(s.problems.length === 0, s.problems.join("\n"));
   });

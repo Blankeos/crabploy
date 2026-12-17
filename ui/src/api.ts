@@ -163,6 +163,74 @@ export interface AuditQuery {
   limit?: number;
 }
 
+export interface SeriesNow {
+  cpu: (number | null)[];
+  mem: (number | null)[];
+  cpu_now?: number | null;
+}
+
+export interface Metrics {
+  step_secs: number;
+  now: number;
+  host: {
+    cpus?: number | null;
+    /** Tenths of a percent of the machine. */
+    cpu: (number | null)[];
+    /** Tenths of a percent of the machine's memory. */
+    mem: (number | null)[];
+    cpu_now?: number | null;
+    mem_used?: number | null;
+    mem_total?: number | null;
+    disk_used?: number | null;
+    disk_total?: number | null;
+    daemon_rss?: number | null;
+    sample_micros: number;
+  };
+  /** Per app: CPU in tenths of a percent of the machine, memory in MiB. */
+  apps: Record<string, { cpu: (number | null)[]; mem: (number | null)[]; cpu_now?: number | null; mem_now?: number | null }>;
+}
+
+export interface UpgradeStatus {
+  id: string;
+  state: "idle" | "requested" | "running" | "succeeded" | "up_to_date" | "rolled_back" | "failed" | string;
+  from: string;
+  to: string;
+  by: string;
+  steps: string[];
+  message: string;
+}
+
+export interface ServerVersion {
+  version: string;
+  latest?: string | null;
+  latest_url?: string | null;
+  update_available: boolean;
+  checked_at?: number | null;
+  check_error?: string | null;
+  github_token: boolean;
+  upgrade_service: boolean;
+  upgrade?: UpgradeStatus | null;
+}
+
+export interface BackupList {
+  configured: boolean;
+  config?: { endpoint: string; bucket: string; recipients: string[]; interval_hours: number } | null;
+  objects: { key: string; kind: string; app?: string; size: number; at: number }[];
+  last_ok?: number | null;
+  last_error?: string | null;
+  next_at?: number | null;
+}
+
+export interface Job {
+  id: string;
+  kind: string;
+  running: boolean;
+  progress: string[];
+  ok?: boolean | null;
+  error?: string | null;
+}
+
+
 const enc = encodeURIComponent;
 const qs = (o: Record<string, string | number | boolean | undefined>) =>
   Object.entries(o)
@@ -205,6 +273,15 @@ export const api = {
   endSession: (id: string) => call<unknown>("DELETE", `sessions/${enc(id)}`),
 
   audit: (q: AuditQuery) => call<{ entries: AuditEntry[] }>("GET", `audit?${qs({ ...q })}`),
+
+  /** The last 24 hours, one point per `step` minutes. */
+  metrics: (step: number, apps = true) => call<Metrics>("GET", `metrics?step=${step}${apps ? "" : "&apps=0"}`),
+  serverVersion: (refresh = false) => call<ServerVersion>("GET", `server/version${refresh ? "?refresh=1" : ""}`),
+  upgrade: () => call<{ id: string; from: string; to: string }>("POST", "server/upgrade", {}),
+  upgradeStatus: () => call<UpgradeStatus>("GET", "server/upgrade"),
+  backups: () => call<BackupList>("GET", "backups"),
+  backupNow: () => call<{ job: string }>("POST", "backups/run", { scope: "all" }),
+  job: (id: string) => call<Job>("GET", `jobs/${enc(id)}`),
 };
 
 /** One line of a streamed action (deploy, rollback, restart, redeploy). */

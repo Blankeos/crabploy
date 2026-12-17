@@ -392,3 +392,39 @@ a.row:hover { background: var(--color-ground-2); }
 .or::before, .or::after { content: ""; flex: 1; height: var(--size-hairline); background: var(--color-line); }
 .btn-google { color: var(--color-ink); }
 .signin-foot { margin: 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
+
+/* ---- v3: Server screen, sparklines and meters ----------------------------------------------- */
+/* A sparkline: a thin line in the de-emphasis ink over a soft fill, the latest point marked. */
+.spark { position: relative; display: inline-block; width: var(--size-spark); height: var(--size-spark-h); flex: none; }
+.spark svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.spark-wide { display: block; width: 100%; height: var(--size-spark-wide-h); }
+.spark-line { fill: none; stroke: var(--color-ink-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-area { fill: var(--color-line); opacity: 0.6; }
+.spark-cross { stroke: var(--color-ink-3); stroke-width: 1; }
+.spark-dot {
+  position: absolute; width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full);
+  background: var(--color-ink); box-shadow: 0 0 0 2px var(--color-ground); transform: translate(-50%, -50%); pointer-events: none;
+}
+.spark svg:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.spark-tip {
+  position: absolute; bottom: 100%; transform: translate(-50%, calc(-1 * var(--space-1))); white-space: nowrap; pointer-events: none;
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--color-ink); color: var(--color-ground);
+  font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans);
+}
+.spark-tip strong { font-weight: 650; font-variant-numeric: tabular-nums; }
+.spark-empty { width: auto; height: auto; font-size: var(--text-xs); color: var(--color-ink-3); }
+
+/* a figure row: name and value on one line, its sparkline or meter under them */
+.stat .row-main { gap: var(--space-2); }
+.stat-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--inline-gap); }
+.stat-value { font: 400 var(--text-sm) / var(--leading-tight) var(--font-sans); color: var(--color-ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+
+/* a meter: the used part over a track of the same ink */
+.meter { display: block; height: var(--space-2); border-radius: var(--radius-full); background: var(--color-line); overflow: hidden; }
+.meter-fill { display: block; height: 100%; border-radius: var(--radius-full); background: var(--color-ink-2); }
+.meter[data-tone="quiet"] .meter-fill { background: var(--color-ink-3); }
+.meter[data-tone="warn"] .meter-fill { background: var(--color-warn); }
+
+/* the Apps list and the app page: CPU sparkline and memory beside the row */
+.row-usage { display: flex; flex-direction: column; align-items: flex-end; gap: var(--label-gap); }
+.row-usage .stat-value { font-size: var(--text-xs); }

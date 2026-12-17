@@ -106,6 +106,9 @@
   --size-sidebar: 248px;
   --size-content: 720px;
   --size-hairline: 1px;
+  --size-spark: 64px; /* a row's sparkline: 64 x 20 */
+  --size-spark-h: 20px;
+  --size-spark-wide-h: 48px; /* the Server screen's: full width, 48 high */
 
   /* Motion: ease-out in, ease-in-out between, nothing linear; off with reduced motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);

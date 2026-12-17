@@ -84,6 +84,12 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     tokio::spawn(crate::previews::scheduler(state.clone()));
     tokio::spawn(crate::backup::scheduler(state.clone()));
     tokio::spawn(crate::upgrade::checker(state.clone()));
+    if cfg.ui && cfg.metrics {
+        tokio::spawn(crate::metrics::sampler(
+            state.clone(),
+            std::time::Duration::from_secs(cfg.metrics_interval_secs.max(1)),
+        ));
+    }
     crate::upgrade::audit_outcome(&state);
     tokio::spawn(crate::api::serve(api, state.clone()));
     router.restore(&cfg.host, api_addr);

@@ -698,3 +698,155 @@ async fn the_sign_in_methods_say_whether_google_is_set_up() {
     let m: crabploy_types::AuthMethods = serde_json::from_str(&r.body).unwrap();
     assert!(m.password && !m.google, "{m:?}");
 }
+
+/// The Server screen and the sparklines read the sampler's last 24 hours through the API: every
+/// role may, the arrays have one point per `step` minutes, and `apps=0` leaves the apps out.
+#[tokio::test]
+async fn every_role_reads_the_last_day_of_cpu_and_memory_in_compact_arrays() {
+    let (addr, state) = server(true).await;
+    let bearer = owner(addr).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/users",
+        Some(&bearer),
+        Some(
+            &serde_json::json!({"username": "dev", "password": PASSWORD, "role": "developer"})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let (_, cookie) = browser_login(addr, "dev").await;
+    // two minutes of what the sampler would have seen
+    let now = state.now();
+    for (ago, cpu) in [(60, 120u16), (0, 340)] {
+        let mut s = crabployd::metrics::Sample {
+            at: now - ago,
+            cpu_tenths: Some(cpu),
+            mem_used: Some(512 << 20),
+            mem_total: Some(2048 << 20),
+            disk: Some((10 << 30, 40 << 30)),
+            daemon_rss: Some(3 << 20),
+            cpus: Some(2),
+            ..Default::default()
+        };
+        s.apps.insert("shop".into(), (Some(25), Some(96 << 20)));
+        state.metrics.record(&s);
+    }
+    let r = send(
+        addr,
+        Method::GET,
+        "/v1/metrics",
+        &[("cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    // the newest point is this minute, or the one before if a minute turned meanwhile
+    let newest = |a: &serde_json::Value| -> usize {
+        a.as_array()
+            .unwrap()
+            .iter()
+            .rposition(|x| !x.is_null())
+            .unwrap()
+    };
+    let cpu = v["host"]["cpu"].as_array().unwrap();
+    assert_eq!(cpu.len(), 1440);
+    let i = newest(&v["host"]["cpu"]);
+    assert!(i >= 1438, "{i}");
+    assert_eq!(
+        (cpu[i - 1].clone(), cpu[i].clone()),
+        (120.into(), 340.into())
+    );
+    assert!(
+        cpu[0].is_null(),
+        "before the daemon started there is nothing"
+    );
+    assert_eq!(v["host"]["mem"][i], 250, "512 MB of 2 GB is 25.0%");
+    assert_eq!(v["host"]["disk_total"], serde_json::json!(40u64 << 30));
+    assert_eq!(v["apps"]["shop"]["mem"][i], 96, "MiB");
+    assert_eq!(v["apps"]["shop"]["mem_now"], serde_json::json!(96u64 << 20));
+
+    // a phone's Apps list asks for one point per 30 minutes, without the host's arrays changing shape
+    let r = send(
+        addr,
+        Method::GET,
+        "/v1/metrics?step=30",
+        &[("cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["step_secs"], 1800);
+    assert_eq!(v["host"]["cpu"].as_array().unwrap().len(), 48);
+    let j = newest(&v["host"]["cpu"]);
+    assert_eq!(v["host"]["cpu"][j], 230, "the average of the two minutes");
+    let r = send(
+        addr,
+        Method::GET,
+        "/v1/metrics?apps=0",
+        &[("cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert!(v["apps"].as_object().unwrap().is_empty());
+}
+
+/// The sampler against a real machine and a real container: the host's CPU, memory and disk,
+/// the daemon's own memory, and the app's CPU and memory, read from cgroup files (or Docker's
+/// stats where those are not readable).
+#[tokio::test]
+async fn the_sampler_sees_the_machine_and_each_apps_cpu_and_memory() {
+    if let Some(why) = skip_reason() {
+        eprintln!("skipped: {why}");
+        return;
+    }
+    ensure_test_images();
+    let d = start_daemon().await;
+    let app = unique("metrics");
+    let _guard = Leftovers(app.clone());
+    let lines = deploy(&d, &spec(&app, &format!("{app}.test")), "v1", &[]).await;
+    assert!(
+        matches!(result_of(&lines), crabploy_types::StreamLine::Ok(_)),
+        "{lines:?}"
+    );
+    tokio::spawn(crabployd::metrics::sampler(
+        d.state.clone(),
+        std::time::Duration::from_millis(300),
+    ));
+    let deadline = Deadline::new(
+        "the app's CPU and memory in the samples",
+        std::time::Duration::from_secs(20),
+    );
+    let v = loop {
+        let r = call(d.api, Method::GET, "/v1/metrics", Some(KEY), None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+        if v["apps"][&app]["cpu_now"].is_u64() && v["host"]["cpu_now"].is_u64() {
+            break v;
+        }
+        deadline.tick().await;
+    };
+    let h = &v["host"];
+    let (used, total) = (
+        h["mem_used"].as_u64().unwrap(),
+        h["mem_total"].as_u64().unwrap(),
+    );
+    assert!(used > 0 && used < total, "{h}");
+    let (dused, dtotal) = (
+        h["disk_used"].as_u64().unwrap(),
+        h["disk_total"].as_u64().unwrap(),
+    );
+    assert!(dused > 0 && dused < dtotal, "{h}");
+    assert!(h["daemon_rss"].as_u64().unwrap() > 1 << 20, "{h}");
+    assert!(h["cpus"].as_u64().unwrap() >= 1, "{h}");
+    assert!(h["cpu_now"].as_u64().unwrap() <= 1000, "{h}");
+    let a = &v["apps"][&app];
+    // a busybox web server: some memory, well under the machine's
+    let mem = a["mem_now"].as_u64().unwrap();
+    assert!(mem > 0 && mem < total, "{a}");
+    assert!(a["cpu_now"].as_u64().unwrap() <= 1000, "{a}");
+}

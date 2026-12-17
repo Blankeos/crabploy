@@ -743,6 +743,19 @@ impl Docker {
         }))
     }
 
+    /// One reading of a container's resource use, like `docker stats --no-stream` (used only where
+    /// its cgroup files cannot be read directly).
+    pub async fn stats_once(&self, id: &str) -> Result<Value> {
+        let out = self
+            .call(
+                Method::GET,
+                &format!("/containers/{id}/stats?stream=false&one-shot=true"),
+                None,
+            )
+            .await?;
+        serde_json::from_slice(&out).map_err(|e| DockerError::Other(e.to_string()))
+    }
+
     /// All containers (running or not) that carry label `key=value`.
     pub async fn list_by_label(
         &self,

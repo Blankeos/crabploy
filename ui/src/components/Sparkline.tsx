@@ -1,0 +1,121 @@
+// A sparkline (ADR 0035, v3): one series over the last 24 hours as a thin line over a soft fill,
+// in the de-emphasis ink, with the latest point marked. Gaps (the daemon was away) break the
+// line. Its accessible name says the latest value, the low and the high. With `interactive`, a
+// crosshair follows the pointer or the arrow keys and a tooltip gives the time and the value.
+import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { Metrics } from "@/api";
+import { bytes, pct } from "@/format";
+
+export function Sparkline({
+  values,
+  stepSecs,
+  now,
+  label,
+  format,
+  ceiling,
+  interactive,
+  className,
+}: {
+  values: (number | null)[];
+  stepSecs: number;
+  /** Unix seconds of the last point. */
+  now: number;
+  /** What it measures, for the accessible name: "CPU". */
+  label: string;
+  format: (v: number) => string;
+  /** The top of the scale when it is fixed (100 for a percentage); else the series' own high. */
+  ceiling?: number;
+  interactive?: boolean;
+  className?: string;
+}) {
+  const W = 100;
+  const H = 32;
+  const seen = values.filter((v): v is number => v !== null);
+  const [at, setAt] = useState<number | null>(null);
+  const tipId = useId();
+  if (seen.length === 0) {
+    return (
+      <span className={["spark", "spark-empty", className].filter(Boolean).join(" ")} role="img" aria-label={`${label}: no data yet`}>
+        no data yet
+      </span>
+    );
+  }
+  const hi = Math.max(...seen);
+  const lo = Math.min(...seen);
+  const top = ceiling ?? Math.max(hi * 1.15, 1e-9);
+  const n = values.length;
+  const x = (i: number) => (n <= 1 ? W : (i / (n - 1)) * W);
+  const y = (v: number) => H - 1 - (Math.min(v, top) / top) * (H - 2);
+
+  // one path per run of values between gaps
+  const runs: [number, number][][] = [];
+  values.forEach((v, i) => {
+    if (v === null) return;
+    const prev = values[i - 1];
+    if (i === 0 || prev === null || prev === undefined) runs.push([]);
+    runs[runs.length - 1].push([x(i), y(v)]);
+  });
+  const line = runs.map((r) => r.map(([px, py], k) => `${k ? "L" : "M"}${px.toFixed(2)} ${py.toFixed(2)}`).join("")).join("");
+  const area = runs
+    .filter((r) => r.length > 1)
+    .map((r) => `M${r[0][0].toFixed(2)} ${H}` + r.map(([px, py]) => `L${px.toFixed(2)} ${py.toFixed(2)}`).join("") + `L${r[r.length - 1][0].toFixed(2)} ${H}Z`)
+    .join("");
+  let lastIdx = n - 1;
+  while (lastIdx > 0 && values[lastIdx] === null) lastIdx--;
+  const last = values[lastIdx];
+  const name = `${label}, last 24 hours: now ${last === null ? "unknown" : format(last)}, low ${format(lo)}, high ${format(hi)}`;
+
+  const when = (i: number) => new Date((now - (n - 1 - i) * stepSecs) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const pick = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setAt(Math.round(((e.clientX - r.left) / r.width) * (n - 1)));
+  };
+  const key = (e: KeyboardEvent<SVGSVGElement>) => {
+    const cur = at ?? lastIdx;
+    const move = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "Home" ? -n : e.key === "End" ? n : 0;
+    if (move) {
+      e.preventDefault();
+      setAt(Math.max(0, Math.min(n - 1, cur + move)));
+    } else if (e.key === "Escape") setAt(null);
+  };
+  const v = at === null ? null : values[at];
+
+  return (
+    <span className={["spark", className].filter(Boolean).join(" ")}>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={name}
+        aria-describedby={interactive && at !== null ? tipId : undefined}
+        tabIndex={interactive ? 0 : undefined}
+        onPointerMove={interactive ? pick : undefined}
+        onPointerLeave={interactive ? () => setAt(null) : undefined}
+        onKeyDown={interactive ? key : undefined}
+        onBlur={interactive ? () => setAt(null) : undefined}
+      >
+        <path className="spark-area" d={area} />
+        <path className="spark-line" d={line} vectorEffect="non-scaling-stroke" />
+        {at !== null && <line className="spark-cross" x1={x(at)} x2={x(at)} y1={0} y2={H} vectorEffect="non-scaling-stroke" />}
+      </svg>
+      {last !== null && <span className="spark-dot" style={{ left: `${x(lastIdx)}%`, top: `${(y(last) / H) * 100}%` }} aria-hidden="true" />}
+      {interactive && at !== null && (
+        <span className="spark-tip" id={tipId} role="status" style={{ left: `${Math.min(Math.max(x(at), 15), 85)}%` }}>
+          <strong>{v === null ? "no data" : format(v)}</strong> {when(at)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** An app's CPU over the last day and its memory now, for a list row or the app page. */
+export function AppUsage({ name, usage, interactive }: { name: string; usage: Metrics | null; interactive?: boolean }) {
+  const a = usage?.apps[name];
+  if (!usage || !a) return null;
+  return (
+    <span className="row-usage">
+      <Sparkline values={a.cpu} stepSecs={usage.step_secs} now={usage.now} label={`${name} CPU`} format={pct} ceiling={undefined} interactive={interactive} />
+      <span className="stat-value">{a.mem_now != null ? bytes(a.mem_now) : "stopped"}</span>
+    </span>
+  );
+}

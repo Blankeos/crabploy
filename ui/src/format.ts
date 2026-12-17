@@ -76,3 +76,20 @@ export function clock(ts: string): string {
   if (Number.isNaN(t)) return "";
   return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
+
+/** Bytes as people read them: 812 MB, 1.4 GB. */
+export function bytes(n: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+/** Tenths of a percent as a percentage: 123 -> "12%", 8 -> "0.8%". */
+export function pct(tenths: number): string {
+  return tenths < 100 ? `${(tenths / 10).toFixed(1)}%` : `${Math.round(tenths / 10)}%`;
+}

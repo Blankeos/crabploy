@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
-import { api, HttpError, runAction, type AppStatus, type DeployInfo, type Me, type StreamLine } from "@/api";
+import { api, HttpError, runAction, type AppStatus, type DeployInfo, type Me, type Metrics, type StreamLine } from "@/api";
+import { Sparkline } from "@/components/Sparkline";
 import { Banner, Button, Chip, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Tabs, TabsItem, TabsPanel } from "@/components/ui/tabs";
-import { address, ago, appState, deployLine, imageTag, shortId } from "@/format";
+import { address, ago, appState, bytes, deployLine, imageTag, pct, shortId } from "@/format";
 import { useRouter } from "@/router";
 import { Env } from "@/screens/Env";
 import { Logs } from "@/screens/Logs";
@@ -19,12 +20,14 @@ export function AppPage({
   apps,
   me,
   refresh,
+  usage,
 }: {
   name: string;
   tab: AppTab;
   apps: AppStatus[] | null;
   me: Me;
   refresh: () => void;
+  usage: Metrics | null;
 }) {
   const { go } = useRouter();
   const app = apps?.find((a) => a.name === name);
@@ -70,7 +73,7 @@ export function AppPage({
           {/* every tab has its panel (the tabs point at them); only the selected one has content */}
           {tabs.map((t, i) => (
             <TabsPanel key={t} index={i} selectedIndex={index} idPrefix="app" className="page-panel">
-              {app && t === "overview" && <Overview app={app} me={me} refresh={refresh} showLogs={() => select(1)} />}
+              {app && t === "overview" && <Overview app={app} me={me} refresh={refresh} showLogs={() => select(1)} usage={usage} />}
               {app && t === "logs" && <Logs app={app} apps={apps ?? []} />}
               {app && t === "env" && <Env app={app} me={me} refresh={refresh} />}
               {app && t === "previews" && <Previews app={app} apps={apps ?? []} refresh={refresh} />}
@@ -88,7 +91,19 @@ type Pending =
   | { kind: "redeploy" }
   | { kind: "destroy" };
 
-function Overview({ app, me, refresh, showLogs }: { app: AppStatus; me: Me; refresh: () => void; showLogs: () => void }) {
+function Overview({
+  app,
+  me,
+  refresh,
+  showLogs,
+  usage,
+}: {
+  app: AppStatus;
+  me: Me;
+  refresh: () => void;
+  showLogs: () => void;
+  usage: Metrics | null;
+}) {
   const { go } = useRouter();
   const [deploys, setDeploys] = useState<DeployInfo[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -142,6 +157,34 @@ function Overview({ app, me, refresh, showLogs }: { app: AppStatus; me: Me; refr
           </>
         )}
       </div>
+
+      {usage?.apps[app.name] && (
+        <section className="section" aria-labelledby="usage">
+          <SectionLabel note="last 24 hours">
+            <span id="usage">CPU and memory</span>
+          </SectionLabel>
+          <div className="stat-top">
+            <span className="row-name">CPU</span>
+            <span className="stat-value">
+              {[
+                usage.apps[app.name].cpu_now != null ? `${pct(usage.apps[app.name].cpu_now!)} of the machine` : null,
+                usage.apps[app.name].mem_now != null ? `${bytes(usage.apps[app.name].mem_now!)} memory` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "not running"}
+            </span>
+          </div>
+          <Sparkline
+            values={usage.apps[app.name].cpu}
+            stepSecs={usage.step_secs}
+            now={usage.now}
+            label={`${app.name} CPU`}
+            format={pct}
+            interactive
+            className="spark-wide"
+          />
+        </section>
+      )}
 
       <section className="section" aria-labelledby="hist">
         <SectionLabel note={deploys ? `last ${deploys.length}` : undefined}>

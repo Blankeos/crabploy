@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import type { AppStatus } from "@/api";
+import type { AppStatus, Metrics } from "@/api";
+import { AppUsage } from "@/components/Sparkline";
 import { Banner, FilterPill, IconButton, SearchField, StatusDot, TopBar } from "@/components/ui-kit";
 import { address, ago, appState, until } from "@/format";
 import { Link } from "@/router";
@@ -10,10 +11,12 @@ export function Apps({
   apps,
   error,
   onSignOut,
+  usage,
 }: {
   apps: AppStatus[] | null;
   error: string;
   onSignOut: () => void;
+  usage: Metrics | null;
 }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -81,6 +84,7 @@ export function Apps({
                     <span className="row-url">{address(a)}</span>
                     {meta && <span className="row-meta">{meta}</span>}
                   </span>
+                  <AppUsage name={a.name} usage={usage} />
                 </Link>
               </li>
             );

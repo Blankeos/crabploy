@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { api, HttpError, type AppStatus, type Me } from "@/api";
+import { api, HttpError, type AppStatus, type Me, type Metrics } from "@/api";
 import { Brand, Icon } from "@/components/ui-kit";
 import type { IconName } from "@/icon-paths";
 import { appState } from "@/format";
@@ -23,11 +23,16 @@ const AppPage = lazy(() => import("@/screens/AppPage").then((m) => ({ default: m
 // Activity and People load on first visit too.
 const Activity = lazy(() => import("@/screens/Activity").then((m) => ({ default: m.Activity })));
 const People = lazy(() => import("@/screens/People").then((m) => ({ default: m.People })));
+const Server = lazy(() => import("@/screens/Server").then((m) => ({ default: m.Server })));
+// Each app's CPU and memory for the Apps list and the app page: one point per 30 minutes over
+// the last day, asked for once a minute (the server samples once a minute).
+const USAGE_MS = 60_000;
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [apps, setApps] = useState<AppStatus[] | null>(null);
   const [error, setError] = useState("");
+  const [usage, setUsage] = useState<Metrics | null>(null);
   const { path, go } = useRouter();
 
   useEffect(() => {
@@ -63,6 +68,14 @@ export function App() {
     };
   }, [me, refresh]);
 
+  useEffect(() => {
+    if (!me) return;
+    const load = () => api.metrics(30).then(setUsage, () => setUsage(null));
+    load();
+    const t = window.setInterval(() => document.visibilityState === "visible" && load(), USAGE_MS);
+    return () => window.clearInterval(t);
+  }, [me]);
+
   if (me === undefined) return null;
   if (me === null) {
     return (
@@ -93,14 +106,17 @@ export function App() {
         apps={apps}
         me={me}
         refresh={refresh}
+        usage={usage}
       />
     );
   } else if (path === "/" || path === "/signin") {
-    screen = <Apps apps={apps} error={error} onSignOut={signOut} />;
+    screen = <Apps apps={apps} error={error} onSignOut={signOut} usage={usage} />;
   } else if (path === "/activity") {
     screen = <Activity apps={apps} />;
   } else if (path === "/people") {
     screen = <People me={me} onSignOut={signOut} />;
+  } else if (path === "/server") {
+    screen = <Server me={me} />;
   } else {
     const section = SECTIONS.find((s) => s.to === path);
     screen = <Soon title={section?.label ?? "Not found"} known={!!section} />;

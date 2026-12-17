@@ -133,6 +133,8 @@ pub enum Route {
     LoginDevicePoll,
     /// How people can sign in here (no token).
     AuthMethods,
+    /// The last 24 hours of CPU and memory (ADR 0035, v3).
+    Metrics,
     Logout,
     WhoAmI,
     Users,
@@ -236,6 +238,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["login", "device"], &Method::POST) => Route::LoginDevice,
         (["login", "device", "poll"], &Method::POST) => Route::LoginDevicePoll,
         (["auth", "methods"], &Method::GET) => Route::AuthMethods,
+        (["metrics"], &Method::GET) => Route::Metrics,
         (["logout"], &Method::POST) => Route::Logout,
         (["whoami"] | ["me"], &Method::GET) => Route::WhoAmI,
         (["session"], &Method::POST) => Route::SessionLogin,
@@ -310,6 +313,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "restart" | "redeploy" | "envs"], _)
         | (["session" | "me"], _)
         | (["auth", "methods"], _)
+        | (["metrics"], _)
         | (["apps", _, "envs", _], _)
         | (["apps", _], _)
         | (
@@ -329,7 +333,9 @@ pub fn route(method: &Method, path: &str) -> Route {
 /// password), with the same table.
 fn action_for(route: &Route) -> Option<Action> {
     match route {
-        Route::Status | Route::Deploys { .. } | Route::ServerVersion => Some(Action::Status),
+        Route::Status | Route::Deploys { .. } | Route::ServerVersion | Route::Metrics => {
+            Some(Action::Status)
+        }
         Route::ServerUpgrade | Route::ServerUpgradeStatus | Route::GithubToken => {
             Some(Action::ServerAdmin)
         }
@@ -572,6 +578,10 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::BackupsVerify => crate::backup_routes::start_verify(&state, req).await,
         Route::Restore => crate::backup_routes::start_restore(&state, req).await,
         Route::Job { id } => crate::backup_routes::job(&state, id),
+        Route::Metrics => json(
+            StatusCode::OK,
+            &crate::metrics::response(&state.metrics, state.now(), query.as_deref()),
+        ),
         Route::ServerVersion => {
             let refresh = query
                 .as_deref()
@@ -859,11 +869,12 @@ mod tests {
                 Route::GithubSetup => 48,
                 Route::GithubRepos => 49,
                 Route::AppGit { .. } => 50,
-                Route::NotFound => 51,
-                Route::MethodNotAllowed => 52,
+                Route::Metrics => 51,
+                Route::NotFound => 52,
+                Route::MethodNotAllowed => 53,
             }
         }
-        const ROUTES: usize = 51; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 52; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -927,6 +938,7 @@ mod tests {
             (Method::POST, "/v1/github/setup", Some(A::ServerAdmin)),
             (Method::GET, "/v1/github/repos", Some(A::GitConnect)),
             (Method::GET, "/v1/apps/a/git", Some(A::Status)),
+            (Method::GET, "/v1/metrics", Some(A::Status)),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {

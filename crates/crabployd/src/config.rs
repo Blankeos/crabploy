@@ -69,6 +69,14 @@ pub struct Config {
     /// then answers only `/v1/`, exactly as before the dashboard existed.
     #[serde(default = "d_true")]
     pub ui: bool,
+    /// Sample the machine's and each app's CPU and memory once a minute, for the dashboard's
+    /// Server screen and sparklines (ADR 0035): 24 hours kept in memory, nothing on disk. Off
+    /// with `metrics = false`, and whenever `ui = false`.
+    #[serde(default = "d_true")]
+    pub metrics: bool,
+    /// Seconds between two samples (60). Tests make it shorter; points stay one per minute.
+    #[serde(default = "d_metrics_secs")]
+    pub metrics_interval_secs: u64,
     /// `sha256:<hex>` of the bootstrap admin key (slice 1 auth; replaced by logins in slice 2).
     pub bootstrap_key_hash: String,
     /// `sha256:<hex>` of the one-time setup code that creates the first admin. Absent once the
@@ -106,6 +114,10 @@ fn d_http() -> SocketAddr {
 fn d_https() -> SocketAddr {
     "0.0.0.0:443".parse().unwrap()
 }
+fn d_metrics_secs() -> u64 {
+    60
+}
+
 fn d_true() -> bool {
     true
 }
