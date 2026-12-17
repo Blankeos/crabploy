@@ -462,7 +462,13 @@ async fn logs_stream_as_ndjson_redeploy_runs_and_a_failed_deploy_keeps_the_apps_
     let d = start_daemon().await;
     let app = unique("dash");
     let _guard = Leftovers(app.clone());
-    let sp = spec(&app, &format!("{app}.test"));
+    let mut sp = spec(&app, &format!("{app}.test"));
+    // the app says one line when it starts, then serves quietly
+    sp.command = Some(vec![
+        "sh".into(),
+        "-c".into(),
+        "echo dash-started; exec httpd -f -p 3000 -h /www".into(),
+    ]);
     let lines = deploy(&d, &sp, "v1", &[]).await;
     assert!(
         matches!(result_of(&lines), crabploy_types::StreamLine::Ok(_)),
@@ -471,7 +477,7 @@ async fn logs_stream_as_ndjson_redeploy_runs_and_a_failed_deploy_keeps_the_apps_
 
     // the log view's form: one JSON object per line, Docker's timestamp split off
     let deadline = Deadline::new(
-        "httpd's start-up line in the logs",
+        "the app's start-up line in the logs",
         std::time::Duration::from_secs(20),
     );
     let first = loop {
@@ -500,7 +506,7 @@ async fn logs_stream_as_ndjson_redeploy_runs_and_a_failed_deploy_keeps_the_apps_
         ["stdout", "stderr"].contains(&first["stream"].as_str().unwrap()),
         "{first}"
     );
-    assert!(first["line"].is_string());
+    assert_eq!(first["line"], "dash-started", "{first}");
 
     // Redeploy runs the same definition again and goes live
     let r = call(
@@ -519,7 +525,10 @@ async fn logs_stream_as_ndjson_redeploy_runs_and_a_failed_deploy_keeps_the_apps_
     );
 
     // a version that crashes never goes live; its own last words are kept with Crabploy's reason
-    let crash = deploy(&d, &sp, "crash", &[]).await;
+    // (the crash image's own command, not the start-up line above)
+    let mut crashing = sp.clone();
+    crashing.command = None;
+    let crash = deploy(&d, &crashing, "crash", &[]).await;
     assert!(
         matches!(result_of(&crash), crabploy_types::StreamLine::Err(_)),
         "{crash:?}"
