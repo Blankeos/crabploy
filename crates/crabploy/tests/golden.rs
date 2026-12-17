@@ -391,9 +391,10 @@ async fn usage_errors_are_exit_2_and_json_when_asked() {
     assert_eq!(r.code, 2);
 }
 
-// S1.11: only the named variables are sent, nothing else from the environment.
+// S1.11 / ADR 0033: the .env.schema is the allowlist of names; a plain shell variable is sent
+// only when named (`forward`, `--env KEY`); nothing else from the environment leaves.
 #[tokio::test(flavor = "multi_thread")]
-async fn env_forwarding_sends_only_the_named_variables() {
+async fn only_schema_keys_and_named_shell_variables_are_sent() {
     let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
     let dir = workdir("env");
     std::fs::write(
@@ -403,7 +404,7 @@ async fn env_forwarding_sends_only_the_named_variables() {
     .unwrap();
     std::fs::write(
         dir.join("crabploy.toml"),
-        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nenv = [\"EXPLICIT\"]\nenv_names_from = \".env.schema\"\n",
+        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nforward = [\"EXPLICIT\"]\n",
     )
     .unwrap();
     let r = tokio::task::spawn_blocking(move || {
@@ -414,9 +415,10 @@ async fn env_forwarding_sends_only_the_named_variables() {
             &[
                 ("EXPLICIT", "two words"),
                 ("FROM_SCHEMA", "1"),
+                ("ON_THE_COMMAND_LINE", "named with --env"),
                 ("UNLISTED_SECRET", "must-not-leave-the-laptop"),
             ],
-            &["deploy", "--json"],
+            &["deploy", "--json", "--env", "ON_THE_COMMAND_LINE"],
         )
     })
     .await
@@ -425,16 +427,20 @@ async fn env_forwarding_sends_only_the_named_variables() {
     let body = seen.requests.lock().unwrap()[0].3.clone();
     let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
     let env: BTreeMap<String, String> = serde_json::from_value(sent["env"].clone()).unwrap();
-    assert_eq!(env.keys().collect::<Vec<_>>(), ["EXPLICIT", "FROM_SCHEMA"]);
+    assert_eq!(
+        env.keys().collect::<Vec<_>>(),
+        ["EXPLICIT", "FROM_SCHEMA", "ON_THE_COMMAND_LINE"]
+    );
     assert_eq!(env["EXPLICIT"], "two words");
+    assert_eq!(env["ON_THE_COMMAND_LINE"], "named with --env");
     assert!(!body.contains("must-not-leave-the-laptop") && !body.contains("PATH"));
 
-    // a name listed in crabploy.toml but not set is an error, before anything is sent
+    // a forwarded name that is not set is an error, before anything is sent
     let (addr2, seen2) = mock(fixed(200, OK_STREAM)).await;
     let dir = workdir("env2");
     std::fs::write(
         dir.join("crabploy.toml"),
-        "name = \"myapp\"\nimage = \"i\"\ndomain = \"a.b\"\nenv = [\"NEEDED\"]\n",
+        "name = \"myapp\"\nimage = \"i\"\ndomain = \"a.b\"\nforward = [\"NEEDED\"]\n",
     )
     .unwrap();
     let r = tokio::task::spawn_blocking(move || {
@@ -457,23 +463,68 @@ async fn env_forwarding_sends_only_the_named_variables() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn where_a_build_runs_follows_the_flag_then_the_environment_then_the_file() {
-    // (build_where in crabploy.toml, CRABPLOY_BUILD, extra arguments, where it builds)
-    type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a str);
-    let cases: [Case; 6] = [
-        ("", None, &[], "server"),
-        ("build_where = \"local\"\n", None, &[], "local"),
-        ("build_where = \"local\"\n", Some("server"), &[], "server"),
-        ("", Some("local"), &[], "local"),
-        ("", Some("local"), &["--build", "server"], "server"),
-        ("", None, &["--local-build"], "local"),
+async fn how_an_image_reaches_the_server_follows_the_keys_then_the_flag_then_the_environment() {
+    // (keys in crabploy.toml, CRABPLOY_BUILD, extra arguments, build_mode or None for refused)
+    type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], Option<&'a str>);
+    let cases: [Case; 10] = [
+        (
+            "image = \"ghcr.io/x/a:1\"\n",
+            Some("local"),
+            &[],
+            Some("pull"),
+        ),
+        ("build = \".\"\n", None, &[], Some("server")),
+        ("build = \".\"\n", Some("local"), &[], Some("local-upload")),
+        (
+            "build = \".\"\n",
+            Some("local"),
+            &["--build", "server"],
+            Some("server"),
+        ),
+        (
+            "build = \".\"\n",
+            None,
+            &["--local-build"],
+            Some("local-upload"),
+        ),
+        // deprecated, still honoured; the flag and the environment win over it
+        (
+            "build = \".\"\nbuild_where = \"local\"\n",
+            None,
+            &[],
+            Some("local-upload"),
+        ),
+        (
+            "build = \".\"\nbuild_where = \"local\"\n",
+            Some("server"),
+            &[],
+            Some("server"),
+        ),
+        (
+            "build = \".\"\nimage = \"ghcr.io/x/a\"\n",
+            None,
+            &[],
+            Some("local-push-registry"),
+        ),
+        (
+            "build = \".\"\nimage = \"ghcr.io/x/a\"\n",
+            None,
+            &["--build", "local"],
+            Some("local-push-registry"),
+        ),
+        (
+            "build = \".\"\nimage = \"ghcr.io/x/a\"\n",
+            None,
+            &["--build", "server"],
+            None,
+        ),
     ];
-    for (file_line, env, extra, want) in cases {
-        let dir = workdir("build-where");
+    for (keys, env, extra, want) in cases {
+        let dir = workdir("build-mode");
         std::fs::write(dir.join("Dockerfile"), "FROM scratch\n").unwrap();
         std::fs::write(
             dir.join("crabploy.toml"),
-            format!("name = \"myapp\"\nbuild = \".\"\n{file_line}domain = \"myapp.example.com\"\n"),
+            format!("name = \"myapp\"\n{keys}domain = \"myapp.example.com\"\n"),
         )
         .unwrap();
         let mut args = vec!["deploy", "--dry-run", "--json"];
@@ -482,29 +533,126 @@ async fn where_a_build_runs_follows_the_flag_then_the_environment_then_the_file(
         let r = tokio::task::spawn_blocking(move || crabploy(None, "", &dir, &envs, &args))
             .await
             .unwrap();
-        assert_eq!(r.code, 0, "{file_line:?} {env:?} {extra:?}: {}", r.stderr);
-        assert_eq!(
-            json_of(&r)["build"]["where"],
-            want,
-            "{file_line:?} {env:?} {extra:?}"
-        );
+        let case = format!("{keys:?} {env:?} {extra:?}");
+        match want {
+            Some(mode) => {
+                assert_eq!(r.code, 0, "{case}: {}", r.stderr);
+                assert_eq!(json_of(&r)["build_mode"], mode, "{case}");
+            }
+            None => {
+                assert_eq!(r.code, 2, "{case}: refused");
+                assert!(
+                    r.stdout.contains("cannot be built on the server"),
+                    "{case}: {}",
+                    r.stdout
+                );
+            }
+        }
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_build_and_image_deploy_asks_the_server_to_pull_the_pushed_tag() {
+    let dir = workdir("push-plan");
+    std::fs::write(dir.join("Dockerfile.prod"), "FROM scratch\n").unwrap();
+    std::fs::write(
+        dir.join("crabploy.toml"),
+        "name = \"myapp\"\nbuild = \"Dockerfile.prod\"\nimage = \"ghcr.io/x/myapp:main\"\ndomain = \"myapp.example.com\"\n",
+    )
+    .unwrap();
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(None, "", &dir, &[], &["deploy", "--dry-run", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let v = json_of(&r);
+    let tag = v["tag"].as_str().unwrap();
+    assert!(
+        tag.starts_with("main-") && tag.len() > 5,
+        "the written tag, then an id: {tag}"
+    );
+    assert_eq!(
+        v["app"]["image"], "ghcr.io/x/myapp",
+        "the server pulls the pushed name"
+    );
+    assert!(
+        v["app"].get("build").is_none(),
+        "nothing is built on the server: {v}"
+    );
+    assert_eq!(v["build"]["dockerfile"], "Dockerfile.prod");
+    assert_eq!(v["build"]["push_to"], format!("ghcr.io/x/myapp:{tag}"));
+    assert_eq!(
+        v["mode_line"],
+        format!("▸ Build: on this machine → push to ghcr.io/x/myapp:{tag} → the server pulls it")
+    );
+    assert_eq!(
+        v["steps"],
+        serde_json::json!(["build", "push", "pull", "start", "health", "swap"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deprecated_keys_warn_with_their_replacement_and_still_deploy() {
+    let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
+    let dir = workdir("deprecated");
+    let toml = "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\nports = [\"7777:7777/udp\"]\nenv = [\"OLD_STYLE\"]\n";
+    std::fs::write(dir.join("crabploy.toml"), toml).unwrap();
+    let d = dir.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(addr), "k", &d, &[("OLD_STYLE", "v")], &["deploy"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stderr.contains("write `publish = [\"7777:7777/udp\"]`"),
+        "{}",
+        r.stderr
+    );
+    assert!(
+        r.stderr.contains("write `forward = [\"OLD_STYLE\"]`"),
+        "{}",
+        r.stderr
+    );
+    let (env, body) = sent_env(&seen);
+    assert_eq!(env["OLD_STYLE"], "v", "the old list still forwards");
+    assert!(
+        body.contains("7777:7777/udp"),
+        "the old ports still publish: {body}"
+    );
+
+    // `config check` says the same without a server, and is quiet about a clean file
+    let d = dir.clone();
+    let r = tokio::task::spawn_blocking(move || cli(&d, &[], &["config", "check"]))
+        .await
+        .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(r.stdout.contains("2 deprecated keys"), "{}", r.stdout);
+    assert!(r.stdout.contains("write `publish"), "{}", r.stdout);
+    std::fs::write(
+        dir.join("crabploy.toml"),
+        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\npublish = [\"7777:7777/udp\"]\n",
+    )
+    .unwrap();
+    let r = tokio::task::spawn_blocking(move || cli(&dir, &[], &["config", "check"]))
+        .await
+        .unwrap();
+    assert!(r.stdout.contains("nothing deprecated"), "{}", r.stdout);
+    assert!(!r.stdout.contains("warning"), "{}", r.stdout);
+}
+
 /// A folder with `.env`, `.env.production`, `.env.preview` and `extra.env`, each giving `DB` its
-/// own value, and a crabploy.toml that asks for `DB` and `SHARED` only.
+/// own value, and a crabploy.toml that lists no names: the files say what is sent.
 fn env_files_dir(name: &str) -> PathBuf {
     let dir = workdir(name);
     std::fs::write(
         dir.join("crabploy.toml"),
-        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nenv = [\"DB\", \"SHARED\"]\n",
+        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\n",
     )
     .unwrap();
     for (file, text) in [
-        (
-            ".env",
-            "DB=base\nSHARED=shared\nUNLISTED=stays-on-the-laptop\n",
-        ),
+        (".env", "DB=base\nSHARED=shared\n"),
         (".env.production", "DB=prod-file\n"),
         (".env.preview", "DB=preview-file\n"),
         ("extra.env", "DB=extra-file\n"),
@@ -528,21 +676,27 @@ fn sent_env(seen: &Seen) -> (BTreeMap<String, String>, String) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn each_kind_of_deploy_takes_its_values_from_the_right_env_file() {
-    // (arguments, process environment, the DB value the deploy must send)
+    // (arguments, process environment, the DB value the deploy must send); a shell variable no
+    // file or `forward` names never leaves
+    const SHELL: (&str, &str) = ("ONLY_IN_THE_SHELL", "stays-on-the-laptop");
     type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a str);
     let cases: [Case; 4] = [
-        (&["deploy", "--json"], &[], "prod-file"),
+        (&["deploy", "--json"], &[SHELL], "prod-file"),
         (
             &["deploy", "--json", "--preview", "pr-1"],
-            &[],
+            &[SHELL],
             "preview-file",
         ),
         (
             &["deploy", "--json", "--env-file", "extra.env"],
-            &[],
+            &[SHELL],
             "extra-file",
         ),
-        (&["deploy", "--json"], &[("DB", "from-shell")], "from-shell"),
+        (
+            &["deploy", "--json"],
+            &[("DB", "from-shell"), SHELL],
+            "from-shell",
+        ),
     ];
     for (args, envs, want) in cases {
         let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
@@ -559,7 +713,7 @@ async fn each_kind_of_deploy_takes_its_values_from_the_right_env_file() {
         );
         assert!(
             !body.contains("stays-on-the-laptop"),
-            "{args:?}: unlisted names are not sent"
+            "{args:?}: a shell variable nothing names is not sent"
         );
     }
 }
@@ -581,9 +735,35 @@ async fn dry_run_names_the_env_files_it_read_but_shows_no_values() {
     assert_eq!(r.code, 0, "{}", r.stderr);
     let v = json_of(&r);
     assert_eq!(v["env_files"], serde_json::json!([".env", ".env.preview"]));
+    assert_eq!(v["env_names"], serde_json::json!(["DB", "SHARED"]));
+    assert_eq!(
+        v["env_sources"],
+        serde_json::json!([".env", ".env.preview"])
+    );
+    // the human form: the mode line, the steps, the names and where they came from
+    let dir = env_files_dir("envfiles-dry-human");
+    let human = tokio::task::spawn_blocking(move || {
+        crabploy(
+            None,
+            "",
+            &dir,
+            &[],
+            &["deploy", "--dry-run", "--preview", "pr-1"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(human.code, 0, "{}", human.stderr);
+    assert!(
+        human.stderr.contains("▸ Image: pull ghcr.io/x/myapp:latest from the registry\n  steps: pull → start → health → swap\n  env: DB, SHARED (from .env, .env.preview)"),
+        "{}",
+        human.stderr
+    );
     for value in ["base", "shared", "preview-file", "prod-file"] {
         assert!(
-            !r.stdout.contains(value),
+            !r.stdout.contains(value)
+                && !human.stdout.contains(value)
+                && !human.stderr.contains(value),
             "a value leaked into --dry-run: {value}"
         );
     }

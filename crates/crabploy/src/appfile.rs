@@ -7,8 +7,9 @@ use std::path::Path;
 use crabploy_types::{default_kind, service_app_name, AppSpec, FileMount, Strategy};
 use serde::Deserialize;
 
-/// `env` is either a list of variable NAMES whose values come from the environment, or a table
-/// of NAME = "value" pairs where values may reference the environment as `${VAR}`.
+/// `env` is a table of NAME = "value" pairs written in the file, where values may reference the
+/// environment as `${VAR}` (ADR 0033). The list form (`env = ["A", "B"]`, names to forward from
+/// the environment) is the old spelling of `forward = [...]`: it still works, with a warning.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum EnvField {
@@ -22,6 +23,30 @@ impl Default for EnvField {
     }
 }
 
+/// `build`: a folder (built with its `Dockerfile`), a path to a Dockerfile (the context is the
+/// file's folder), or a `[build]` table for the rare cases (ADR 0033).
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum BuildField {
+    Path(String),
+    Table(BuildTable),
+}
+
+/// `[build]`: a context other than the Dockerfile's folder, or build arguments.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BuildTable {
+    /// The folder sent to the build (default `.`, the folder of crabploy.toml).
+    #[serde(default)]
+    pub context: Option<String>,
+    /// The Dockerfile, relative to the context (default `Dockerfile`).
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    /// `--build-arg` values; they may reference the environment as `${VAR}`.
+    #[serde(default)]
+    pub args: BTreeMap<String, String>,
+}
+
 /// One service of a multi-service app, as written under `[services.<name>]`.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -30,19 +55,19 @@ pub struct ServiceFile {
     /// uses `build`.
     #[serde(default)]
     pub image: String,
-    /// Build the image on the server from a Dockerfile: the directory to build from, relative to
-    /// this file (`.` for the folder it is in). Instead of `image`.
+    /// Build the image from a Dockerfile: a folder (`.`), a Dockerfile path (`Dockerfile.prod`),
+    /// or a `[build]` table. With `image` too, the image is built where the deploy runs and
+    /// pushed to that registry name (ADR 0033).
     #[serde(default)]
-    pub build: Option<String>,
-    /// The Dockerfile inside the build directory (default `Dockerfile`).
+    pub build: Option<BuildField>,
+    /// Deprecated: the `dockerfile` of a `[build]` table (or a Dockerfile path in `build`).
     #[serde(default)]
     pub dockerfile: Option<String>,
-    /// `--build-arg` values; they may reference the environment as `${VAR}`.
+    /// Deprecated: the `args` of a `[build]` table.
     #[serde(default)]
     pub build_args: BTreeMap<String, String>,
-    /// Where `build` happens by default: `server` (the default) or `local` (build on the
-    /// machine that runs `crabploy deploy` and upload the image, ADR 0031). `--build` and
-    /// CRABPLOY_BUILD override it.
+    /// Deprecated: where it builds is chosen when deploying (`--build local`, CRABPLOY_BUILD).
+    /// Still honoured, with a warning.
     #[serde(default)]
     pub build_where: Option<String>,
     /// Public hostname. Leave it out for a service only the other services talk to.
@@ -55,8 +80,14 @@ pub struct ServiceFile {
     /// Default: true for `kind = "database"`, false otherwise.
     #[serde(default)]
     pub protected: Option<bool>,
+    /// Values for this service: NAME = "value", `${VAR}` filled in from the environment.
     #[serde(default)]
     pub env: EnvField,
+    /// Names to forward from the deploying machine's environment (plain shell variables that are
+    /// in no `.env` file and no `.env.schema`).
+    #[serde(default)]
+    pub forward: Vec<String>,
+    /// Deprecated: a `.env.schema` next to crabploy.toml is read by itself.
     #[serde(default)]
     pub env_names_from: Option<String>,
     #[serde(default)]
@@ -69,8 +100,11 @@ pub struct ServiceFile {
     pub volumes: Vec<String>,
     #[serde(default)]
     pub strategy: Option<Strategy>,
-    /// Raw TCP/UDP ports to open on the server: `"8890"`, `"8809/udp"`, `"49152-51200/udp"`
-    /// (game servers, relays). A service with ports defaults to `strategy = "recreate"`.
+    /// Raw TCP/UDP ports to open on the server, like Docker's `--publish`: `"8890"`,
+    /// `"8809/udp"`, `"49152-51200/udp"` (game servers, relays). Defaults to `recreate`.
+    #[serde(default)]
+    pub publish: Vec<String>,
+    /// Deprecated name of `publish`.
     #[serde(default)]
     pub ports: Vec<String>,
     /// Services that must be running and healthy before this one starts.
@@ -113,19 +147,16 @@ pub struct AppFile {
     /// either this or `[services.*]` tables, not both.
     #[serde(default)]
     pub image: Option<String>,
-    /// The one-service form of `build`: build the image on the server from this directory's
-    /// Dockerfile instead of pulling `image` (ADR 0028).
+    /// The one-service form of `build` (a folder, a Dockerfile path or a `[build]` table).
     #[serde(default)]
-    pub build: Option<String>,
-    /// The Dockerfile inside the build directory (default `Dockerfile`).
+    pub build: Option<BuildField>,
+    /// Deprecated: see `build`.
     #[serde(default)]
     pub dockerfile: Option<String>,
-    /// `--build-arg` values; they may reference the environment as `${VAR}`.
+    /// Deprecated: the `args` of a `[build]` table.
     #[serde(default)]
     pub build_args: BTreeMap<String, String>,
-    /// Where `build` happens by default: `server` (the default) or `local` (build on the
-    /// machine that runs `crabploy deploy` and upload the image, ADR 0031). `--build` and
-    /// CRABPLOY_BUILD override it.
+    /// Deprecated: where it builds is chosen when deploying.
     #[serde(default)]
     pub build_where: Option<String>,
     /// Public hostname. Leave it out for an internal app (a database, a worker).
@@ -135,14 +166,18 @@ pub struct AppFile {
     pub port: u16,
     #[serde(default = "crabploy_types::default_health")]
     pub health: String,
-    /// The server to deploy to: a saved profile name or a host (default: the current profile).
+    /// Deprecated: the server is a choice of whoever deploys (`crabploy use`, `--profile`,
+    /// CRABPLOY_SERVER). Still honoured, with a warning.
     #[serde(default)]
     pub server: Option<String>,
     #[serde(default)]
     pub protected: bool,
     #[serde(default)]
     pub env: EnvField,
-    /// A file (usually `.env.schema`) to read more names from.
+    /// Names to forward from the deploying machine's environment.
+    #[serde(default)]
+    pub forward: Vec<String>,
+    /// Deprecated: a `.env.schema` next to crabploy.toml is read by itself.
     #[serde(default)]
     pub env_names_from: Option<String>,
     #[serde(default)]
@@ -156,6 +191,9 @@ pub struct AppFile {
     #[serde(default)]
     pub strategy: Option<Strategy>,
     /// Raw TCP/UDP ports to open on the server (the one-service form of the same key).
+    #[serde(default)]
+    pub publish: Vec<String>,
+    /// Deprecated name of `publish`.
     #[serde(default)]
     pub ports: Vec<String>,
     #[serde(default)]
@@ -321,6 +359,9 @@ pub struct PlannedService {
     pub env_names_unset: Vec<String>,
     /// Set when the service builds on the server: what to pack and upload (ADR 0028).
     pub build: Option<BuildPlan>,
+    /// Where its variables come from, for `--dry-run`: `files` (the .env files or the
+    /// .env.schema), `forward`, `env table`, `env_names_from <path>`.
+    pub env_sources: Vec<String>,
 }
 
 /// What `crabploy deploy` needs to build one service on the server.
@@ -332,8 +373,11 @@ pub struct BuildPlan {
     pub dockerfile: String,
     /// Build arguments, values expanded. Sent for the build only.
     pub args: BTreeMap<String, String>,
-    /// `build_where` from the file, when it says.
+    /// `build_where` from the file (deprecated, still honoured), when it says.
     pub build_where: Option<BuildWhere>,
+    /// `image` written next to `build`: build where the deploy runs, push the image to this
+    /// registry name (its tag, if any, is the start of the pushed tag), and the server pulls it.
+    pub push_to: Option<String>,
 }
 
 /// Where a service's image is built (ADR 0031).
@@ -368,6 +412,104 @@ impl BuildWhere {
     pub fn resolve(cli: Option<BuildWhere>, file: Option<BuildWhere>) -> BuildWhere {
         cli.or(file).unwrap_or(BuildWhere::Server)
     }
+}
+
+/// How one service's image gets to the server for this deploy (ADR 0033). Decided by the keys
+/// written (`image`, `build`, or both) and `--build`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildMode {
+    /// `image` only: the server pulls it from the registry.
+    Pull,
+    /// `build` only: upload the folder; the server builds it. The default for `build`.
+    Server,
+    /// `build` only, with `--build local`: build here, upload the image. No registry.
+    LocalUpload,
+    /// `build` and `image`: build here, push to the `image` registry name, the server pulls.
+    LocalPush,
+}
+
+impl BuildMode {
+    /// The mode of a service with this build plan (None: `image` only), given `--build` (or
+    /// CRABPLOY_BUILD). `--build server` cannot apply to a service with both keys: the
+    /// registry name says the image is pushed from where the deploy runs.
+    pub fn of(build: Option<&BuildPlan>, cli: Option<BuildWhere>) -> Result<BuildMode, String> {
+        let Some(b) = build else {
+            return Ok(BuildMode::Pull);
+        };
+        if let Some(to) = &b.push_to {
+            if cli == Some(BuildWhere::Server)
+                || (cli.is_none() && b.build_where == Some(BuildWhere::Server))
+            {
+                return Err(format!(
+                    "this service has both `build` and `image = \"{to}\"`, which means: build where the deploy runs and push to {to}, so it cannot be built on the server. Drop `--build server` (or CRABPLOY_BUILD=server), or remove `image` to build on the server."
+                ));
+            }
+            return Ok(BuildMode::LocalPush);
+        }
+        Ok(match BuildWhere::resolve(cli, b.build_where) {
+            BuildWhere::Server => BuildMode::Server,
+            BuildWhere::Local => BuildMode::LocalUpload,
+        })
+    }
+
+    /// The name in `--json` output (`build_mode`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BuildMode::Pull => "pull",
+            BuildMode::Server => "server",
+            BuildMode::LocalUpload => "local-upload",
+            BuildMode::LocalPush => "local-push-registry",
+        }
+    }
+
+    /// The steps of a deploy in this mode, by the names of their progress events.
+    pub fn steps(self) -> &'static [&'static str] {
+        match self {
+            BuildMode::Pull => &["pull", "start", "health", "swap"],
+            BuildMode::Server => &["upload", "build", "start", "health", "swap"],
+            BuildMode::LocalUpload => &["build", "upload", "load", "start", "health", "swap"],
+            BuildMode::LocalPush => &["build", "push", "pull", "start", "health", "swap"],
+        }
+    }
+
+    /// The one line every deploy prints first for a service. `image_ref`: what is pulled, or
+    /// pushed then pulled (unused for the two upload modes).
+    pub fn line(self, image_ref: &str) -> String {
+        match self {
+            BuildMode::Pull => format!("▸ Image: pull {image_ref} from the registry"),
+            BuildMode::Server => {
+                "▸ Build: on the server (uploading your folder, the server builds it)".into()
+            }
+            BuildMode::LocalUpload => {
+                "▸ Build: on this machine → upload to the server (no registry)".into()
+            }
+            BuildMode::LocalPush => {
+                format!("▸ Build: on this machine → push to {image_ref} → the server pulls it")
+            }
+        }
+    }
+}
+
+/// `name:tag` or `name@sha256:...`, from the two halves `split_image_tag` gives.
+pub fn image_ref(image: &str, tag: &str) -> String {
+    if tag.starts_with('@') {
+        format!("{image}{tag}")
+    } else {
+        format!("{image}:{tag}")
+    }
+}
+
+/// Where a `build` + `image` service is pushed: the `image` name, and its tag (if written)
+/// followed by `-<id>`, else the id alone. `id` is the git commit or a time stamp.
+pub fn push_ref(push_to: &str, id: &str) -> (String, String) {
+    let (name, base) = split_image_tag(push_to);
+    let mut tag = if base.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{base}-{id}")
+    };
+    tag.truncate(128);
+    (name, tag)
 }
 
 /// Everything `crabploy deploy` will do, in the order it will do it.
@@ -424,9 +566,6 @@ impl AppFile {
     /// The services as written: the `[services.*]` tables, or the one-service shorthand.
     fn services_as_written(&self) -> Result<Vec<(String, ServiceFile)>, String> {
         let shorthand = self.image.is_some() || self.build.is_some();
-        if self.image.is_some() && self.build.is_some() {
-            return Err("use `image` or `build`, not both: with `build` the server builds the image from your Dockerfile".into());
-        }
         match (shorthand, self.services.is_empty()) {
             (true, false) => Err(
                 "use either `image` or `build` at the top level (one service) or [services.*] tables, not both"
@@ -448,11 +587,13 @@ impl AppFile {
                     health: self.health.clone(),
                     protected: self.protected.then_some(true),
                     env: self.env.clone(),
+                    forward: self.forward.clone(),
                     env_names_from: self.env_names_from.clone(),
                     command: self.command.clone(),
                     entrypoint: self.entrypoint.clone(),
                     volumes: self.volumes.clone(),
                     strategy: self.strategy,
+                    publish: self.publish.clone(),
                     ports: self.ports.clone(),
                     depends_on: Vec::new(),
                     kind: self.kind.clone(),
@@ -466,6 +607,37 @@ impl AppFile {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect()),
         }
+    }
+
+    /// The deprecated keys this file uses, each with the exact new spelling (ADR 0033). They all
+    /// still work; `crabploy deploy` and `crabploy config check` print these as warnings.
+    pub fn deprecations(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(s) = &self.server {
+            out.push(format!(
+                "`server = \"{s}\"` is deprecated: the server is chosen by whoever deploys. Use `crabploy use {s}`, `--profile {s}` or CRABPLOY_SERVER instead, and remove the line."
+            ));
+        }
+        let shorthand = self.image.is_some() || self.build.is_some();
+        if shorthand {
+            let sf = ServiceFile {
+                image: self.image.clone().unwrap_or_default(),
+                build: self.build.clone(),
+                dockerfile: self.dockerfile.clone(),
+                build_args: self.build_args.clone(),
+                build_where: self.build_where.clone(),
+                env: self.env.clone(),
+                forward: self.forward.clone(),
+                env_names_from: self.env_names_from.clone(),
+                ports: self.ports.clone(),
+                ..service_defaults()
+            };
+            service_deprecations("", &sf, &mut out);
+        }
+        for (k, sf) in &self.services {
+            service_deprecations(&format!("[services.{k}] "), sf, &mut out);
+        }
+        out
     }
 
     /// The variable names this app declares: `[inputs]` and `[generate]` tables in the file and
@@ -503,12 +675,29 @@ impl AppFile {
         base: &Path,
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Plan, String> {
+        self.plan_with(base, lookup, &SharedEnv::default())
+    }
+
+    /// `plan`, with the names every service gets from the `.env` files and the `.env.schema`
+    /// next to crabploy.toml (ADR 0033). In a multi-service app a database or other
+    /// infrastructure image does not get them: only what its own `env` gives it.
+    pub fn plan_with(
+        &self,
+        base: &Path,
+        lookup: &dyn Fn(&str) -> Option<String>,
+        shared: &SharedEnv,
+    ) -> Result<Plan, String> {
         let written = self.services_as_written()?;
         let grouped = self.image.is_none() && self.build.is_none();
         let declared = self.declared_names(base);
         let mut missing = Vec::new();
         let mut planned: Vec<(String, Vec<String>, PlannedService)> = Vec::new();
         for (key, sf) in &written {
+            let shared_names: &[String] = if grouped && is_infrastructure(sf) {
+                &[]
+            } else {
+                &shared.names
+            };
             let svc = plan_service(
                 &self.name,
                 grouped,
@@ -517,6 +706,7 @@ impl AppFile {
                 base,
                 lookup,
                 &declared,
+                shared_names,
                 &mut missing,
             )
             .map_err(|m| {
@@ -599,6 +789,173 @@ impl Plan {
     }
 }
 
+/// Names that every service of the app gets (from the `.env` files and the `.env.schema`), with
+/// where they came from, for `--dry-run`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SharedEnv {
+    pub names: Vec<String>,
+}
+
+/// Images of databases, caches and queues: in a multi-service app they only get the variables
+/// their own `env` gives them, so the app's secrets do not reach them (ADR 0033).
+const INFRASTRUCTURE_IMAGES: [&str; 20] = [
+    "postgres",
+    "postgis",
+    "timescaledb",
+    "pgvector",
+    "mysql",
+    "mariadb",
+    "redis",
+    "redis-stack",
+    "valkey",
+    "keydb",
+    "dragonfly",
+    "memcached",
+    "mongo",
+    "clickhouse",
+    "clickhouse-server",
+    "rabbitmq",
+    "nats",
+    "elasticsearch",
+    "opensearch",
+    "etcd",
+];
+
+/// `kind = "database"`, or an image from [`INFRASTRUCTURE_IMAGES`] (any registry, any tag).
+pub fn is_infrastructure(sf: &ServiceFile) -> bool {
+    if sf.kind.as_deref() == Some("database") {
+        return true;
+    }
+    let name = sf.image.split(['@']).next().unwrap_or("");
+    let last = name.rsplit('/').next().unwrap_or("");
+    let repo = last.split(':').next().unwrap_or("");
+    INFRASTRUCTURE_IMAGES.contains(&repo)
+}
+
+fn service_defaults() -> ServiceFile {
+    toml::from_str("").expect("an empty service is valid")
+}
+
+fn toml_list(items: &[String]) -> String {
+    let quoted: Vec<String> = items.iter().map(|i| format!("\"{i}\"")).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
+fn service_deprecations(at: &str, sf: &ServiceFile, out: &mut Vec<String>) {
+    if !sf.ports.is_empty() {
+        out.push(format!(
+            "{at}`ports` is renamed `publish` (so it is not confused with `port`): write `publish = {}`.",
+            toml_list(&sf.ports)
+        ));
+    }
+    if let EnvField::Names(n) = &sf.env {
+        if !n.is_empty() {
+            out.push(format!(
+                "{at}`env = {}` (a list of names) is deprecated: write `forward = {}`. Names in a .env file or a .env.schema need no listing at all.",
+                toml_list(n),
+                toml_list(n)
+            ));
+        }
+    }
+    if let Some(f) = &sf.env_names_from {
+        out.push(format!(
+            "{at}`env_names_from = \"{f}\"` is deprecated: a .env.schema next to crabploy.toml is read by itself (its keys are sent). Remove the line{}.",
+            if f.trim_start_matches("./") == ".env.schema" { "" } else { " and move the schema next to crabploy.toml" }
+        ));
+    }
+    if let Some(w) = &sf.build_where {
+        out.push(format!(
+            "{at}`build_where = \"{w}\"` is deprecated: where it builds is chosen when you deploy: `crabploy deploy --build {w}` or CRABPLOY_BUILD={w}. Remove the line."
+        ));
+    }
+    if sf.dockerfile.is_some() || !sf.build_args.is_empty() {
+        let ctx = match &sf.build {
+            Some(BuildField::Path(p)) => p.clone(),
+            _ => ".".into(),
+        };
+        let simple =
+            sf.build_args.is_empty() && sf.dockerfile.as_deref().is_some_and(|d| !d.contains('/'));
+        let suggestion = if simple {
+            let d = sf.dockerfile.clone().unwrap_or_default();
+            if ctx == "." {
+                format!("`build = \"{d}\"`")
+            } else {
+                format!("`build = \"{}/{d}\"`", ctx.trim_end_matches('/'))
+            }
+        } else {
+            let mut t = format!("a [build] table: context = \"{ctx}\"");
+            if let Some(d) = &sf.dockerfile {
+                t.push_str(&format!(", dockerfile = \"{d}\""));
+            }
+            if !sf.build_args.is_empty() {
+                let a: Vec<String> = sf
+                    .build_args
+                    .iter()
+                    .map(|(k, v)| format!("{k} = \"{v}\""))
+                    .collect();
+                t.push_str(&format!(", args = {{ {} }}", a.join(", ")));
+            }
+            t
+        };
+        out.push(format!(
+            "{at}`dockerfile` and `build_args` next to `build` are deprecated: write {suggestion}."
+        ));
+    }
+}
+
+/// A Dockerfile's file name: `Dockerfile`, `Dockerfile.prod`, `web.Dockerfile`, `x.dockerfile`.
+fn looks_like_dockerfile(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "dockerfile" || n.starts_with("dockerfile.") || n.ends_with(".dockerfile")
+}
+
+/// (context folder, Dockerfile inside it, build arguments) of a service's `build`, with the
+/// deprecated flat `dockerfile` and `build_args` keys folded in.
+fn build_parts(
+    b: &BuildField,
+    sf: &ServiceFile,
+    base: &Path,
+    ex: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<(String, String, BTreeMap<String, String>), String> {
+    let mut args = sf.build_args.clone();
+    match b {
+        BuildField::Path(p) => {
+            let p = ex(p)?;
+            if let Some(d) = &sf.dockerfile {
+                return Ok((p, ex(d)?, args));
+            }
+            let full = base.join(&p);
+            let path = Path::new(&p);
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let is_file = full.is_file() || (!full.is_dir() && looks_like_dockerfile(&file_name));
+            if is_file {
+                let parent = path
+                    .parent()
+                    .map(|q| q.to_string_lossy().into_owned())
+                    .filter(|q| !q.is_empty())
+                    .unwrap_or_else(|| ".".into());
+                Ok((parent, file_name, args))
+            } else {
+                Ok((p, "Dockerfile".into(), args))
+            }
+        }
+        BuildField::Table(t) => {
+            if sf.dockerfile.is_some() || !sf.build_args.is_empty() {
+                return Err("with a [build] table, put `dockerfile` and `args` inside it".into());
+            }
+            for (k, v) in &t.args {
+                args.insert(k.clone(), v.clone());
+            }
+            let context = ex(t.context.as_deref().unwrap_or("."))?;
+            let dockerfile = ex(t.dockerfile.as_deref().unwrap_or("Dockerfile"))?;
+            Ok((context, dockerfile, args))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_service(
     app: &str,
@@ -608,18 +965,15 @@ fn plan_service(
     base: &Path,
     lookup: &dyn Fn(&str) -> Option<String>,
     declared: &[String],
+    shared_names: &[String],
     missing: &mut Vec<String>,
 ) -> Result<PlannedService, String> {
     let mut miss = Vec::new();
     let mut ex = |t: &str| interpolate(t, lookup, &mut miss);
-    // `image` pulls, `build` builds on the server; a service has exactly one of them.
+    // `image` alone pulls; `build` builds; both: build where the deploy runs and push to `image`.
     let (image, tag, build_spec, build_plan) = match &sf.build {
-        Some(dir) => {
-            if !sf.image.trim().is_empty() {
-                return Err("use `image` or `build`, not both: with `build` the server builds the image from your Dockerfile".into());
-            }
-            let dir = ex(dir)?;
-            let dockerfile = ex(sf.dockerfile.as_deref().unwrap_or("Dockerfile"))?;
+        Some(b) => {
+            let (context, dockerfile, raw_args) = build_parts(b, sf, base, &mut ex)?;
             crabploy_types::validate_dockerfile_path(&dockerfile)?;
             let build_where = sf
                 .build_where
@@ -627,10 +981,22 @@ fn plan_service(
                 .map(BuildWhere::parse)
                 .transpose()?;
             let mut args = BTreeMap::new();
-            for (k, v) in &sf.build_args {
+            for (k, v) in &raw_args {
                 crabploy_types::validate_build_arg_name(k)?;
                 args.insert(k.clone(), ex(v)?);
             }
+            let push_to = match sf.image.trim() {
+                "" => None,
+                img => {
+                    let img = ex(img)?;
+                    if img.contains('@') {
+                        return Err(format!(
+                            "`image = \"{img}\"` next to `build` is where the image is pushed: write a name and maybe a tag (ghcr.io/you/app or ghcr.io/you/app:main), not a digest"
+                        ));
+                    }
+                    Some(img)
+                }
+            };
             (
                 String::new(),
                 String::new(),
@@ -638,10 +1004,11 @@ fn plan_service(
                     dockerfile: dockerfile.clone(),
                 }),
                 Some(BuildPlan {
-                    context: base.join(dir),
+                    context: base.join(context),
                     dockerfile,
                     args,
                     build_where,
+                    push_to,
                 }),
             )
         }
@@ -679,7 +1046,12 @@ fn plan_service(
     // `./path:/target` ships files; anything else is a named volume. Variables are expanded
     // first, so `${DATA_DIR:-data}:/data` works.
     let vols: Vec<String> = sf.volumes.iter().map(|v| ex(v)).collect::<Result<_, _>>()?;
-    let ports: Vec<String> = sf.ports.iter().map(|p| ex(p)).collect::<Result<_, _>>()?;
+    let ports: Vec<String> = sf
+        .publish
+        .iter()
+        .chain(sf.ports.iter())
+        .map(|p| ex(p))
+        .collect::<Result<_, _>>()?;
     let mut volumes = Vec::new();
     let mut files: Vec<FileMount> = Vec::new();
     for v in &vols {
@@ -694,8 +1066,7 @@ fn plan_service(
             _ => volumes.push(v.clone()),
         }
     }
-    let (values, req, optional, named_unset) =
-        collect_env(&sf.env, sf.env_names_from.as_deref(), base, lookup)?;
+    let (values, req, optional, named_unset) = collect_env(sf, shared_names, base, lookup)?;
     merge_missing(&mut miss, req);
     merge_missing(missing, miss);
 
@@ -763,7 +1134,25 @@ fn plan_service(
         env_not_set: optional,
         env_names_unset: named_unset,
         build: build_plan,
+        env_sources: env_sources(sf, shared_names),
     })
+}
+
+fn env_sources(sf: &ServiceFile, shared_names: &[String]) -> Vec<String> {
+    let mut s = Vec::new();
+    if !shared_names.is_empty() {
+        s.push("files".to_owned());
+    }
+    if let Some(p) = &sf.env_names_from {
+        s.push(format!("env_names_from {p}"));
+    }
+    if !sf.forward.is_empty() || matches!(&sf.env, EnvField::Names(n) if !n.is_empty()) {
+        s.push("forward".to_owned());
+    }
+    if matches!(&sf.env, EnvField::Values(m) if !m.is_empty()) {
+        s.push("env table".to_owned());
+    }
+    s
 }
 
 /// Read `src` (a file, or a directory with all its files) relative to `base`, to be placed at
@@ -922,16 +1311,52 @@ pub fn names_from_schema(text: &str) -> Vec<String> {
     names
 }
 
-/// Pick the values to send. With `env = ["A", "B"]` the values come from the environment
-/// (unset is an error). With an `[env]` table the values are written in the file and may use
-/// `${VAR}`. Names from `env_names_from` are added when set and skipped quietly when not.
-/// `lookup` is the process environment, injected so tests do not touch it.
+/// The keys a varlock `.env.schema` defines, in order, without the `@internal` ones (varlock
+/// keeps those to itself: they are only used to fetch other values). Decorator comments are the
+/// `# @...` lines directly above an item (a blank line or a `# ---` divider ends them) or a
+/// comment after the value.
+pub fn schema_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut decorators = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("# ---") || line == "#---" {
+            decorators.clear();
+            continue;
+        }
+        if let Some(c) = line.strip_prefix('#') {
+            if c.trim_start().starts_with('@') {
+                decorators.push_str(c);
+                decorators.push(' ');
+            }
+            continue;
+        }
+        let names = names_from_schema(line);
+        if let Some(name) = names.into_iter().next() {
+            let inline = line.split_once(" #").map(|(_, c)| c).unwrap_or("");
+            let internal = (decorators.contains("@internal")
+                && !decorators.contains("@internal=false"))
+                || (inline.contains("@internal") && !inline.contains("@internal=false"));
+            if !internal && !keys.contains(&name) {
+                keys.push(name);
+            }
+        }
+        decorators.clear();
+    }
+    keys
+}
+
+/// Pick the values to send (ADR 0033), weakest first: the `shared` names (every key of the
+/// `.env` files and of the `.env.schema`), the names in `forward` (and the old `env = [...]`
+/// list), then the `env` table written in the file. `lookup` gives the value of a name (the
+/// process environment, then the `.env` files), injected so tests do not touch the environment.
 ///
-/// Returns (values, names that must be set but are not, names only the schema listed and not set).
+/// Returns (values, names that must be set but are not, shared names that are not set: skipped,
+/// forwarded names with no value here: the server may hold them).
 #[allow(clippy::type_complexity)]
 pub fn collect_env(
-    field: &EnvField,
-    names_from: Option<&str>,
+    sf: &ServiceFile,
+    shared: &[String],
     base_dir: &Path,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<
@@ -944,49 +1369,54 @@ pub fn collect_env(
     String,
 > {
     let mut values = BTreeMap::new();
-    // names listed in `env = [...]` that have no value here: the server may hold one
     let mut named_unset = Vec::new();
     let mut missing_required = Vec::new();
     let mut missing_optional = Vec::new();
-    let mut explicit: Vec<String> = Vec::new();
-    match field {
-        EnvField::Names(names) => {
-            for name in names {
-                explicit.push(name.clone());
-                match lookup(name) {
-                    Some(v) => {
-                        values.insert(name.clone(), v);
-                    }
-                    None => {
-                        missing_required.push(name.clone());
-                        named_unset.push(name.clone());
-                    }
-                }
-            }
-        }
-        EnvField::Values(map) => {
-            for (name, raw) in map {
-                explicit.push(name.clone());
-                let v = interpolate(raw, lookup, &mut missing_required)
-                    .map_err(|e| format!("env {name}: {e}"))?;
-                values.insert(name.clone(), v);
-            }
-        }
-    }
-    if let Some(rel) = names_from {
+    // the shared names, and the old `env_names_from` file: sent when set, skipped when not
+    let mut optional: Vec<String> = shared.to_vec();
+    if let Some(rel) = &sf.env_names_from {
         let path = base_dir.join(rel);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("cannot read env_names_from {}: {e}", path.display()))?;
-        for name in names_from_schema(&text) {
-            if explicit.contains(&name) {
-                continue;
+        optional.extend(names_from_schema(&text));
+    }
+    for name in optional {
+        if values.contains_key(&name) || missing_optional.contains(&name) {
+            continue;
+        }
+        match lookup(&name) {
+            Some(v) => {
+                values.insert(name, v);
             }
-            match lookup(&name) {
-                Some(v) => {
-                    values.insert(name, v);
+            None => missing_optional.push(name),
+        }
+    }
+    // forwarded names: they must have a value (here, or as a server env)
+    let listed: Vec<String> = match &sf.env {
+        EnvField::Names(n) => n.clone(),
+        EnvField::Values(_) => Vec::new(),
+    };
+    for name in sf.forward.iter().chain(listed.iter()) {
+        missing_optional.retain(|n| n != name);
+        match lookup(name) {
+            Some(v) => {
+                values.insert(name.clone(), v);
+            }
+            None => {
+                if !missing_required.contains(name) {
+                    missing_required.push(name.clone());
+                    named_unset.push(name.clone());
                 }
-                None => missing_optional.push(name),
             }
+        }
+    }
+    // the table: values written in the file
+    if let EnvField::Values(map) = &sf.env {
+        for (name, raw) in map {
+            missing_optional.retain(|n| n != name);
+            let v = interpolate(raw, lookup, &mut missing_required)
+                .map_err(|e| format!("env {name}: {e}"))?;
+            values.insert(name.clone(), v);
         }
     }
     Ok((values, missing_required, missing_optional, named_unset))
@@ -1382,35 +1812,123 @@ no_equals_here
     }
 
     #[test]
-    fn env_collection_sends_only_the_named_variables() {
-        let dir = tmpdir("env");
-        std::fs::write(
-            dir.join(".env.schema"),
-            "FROM_SCHEMA=\nOPTIONAL_UNSET=\nEXPLICIT=\n",
-        )
-        .unwrap();
+    fn env_collection_sends_file_names_and_forwarded_names_and_nothing_else() {
+        // (`shared` stands for the keys of the .env files, or of the .env.schema)
         let f = parse(
-            "name = \"a\"\nimage = \"i\"\ndomain = \"a.b\"\nenv = [\"EXPLICIT\", \"REQUIRED_UNSET\"]\nenv_names_from = \".env.schema\"",
+            "name = \"a\"\nimage = \"i\"\ndomain = \"a.b\"\nforward = [\"EXPLICIT\", \"REQUIRED_UNSET\"]\n[env]\nWRITTEN = \"v-${FROM_FILE}\"\nFROM_FILE = \"the table wins\"",
         )
         .unwrap();
+        let shared = SharedEnv {
+            names: vec![
+                "FROM_FILE".into(),
+                "OPTIONAL_UNSET".into(),
+                "EXPLICIT".into(),
+            ],
+        };
         let process_env: BTreeMap<&str, &str> = [
-            ("FROM_SCHEMA", "1"),
+            ("FROM_FILE", "1"),
             ("EXPLICIT", "2"),
             ("PATH", "/bin"),
             ("HOME", "/home/x"),
         ]
         .into();
         let p = f
-            .plan(&dir, &|n| process_env.get(n).map(|v| v.to_string()))
+            .plan_with(
+                Path::new("."),
+                &|n| process_env.get(n).map(|v| v.to_string()),
+                &shared,
+            )
             .unwrap();
         let s = &p.services[0];
         assert_eq!(
             s.env.keys().collect::<Vec<_>>(),
-            ["EXPLICIT", "FROM_SCHEMA"],
+            ["EXPLICIT", "FROM_FILE", "WRITTEN"],
             "PATH and HOME must not leak"
         );
-        assert_eq!(p.missing, ["REQUIRED_UNSET"]);
-        assert_eq!(s.env_not_set, ["OPTIONAL_UNSET"]);
+        assert_eq!(s.env["FROM_FILE"], "the table wins");
+        assert_eq!(s.env["WRITTEN"], "v-1");
+        assert_eq!(
+            p.missing,
+            ["REQUIRED_UNSET"],
+            "a forwarded name must be set"
+        );
+        assert_eq!(
+            s.env_not_set,
+            ["OPTIONAL_UNSET"],
+            "a file name may be unset"
+        );
+    }
+
+    #[test]
+    fn database_and_infrastructure_services_get_only_their_own_env() {
+        let f = parse(
+            r#"
+name = "shop"
+[services.web]
+image = "ghcr.io/x/web"
+[services.db]
+image = "postgres:17"
+env = { POSTGRES_PASSWORD = "${DB_PASSWORD}" }
+[services.cache]
+image = "docker.io/library/redis:7-alpine"
+[services.analytics]
+image = "ghcr.io/x/olap"
+kind = "database"
+"#,
+        )
+        .unwrap();
+        let shared = SharedEnv {
+            names: vec!["DB_PASSWORD".into(), "STRIPE_KEY".into()],
+        };
+        let p = f
+            .plan_with(
+                Path::new("."),
+                &lookup_from(&[("DB_PASSWORD", "pw"), ("STRIPE_KEY", "sk")]),
+                &shared,
+            )
+            .unwrap();
+        let env = |k: &str| {
+            p.services
+                .iter()
+                .find(|s| s.key == k)
+                .unwrap()
+                .env
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(env("web"), ["DB_PASSWORD", "STRIPE_KEY"]);
+        assert_eq!(
+            env("db"),
+            ["POSTGRES_PASSWORD"],
+            "the app's keys stay out of postgres"
+        );
+        assert!(env("cache").is_empty());
+        assert!(env("analytics").is_empty(), "kind = database counts too");
+    }
+
+    #[test]
+    fn schema_keys_are_the_allowlist_without_internal_items() {
+        let schema = "\
+# @currentEnv=$APP_ENV @defaultSensitive=false
+# ---
+
+# @required @sensitive
+DATABASE_URL=
+# @internal
+OP_TOKEN=
+APP_ENV=dev # @internal
+# @internal=false
+SHOWN=1
+
+# @internal
+# ---
+AFTER_DIVIDER=1
+";
+        assert_eq!(
+            schema_keys(schema),
+            ["DATABASE_URL", "SHOWN", "AFTER_DIVIDER"]
+        );
     }
 
     /// The file with its name changed the way `deploy --preview` does before planning.
@@ -1482,7 +2000,7 @@ volumes = ["data:/var/lib/postgresql/data"]
     #[test]
     fn a_game_server_is_five_lines_and_gets_recreate_and_a_tcp_check() {
         let p = plan_of(
-            "name = \"noray\"\nimage = \"ghcr.io/x/noray-go\"\nport = 8890\nports = [\"8890\", \"8809/udp\", \"49152-51200/udp\"]",
+            "name = \"noray\"\nimage = \"ghcr.io/x/noray-go\"\nport = 8890\npublish = [\"8890\", \"8809/udp\", \"49152-51200/udp\"]",
             &|_| None,
         )
         .unwrap();
@@ -1563,12 +2081,67 @@ volumes = ["data:/var/lib/postgresql/data"]
     }
 
     #[test]
-    fn image_and_build_are_mutually_exclusive_with_a_clear_message() {
-        let both = parse("name = \"a\"\nimage = \"i\"\nbuild = \".\"").unwrap();
-        let e = both.plan(Path::new("."), &|_| None).err().unwrap();
-        assert!(e.contains("`image` or `build`"), "{e}");
-        let e = both.services_as_written().err().unwrap();
-        assert!(e.contains("`image` or `build`"), "{e}");
+    fn build_takes_a_folder_a_dockerfile_path_or_a_table() {
+        let dir = tmpdir("build-forms");
+        std::fs::write(dir.join("Containerfile"), "FROM scratch\n").unwrap();
+        // (what is written, the context relative to the file, the Dockerfile in it)
+        for (written, context, dockerfile) in [
+            ("build = \".\"", ".", "Dockerfile"),
+            ("build = \"web\"", "web", "Dockerfile"),
+            ("build = \"Dockerfile.prod\"", ".", "Dockerfile.prod"),
+            (
+                "build = \"docker/web.Dockerfile\"",
+                "docker",
+                "web.Dockerfile",
+            ),
+            ("build = \"Containerfile\"", ".", "Containerfile"),
+            (
+                "[build]\ncontext = \"web\"\ndockerfile = \"docker/prod\"",
+                "web",
+                "docker/prod",
+            ),
+            (
+                "[build]\ndockerfile = \"Dockerfile.prod\"",
+                ".",
+                "Dockerfile.prod",
+            ),
+        ] {
+            let p = parse(&format!("name = \"a\"\nport = 80\n{written}"))
+                .unwrap()
+                .plan(&dir, &|_| None)
+                .unwrap_or_else(|e| panic!("{written}: {e}"));
+            let b = p.services[0].build.as_ref().unwrap();
+            assert_eq!(b.context, dir.join(context), "{written}");
+            assert_eq!(b.dockerfile, dockerfile, "{written}");
+        }
+        let e = plan_of(
+            "name = \"a\"\ndockerfile = \"x\"\n[build]\ncontext = \".\"",
+            &|_| None,
+        )
+        .err()
+        .unwrap();
+        assert!(
+            e.contains("[build]"),
+            "the table and the old keys together: {e}"
+        );
+    }
+
+    #[test]
+    fn image_next_to_build_is_where_the_image_is_pushed() {
+        let p = plan_of(
+            "name = \"a\"\nport = 80\nbuild = \".\"\nimage = \"ghcr.io/x/a:${BRANCH}\"",
+            &lookup_from(&[("BRANCH", "main")]),
+        )
+        .unwrap();
+        let b = p.services[0].build.as_ref().unwrap();
+        assert_eq!(b.push_to.as_deref(), Some("ghcr.io/x/a:main"));
+        let e = plan_of(
+            "name = \"a\"\nbuild = \".\"\nimage = \"ghcr.io/x/a@sha256:abc\"",
+            &|_| None,
+        )
+        .err()
+        .unwrap();
+        assert!(e.contains("not a digest"), "{e}");
         let e = plan_of("name = \"a\"\ndockerfile = \"x\"\nimage = \"i\"", &|_| None)
             .err()
             .unwrap();
@@ -1578,9 +2151,169 @@ volumes = ["data:/var/lib/postgresql/data"]
     }
 
     #[test]
+    fn the_keys_and_the_build_flag_decide_how_the_image_reaches_the_server() {
+        use BuildWhere::{Local, Server};
+        let plan = |push: Option<&str>, file: Option<BuildWhere>| BuildPlan {
+            context: ".".into(),
+            dockerfile: "Dockerfile".into(),
+            args: BTreeMap::new(),
+            build_where: file,
+            push_to: push.map(str::to_owned),
+        };
+        let to = Some("ghcr.io/x/a");
+        // (build plan, --build, mode)
+        type Case = (Option<BuildPlan>, Option<BuildWhere>, Result<BuildMode, ()>);
+        let cases: [Case; 9] = [
+            (None, None, Ok(BuildMode::Pull)),
+            (None, Some(Local), Ok(BuildMode::Pull)),
+            (Some(plan(None, None)), None, Ok(BuildMode::Server)),
+            (
+                Some(plan(None, None)),
+                Some(Local),
+                Ok(BuildMode::LocalUpload),
+            ),
+            (
+                Some(plan(None, Some(Local))),
+                Some(Server),
+                Ok(BuildMode::Server),
+            ),
+            (Some(plan(to, None)), None, Ok(BuildMode::LocalPush)),
+            (Some(plan(to, None)), Some(Local), Ok(BuildMode::LocalPush)),
+            (Some(plan(to, None)), Some(Server), Err(())),
+            (Some(plan(to, Some(Server))), None, Err(())),
+        ];
+        for (b, cli, want) in cases {
+            let got = BuildMode::of(b.as_ref(), cli);
+            assert_eq!(got.clone().map_err(|_| ()), want, "{b:?} {cli:?}");
+            if let Err(m) = got {
+                assert!(m.contains("cannot be built on the server"), "{m}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_mode_has_one_line_that_says_where_it_builds_and_how_it_ships() {
+        let r = "ghcr.io/you/my-app:abc123";
+        assert_eq!(
+            BuildMode::Pull.line(r),
+            "▸ Image: pull ghcr.io/you/my-app:abc123 from the registry"
+        );
+        assert_eq!(
+            BuildMode::Server.line(""),
+            "▸ Build: on the server (uploading your folder, the server builds it)"
+        );
+        assert_eq!(
+            BuildMode::LocalUpload.line(""),
+            "▸ Build: on this machine → upload to the server (no registry)"
+        );
+        assert_eq!(
+            BuildMode::LocalPush.line(r),
+            "▸ Build: on this machine → push to ghcr.io/you/my-app:abc123 → the server pulls it"
+        );
+        let names: Vec<&str> = [
+            BuildMode::Server,
+            BuildMode::LocalUpload,
+            BuildMode::LocalPush,
+            BuildMode::Pull,
+        ]
+        .iter()
+        .map(|m| m.as_str())
+        .collect();
+        assert_eq!(
+            names,
+            ["server", "local-upload", "local-push-registry", "pull"]
+        );
+    }
+
+    #[test]
+    fn a_pushed_tag_is_the_written_tag_then_the_id() {
+        assert_eq!(
+            push_ref("ghcr.io/you/app:main", "abc1234"),
+            ("ghcr.io/you/app".to_owned(), "main-abc1234".to_owned())
+        );
+        assert_eq!(
+            push_ref("localhost:5000/app", "20261218T093000Z"),
+            (
+                "localhost:5000/app".to_owned(),
+                "20261218T093000Z".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn deprecated_keys_still_work_and_each_names_its_replacement() {
+        let dir = tmpdir("deprecated");
+        std::fs::write(dir.join("names.schema"), "FROM_OLD_SCHEMA=\n").unwrap();
+        let f = parse(
+            r#"
+name = "a"
+server = "prod"
+build = "web"
+dockerfile = "Dockerfile.prod"
+build_args = { MODE = "prod" }
+build_where = "local"
+port = 80
+ports = ["7777:7777/udp"]
+env = ["OLD_LIST"]
+env_names_from = "names.schema"
+"#,
+        )
+        .unwrap();
+        let p = f
+            .plan(
+                &dir,
+                &lookup_from(&[("OLD_LIST", "1"), ("FROM_OLD_SCHEMA", "2")]),
+            )
+            .unwrap();
+        let s = &p.services[0];
+        let b = s.build.as_ref().unwrap();
+        assert_eq!(
+            (b.context.clone(), b.dockerfile.as_str()),
+            (dir.join("web"), "Dockerfile.prod")
+        );
+        assert_eq!(b.args["MODE"], "prod");
+        assert_eq!(b.build_where, Some(BuildWhere::Local));
+        assert_eq!(s.spec.ports, ["7777:7777/udp"]);
+        assert_eq!(
+            s.env.keys().collect::<Vec<_>>(),
+            ["FROM_OLD_SCHEMA", "OLD_LIST"]
+        );
+        assert_eq!(f.server.as_deref(), Some("prod"));
+        let w = f.deprecations().join("\n");
+        for replacement in [
+            "`crabploy use prod`",
+            "`publish = [\"7777:7777/udp\"]`",
+            "`forward = [\"OLD_LIST\"]`",
+            "move the schema next to crabploy.toml",
+            "`crabploy deploy --build local` or CRABPLOY_BUILD=local",
+            "context = \"web\", dockerfile = \"Dockerfile.prod\", args = { MODE = \"prod\" }",
+        ] {
+            assert!(w.contains(replacement), "missing {replacement} in:\n{w}");
+        }
+        // the one-line form when there are no args; nothing for a clean file; per service
+        let one =
+            parse("name = \"a\"\nbuild = \"docker\"\ndockerfile = \"web.Dockerfile\"").unwrap();
+        assert!(
+            one.deprecations()[0].contains("`build = \"docker/web.Dockerfile\"`"),
+            "{:?}",
+            one.deprecations()
+        );
+        assert!(parse("name = \"a\"\nbuild = \".\"\npublish = [\"1\"]")
+            .unwrap()
+            .deprecations()
+            .is_empty());
+        let svc = parse("name = \"a\"\n[services.game]\nimage = \"i\"\nports = [\"1\"]").unwrap();
+        assert!(
+            svc.deprecations()[0].starts_with("[services.game] "),
+            "{:?}",
+            svc.deprecations()
+        );
+    }
+
+    #[test]
     fn build_args_expand_variables_and_never_reach_the_stored_definition() {
         let p = plan_of(
-            "name = \"a\"\nbuild = \"web\"\ndockerfile = \"docker/Dockerfile.prod\"\n[build_args]\nNPM_TOKEN = \"${NPM_TOKEN}\"\nMODE = \"${MODE:-prod}\"",
+            "name = \"a\"\n[build]\ncontext = \"web\"\ndockerfile = \"docker/Dockerfile.prod\"\nargs = { NPM_TOKEN = \"${NPM_TOKEN}\", MODE = \"${MODE:-prod}\" }",
             &lookup_from(&[("NPM_TOKEN", "s3cret-value")]),
         )
         .unwrap();
@@ -1595,7 +2328,7 @@ volumes = ["data:/var/lib/postgresql/data"]
         );
         // a missing variable is reported like any other
         let p = plan_of(
-            "name = \"a\"\nbuild = \".\"\n[build_args]\nNPM_TOKEN = \"${NPM_TOKEN}\"",
+            "name = \"a\"\n[build]\nargs = { NPM_TOKEN = \"${NPM_TOKEN}\" }",
             &|_| None,
         )
         .unwrap();
@@ -1607,11 +2340,11 @@ volumes = ["data:/var/lib/postgresql/data"]
         for (extra, what) in [
             ("dockerfile = \"/etc/passwd\"", "dockerfile"),
             ("dockerfile = \"../Dockerfile\"", "dockerfile"),
-            ("[build_args]\nPATH = \"x\"", "not allowed"),
-            ("[build_args]\n1BAD = \"x\"", "build argument"),
-            ("[build_args]\nDOCKER_HOST = \"x\"", "not allowed"),
+            ("args = { PATH = \"x\" }", "not allowed"),
+            ("args = { 1BAD = \"x\" }", "build argument"),
+            ("args = { DOCKER_HOST = \"x\" }", "not allowed"),
         ] {
-            let text = format!("name = \"a\"\nbuild = \".\"\n{extra}");
+            let text = format!("name = \"a\"\n[build]\n{extra}");
             let e = plan_of(&text, &|_| None).err().unwrap_or_default();
             assert!(e.contains(what), "{extra}: {e}");
         }

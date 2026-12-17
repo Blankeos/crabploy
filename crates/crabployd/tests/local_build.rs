@@ -178,12 +178,14 @@ async fn an_image_built_here_is_uploaded_loaded_and_swapped_in() {
         crabployd::util::random_hex(4)
     ));
     std::fs::create_dir_all(&work).unwrap();
-    std::fs::write(work.join("Dockerfile"), dockerfile("")).unwrap();
+    std::fs::write(work.join("Dockerfile.prod"), dockerfile("")).unwrap();
     std::fs::write(work.join("version.txt"), "v1\n").unwrap();
-    // build_where in the file: this app always builds where the deploy runs
+    // `build` names the Dockerfile; CRABPLOY_BUILD=local (as a CI job would set it) builds here
     std::fs::write(
         work.join("crabploy.toml"),
-        format!("name = \"{app}\"\nbuild = \".\"\nbuild_where = \"local\"\nport = 3000\ndomain = \"{domain}\"\n"),
+        format!(
+            "name = \"{app}\"\nbuild = \"Dockerfile.prod\"\nport = 3000\ndomain = \"{domain}\"\n"
+        ),
     )
     .unwrap();
     let cli = |args: &[&str]| {
@@ -199,6 +201,7 @@ async fn an_image_built_here_is_uploaded_loaded_and_swapped_in() {
                     .env("CRABPLOY_CONFIG_DIR", work.join(".cfg"))
                     .env("CRABPLOY_SERVER", format!("http://{api}"))
                     .env("CRABPLOY_TOKEN", KEY)
+                    .env("CRABPLOY_BUILD", "local")
                     .output()
                     .unwrap();
                 (
@@ -227,6 +230,13 @@ async fn an_image_built_here_is_uploaded_loaded_and_swapped_in() {
     let t0 = Instant::now();
     let (c, out, err) = cli(&["deploy", "--json"]).await;
     assert_eq!(c, 0, "{out}\n{err}");
+    assert!(
+        out.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("\"build_mode\":\"local-upload\""),
+        "the mode comes first: {out}"
+    );
     assert!(out.contains("on this machine"), "the build ran here: {out}");
     assert!(
         out.contains("\"kind\":\"image\""),
@@ -282,7 +292,7 @@ async fn an_image_built_here_is_uploaded_loaded_and_swapped_in() {
 
     // ---- 3. a broken Dockerfile fails here: nothing is sent, the old version keeps serving --
     std::fs::write(
-        work.join("Dockerfile"),
+        work.join("Dockerfile.prod"),
         dockerfile("RUN echo about-to-fail && false\n"),
     )
     .unwrap();
@@ -300,7 +310,7 @@ async fn an_image_built_here_is_uploaded_loaded_and_swapped_in() {
         get(d.proxy, &domain, "/").await.unwrap(),
         (200, "v2".into())
     );
-    std::fs::write(work.join("Dockerfile"), dockerfile("")).unwrap();
+    std::fs::write(work.join("Dockerfile.prod"), dockerfile("")).unwrap();
 
     // ---- 4. rollback reuses the loaded image: no build, no upload ---------------------------
     let (c, rb, err) = cli(&["rollback", app.as_str(), "--json"]).await;
@@ -356,5 +366,102 @@ async fn an_image_built_here_is_uploaded_loaded_and_swapped_in() {
     let (c, o, _) = cli(&["destroy", app.as_str(), "--yes", "--json"]).await;
     assert_eq!(c, 0, "{o}");
     assert!(images(&format!("crabploy-build/{app}")).is_empty());
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// `build` + `image` (ADR 0033): the CLI builds here, pushes to the registry named by `image`
+/// with the written tag plus an id, and the server pulls that tag like any image. Uses the local
+/// test registry; the repository name is unique to this run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_built_here_is_pushed_to_the_registry_and_the_server_pulls_it() {
+    if let Some(why) = skip_reason() {
+        eprintln!("SKIPPED: {why}");
+        return;
+    }
+    if sh("docker buildx version >/dev/null 2>&1 && echo yes") != "yes" {
+        eprintln!("SKIPPED: the docker buildx plugin is not installed");
+        return;
+    }
+    let Some(client) = client() else {
+        eprintln!("SKIPPED: build the whole workspace first (cargo build --workspace)");
+        return;
+    };
+    ensure_test_images(); // starts the local registry
+    let d = start_daemon_with(config(free_port(), ""), Store::open_memory().unwrap()).await;
+    let app = unique("push");
+    let _leftovers = Leftovers(app.clone());
+    let repo = format!("{REGISTRY}/crabploy-test/{app}");
+    let domain = format!("{app}.test");
+    let work = std::env::temp_dir().join(format!(
+        "crabploy-push-proj-{}",
+        crabployd::util::random_hex(4)
+    ));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("Dockerfile"), dockerfile("")).unwrap();
+    std::fs::write(work.join("version.txt"), "pushed\n").unwrap();
+    std::fs::write(
+        work.join("crabploy.toml"),
+        format!("name = \"{app}\"\nbuild = \".\"\nimage = \"{repo}:main\"\nport = 3000\ndomain = \"{domain}\"\n"),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(&client)
+            .current_dir(&work)
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", std::env::var("HOME").unwrap_or_default())
+            .env("CRABPLOY_CONFIG_DIR", work.join(".cfg"))
+            .env("CRABPLOY_SERVER", format!("http://{}", d.api))
+            .env("CRABPLOY_TOKEN", KEY)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let (c, out, err) = tokio::task::block_in_place(|| run(&["deploy", "--json"]));
+    assert_eq!(c, 0, "{out}\n{err}");
+    let events: Vec<serde_json::Value> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert_eq!(events[0]["build_mode"], "local-push-registry", "{out}");
+    let pushed = events
+        .iter()
+        .find(|e| e["event"] == "push" && e["status"] == "ok")
+        .and_then(|e| e["message"].as_str())
+        .unwrap_or_else(|| panic!("a push: {out}"))
+        .to_owned();
+    assert!(pushed.starts_with(&format!("{repo}:main-")), "{pushed}");
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "pull" && e["status"] == "started" && e["message"] == pushed),
+        "the server pulled what was pushed: {out}"
+    );
+    assert!(
+        !out.contains("\"event\":\"upload\""),
+        "nothing was uploaded: {out}"
+    );
+    let tag = pushed.rsplit(':').next().unwrap();
+    assert!(
+        sh(&format!(
+            "curl -s http://{REGISTRY}/v2/crabploy-test/{app}/tags/list"
+        ))
+        .contains(tag),
+        "the tag is in the registry"
+    );
+    assert_eq!(
+        get(d.proxy, &domain, "/").await.unwrap(),
+        (200, "pushed".into())
+    );
+
+    let (c, o, _) =
+        tokio::task::block_in_place(|| run(&["destroy", app.as_str(), "--yes", "--json"]));
+    assert_eq!(c, 0, "{o}");
+    sh(&format!("docker image rm -f {pushed} >/dev/null 2>&1"));
     let _ = std::fs::remove_dir_all(&work);
 }

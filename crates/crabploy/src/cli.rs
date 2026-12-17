@@ -147,6 +147,12 @@ pub enum Command {
         #[arg(long, conflicts_with = "follow")]
         build: bool,
     },
+    /// Check a crabploy.toml: that it parses, what each service does (pull, build on the server,
+    /// build here), and keys that are deprecated, with what to write instead.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// Prepare the environment a crabploy.toml needs (the `.env` next to it).
     Env {
         #[command(subcommand)]
@@ -441,6 +447,16 @@ pub enum ContextAction {
 }
 
 #[derive(Subcommand)]
+pub enum ConfigAction {
+    /// Check the file and print each deprecated key with its replacement. Needs no server.
+    Check {
+        /// The app definition file.
+        #[arg(long, short = 'f', default_value = "crabploy.toml")]
+        file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum EnvAction {
     /// Write a local `.env` for a template from its `vars.toml`: your inputs as given, secrets generated once and kept. (The other `env` commands work on the server.)
     Init {
@@ -587,20 +603,23 @@ pub struct DeployArgs {
     /// For a service that builds on the server: build without the layer cache.
     #[arg(long)]
     pub no_cache: bool,
-    /// Where a service with `build = ...` is built: `server` (upload the folder and build there,
-    /// the default) or `local` (build here with Docker, for the server's platform, and upload
-    /// the image; no registry). Wins over `build_where` in crabploy.toml.
+    /// Where a service with `build` (and no `image`) is built: `server` (upload the folder and
+    /// build there, the default) or `local` (build here with Docker, for the server's platform,
+    /// and upload the image; no registry). A service with both `build` and `image` is always
+    /// built here and pushed to that registry name.
     #[arg(long = "build", value_name = "WHERE", env = "CRABPLOY_BUILD", value_parser = ["server", "local"])]
     pub build_where: Option<String>,
     /// The same as `--build local`.
     #[arg(long)]
     pub local_build: bool,
-    /// A value for this deploy only, as KEY=value (repeat for several). It wins over a server env
-    /// of the same name and is kept only with this deploy: a preview's overrides go away with it.
-    #[arg(long = "env", value_name = "KEY=value")]
+    /// A value for this deploy only, as KEY=value, or KEY alone to send KEY from your shell
+    /// (repeat for several). It wins over a server env of the same name and is kept only with
+    /// this deploy: a preview's overrides go away with it.
+    #[arg(long = "env", value_name = "KEY[=value]")]
     pub env_overrides: Vec<String>,
     /// Also read values from this dotenv file (repeat for several; a later file wins). It is read
     /// after `.env` and `.env.production` (or `.env.preview` for a preview), before your shell.
+    /// Every key in it is sent.
     #[arg(long = "env-file", value_name = "PATH")]
     pub env_files: Vec<PathBuf>,
 }
@@ -646,6 +665,9 @@ pub async fn run(args: Vec<String>) -> i32 {
         Command::Env {
             action: action @ EnvAction::Init { .. },
         } => env_cmd(&out, action),
+        Command::Config {
+            action: ConfigAction::Check { file },
+        } => config_check(&out, file),
         Command::Ls(a) if a.all_servers => crate::ls::all_servers(&cli, &out, &store, a).await,
         Command::Backup { action } => crate::backup_cmd::backup(&cli, &out, &store, action).await,
         Command::Restore(a) => crate::backup_cmd::restore(&cli, &out, &store, a).await,
@@ -720,6 +742,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Profiles
         | Command::Use { .. }
         | Command::Context { .. }
+        | Command::Config { .. }
         | Command::Backup { .. }
         | Command::Restore(_) => {
             unreachable!("handled before")
@@ -906,30 +929,121 @@ fn describe_spec(spec: &crabploy_types::AppSpec) -> serde_json::Value {
 
 /// What `deploy --dry-run` shows about a build: the folder, the Dockerfile and the NAMES of the
 /// build arguments, never their values.
-fn describe_build(svc: &crate::appfile::PlannedService, a: &DeployArgs) -> serde_json::Value {
+fn describe_build(svc: &crate::appfile::PlannedService, r: &Route) -> serde_json::Value {
     match &svc.build {
-        Some(b) => serde_json::json!({
-            "context": b.context.display().to_string(),
-            "dockerfile": b.dockerfile,
-            "args": b.args.keys().collect::<Vec<_>>(),
-            "where": build_where(a, b).as_str(),
-        }),
+        Some(b) => {
+            let mut v = serde_json::json!({
+                "context": b.context.display().to_string(),
+                "dockerfile": b.dockerfile,
+                "args": b.args.keys().collect::<Vec<_>>(),
+            });
+            if r.mode == crate::appfile::BuildMode::LocalPush {
+                v["push_to"] = serde_json::json!(r.image_ref);
+            }
+            v
+        }
         None => serde_json::Value::Null,
     }
 }
 
-/// Where this service is built for this deploy: `--local-build` or `--build`/CRABPLOY_BUILD,
-/// then `build_where` in the file, then the server.
-fn build_where(a: &DeployArgs, b: &crate::appfile::BuildPlan) -> crate::appfile::BuildWhere {
+/// `--local-build`, or `--build` / CRABPLOY_BUILD, when given.
+fn cli_build(a: &DeployArgs) -> Option<crate::appfile::BuildWhere> {
     use crate::appfile::BuildWhere;
-    let cli = if a.local_build {
+    if a.local_build {
         Some(BuildWhere::Local)
     } else {
         a.build_where
             .as_deref()
             .and_then(|w| BuildWhere::parse(w).ok())
+    }
+}
+
+/// The id a `build` + `image` deploy appends to the pushed tag: the git commit (short) when the
+/// folder is a git checkout with nothing uncommitted, else the time (UTC, 20261218T093000Z).
+fn push_id(dir: &std::path::Path) -> String {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
     };
-    BuildWhere::resolve(cli, b.build_where)
+    if let (Some(sha), Some(changes)) = (
+        git(&["rev-parse", "--short", "HEAD"]),
+        git(&["status", "--porcelain"]),
+    ) {
+        if !sha.is_empty() && changes.is_empty() {
+            return sha;
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    crabploy_types::backup_stamp(now)
+}
+
+/// How each service's image reaches the server for this deploy, the reference pulled or pushed,
+/// and the tag sent with the deploy.
+struct Route {
+    mode: crate::appfile::BuildMode,
+    image_ref: String,
+    tag: String,
+}
+
+/// The app the server is asked to run: for `build` + `image`, the pushed image (the server
+/// pulls it like any other), not a build.
+fn spec_for(svc: &crate::appfile::PlannedService, r: &Route) -> crabploy_types::AppSpec {
+    let mut spec = svc.spec.clone();
+    if r.mode == crate::appfile::BuildMode::LocalPush {
+        spec.image = crate::appfile::split_image_tag(&r.image_ref).0;
+        spec.build = None;
+    }
+    spec
+}
+
+fn routes(a: &DeployArgs, plan: &Plan) -> Result<Vec<Route>, String> {
+    use crate::appfile::BuildMode;
+    let cli = cli_build(a);
+    let mut id: Option<String> = None;
+    let mut out = Vec::new();
+    for svc in &plan.services {
+        let mode =
+            BuildMode::of(svc.build.as_ref(), cli).map_err(|m| format!("[{}] {m}", svc.key))?;
+        let fixed = if svc.tag.is_empty() {
+            a.tag.clone()
+        } else {
+            svc.tag.clone()
+        };
+        let r = match (&svc.build, mode) {
+            (Some(b), BuildMode::LocalPush) => {
+                let to = b.push_to.as_deref().unwrap_or_default();
+                let id = id.get_or_insert_with(|| push_id(&b.context)).clone();
+                let (name, tag) = crate::appfile::push_ref(to, &id);
+                Route {
+                    mode,
+                    image_ref: crate::appfile::image_ref(&name, &tag),
+                    tag,
+                }
+            }
+            (_, BuildMode::Pull) => Route {
+                mode,
+                image_ref: crate::appfile::image_ref(&svc.spec.image, &fixed),
+                tag: fixed,
+            },
+            _ => Route {
+                mode,
+                image_ref: String::new(),
+                tag: fixed,
+            },
+        };
+        out.push(r);
+    }
+    Ok(out)
 }
 
 fn fail_missing(out: &Out, file: &std::path::Path, names: &[String]) -> i32 {
@@ -946,7 +1060,9 @@ fn fail_missing(out: &Out, file: &std::path::Path, names: &[String]) -> i32 {
 
 /// Where a deploy's values come from, weakest first: `.env`, then `.env.production` (or
 /// `.env.preview` for a preview), then each `--env-file` in order; the process environment wins
-/// over all files. Only names the plan asks for are read.
+/// over all files (ADR 0033). Which names are sent: every key of these files, or, when a
+/// `.env.schema` sits next to crabploy.toml, exactly the keys it defines (minus `@internal`
+/// ones, which varlock keeps to itself).
 struct EnvFiles {
     /// The files that were found and read, as given or relative to crabploy.toml.
     read: Vec<String>,
@@ -954,14 +1070,21 @@ struct EnvFiles {
     values: std::collections::BTreeMap<String, (String, String)>,
     /// A varlock schema sits next to crabploy.toml.
     varlock_schema: bool,
+    /// The keys the schema defines, when there is one.
+    schema_keys: Vec<String>,
 }
 
 impl EnvFiles {
     fn load(base: &std::path::Path, preview: bool, extra: &[PathBuf]) -> Result<EnvFiles, String> {
+        let schema = std::fs::read_to_string(base.join(".env.schema")).ok();
         let mut ef = EnvFiles {
             read: Vec::new(),
             values: Default::default(),
-            varlock_schema: base.join(".env.schema").is_file(),
+            varlock_schema: schema.is_some(),
+            schema_keys: schema
+                .as_deref()
+                .map(crate::appfile::schema_keys)
+                .unwrap_or_default(),
         };
         let per_env = if preview {
             ".env.preview"
@@ -980,6 +1103,25 @@ impl EnvFiles {
             ef.add(&path.display().to_string(), &text);
         }
         Ok(ef)
+    }
+
+    /// The names every service gets: the schema's keys, or else every key of the files.
+    fn shared(&self) -> crate::appfile::SharedEnv {
+        let names = if self.varlock_schema {
+            self.schema_keys.clone()
+        } else {
+            self.values.keys().cloned().collect()
+        };
+        crate::appfile::SharedEnv { names }
+    }
+
+    /// Where the names came from, for `--dry-run`.
+    fn sources(&self) -> Vec<String> {
+        let mut s = self.read.clone();
+        if self.varlock_schema {
+            s.push(".env.schema (its keys are what is sent)".into());
+        }
+        s
     }
 
     fn add(&mut self, label: &str, text: &str) {
@@ -1035,7 +1177,7 @@ fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<(Plan, Vec<Stri
         preview = Some((label.clone(), ttl));
     }
     let mut plan = file
-        .plan(&base, &lookup)
+        .plan_with(&base, &lookup, &files.shared())
         .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
     if files.varlock_schema {
         let raw: Vec<String> = from_files
@@ -1065,7 +1207,7 @@ fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<(Plan, Vec<Stri
             .into_preview(&label, ttl)
             .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
     }
-    Ok((plan, files.read))
+    Ok((plan, files.sources()))
 }
 
 /// A name in `env = [...]` that has no value on this machine may still have one on the server
@@ -1205,7 +1347,49 @@ async fn upload_context(
     Ok(id)
 }
 
+/// Print the deprecation warnings of `file` (stderr; `warning` events with --json).
+fn warn_deprecations(out: &Out, path: &std::path::Path, file: &AppFile) -> Vec<String> {
+    let w = file.deprecations();
+    for d in &w {
+        if out.json {
+            out.json_value(&serde_json::json!({"event": "warning", "message": d}));
+        } else {
+            eprintln!("warning: {}: {d}", path.display());
+        }
+    }
+    w
+}
+
+/// `--env KEY=value` and `--env KEY` (the value of KEY in this shell).
+fn env_flags(a: &DeployArgs) -> Result<Vec<(String, String)>, String> {
+    let mut v = Vec::new();
+    for kv in &a.env_overrides {
+        let (k, val) = match kv.split_once('=') {
+            Some((k, val)) => (k, Some(val.to_owned())),
+            None => (kv.as_str(), None),
+        };
+        if crabploy_types::validate_env_key(k).is_err() {
+            return Err(format!("--env expects KEY=value or KEY, got {kv:?}"));
+        }
+        let val = match val {
+            Some(x) => x,
+            None => std::env::var(k).map_err(|_| {
+                format!(
+                    "--env {k}: {k} is not set in this shell (write --env {k}=value to give one)"
+                )
+            })?,
+        };
+        v.push((k.to_owned(), val));
+    }
+    Ok(v)
+}
+
 async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
+    let warnings = if a.dry_run && out.json {
+        file.deprecations()
+    } else {
+        warn_deprecations(out, &a.file, &file)
+    };
     let (mut plan, env_files) = match plan_for(out, a, &file) {
         Ok(p) => p,
         Err(code) => return code,
@@ -1213,26 +1397,24 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
     if !env_files.is_empty() && !out.json && !a.dry_run {
         eprintln!("note: read {}", env_files.join(", "));
     }
-    // `--env KEY=value`: values for this deploy only. They are sent like any value from the
-    // environment, so they win over a server env of the same name and are kept only with this
-    // deploy (a preview's overrides go away with the preview).
-    for kv in &a.env_overrides {
-        match kv.split_once('=') {
-            Some((k, v)) if crabploy_types::validate_env_key(k).is_ok() => {
-                for svc in &mut plan.services {
-                    svc.env.insert(k.to_owned(), v.to_owned());
-                }
-                plan.missing.retain(|m| m != k);
-            }
-            _ => {
-                return out.fail(
-                    "usage",
-                    format!("--env expects KEY=value, got {kv:?}"),
-                    None,
-                )
-            }
+    // `--env`: values for this deploy only. They are sent like any value from the environment,
+    // so they win over a server env of the same name and are kept only with this deploy (a
+    // preview's overrides go away with the preview).
+    let flags = match env_flags(a) {
+        Ok(f) => f,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    for (k, v) in &flags {
+        for svc in &mut plan.services {
+            svc.env.insert(k.clone(), v.clone());
+            svc.env_not_set.retain(|n| n != k);
         }
+        plan.missing.retain(|m| m != k);
     }
+    let routes = match routes(a, &plan) {
+        Ok(r) => r,
+        Err(m) => return out.fail("usage", m, None),
+    };
     if !a.dry_run {
         satisfy_from_server(api, &mut plan).await;
     }
@@ -1257,41 +1439,84 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         }
         _ => None,
     };
-    let tag_for = |svc: &crate::appfile::PlannedService| {
-        if svc.tag.is_empty() {
-            a.tag.clone()
-        } else {
-            svc.tag.clone()
+    let sources_of = |svc: &crate::appfile::PlannedService| -> Vec<String> {
+        let mut s: Vec<String> = Vec::new();
+        for x in &svc.env_sources {
+            if x == "files" {
+                s.extend(env_files.iter().cloned());
+            } else {
+                s.push(x.clone());
+            }
         }
+        if !flags.is_empty() {
+            s.push("--env".into());
+        }
+        s
     };
     if a.dry_run {
+        if !out.json {
+            for (svc, r) in plan.services.iter().zip(&routes) {
+                if plan.grouped {
+                    eprintln!("[{}]", svc.key);
+                }
+                eprintln!("{}", r.mode.line(&r.image_ref));
+                eprintln!("  steps: {}", r.mode.steps().join(" → "));
+                let names: Vec<&String> = svc.env.keys().collect();
+                eprintln!(
+                    "  env: {} ({})",
+                    if names.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        names
+                            .iter()
+                            .map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    },
+                    {
+                        let s = sources_of(svc);
+                        if s.is_empty() {
+                            "no sources".to_owned()
+                        } else {
+                            format!("from {}", s.join(", "))
+                        }
+                    }
+                );
+            }
+        }
+        let describe = |svc: &crate::appfile::PlannedService, r: &Route| {
+            serde_json::json!({
+                "service": svc.key,
+                "app": describe_spec(&spec_for(svc, r)),
+                "tag": r.tag,
+                "build_mode": r.mode.as_str(),
+                "mode_line": r.mode.line(&r.image_ref),
+                "steps": r.mode.steps(),
+                "env_sources": sources_of(svc),
+                "env_names": svc.env.keys().collect::<Vec<_>>(),
+                "env_not_set": svc.env_not_set,
+                "build": describe_build(svc, r),
+            })
+        };
         if !plan.grouped {
-            let svc = &plan.services[0];
-            out.json_value(&serde_json::json!({
+            let mut v = describe(&plan.services[0], &routes[0]);
+            let o = v.as_object_mut().expect("an object");
+            o.remove("service");
+            let mut top = serde_json::json!({
                 "ok": true,
                 "dry_run": true,
                 "env_files": env_files,
-                "app": describe_spec(&svc.spec),
-                "tag": tag_for(svc),
-                "env_names": svc.env.keys().collect::<Vec<_>>(),
-                "env_not_set": svc.env_not_set,
                 "registry_auth": registry.is_some(),
-                "build": describe_build(svc, a),
-            }));
+                "warnings": warnings,
+            });
+            top.as_object_mut().expect("an object").extend(o.clone());
+            out.json_value(&top);
         } else {
             let services: Vec<_> = plan
                 .services
                 .iter()
-                .map(|svc| {
-                    serde_json::json!({
-                        "service": svc.key,
-                        "app": describe_spec(&svc.spec),
-                        "tag": tag_for(svc),
-                        "env_names": svc.env.keys().collect::<Vec<_>>(),
-                        "env_not_set": svc.env_not_set,
-                        "build": describe_build(svc, a),
-                    })
-                })
+                .zip(&routes)
+                .map(|(svc, r)| describe(svc, r))
                 .collect();
             out.json_value(&serde_json::json!({
                 "ok": true,
@@ -1300,6 +1525,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 "app": plan.app,
                 "services": services,
                 "registry_auth": registry.is_some(),
+                "warnings": warnings,
             }));
         }
         return exit::OK;
@@ -1307,7 +1533,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
 
     let total = plan.services.len();
     let mut results: Vec<DeployOk> = Vec::new();
-    for (i, svc) in plan.services.iter().enumerate() {
+    for (i, (svc, route)) in plan.services.iter().zip(&routes).enumerate() {
         if plan.grouped {
             if out.json {
                 out.json_value(&serde_json::json!({
@@ -1317,11 +1543,39 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 println!("[{}/{total}] service {}", i + 1, svc.key);
             }
         }
-        // A service that builds on the server: pack its directory, upload it, then deploy
-        // with the id of the upload.
-        // With `--build local` the image is built here and uploaded instead (ADR 0031).
-        let build = match &svc.build {
-            Some(plan) if build_where(a, plan) == crate::appfile::BuildWhere::Local => {
+        // First, one line that says where the image is built and how it gets to the server.
+        let line = route.mode.line(&route.image_ref);
+        if out.json {
+            out.json_value(&serde_json::json!({
+                "event": "mode",
+                "build_mode": route.mode.as_str(),
+                "message": line,
+                "steps": route.mode.steps(),
+            }));
+        } else {
+            println!("{line}");
+        }
+        use crate::appfile::BuildMode;
+        let spec = spec_for(svc, route);
+        let build = match (&svc.build, route.mode) {
+            // `build` + `image`: build here, push, and the server pulls it like any image.
+            (Some(plan), BuildMode::LocalPush) => {
+                if let Err(code) = crate::localbuild::build_and_push(
+                    out,
+                    api,
+                    &svc.spec.name,
+                    plan,
+                    a.no_cache,
+                    &route.image_ref,
+                )
+                .await
+                {
+                    return code;
+                }
+                None
+            }
+            // `--build local`: build here and upload the image (ADR 0031).
+            (Some(plan), BuildMode::LocalUpload) => {
                 let id: String = match random_bytes(16) {
                     Ok(b) => b.iter().map(|b| format!("{b:02x}")).collect(),
                     Err(e) => {
@@ -1342,7 +1596,9 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                     Err(code) => return code,
                 }
             }
-            Some(plan) => match upload_context(out, api, &svc.spec.name, plan).await {
+            // Build on the server: pack the folder, upload it, then deploy with the id of the
+            // upload (ADR 0028).
+            (Some(plan), _) => match upload_context(out, api, &svc.spec.name, plan).await {
                 Ok(id) => Some(crabploy_types::BuildRequest {
                     context: id,
                     args: plan.args.clone(),
@@ -1351,11 +1607,11 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 }),
                 Err(code) => return code,
             },
-            None => None,
+            (None, _) => None,
         };
         let req = DeployRequest {
-            app: svc.spec.clone(),
-            tag: tag_for(svc),
+            app: spec,
+            tag: route.tag.clone(),
             env: svc.env.clone(),
             registry: registry.clone(),
             build,
@@ -1388,6 +1644,80 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         } else {
             println!("done: {} ({total} services) is up", plan.app);
         }
+    }
+    exit::OK
+}
+
+/// `crabploy config check`: parse, plan (with whatever this shell and the .env files hold),
+/// and list deprecated keys with their replacements.
+fn config_check(out: &Out, path: &std::path::Path) -> i32 {
+    let file = match AppFile::load(path) {
+        Ok(f) => f,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    let warnings = file.deprecations();
+    let a = DeployArgs {
+        tag: "latest".into(),
+        file: path.to_path_buf(),
+        dry_run: true,
+        preview: None,
+        ttl: None,
+        no_cache: false,
+        build_where: None,
+        local_build: false,
+        env_overrides: Vec::new(),
+        env_files: Vec::new(),
+    };
+    let (plan, _) = match plan_for(out, &a, &file) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let routes = match routes(&a, &plan) {
+        Ok(r) => r,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    if out.json {
+        let services: Vec<_> = plan
+            .services
+            .iter()
+            .zip(&routes)
+            .map(|(s, r)| serde_json::json!({"service": s.key, "build_mode": r.mode.as_str()}))
+            .collect();
+        out.json_value(&serde_json::json!({
+            "ok": true,
+            "file": path.display().to_string(),
+            "warnings": warnings,
+            "needs": plan.missing,
+            "services": services,
+        }));
+        return exit::OK;
+    }
+    for (s, r) in plan.services.iter().zip(&routes) {
+        let line = r.mode.line(&r.image_ref);
+        if plan.grouped {
+            println!("[{}] {line}", s.key);
+        } else {
+            println!("{line}");
+        }
+    }
+    if !plan.missing.is_empty() {
+        println!(
+            "note: not set here (a deploy needs them, or a server env): {}",
+            plan.missing.join(", ")
+        );
+    }
+    if warnings.is_empty() {
+        println!("{}: ok, nothing deprecated", path.display());
+    } else {
+        for w in &warnings {
+            println!("warning: {w}");
+        }
+        println!(
+            "{}: {} deprecated key{} (still honoured; change them when you can)",
+            path.display(),
+            warnings.len(),
+            if warnings.len() == 1 { "" } else { "s" }
+        );
     }
     exit::OK
 }

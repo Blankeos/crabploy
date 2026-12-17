@@ -376,7 +376,7 @@ async fn server_envs_end_to_end() {
     let toml_plain = std::fs::read_to_string(work.join("crabploy.toml")).unwrap();
     std::fs::write(
         work.join("crabploy.toml"),
-        format!("{toml_plain}env = [\"APP_MODE\", \"FROM_VARLOCK\", \"NEEDS_SERVER\"]\n"),
+        format!("{toml_plain}forward = [\"APP_MODE\", \"FROM_VARLOCK\", \"NEEDS_SERVER\"]\n"),
     )
     .unwrap();
     let (c, o, _) = cli(
@@ -443,7 +443,7 @@ async fn server_envs_end_to_end() {
     // a listed name that nobody has is still an error, and nothing is deployed
     std::fs::write(
         work.join("crabploy.toml"),
-        format!("{toml_plain}env = [\"APP_MODE\", \"NOWHERE_SET\"]\n"),
+        format!("{toml_plain}forward = [\"APP_MODE\", \"NOWHERE_SET\"]\n"),
     )
     .unwrap();
     let (c, o, e) = cli(&work, &["deploy", "--json"]).await;

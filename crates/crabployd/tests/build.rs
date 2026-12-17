@@ -83,7 +83,11 @@ fn project(root: &Path, app: &str, domain: &str, version: &str, args: &str) -> P
     std::fs::write(dir.join(".dockerignore"), "ignored.txt\n").unwrap();
     std::fs::write(
         dir.join("crabploy.toml"),
-        format!("name = \"{app}\"\nbuild = \".\"\nport = 3000\ndomain = \"{domain}\"\n{args}"),
+        if args.is_empty() {
+            format!("name = \"{app}\"\nbuild = \".\"\nport = 3000\ndomain = \"{domain}\"\n")
+        } else {
+            format!("name = \"{app}\"\nport = 3000\ndomain = \"{domain}\"\n[build]\nargs = {{ {args} }}\n")
+        },
     )
     .unwrap();
     dir
@@ -175,13 +179,7 @@ async fn building_on_the_server_works_end_to_end() {
     std::fs::create_dir_all(&projects).unwrap();
     let app = unique("bld");
     let domain = format!("{app}.test");
-    let work = project(
-        &projects,
-        &app,
-        &domain,
-        "v1",
-        "[build_args]\nTOKEN = \"${BUILD_TOKEN}\"\n",
-    );
+    let work = project(&projects, &app, &domain, "v1", "TOKEN = \"${BUILD_TOKEN}\"");
 
     // ---- a daemon, with a small keep count and upload limit so both can be tested ----------
     let (http_port, api_port) = (free_port(), free_port());

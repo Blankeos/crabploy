@@ -1,1 +1,2 @@
+{"build_mode":"pull","event":"mode","message":"▸ Image: pull ghcr.io/x/myapp:latest from the registry","steps":["pull","start","health","swap"]}
 {"ok":false,"error":{"code":"deploy_in_progress","message":"another deploy of myapp is already running"}}

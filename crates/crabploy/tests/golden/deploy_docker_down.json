@@ -1,1 +1,2 @@
+{"build_mode":"pull","event":"mode","message":"▸ Image: pull ghcr.io/x/myapp:latest from the registry","steps":["pull","start","health","swap"]}
 {"ok":false,"error":{"code":"docker_unavailable","message":"cannot reach Docker: /var/run/docker.sock"}}

@@ -1,6 +1,7 @@
-//! `crabploy deploy --build local` (ADR 0031): build the image on this machine (a laptop or a
-//! CI runner) with Docker, for the server's platform, and upload it to the server, which loads
-//! it instead of building. No registry is involved.
+//! Building on this machine (a laptop or a CI runner) with Docker, for the server's platform:
+//! - `crabploy deploy --build local` (ADR 0031): upload the image to the server, which loads it
+//!   instead of building. No registry is involved.
+//! - `build` with `image` (ADR 0033): push the image to that registry name; the server pulls it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -141,15 +142,17 @@ impl Drop for Untag {
     }
 }
 
-/// Build one service's image here and upload it. Returns the build request for the deploy.
-pub async fn build_and_upload(
+/// Build one service's image on this machine, for the server's platform, tagged `tag`, and
+/// leave it in the local image store. `uses` is the flag in error messages that led here.
+async fn build_here(
     out: &Out,
     api: &Api,
     app: &str,
     plan: &BuildPlan,
     no_cache: bool,
-    upload_id: String,
-) -> Result<BuildRequest, i32> {
+    tag: &str,
+    uses: &str,
+) -> Result<(), i32> {
     // 1. Docker with buildx on this machine
     let has_buildx = Command::new("docker")
         .args(["buildx", "version"])
@@ -161,8 +164,8 @@ pub async fn build_and_upload(
     if !has_buildx {
         return Err(out.fail(
             "usage",
-            "`--build local` builds with Docker on this machine, and `docker buildx` is not available here",
-            Some("Install Docker (Docker Desktop, OrbStack or Docker Engine with the buildx plugin), or build on the server: `crabploy deploy --build server`."),
+            format!("{uses} builds with Docker on this machine, and `docker buildx` is not available here"),
+            Some("Install Docker (Docker Desktop, OrbStack or Docker Engine with the buildx plugin), or build on the server: `build` without `image`, and no `--build local`."),
         ));
     }
     // 2. what the server runs
@@ -171,7 +174,6 @@ pub async fn build_and_upload(
         .await
         .map_err(|e| api_failure(out, e))?
         .platform;
-    let tag = local_image_ref(app, &upload_id);
     // 3. build
     if out.json {
         out.json_value(&serde_json::json!({
@@ -182,14 +184,7 @@ pub async fn build_and_upload(
     }
     let names: Vec<&str> = plan.args.keys().map(String::as_str).collect();
     let dockerfile = plan.context.join(&plan.dockerfile);
-    let args = buildx_args(
-        &platform,
-        &tag,
-        &dockerfile,
-        &names,
-        no_cache,
-        &plan.context,
-    );
+    let args = buildx_args(&platform, tag, &dockerfile, &names, no_cache, &plan.context);
     let mut cmd = Command::new("docker");
     cmd.args(&args)
         .envs(&plan.args)
@@ -198,14 +193,34 @@ pub async fn build_and_upload(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let json = out.json;
     let secrets: Vec<String> = plan
         .args
         .values()
         .filter(|v| v.len() >= 3)
         .cloned()
         .collect();
-    let built = tokio::task::spawn_blocking(move || -> Result<(), String> {
+    let built = run_streaming(cmd, out.json, "build", secrets)
+        .await
+        .map_err(|e| out.fail("unexpected", e, None))?;
+    if let Err(m) = built {
+        return Err(out.fail(
+            code::BUILD_FAILED,
+            format!("the build failed on this machine: {m}"),
+            Some("Nothing was sent to the server. The previous version is still serving."),
+        ));
+    }
+    Ok(())
+}
+
+/// Run a Docker command, print its output as it comes (as `event` log lines with `--json`), and
+/// return Ok, or the line that says what went wrong.
+async fn run_streaming(
+    mut cmd: Command,
+    json: bool,
+    event: &'static str,
+    secrets: Vec<String>,
+) -> Result<Result<(), String>, String> {
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
         let mut child = cmd.spawn().map_err(|e| format!("cannot run docker: {e}"))?;
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         for stream in [
@@ -240,7 +255,7 @@ pub async fn build_and_upload(
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({"event": "build", "status": "log", "message": line})
+                    serde_json::json!({"event": event, "status": "log", "message": line})
                 );
             } else {
                 println!("   {line}");
@@ -257,22 +272,116 @@ pub async fn build_and_upload(
             let failing = tail
                 .iter()
                 .rev()
-                .find(|l| l.contains("ERROR") || l.contains("error:"))
+                .find(|l| {
+                    let l = l.to_ascii_lowercase();
+                    l.contains("error") || l.contains("denied") || l.contains("unauthorized")
+                })
                 .cloned()
-                .unwrap_or_else(|| "docker build exited with an error".into());
+                .unwrap_or_else(|| format!("docker {event} exited with an error"));
             Err(failing.trim_start_matches("ERROR:").trim().to_owned())
         }
     })
     .await
-    .map_err(|e| out.fail("unexpected", e.to_string(), None))?;
-    let _untag = Untag(tag.clone());
-    if let Err(m) = built {
-        return Err(out.fail(
-            code::BUILD_FAILED,
-            format!("the build failed on this machine: {m}"),
-            Some("Nothing was sent to the server. The previous version is still serving."),
-        ));
+    .map_err(|e| e.to_string())
+}
+
+/// The registry host of an image name: `ghcr.io/you/app` -> `ghcr.io`; `you/app` -> Docker Hub.
+pub fn registry_of(image: &str) -> String {
+    match image.split_once('/') {
+        Some((first, _)) if first.contains('.') || first.contains(':') || first == "localhost" => {
+            first.to_owned()
+        }
+        _ => "docker.io".into(),
     }
+}
+
+/// A push that failed for want of credentials says how to log in; other failures as they are.
+pub fn push_failure(image: &str, detail: &str) -> (String, String) {
+    let d = detail.to_ascii_lowercase();
+    let auth = [
+        "unauthorized",
+        "denied",
+        "authentication required",
+        "no basic auth",
+        "forbidden",
+    ]
+    .iter()
+    .any(|w| d.contains(w));
+    let registry = registry_of(image);
+    if auth {
+        (
+            format!("push failed: this machine is not logged in to {registry} ({detail})"),
+            format!("Run `docker login {registry}` here (in GitHub Actions: docker/login-action). Nothing reached the server; the previous version is still serving."),
+        )
+    } else {
+        (
+            format!("push to {image} failed: {detail}"),
+            "Nothing reached the server; the previous version is still serving.".into(),
+        )
+    }
+}
+
+/// `build` + `image` (ADR 0033): build here for the server's platform, push the image to the
+/// registry under `image_ref`, and leave the pull to the server.
+pub async fn build_and_push(
+    out: &Out,
+    api: &Api,
+    app: &str,
+    plan: &BuildPlan,
+    no_cache: bool,
+    image_ref: &str,
+) -> Result<(), i32> {
+    build_here(
+        out,
+        api,
+        app,
+        plan,
+        no_cache,
+        image_ref,
+        "`build` with `image`",
+    )
+    .await?;
+    if out.json {
+        out.json_value(&serde_json::json!({
+            "event": "push", "status": "started", "message": image_ref,
+        }));
+    } else {
+        println!("-> pushing {image_ref}");
+    }
+    let mut cmd = Command::new("docker");
+    cmd.args(["push", image_ref])
+        .env("DOCKER_CLI_HINTS", "false")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let pushed = run_streaming(cmd, out.json, "push", Vec::new())
+        .await
+        .map_err(|e| out.fail("unexpected", e, None))?;
+    if let Err(detail) = pushed {
+        let (msg, hint) = push_failure(image_ref, &detail);
+        return Err(out.fail(code::BUILD_FAILED, msg, Some(&hint)));
+    }
+    if out.json {
+        out.json_value(
+            &serde_json::json!({ "event": "push", "status": "ok", "message": image_ref }),
+        );
+    }
+    Ok(())
+}
+
+/// Build one service's image here and upload it. Returns the build request for the deploy.
+pub async fn build_and_upload(
+    out: &Out,
+    api: &Api,
+    app: &str,
+    plan: &BuildPlan,
+    no_cache: bool,
+    upload_id: String,
+) -> Result<BuildRequest, i32> {
+    let tag = local_image_ref(app, &upload_id);
+    let built = build_here(out, api, app, plan, no_cache, &tag, "`--build local`").await;
+    let _untag = Untag(tag.clone());
+    built?;
     // 4. save and compress
     let dir = std::env::temp_dir().join(format!("crabploy-image-{upload_id}"));
     std::fs::create_dir_all(&dir).map_err(|e| {
@@ -343,5 +452,30 @@ mod tests {
         let i = a.iter().position(|x| x == "--build-arg").unwrap();
         assert_eq!(a[i + 1], "NPM_TOKEN");
         assert_eq!(a.last().unwrap(), "web", "the context comes last");
+    }
+
+    #[test]
+    fn a_push_without_a_login_says_which_registry_to_log_in_to() {
+        let (msg, hint) = push_failure(
+            "ghcr.io/you/app:main-abc1234",
+            "unauthorized: authentication required",
+        );
+        assert!(msg.starts_with("push failed"), "{msg}");
+        assert!(hint.contains("`docker login ghcr.io`"), "{hint}");
+        let (_, hint) = push_failure(
+            "you/app:1",
+            "denied: requested access to the resource is denied",
+        );
+        assert!(
+            hint.contains("`docker login docker.io`"),
+            "Docker Hub: {hint}"
+        );
+        let (_, hint) = push_failure("localhost:5000/app:1", "unauthorized");
+        assert!(hint.contains("`docker login localhost:5000`"), "{hint}");
+        let (msg, hint) = push_failure("ghcr.io/you/app:1", "connection refused");
+        assert!(
+            msg.contains("connection refused") && !hint.contains("docker login"),
+            "{msg} / {hint}"
+        );
     }
 }

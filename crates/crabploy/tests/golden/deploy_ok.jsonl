@@ -1,3 +1,4 @@
+{"build_mode":"pull","event":"mode","message":"▸ Image: pull ghcr.io/x/myapp:1.4.2 from the registry","steps":["pull","start","health","swap"]}
 {"event":"pull","status":"started","message":"ghcr.io/x/myapp:1.4.2"}
 {"event":"pull","status":"ok"}
 {"event":"start","status":"ok"}

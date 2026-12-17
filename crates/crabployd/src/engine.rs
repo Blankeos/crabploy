@@ -465,11 +465,21 @@ async fn attempt(
         }
         if need_pull {
             emit(tx, Event::new("pull", "started").message(&input.image_ref));
-            state.docker.pull(&input.image_ref, input.registry.as_ref()).await.map_err(|e| match e {
-                DockerError::Unavailable(_) => docker_err(e),
-                other => ErrorBody::new(code::PULL_FAILED, format!("could not pull {}: {other}", input.image_ref))
-                    .hint("Check the image name and tag, and registry access (CRABPLOY_REGISTRY_USER / _PASSWORD). The previous version is still serving."),
-            })?;
+            state
+                .docker
+                .pull(&input.image_ref, input.registry.as_ref())
+                .await
+                .map_err(|e| match e {
+                    DockerError::Unavailable(_) => docker_err(e),
+                    other => {
+                        let (message, hint) = pull_failure(
+                            &input.image_ref,
+                            &other.to_string(),
+                            input.registry.is_some(),
+                        );
+                        ErrorBody::new(code::PULL_FAILED, message).hint(hint)
+                    }
+                })?;
             emit(tx, Event::new("pull", "ok"));
         } else {
             emit(
@@ -1215,5 +1225,68 @@ async fn refresh_container(state: &Arc<State>, container: &str) {
     }
     for n in notes {
         eprintln!("crabployd: {n}");
+    }
+}
+
+/// What a failed pull says. A registry that refused access gets the way to give the server
+/// credentials (the server pulls with CRABPLOY_REGISTRY_USER / _PASSWORD sent by the deploy).
+pub fn pull_failure(image_ref: &str, detail: &str, had_credentials: bool) -> (String, String) {
+    let d = detail.to_ascii_lowercase();
+    let refused = [
+        "unauthorized",
+        "denied",
+        "authentication required",
+        "forbidden",
+        "no basic auth",
+    ]
+    .iter()
+    .any(|w| d.contains(w));
+    if refused {
+        let hint = if had_credentials {
+            "The credentials sent with this deploy were refused: check CRABPLOY_REGISTRY_USER and CRABPLOY_REGISTRY_PASSWORD (for ghcr.io, a token with read:packages). The previous version is still serving."
+        } else {
+            "Set registry credentials with CRABPLOY_REGISTRY_USER and CRABPLOY_REGISTRY_PASSWORD where you run `crabploy deploy` (for ghcr.io, a token with read:packages), or make the image public. The previous version is still serving."
+        };
+        (
+            format!(
+                "the server could not pull {image_ref}: the registry refused access ({detail})"
+            ),
+            hint.into(),
+        )
+    } else {
+        (
+            format!("could not pull {image_ref}: {detail}"),
+            "Check the image name and tag, and registry access (CRABPLOY_REGISTRY_USER / _PASSWORD). The previous version is still serving.".into(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pull_failure;
+
+    #[test]
+    fn a_refused_pull_says_how_to_give_the_server_credentials() {
+        let (msg, hint) = pull_failure(
+            "ghcr.io/you/app:main-abc1234",
+            "unauthorized: authentication required",
+            false,
+        );
+        assert!(
+            msg.starts_with("the server could not pull ghcr.io/you/app:main-abc1234"),
+            "{msg}"
+        );
+        assert!(
+            hint.contains("CRABPLOY_REGISTRY_USER") && hint.contains("CRABPLOY_REGISTRY_PASSWORD"),
+            "{hint}"
+        );
+        let (_, hint) = pull_failure("ghcr.io/you/app:x", "denied: permission_denied", true);
+        assert!(
+            hint.contains("were refused"),
+            "sent credentials that failed: {hint}"
+        );
+        let (msg, hint) = pull_failure("you/app:x", "manifest unknown", false);
+        assert!(msg.starts_with("could not pull"), "{msg}");
+        assert!(hint.contains("image name and tag"), "{hint}");
     }
 }

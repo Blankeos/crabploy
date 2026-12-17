@@ -1,2 +1,3 @@
+{"build_mode":"pull","event":"mode","message":"▸ Image: pull ghcr.io/x/myapp:latest from the registry","steps":["pull","start","health","swap"]}
 {"event":"health","status":"waiting","attempt":1}
 {"ok":false,"error":{"code":"health_check_failed","message":"the new version never returned 2xx on /up within 60s. The previous version is still serving.","hint":"Check `crabploy logs myapp`.","last_logs":["listening on 8080"]}}

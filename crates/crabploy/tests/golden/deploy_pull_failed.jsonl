@@ -1,2 +1,3 @@
+{"build_mode":"pull","event":"mode","message":"▸ Image: pull ghcr.io/x/myapp:latest from the registry","steps":["pull","start","health","swap"]}
 {"event":"pull","status":"started"}
 {"ok":false,"error":{"code":"pull_failed","message":"could not pull ghcr.io/x/myapp:nope: not found","hint":"Check the image name and tag. The previous version is still serving."}}

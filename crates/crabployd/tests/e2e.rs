@@ -132,9 +132,7 @@ async fn the_whole_flow_with_the_real_binaries() {
     let (app, host) = (unique("e2e"), format!("{}.test", unique("e2e")));
     std::fs::write(
         work.join("crabploy.toml"),
-        format!(
-            "name = \"{app}\"\nimage = \"{IMAGE}\"\ndomain = \"{host}\"\nenv_names_from = \".env.schema\"\nprotected = true\n"
-        ),
+        format!("name = \"{app}\"\nimage = \"{IMAGE}\"\ndomain = \"{host}\"\nprotected = true\n"),
     )
     .unwrap();
     std::fs::write(work.join(".env.schema"), "# @required\nGREETING=\nCOLOR=\n").unwrap();
