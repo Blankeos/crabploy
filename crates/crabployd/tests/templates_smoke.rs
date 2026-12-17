@@ -204,7 +204,8 @@ async fn native_templates_deploy_and_answer_http() {
     for name in &names {
         let work = root.join("work").join(name);
         copy_dir(&templates_dir.join(name), &work);
-        let host = format!("{name}.test");
+        // a real top-level domain: some apps validate emails built from it (directus rejects `.test`)
+        let host = format!("{name}.example.com");
         let run = |args: Vec<String>| {
             let cli = cli.clone();
             let work = work.clone();
