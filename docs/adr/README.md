@@ -54,6 +54,7 @@ What we didn't pick, and why.
 | 0021 | Conformance tests from existing proxies (kamal-proxy, Haloy) | ✅ |
 | 0022 | Native templates; no Haloy importer | ✅ |
 | 0023 | Generated domains (wildcard DNS) | ✅ HTTP; 🟡 TLS unverified |
+| 0024 | Optional web dashboard: a static client-side SPA on the existing API (after milestone 1) | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

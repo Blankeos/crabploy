@@ -10,7 +10,7 @@ Dokploy is a good model for how a deploy tool should feel, but not for its weigh
 🎯 **It should feel like Dokploy, but CLI-first.**
 - 🤖 Agent-friendly by default: predictable output, `--json` everywhere, non-interactive flags, clear exit codes and errors that say what to do next.
 - ✨ Few commands, good defaults, short output. One obvious way to do each thing.
-- 🖥️ A **dashboard/UI is not a v1 goal.** If it ever comes, it stays thin and sits on the same API as the CLI (nothing the UI can do that the CLI can't).
+- 🖥️ A **dashboard/UI is not a v1 goal.** If it ever comes, it stays thin and sits on the same API as the CLI (nothing the UI can do that the CLI can't). The shape is recorded in [ADR 0024](0024-optional-web-dashboard-static-spa.md).
 
 ### 🚫 What we will NOT build
 - Platform-as-a-product extras: teams/orgs billing, marketplaces, usage analytics, "insights" dashboards.
