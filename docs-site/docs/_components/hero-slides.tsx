@@ -576,7 +576,11 @@ export function Slides() {
     let visible = false
     let run = 0
     let hold: number | undefined
-    let tick: number | undefined
+    // Playing is gated by being on screen: nothing runs until the show is about 40 % in view (and nothing runs again once it
+    // is out of view or the tab is hidden); it then carries on where it stopped.
+    let started = false // the show has been started (by scrolling to it, or by a control)
+    let paused = false
+    let pausedAt = 0
     let touching = false
     let hovering = false
     let lastUser = 0
@@ -591,7 +595,26 @@ export function Slides() {
     let fx = 0
     let moving = false // a window is opening or panning right now
     const fxAnims: Animation[] = []
-    const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
+    // Every wait of the show goes through here, so the whole show can be paused (the remaining time is kept) and resumed.
+    type Timer = { ms: number; start: number; h: number | undefined; r: () => void; keep: boolean }
+    const timers = new Set<Timer>()
+    const later = (ms: number, keep: boolean) =>
+      new Promise<void>((res) => {
+        const t: Timer = { ms, start: performance.now(), h: undefined, keep, r: () => (timers.delete(t), res()) }
+        timers.add(t)
+        if (!paused) t.h = window.setTimeout(t.r, ms)
+      })
+    /** An effect's wait: it is never cut short by finishing a step (the effects guard themselves with `fx`). */
+    const sleep = (ms: number) => later(ms, true)
+    /** A step's own wait: finishing the step drops it. */
+    const wait = (ms: number) => later(ms, false)
+    const clearWaits = () => {
+      for (const t of [...timers])
+        if (!t.keep) {
+          window.clearTimeout(t.h)
+          timers.delete(t)
+        }
+    }
     const cancelFx = () => {
       fx++
       moving = false
@@ -644,29 +667,34 @@ export function Slides() {
     }
 
     const steps = (s: HTMLElement) => Array.from(s.querySelectorAll<HTMLElement>("[data-t],[data-o]"))
-    const wait = (ms: number) =>
-      new Promise<void>((r) => {
-        tick = window.setTimeout(r, ms)
-      })
 
     /**
      * A session that grows line by line scrolls like a real terminal: every new line (or wrapped row of a typed line) moves
      * the whole content up by that much, smoothly (a short ease-out), so older lines, the command included, slide off the top.
      * There is nothing sticky: the command is an ordinary row.
      */
+    /** Marks a scrolled terminal (the soft fade at its top edge is an overlay on the frame, not a mask on the scrolling box). */
+    const markScrolled = (b: HTMLElement, on: boolean) => {
+      b.classList.toggle("is-scrolled", on)
+      b.closest(".sl-frame")?.classList.toggle("is-scrolled", on)
+    }
     const scrollAnims = new WeakMap<HTMLElement, number>()
+    const scrollTargets = new Map<HTMLElement, number>() // the terminals that are scrolling right now, and where to
     const stopScroll = (b: HTMLElement) => {
       const raf = scrollAnims.get(b)
       if (raf) cancelAnimationFrame(raf)
       scrollAnims.delete(b)
+      scrollTargets.delete(b)
     }
     const scrollTo = (b: HTMLElement, target: number, ms?: number) => {
       stopScroll(b)
+      scrollTargets.set(b, target)
       const from = b.scrollTop
       const dist = target - from
       if (reduced || Math.abs(dist) < 0.5) {
+        scrollTargets.delete(b)
         b.scrollTop = target
-        b.classList.toggle("is-scrolled", b.scrollTop > 2)
+        markScrolled(b, b.scrollTop > 2)
         return
       }
       const t0 = performance.now()
@@ -676,9 +704,12 @@ export function Slides() {
         const k = Math.max(0, Math.min(1, (now - t0) / dur)) // a frame's timestamp can be a hair before t0
         const e = 1 - Math.pow(1 - k, 3) // ease-out
         b.scrollTop = from + dist * e
-        b.classList.toggle("is-scrolled", b.scrollTop > 2)
+        markScrolled(b, b.scrollTop > 2)
         if (k < 1) scrollAnims.set(b, requestAnimationFrame(step))
-        else scrollAnims.delete(b)
+        else {
+          scrollAnims.delete(b)
+          scrollTargets.delete(b)
+        }
       }
       scrollAnims.set(b, requestAnimationFrame(step))
     }
@@ -704,7 +735,7 @@ export function Slides() {
       // A following session (the wizard) is a plain terminal: it rests on its end, the older lines (the command included) above.
       if (b.hasAttribute("data-follow")) {
         if (!scrollAnims.has(b)) b.scrollTop = b.scrollHeight
-        b.classList.toggle("is-scrolled", b.scrollTop > 2)
+        markScrolled(b, b.scrollTop > 2)
         return
       }
       b.scrollTop = b.scrollHeight
@@ -715,12 +746,12 @@ export function Slides() {
           if (inContent < b.scrollTop + 6) b.scrollTop = Math.max(0, inContent - 6)
         }
       }
-      b.classList.toggle("is-scrolled", b.scrollTop > 2)
+      markScrolled(b, b.scrollTop > 2)
     }
 
     const finish = (s: HTMLElement) => {
       run++
-      window.clearTimeout(tick)
+      clearWaits()
       for (const e of steps(s)) {
         if (e.dataset.t !== undefined) e.textContent = e.dataset.t
         if (e.dataset.steps) {
@@ -728,13 +759,14 @@ export function Slides() {
           if (code) code.textContent = e.dataset.steps.split("|").pop() ?? ""
         }
         e.classList.remove("is-typing", "is-hid", "is-in", "is-beat", "is-pasted")
+        e.closest(".sl-cmdrow")?.classList.remove("is-flash")
       }
       s.classList.remove("is-playing")
       const fb = s.querySelector<HTMLElement>("[data-follow]")
       if (fb) {
         stopScroll(fb)
         fb.scrollTop = fb.scrollHeight
-        fb.classList.toggle("is-scrolled", fb.scrollTop > 2)
+        markScrolled(fb, fb.scrollTop > 2)
       }
       if (s.dataset.slide === "config") {
         // The config step rests on the finished file: the editor and the terminal are put away.
@@ -752,7 +784,7 @@ export function Slides() {
     /** Autoplay: when the current step is finished and nobody is holding it, move to the next after a short rest. */
     const schedule = () => {
       window.clearTimeout(hold)
-      if (reduced || !visible || touching || hovering) return
+      if (reduced || !visible || paused || document.hidden || touching || hovering) return
       if (slides[idx].classList.contains("is-playing")) return
       const sinceUser = Date.now() - lastUser
       const delay = Math.max(holdFor(slides[idx]), IDLE - sinceUser)
@@ -766,7 +798,7 @@ export function Slides() {
      */
     const playConfig = async (s: HTMLElement) => {
       const my = ++run
-      window.clearTimeout(tick)
+      clearWaits()
       const cfg = s.querySelector<HTMLElement>(".sl-cfg")!
       const cmd = s.querySelector<HTMLElement>(".sl-cfg__term [data-t]")!
       const bar = s.querySelector<HTMLElement>(".sl-nbar")!
@@ -853,7 +885,7 @@ export function Slides() {
     const play = async (s: HTMLElement, startDelay = 0) => {
       if (s.dataset.slide === "config" && !reduced) return playConfig(s)
       const my = ++run
-      window.clearTimeout(tick)
+      clearWaits()
       const list = steps(s)
       for (const e of list) {
         e.classList.remove("is-in", "is-beat", "is-pasted")
@@ -864,7 +896,7 @@ export function Slides() {
       if (fb) {
         stopScroll(fb)
         fb.scrollTop = 0
-        fb.classList.remove("is-scrolled")
+        markScrolled(fb, false)
       }
       s.classList.add("is-playing")
       const rnd = seeded(`${s.dataset.slide}:lines`)
@@ -886,6 +918,10 @@ export function Slides() {
             e.classList.remove("is-beat")
             e.textContent = text
             e.classList.add("is-pasted")
+            const row = e.closest(".sl-cmdrow")
+            row?.classList.remove("is-flash")
+            if (row) void (row as HTMLElement).offsetWidth // restart the flash
+            row?.classList.add("is-flash")
             follow(s, e)
             await wait(130)
             if (my !== run) return false
@@ -1107,7 +1143,10 @@ export function Slides() {
     }
 
     const go = (i: number, user = false) => {
-      if (user) lastUser = Date.now()
+      if (user) {
+        lastUser = Date.now()
+        started = true
+      }
       window.clearTimeout(hold)
       // A tap in the middle of a move finishes that move at once (no swallowed taps), then goes on from there.
       const wasMoving = moving
@@ -1247,23 +1286,103 @@ export function Slides() {
       if (Math.abs(dx) > 48 && Math.abs(dy) < 40) go(dx < 0 ? idx + 1 : idx - 1, true)
     })
 
-    // Only animate while it is on screen. Out of view it rests on the finished state.
-    show(0)
-    const onScreen = (entries: IntersectionObserverEntry[]) => {
-      const on = entries.some((x) => x.isIntersecting && x.intersectionRatio >= 0.2)
-      if (on === visible) return
-      visible = on
-      if (on) {
-        if (!reduced) go(idx)
-      } else {
-        window.clearTimeout(hold)
-        cancelFx()
-        show(idx)
-        finish(slides[idx])
+    /**
+     * Nothing plays until the show is about 40 % in view: before that the first step is an idle terminal (a blinking cursor
+     * on an empty prompt), nothing types and no timer runs. Out of view (under 15 %) or in a hidden tab everything pauses
+     * (typing, timers, scrolling, transitions) and it carries on where it stopped when it comes back; after more than 30 s away
+     * it starts again from the first step.
+     */
+    const idleFrame = (s: HTMLElement) => {
+      const list = steps(s)
+      for (const e of list) {
+        e.classList.remove("is-in", "is-beat", "is-pasted", "is-typing")
+        if (e.dataset.t !== undefined) e.textContent = ""
+        else e.classList.add("is-hid")
+      }
+      list.find((e) => e.dataset.t !== undefined)?.classList.add("is-typing", "is-beat")
+      const fb = s.querySelector<HTMLElement>("[data-follow]")
+      if (fb) {
+        stopScroll(fb)
+        fb.scrollTop = 0
+        markScrolled(fb, false)
       }
     }
-    const io = new IntersectionObserver(onScreen, { threshold: [0, 0.2, 0.6] })
+    let heldAnims: Animation[] = []
+    const pauseAll = () => {
+      if (paused) return
+      paused = true
+      pausedAt = Date.now()
+      window.clearTimeout(hold)
+      const now = performance.now()
+      for (const t of timers) {
+        window.clearTimeout(t.h)
+        t.h = undefined
+        t.ms = Math.max(0, t.ms - (now - t.start))
+      }
+      // The animations (effects, twists, the blinking cursor) hold where they are; a scroll settles on its end.
+      heldAnims = el.getAnimations({ subtree: true }).filter((a) => a.playState === "running")
+      for (const a of heldAnims) a.pause()
+      for (const [b, to] of [...scrollTargets]) {
+        stopScroll(b)
+        b.scrollTop = to
+      }
+    }
+    const resumeAll = () => {
+      if (!paused) return
+      paused = false
+      const now = performance.now()
+      for (const t of timers) {
+        t.start = now
+        t.h = window.setTimeout(t.r, t.ms)
+      }
+      for (const a of heldAnims.splice(0)) {
+        try {
+          a.play()
+        } catch {
+          /* the animation is gone */
+        }
+      }
+      schedule()
+    }
+    /** Back to the very beginning: the first step, from its first frame. */
+    const restart = () => {
+      for (const t of [...timers]) {
+        window.clearTimeout(t.h)
+        timers.delete(t)
+      }
+      for (const a of heldAnims.splice(0)) a.cancel()
+      paused = false
+      cancelFx()
+      show(0)
+      idleFrame(slides[0])
+      go(0)
+    }
+    const sync = () => {
+      if (reduced || !started) return
+      const should = visible && !document.hidden
+      if (should && paused) {
+        if (Date.now() - pausedAt > 30000) restart()
+        else resumeAll()
+      } else if (!should && !paused) pauseAll()
+    }
+    show(0)
+    if (!reduced) idleFrame(slides[0])
+    const onScreen = (entries: IntersectionObserverEntry[]) => {
+      const e = entries[entries.length - 1]
+      const ratio = e.isIntersecting ? e.intersectionRatio : 0
+      if (ratio >= 0.4) {
+        visible = true
+        if (!started && !reduced) {
+          started = true
+          go(0)
+          return
+        }
+      } else if (ratio < 0.15) visible = false
+      sync()
+    }
+    const io = new IntersectionObserver(onScreen, { threshold: [0, 0.15, 0.4] })
     io.observe(stage)
+    document.addEventListener("visibilitychange", sync)
     window.addEventListener("resize", () => fit(slides[idx]))
     document.fonts?.ready.then(() => fit(slides[idx]))
     if (reduced) finish(slides[0])
@@ -1367,10 +1486,13 @@ export const slidesCss = `
 /* frames */
 .sl-stage { --sl-h: 24.5rem; }
 @media (min-width: 640px) { .sl-stage { --sl-h: 23rem; } }
-.sl-frame { position: relative; max-width: 46rem; margin: 0 auto; border-radius: 18px; overflow: hidden; background: var(--term); color: var(--term-ink); text-align: left; box-shadow: 0 18px 40px -26px rgba(36, 26, 19, 0.55); height: var(--sl-h); }
+.sl-frame { position: relative; isolation: isolate; max-width: 46rem; margin: 0 auto; border-radius: 18px; overflow: hidden; background: var(--term); color: var(--term-ink); text-align: left; box-shadow: 0 18px 40px -26px rgba(36, 26, 19, 0.55); height: var(--sl-h); }
 .sl-frame--term { display: flex; flex-direction: column; }
 .sl-frame--term .sl-body { flex: 1; min-height: 0; overflow: hidden; }
-.sl-body.is-scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem); mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem); }
+/* The soft fade at the top edge of a scrolled terminal is an overlay on the frame (never a mask on the scrolling box: iOS Safari
+   repaints a masked scroll container blank while the page scrolls). */
+.sl-frame::after { content: ""; position: absolute; left: 0; right: 0; top: 2.9rem; height: 1.6rem; pointer-events: none; opacity: 0; background: linear-gradient(to bottom, var(--term), transparent); transition: opacity 0.2s; z-index: 2; }
+.sl-frame.is-scrolled::after { opacity: 1; }
 :is(.dark) .sl-frame { box-shadow: 0 0 0 1px var(--line); }
 .sl-chrome { --slot: 5.9rem; display: grid; grid-template-columns: var(--slot) 1fr var(--slot); align-items: center; height: 2.9rem; padding: 0 0.7rem 0 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.09); flex: none; }
 @media (max-width: 560px) { .sl-chrome { --slot: 2rem; grid-template-columns: 4rem 1fr var(--slot); } }
@@ -1401,8 +1523,9 @@ export const slidesCss = `
 .sl-body[data-follow] { scroll-behavior: auto; }
 .sl-body[data-follow] .sl-out code { padding-left: 2ch; text-indent: -2ch; }
 /* a pasted line: the cursor blinks on the empty prompt, then the text lands all at once with a quick flash */
-.sl-cmd.is-pasted { animation: sl-paste 0.36s ease-out 1 both; border-radius: 4px; }
-@keyframes sl-paste { 0% { background: rgba(224, 103, 75, 0.45); } 100% { background: rgba(224, 103, 75, 0); } }
+.sl-cmdrow { position: relative; }
+.sl-cmdrow.is-flash::before { content: ""; position: absolute; inset: 0 0 0 1.5rem; border-radius: 4px; background: rgba(224, 103, 75, 0.45); pointer-events: none; animation: sl-paste 0.36s ease-out 1 both; }
+@keyframes sl-paste { 0% { opacity: 1; } 100% { opacity: 0; } }
 .sl-done { align-items: flex-start; gap: 0.45rem; margin-top: 0.2rem; padding-left: 0; }
 .sl-done .cp-i { margin-top: 0.28em; flex: none; }
 .sl-idle { margin-top: 0.25rem; }
