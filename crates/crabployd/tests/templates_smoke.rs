@@ -223,14 +223,16 @@ async fn native_templates_deploy_and_answer_http() {
             status: None,
             note: String::new(),
         };
-        let (c, out, err) = run(vec![
-            "env".into(),
-            "init".into(),
-            "--set".into(),
-            format!("DOMAIN={host}"),
-            "--yes".into(),
-        ])
-        .await;
+        let mut init: Vec<String> = vec!["env".into(), "init".into(), "--set".into(), format!("DOMAIN={host}")];
+        // other required inputs (a second public hostname, for example) get their own test hostname
+        for key in required_inputs(&work) {
+            if key != "DOMAIN" {
+                init.push("--set".into());
+                init.push(format!("{key}={}.{host}", key.to_lowercase().replace('_', "-")));
+            }
+        }
+        init.push("--yes".into());
+        let (c, out, err) = run(init).await;
         if c != 0 && work.join("vars.toml").exists() {
             o.note = format!("env init failed: {out} {err}");
         } else {
@@ -324,4 +326,25 @@ async fn native_templates_deploy_and_answer_http() {
         }
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The names of the inputs a template's `vars.toml` marks as required (all inputs are required unless
+/// they say `required = false`).
+fn required_inputs(template: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(template.join("vars.toml")) else {
+        return Vec::new();
+    };
+    let Ok(doc) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let Some(inputs) = doc.get("inputs").and_then(|v| v.as_table()) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = inputs
+        .iter()
+        .filter(|(_, v)| v.get("required").and_then(|r| r.as_bool()).unwrap_or(true))
+        .map(|(k, _)| k.clone())
+        .collect();
+    keys.sort();
+    keys
 }
