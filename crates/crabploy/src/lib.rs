@@ -5,6 +5,7 @@
 
 pub mod account;
 pub mod appfile;
+pub mod backup_cmd;
 pub mod cfg;
 pub mod cli;
 #[cfg(test)]

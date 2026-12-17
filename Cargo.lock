@@ -643,6 +643,7 @@ dependencies = [
 name = "crabploy"
 version = "0.0.1"
 dependencies = [
+ "age",
  "bytes",
  "clap",
  "crabploy-types",

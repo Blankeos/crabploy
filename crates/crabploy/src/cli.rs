@@ -111,6 +111,13 @@ pub enum Command {
         #[arg(long, value_name = "LABEL")]
         preview: Option<String>,
     },
+    /// Encrypted off-server backups of the server state and of your databases (admin only).
+    Backup {
+        #[command(subcommand)]
+        action: BackupAction,
+    },
+    /// Put data back from a backup: one service, or --all after rebuilding a server.
+    Restore(RestoreArgs),
     /// Remove the previews that have expired. The server does this by itself when they expire;
     /// this does it now. Nothing that is not a preview is ever removed.
     Cleanup {
@@ -188,6 +195,88 @@ pub enum KeyAction {
 }
 
 #[derive(Subcommand)]
+pub enum BackupAction {
+    /// Set up backups: make a key pair here, point the server at your bucket, run the first backup.
+    Init(BackupInitArgs),
+    /// Back up now.
+    Now {
+        /// Only the server state.
+        #[arg(long)]
+        state_only: bool,
+        /// Only application data.
+        #[arg(long)]
+        data_only: bool,
+        /// Only this app's data.
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// List the settings and the backups in the bucket.
+    Ls,
+    /// Download the newest backups and check that they decrypt (needs your identity file).
+    Verify {
+        /// The identity file `crabploy backup init` wrote.
+        #[arg(long, short = 'i', value_name = "FILE")]
+        identity: PathBuf,
+    },
+}
+
+#[derive(Args)]
+pub struct BackupInitArgs {
+    /// S3 endpoint, e.g. https://<account>.r2.cloudflarestorage.com
+    #[arg(long)]
+    pub endpoint: String,
+    #[arg(long)]
+    pub bucket: String,
+    #[arg(long, default_value = "auto")]
+    pub region: String,
+    /// Key prefix in the bucket (default crabploy/<server host>).
+    #[arg(long)]
+    pub prefix: Option<String>,
+    #[arg(long, env = "CRABPLOY_BACKUP_ACCESS_KEY", hide_env_values = true)]
+    pub access_key: Option<String>,
+    #[arg(long, env = "CRABPLOY_BACKUP_SECRET_KEY", hide_env_values = true)]
+    pub secret_key: Option<String>,
+    /// Where to write the new identity file.
+    #[arg(long, value_name = "FILE", default_value = "crabploy-backup-identity.txt")]
+    pub identity_file: PathBuf,
+    /// Use the key in --identity-file instead of making a new one.
+    #[arg(long)]
+    pub reuse_identity: bool,
+    /// Also encrypt to this age public key (age1...), for example one kept by someone else.
+    #[arg(long, value_name = "AGE1...")]
+    pub recipient: Vec<String>,
+    /// Hours between backups.
+    #[arg(long, default_value_t = 24)]
+    pub interval_hours: u64,
+    #[arg(long, default_value_t = 7)]
+    pub keep_daily: u32,
+    #[arg(long, default_value_t = 4)]
+    pub keep_weekly: u32,
+    /// Address the bucket as bucket.endpoint instead of endpoint/bucket.
+    #[arg(long)]
+    pub virtual_host: bool,
+    /// Save the settings but do not run a backup yet.
+    #[arg(long)]
+    pub no_run: bool,
+}
+
+#[derive(Args)]
+pub struct RestoreArgs {
+    /// The service to restore (its app name).
+    pub app: Option<String>,
+    /// Rebuild a whole server: start every service from its stored definition, restore each
+    /// one's data, then start the rest.
+    #[arg(long)]
+    pub all: bool,
+    /// Restore from this backup object instead of the newest (see `crabploy backup ls`).
+    #[arg(long)]
+    pub key: Option<String>,
+    /// The identity file `crabploy backup init` wrote.
+    #[arg(long, short = 'i', value_name = "FILE")]
+    pub identity: PathBuf,
+}
+
+#[derive(Subcommand)]
 pub enum ContextAction {
     Ls,
     Use { name: String },
@@ -258,6 +347,8 @@ pub async fn run(args: Vec<String>) -> i32 {
         }
         Command::Context { action } => context(&out, &store, action),
         Command::Env { action } => env_cmd(&out, action),
+        Command::Backup { action } => crate::backup_cmd::backup(&cli, &out, &store, action).await,
+        Command::Restore(a) => crate::backup_cmd::restore(&cli, &out, &store, a).await,
         _ => with_api(&cli, &out, &store).await,
     }
 }
@@ -327,6 +418,8 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Key { .. }
         | Command::Audit { .. }
         | Command::Context { .. }
+        | Command::Backup { .. }
+        | Command::Restore(_)
         | Command::Env { .. } => {
             unreachable!("handled before")
         }
