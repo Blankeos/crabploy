@@ -262,6 +262,7 @@ UNIT
       say "  $inst_line && $cli login https://$host --token $key"
     fi
     say ""
+    say "Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>"
   else
     say ""
     say "The setup code and key were shown when this server was first set up and are not printed again."

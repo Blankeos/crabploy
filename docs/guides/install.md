@@ -47,7 +47,7 @@ What the installer checks, in order: it runs as root on Linux (amd64 or arm64) w
 
 ## 💻 Client (laptop or CI)
 
-Install `crabploy`, then log in to your server. The server installer prints this as one line with your server address and the one-time setup code filled in; the login asks you to choose the first admin's username and password:
+Install `crabploy`, then log in to your server. The server installer prints this as one line with your server address and the one-time setup code filled in; the login asks you to choose the first admin's username and password: Logging in saves the server as a *profile* on your machine, named after its host; log in to more servers the same way, list them with `crabploy profiles` and switch with `crabploy use <name>` (or pick one per command with `--server <host>`).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh \

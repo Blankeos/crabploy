@@ -380,20 +380,20 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
         "server B is unaffected"
     );
 
-    // clean up the containers we made
-    for (name, extra) in [(&app_b, vec![]), (&app_a, vec!["--server", &host_a])] {
-        let ci_tok = if extra.is_empty() {
-            b.key.clone()
-        } else {
-            a.key.clone()
-        };
-        let url = if extra.is_empty() { &url_b } else { &url_a };
-        let o = ci.run(
-            &[("CRABPLOY_SERVER", url), ("CRABPLOY_TOKEN", &ci_tok)],
-            "",
-            &["destroy", name, "--yes", "--json"],
-        );
-        assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    // clean up the containers we made (A's bootstrap key is retired, since an admin exists there)
+    for name in [&app_a, &app_b] {
+        let ids = Command::new("docker")
+            .args([
+                "ps",
+                "-aq",
+                "--filter",
+                &format!("label=crabploy.app={name}"),
+            ])
+            .output()
+            .unwrap();
+        for id in String::from_utf8_lossy(&ids.stdout).split_whitespace() {
+            let _ = Command::new("docker").args(["rm", "-f", id]).output();
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

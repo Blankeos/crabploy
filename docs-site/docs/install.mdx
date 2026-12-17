@@ -45,7 +45,7 @@ curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh
 crabploy login https://deploy.example.com --code <setup-code>
 ```
 
-The server installer prints this as one line with your address and code filled in. There is no uninstall command: delete the `crabploy` binary and, to forget saved servers, the config folder `~/.config/crabploy`.
+The server installer prints this as one line with your address and code filled in. Logging in is also how a server is added: log in to as many as you like, list them with `crabploy profiles`, and switch with `crabploy use <name>`. There is no uninstall command: delete the `crabploy` binary and, to forget saved servers, the config folder `~/.config/crabploy`.
 
 > [!WARNING]
 > Piping a script into a shell trusts that script. Each installer is a short readable file, checks its download against a checksum, and accepts `--version` to pin a release. Read it first if you prefer.
