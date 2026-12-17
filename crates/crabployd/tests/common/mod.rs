@@ -333,6 +333,10 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         entrypoint: None,
         volumes: Vec::new(),
         strategy: Default::default(),
+        group: String::new(),
+        service: String::new(),
+        kind: "app".into(),
+        files: Vec::new(),
     }
 }
 

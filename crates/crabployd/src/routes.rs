@@ -179,6 +179,8 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 deploy_id: deploy.as_ref().map(|d| d.id.clone()).unwrap_or_default(),
                 image: deploy.as_ref().map(|d| d.image.clone()).unwrap_or_default(),
                 health,
+                group: app.spec.group.clone(),
+                service: app.spec.service.clone(),
                 since: deploy
                     .and_then(|d| d.live_since)
                     .map(rfc3339)
@@ -346,7 +348,21 @@ async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response
                 .await;
         }
     }
-    match state.store.delete_app(app) {
+    let deleted = state.store.delete_app(app);
+    // the last service of a multi-service app takes its private network with it
+    if !row.spec.group.is_empty()
+        && state
+            .store
+            .list_group(&row.spec.group)
+            .map(|l| l.is_empty())
+            .unwrap_or(false)
+    {
+        let _ = state
+            .docker
+            .remove_network(&crabploy_types::network_name(&row.spec.group))
+            .await;
+    }
+    match deleted {
         Ok(_) => json(StatusCode::OK, &serde_json::json!({"ok": true, "app": app})),
         Err(e) => internal(e),
     }

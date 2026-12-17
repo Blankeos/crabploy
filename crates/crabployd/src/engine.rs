@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use crabploy_proxy::health::probe_mode;
 use crabploy_types::{
-    code, parse_volume, volume_name, AppSpec, DeployOk, ErrorBody, Event, RegistryAuth, Strategy,
-    StreamLine,
+    code, network_name, parse_volume, volume_name, AppSpec, DeployOk, ErrorBody, Event,
+    RegistryAuth, Strategy, StreamLine,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::docker::{ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_KIND};
+use crate::docker::{ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND};
 use crate::state::State;
 use crate::store::{DeployRow, StoreError};
 use crate::util::new_deploy_id;
@@ -101,7 +101,22 @@ pub async fn run_deploy(
         .hint("Wait for it to finish, then deploy again.")
     })?;
     state.docker.ping().await.map_err(docker_err)?;
-    state.docker.ensure_network().await.map_err(docker_err)?;
+    state
+        .docker
+        .ensure_network(&network_name(&spec.group))
+        .await
+        .map_err(docker_err)?;
+
+    // A database that has not changed is left alone: restarting it on every deploy of the app
+    // next to it would be downtime for nothing.
+    if let Some(ok) = unchanged_database(state, &input).await {
+        emit(
+            tx,
+            Event::new("unchanged", "skipped")
+                .message(format!("{} has not changed and is running", spec.name)),
+        );
+        return Ok(ok);
+    }
 
     state.store.upsert_app(spec).map_err(store_err)?;
     let id = new_deploy_id();
@@ -122,6 +137,35 @@ pub async fn run_deploy(
             Err(err)
         }
     }
+}
+
+/// For `kind = "database"`: the live deploy already has this exact image, definition and
+/// environment and its container runs. Returns the answer to give instead of redeploying.
+async fn unchanged_database(state: &Arc<State>, input: &DeployInput) -> Option<DeployOk> {
+    let spec = &input.spec;
+    if spec.kind != "database" {
+        return None;
+    }
+    let app = state.store.get_app(&spec.name).ok().flatten()?;
+    let live = state.store.get_deploy(app.live_deploy.as_ref()?).ok()??;
+    let container = live.container.as_ref()?;
+    let running = state
+        .docker
+        .inspect(container, &network_name(&spec.group))
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|i| i.running && !i.restarting);
+    (running && live.spec == *spec && live.image == input.image_ref && live.env == input.env).then(
+        || DeployOk {
+            ok: true,
+            app: spec.name.clone(),
+            deploy_id: live.id.clone(),
+            image: live.image.clone(),
+            url: None,
+            previous: None,
+        },
+    )
 }
 
 async fn attempt(
@@ -200,6 +244,14 @@ async fn attempt(
     labels.insert(LABEL_APP.to_owned(), spec.name.clone());
     labels.insert(LABEL_DEPLOY.to_owned(), id.to_owned());
     labels.insert(LABEL_KIND.to_owned(), "app".to_owned());
+    if !spec.group.is_empty() {
+        labels.insert(LABEL_GROUP.to_owned(), spec.group.clone());
+    }
+    let network = network_name(&spec.group);
+    let mut aliases = vec![spec.name.clone()];
+    if !spec.service.is_empty() && spec.service != spec.name {
+        aliases.push(spec.service.clone());
+    }
     let cname = format!("{}-{}", spec.name, id);
     let cid = state
         .docker
@@ -212,7 +264,8 @@ async fn attempt(
             cmd: spec.command.clone(),
             entrypoint: spec.entrypoint.clone(),
             binds,
-            aliases: vec![spec.name.clone()],
+            aliases,
+            network: network.clone(),
         })
         .await
         .map_err(|e| match e {
@@ -223,6 +276,19 @@ async fn attempt(
             ),
         })?;
     *container = Some(cid.clone());
+    if !spec.files.is_empty() {
+        state
+            .docker
+            .put_files(&cid, &spec.files)
+            .await
+            .map_err(|e| match e {
+                DockerError::Unavailable(_) => docker_err(e),
+                other => ErrorBody::new(
+                    code::START_FAILED,
+                    format!("could not place the app's files in the container: {other}"),
+                ),
+            })?;
+    }
     state.docker.start(&cid).await.map_err(|e| match e {
         DockerError::Unavailable(_) => docker_err(e),
         other => ErrorBody::new(
@@ -240,7 +306,11 @@ async fn attempt(
     let mut attempts = 0u32;
     let mut last_reason = String::from("no answer yet");
     let addr: SocketAddr = loop {
-        let info = state.docker.inspect(&cid).await.map_err(docker_err)?;
+        let info = state
+            .docker
+            .inspect(&cid, &network)
+            .await
+            .map_err(docker_err)?;
         let Some(info) = info else {
             return Err(unhealthy(
                 state,
@@ -469,11 +539,12 @@ pub async fn restore_on_start(state: &Arc<State>) -> Vec<String> {
             continue;
         };
         let Some(name) = &d.container else { continue };
-        match state.docker.inspect(name).await {
+        let net = network_name(&app.spec.group);
+        match state.docker.inspect(name, &net).await {
             Ok(Some(mut info)) => {
                 if !info.running && !info.restarting {
                     let _ = state.docker.start(name).await;
-                    if let Ok(Some(i)) = state.docker.inspect(name).await {
+                    if let Ok(Some(i)) = state.docker.inspect(name, &net).await {
                         info = i;
                     }
                 }

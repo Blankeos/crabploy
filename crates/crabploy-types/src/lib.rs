@@ -167,6 +167,130 @@ pub struct AppSpec {
     pub volumes: Vec<String>,
     #[serde(default)]
     pub strategy: Strategy,
+    /// The app this service belongs to, for a multi-service app. Empty for a single-service app.
+    /// Services of one group share a private network and reach each other by `service` name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// The service's name inside its group: the hostname the other services use for it. Empty
+    /// for a single-service app (its `name` is the hostname).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
+    /// `app` (default) or `database`. A database is protected by default and is left alone by a
+    /// deploy when nothing about it changed.
+    #[serde(default = "default_kind", skip_serializing_if = "is_default_kind")]
+    pub kind: String,
+    /// Files placed in the container before it starts (config files shipped with the app).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileMount>,
+}
+
+/// One file to place inside the container: its path, its content and its mode.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileMount {
+    /// Absolute path inside the container.
+    pub target: String,
+    /// Base64 of the file content.
+    pub content: String,
+    #[serde(default = "default_file_mode")]
+    pub mode: u32,
+}
+
+pub fn default_file_mode() -> u32 {
+    0o644
+}
+pub fn default_kind() -> String {
+    "app".into()
+}
+fn is_default_kind(k: &String) -> bool {
+    k == "app"
+}
+
+/// Most bytes of files one service may ship (decoded). Config files are small; this keeps a
+/// deploy request, which also lives in the store, small.
+pub const MAX_FILES_BYTES: usize = 2 * 1024 * 1024;
+
+/// The Docker network a group's services share. A single-service app uses the common one.
+pub fn network_name(group: &str) -> String {
+    if group.is_empty() {
+        "crabploy".to_owned()
+    } else {
+        format!("crabploy_{group}")
+    }
+}
+
+/// The name of a service's app: `<group>-<service>` with anything but letters and digits in the
+/// service name turned into a dash.
+pub fn service_app_name(group: &str, service: &str) -> String {
+    let clean: String = service
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("{group}-{}", clean.trim_matches('-'))
+}
+
+/// Minimal base64 (standard alphabet, padded). Only what shipping files needs.
+pub mod b64 {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub fn encode(data: &[u8]) -> String {
+        let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+        for c in data.chunks(3) {
+            let n = (c[0] as u32) << 16
+                | (*c.get(1).unwrap_or(&0) as u32) << 8
+                | *c.get(2).unwrap_or(&0) as u32;
+            out.push(T[(n >> 18) as usize & 63] as char);
+            out.push(T[(n >> 12) as usize & 63] as char);
+            out.push(if c.len() > 1 {
+                T[(n >> 6) as usize & 63] as char
+            } else {
+                '='
+            });
+            out.push(if c.len() > 2 {
+                T[n as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    pub fn decode(text: &str) -> Result<Vec<u8>, String> {
+        let bytes: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        if !bytes.len().is_multiple_of(4) {
+            return Err("base64: length is not a multiple of 4".into());
+        }
+        let val = |b: u8| -> Result<u32, String> {
+            match b {
+                b'A'..=b'Z' => Ok((b - b'A') as u32),
+                b'a'..=b'z' => Ok((b - b'a') as u32 + 26),
+                b'0'..=b'9' => Ok((b - b'0') as u32 + 52),
+                b'+' => Ok(62),
+                b'/' => Ok(63),
+                _ => Err(format!("base64: bad character {:?}", b as char)),
+            }
+        };
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        for (i, c) in bytes.chunks(4).enumerate() {
+            let last = i == bytes.len() / 4 - 1;
+            let pad = c.iter().rev().take_while(|b| **b == b'=').count();
+            if pad > 2 || (pad > 0 && !last) {
+                return Err("base64: bad padding".into());
+            }
+            let mut n = 0u32;
+            for (j, b) in c.iter().enumerate() {
+                n = n << 6 | if j >= 4 - pad { 0 } else { val(*b)? };
+            }
+            out.push((n >> 16) as u8);
+            if pad < 2 {
+                out.push((n >> 8) as u8);
+            }
+            if pad < 1 {
+                out.push(n as u8);
+            }
+        }
+        Ok(out)
+    }
 }
 
 pub fn default_port() -> u16 {
@@ -200,6 +324,58 @@ impl AppSpec {
         }
         if !self.volumes.is_empty() && self.strategy == Strategy::BlueGreen {
             return Err("an app with volumes must use strategy = \"recreate\": two copies cannot share one volume, so the old one has to stop first".into());
+        }
+        if !self.group.is_empty() {
+            validate_app_name(&self.group)?;
+        }
+        if !self.service.is_empty() {
+            let ok = self.service.len() <= 63
+                && self
+                    .service
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+                && self
+                    .service
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            if !ok {
+                return Err(format!(
+                    "invalid service name {:?}: use letters, digits, - _ . (at most 63)",
+                    self.service
+                ));
+            }
+        }
+        if self.kind != "app" && self.kind != "database" {
+            return Err(format!(
+                "kind must be \"app\" or \"database\", not {:?}",
+                self.kind
+            ));
+        }
+        let mut total = 0usize;
+        for f in &self.files {
+            if !f.target.starts_with('/')
+                || f.target.len() < 2
+                || f.target.split('/').any(|p| p == "..")
+                || f.target.contains('\0')
+            {
+                return Err(format!(
+                    "file target {:?} must be an absolute path inside the container",
+                    f.target
+                ));
+            }
+            if f.mode > 0o7777 {
+                return Err(format!("file {:?}: bad mode", f.target));
+            }
+            total += b64::decode(&f.content)
+                .map_err(|e| format!("file {:?}: {e}", f.target))?
+                .len();
+        }
+        if total > MAX_FILES_BYTES {
+            return Err(format!(
+                "the files of {} add up to {total} bytes; the limit is {MAX_FILES_BYTES}",
+                self.name
+            ));
         }
         for (what, argv) in [("command", &self.command), ("entrypoint", &self.entrypoint)] {
             if let Some(a) = argv {
@@ -362,6 +538,11 @@ pub struct AppStatus {
     pub deploy_id: String,
     pub image: String,
     pub health: Health,
+    /// The multi-service app this belongs to (empty for a single-service app).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
     /// RFC 3339 UTC, when the current deploy went live.
     pub since: String,
 }
@@ -480,6 +661,72 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"strategy\":\"recreate\""));
         assert_eq!(serde_json::from_str::<AppSpec>(&json).unwrap(), s);
+    }
+
+    #[test]
+    fn base64_roundtrips_and_rejects_garbage() {
+        for data in [
+            &b""[..],
+            b"a",
+            b"ab",
+            b"abc",
+            b"abcd",
+            &[0u8, 255, 128, 7, 7, 7, 200],
+        ] {
+            assert_eq!(b64::decode(&b64::encode(data)).unwrap(), data);
+        }
+        assert_eq!(b64::encode(b"hello"), "aGVsbG8=");
+        assert_eq!(
+            b64::decode("aGVs\nbG8=").unwrap(),
+            b"hello",
+            "whitespace is ignored"
+        );
+        for bad in ["abc", "a===", "ab=c", "ab!d", "=aaa"] {
+            assert!(b64::decode(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn groups_services_kinds_and_files_are_validated() {
+        let mut s: AppSpec = serde_json::from_str(
+            r#"{"name":"cms-web","image":"i","group":"cms","service":"web_1","kind":"database"}"#,
+        )
+        .unwrap();
+        assert!(s.validate().is_ok());
+        assert_eq!(network_name("cms"), "crabploy_cms");
+        assert_eq!(network_name(""), "crabploy");
+        assert_eq!(service_app_name("cms", "Events_DB"), "cms-events-db");
+        s.kind = "cache".into();
+        assert!(s.validate().is_err());
+        s.kind = "app".into();
+        s.service = "bad name".into();
+        assert!(s.validate().is_err());
+        s.service = "ok".into();
+        s.group = "Bad".into();
+        assert!(s.validate().is_err());
+        s.group = "cms".into();
+        let file = |target: &str, content: &str| FileMount {
+            target: target.into(),
+            content: content.into(),
+            mode: 0o644,
+        };
+        for bad in ["relative/x", "/", "/a/../b", "/a\0b"] {
+            s.files = vec![file(bad, "")];
+            assert!(s.validate().is_err(), "{bad:?}");
+        }
+        s.files = vec![file("/etc/x", "not base64!")];
+        assert!(s.validate().is_err());
+        s.files = vec![file(
+            "/etc/x",
+            &b64::encode(&vec![0u8; MAX_FILES_BYTES + 1]),
+        )];
+        assert!(s.validate().unwrap_err().contains("limit"));
+        s.files = vec![file("/etc/x", &b64::encode(b"ok"))];
+        assert!(s.validate().is_ok());
+        // an app without any of the new fields serializes exactly as before
+        let plain: AppSpec = serde_json::from_str(r#"{"name":"a","image":"i"}"#).unwrap();
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("group") && !json.contains("files") && !json.contains("kind"));
     }
 
     #[test]

@@ -31,8 +31,8 @@ async fn container_lifecycle_inspect_logs_labels() {
         return;
     };
     let busybox = std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into());
-    d.ensure_network().await.unwrap();
-    d.ensure_network().await.unwrap(); // idempotent
+    d.ensure_network("crabploy").await.unwrap();
+    d.ensure_network("crabploy").await.unwrap(); // idempotent
 
     d.pull(&busybox, None).await.unwrap();
     assert!(
@@ -58,6 +58,7 @@ async fn container_lifecycle_inspect_logs_labels() {
         entrypoint: None,
         binds: vec![],
         aliases: vec![],
+        network: "crabploy".into(),
         cmd: Some(vec![
             "sh".into(),
             "-c".into(),
@@ -71,7 +72,7 @@ async fn container_lifecycle_inspect_logs_labels() {
     // inspect: running with an IP on the crabploy network
     let mut info = None;
     for _ in 0..50 {
-        let i = d.inspect(&id).await.unwrap().unwrap();
+        let i = d.inspect(&id, "crabploy").await.unwrap().unwrap();
         if i.running && i.ip.is_some() {
             info = Some(i);
             break;
@@ -116,10 +117,10 @@ async fn container_lifecycle_inspect_logs_labels() {
     assert!(first.is_some());
 
     d.stop(&id, 1).await.unwrap();
-    assert!(!d.inspect(&id).await.unwrap().unwrap().running);
+    assert!(!d.inspect(&id, "crabploy").await.unwrap().unwrap().running);
     d.remove(&id).await.unwrap();
     assert!(
-        d.inspect(&id).await.unwrap().is_none(),
+        d.inspect(&id, "crabploy").await.unwrap().is_none(),
         "removed container is gone"
     );
     d.remove(&id).await.unwrap(); // removing twice is fine
@@ -132,4 +133,82 @@ async fn unreachable_docker_is_reported_as_unavailable() {
         d.ping().await,
         Err(crabployd::docker::DockerError::Unavailable(_))
     ));
+}
+
+/// Files are placed before the container starts, a group's services find each other by name on
+/// their own network, and removing the network works once nothing is attached.
+#[tokio::test]
+async fn files_are_placed_and_a_group_has_its_own_network() {
+    let Some(d) = docker_or_skip().await else {
+        return;
+    };
+    let busybox = std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into());
+    d.pull(&busybox, None).await.unwrap();
+    let suffix = crabployd::util::random_hex(3);
+    let network = format!("crabploy_it{suffix}");
+    d.ensure_network(&network).await.unwrap();
+
+    let mk = |name: &str, alias: &str, cmd: &str| ContainerSpec {
+        name: format!("crabploy-test-{name}-{suffix}"),
+        image: busybox.clone(),
+        env: BTreeMap::new(),
+        labels: BTreeMap::new(),
+        port: 3000,
+        entrypoint: None,
+        binds: vec![],
+        aliases: vec![alias.to_owned()],
+        network: network.clone(),
+        cmd: Some(vec!["sh".into(), "-c".into(), cmd.into()]),
+    };
+    // `server` serves /srv; the file is placed in a directory that does not exist in the image
+    let server = d
+        .create(&mk("srv", "server", "httpd -f -p 3000 -h /srv/www"))
+        .await
+        .unwrap();
+    d.put_files(
+        &server,
+        &[crabploy_types::FileMount {
+            target: "/srv/www/conf/hello.txt".into(),
+            content: crabploy_types::b64::encode(b"shipped with the app\n"),
+            mode: 0o640,
+        }],
+    )
+    .await
+    .unwrap();
+    d.start(&server).await.unwrap();
+    // `client` reaches it by the service name, over the group's network
+    let client = d
+        .create(&mk(
+            "cli",
+            "client",
+            "wget -q -O - http://server:3000/conf/hello.txt; sleep 30",
+        ))
+        .await
+        .unwrap();
+    d.start(&client).await.unwrap();
+    let mut logs = Vec::new();
+    for _ in 0..40 {
+        logs = d.logs_tail(&client, 10).await.unwrap();
+        if !logs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(logs, ["shipped with the app"], "client logs: {logs:?}");
+
+    // the group network is separate: the container has no address on the common one
+    let i = d.inspect(&server, &network).await.unwrap().unwrap();
+    assert!(i.ip.is_some());
+    assert!(d
+        .inspect(&server, "crabploy")
+        .await
+        .unwrap()
+        .unwrap()
+        .ip
+        .is_none());
+
+    d.remove(&client).await.unwrap();
+    d.remove(&server).await.unwrap();
+    d.remove_network(&network).await.unwrap();
+    d.remove_network(&network).await.unwrap(); // gone already: fine
 }

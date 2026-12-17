@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crabploy_types::{AppSpec, Strategy};
+use crabploy_types::{default_kind, service_app_name, AppSpec, FileMount, Strategy};
 use serde::Deserialize;
 
 /// `env` is either a list of variable NAMES whose values come from the environment, or a table
@@ -22,11 +22,55 @@ impl Default for EnvField {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+/// One service of a multi-service app, as written under `[services.<name>]`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceFile {
+    /// Image, with its tag if it has one: `postgres:17-alpine`.
+    pub image: String,
+    /// Public hostname. Leave it out for a service only the other services talk to.
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default = "crabploy_types::default_port")]
+    pub port: u16,
+    #[serde(default = "crabploy_types::default_health")]
+    pub health: String,
+    /// Default: true for `kind = "database"`, false otherwise.
+    #[serde(default)]
+    pub protected: Option<bool>,
+    #[serde(default)]
+    pub env: EnvField,
+    #[serde(default)]
+    pub env_names_from: Option<String>,
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    #[serde(default)]
+    pub entrypoint: Option<Vec<String>>,
+    /// `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship a file or a
+    /// directory from next to this crabploy.toml into the container.
+    #[serde(default)]
+    pub volumes: Vec<String>,
+    #[serde(default)]
+    pub strategy: Option<Strategy>,
+    /// Services that must be running and healthy before this one starts.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// `app` (default) or `database`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Several hosts or paths per service: not supported yet (reported as an error).
+    #[serde(default)]
+    pub routes: Option<toml::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AppFile {
     pub name: String,
-    pub image: String,
+    /// The one-service shorthand: `image` (and the keys below) at the top level. A file has
+    /// either this or `[services.*]` tables, not both.
+    #[serde(default)]
+    pub image: Option<String>,
     /// Public hostname. Leave it out for an internal app (a database, a worker).
     #[serde(default)]
     pub domain: String,
@@ -48,12 +92,23 @@ pub struct AppFile {
     pub command: Option<Vec<String>>,
     #[serde(default)]
     pub entrypoint: Option<Vec<String>>,
-    /// Named volumes, `name:/path[:ro]`.
+    /// Named volumes, `name:/path[:ro]` (or `./path:/path` to ship files).
     #[serde(default)]
     pub volumes: Vec<String>,
     /// `bluegreen` (default) or `recreate`. Apps with volumes default to `recreate`.
     #[serde(default)]
     pub strategy: Option<Strategy>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The multi-service form.
+    #[serde(default)]
+    pub services: BTreeMap<String, ServiceFile>,
+    /// Descriptions of what a template needs from the person deploying it; `crabploy env init`
+    /// reads them (`vars.toml` has the same tables). Not used when deploying.
+    #[serde(default)]
+    pub inputs: Option<toml::Value>,
+    #[serde(default)]
+    pub generate: Option<toml::Value>,
 }
 
 /// Expand `${VAR}` and `${VAR:-default}`; `$${X}` is a literal `${X}`. Names of variables that
@@ -108,6 +163,52 @@ pub fn interpolate(
     Ok(out)
 }
 
+/// One service, ready to send: its definition, the tag to deploy, and its environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedService {
+    /// The key under `[services.*]`, or the app name for the one-service form.
+    pub key: String,
+    pub spec: AppSpec,
+    /// The tag written in `image` (`@sha256:...` for a digest); empty when there is none and the
+    /// `--tag` option applies.
+    pub tag: String,
+    pub env: BTreeMap<String, String>,
+    /// Names listed in the schema file but not set: skipped.
+    pub env_not_set: Vec<String>,
+}
+
+/// Everything `crabploy deploy` will do, in the order it will do it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub app: String,
+    /// True for the `[services.*]` form: the services share a private network.
+    pub grouped: bool,
+    /// Dependencies first.
+    pub services: Vec<PlannedService>,
+    /// Variables that are needed but not set, across all services.
+    pub missing: Vec<String>,
+}
+
+/// `postgres:17-alpine` -> (`postgres`, `17-alpine`); `x/y@sha256:ab` -> (`x/y`, `@sha256:ab`);
+/// `localhost:5000/y` -> (`localhost:5000/y`, ``).
+pub fn split_image_tag(image: &str) -> (String, String) {
+    if let Some((name, digest)) = image.split_once('@') {
+        return (name.to_owned(), format!("@{digest}"));
+    }
+    match image.rsplit_once(':') {
+        Some((name, tag)) if !tag.contains('/') => (name.to_owned(), tag.to_owned()),
+        _ => (image.to_owned(), String::new()),
+    }
+}
+
+fn merge_missing(into: &mut Vec<String>, names: impl IntoIterator<Item = String>) {
+    for n in names {
+        if !into.contains(&n) {
+            into.push(n);
+        }
+    }
+}
+
 impl AppFile {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| {
@@ -120,55 +221,327 @@ impl AppFile {
                 format!("cannot read {}: {e}", path.display())
             }
         })?;
-        // Shape only. Values may still contain ${VAR}, so the full check runs in `spec()`.
-        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+        // Shape only. Values may still contain ${VAR}, so the full check runs in `plan()`.
+        let f: AppFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        f.services_as_written()
+            .map_err(|m| format!("{}: {m}", path.display()))?;
+        Ok(f)
     }
 
-    /// The definition as written, with `${...}` left in place (used for validation of shape).
-    pub fn raw_spec(&self) -> AppSpec {
-        AppSpec {
-            name: self.name.clone(),
-            image: self.image.clone(),
-            domain: self.domain.clone(),
-            port: self.port,
-            health: self.health.clone(),
-            protected: self.protected,
-            command: self.command.clone(),
-            entrypoint: self.entrypoint.clone(),
-            volumes: self.volumes.clone(),
-            strategy: self.strategy.unwrap_or(if self.volumes.is_empty() {
-                Strategy::BlueGreen
-            } else {
-                Strategy::Recreate
-            }),
+    /// The services as written: the `[services.*]` tables, or the one-service shorthand.
+    fn services_as_written(&self) -> Result<Vec<(String, ServiceFile)>, String> {
+        match (&self.image, self.services.is_empty()) {
+            (Some(_), false) => Err(
+                "use either `image` at the top level (one service) or [services.*] tables, not both"
+                    .into(),
+            ),
+            (None, true) => {
+                Err("nothing to deploy: add `image = \"...\"` or a [services.<name>] table".into())
+            }
+            (Some(image), true) => Ok(vec![(
+                self.name.clone(),
+                ServiceFile {
+                    image: image.clone(),
+                    domain: self.domain.clone(),
+                    port: self.port,
+                    health: self.health.clone(),
+                    protected: self.protected.then_some(true),
+                    env: self.env.clone(),
+                    env_names_from: self.env_names_from.clone(),
+                    command: self.command.clone(),
+                    entrypoint: self.entrypoint.clone(),
+                    volumes: self.volumes.clone(),
+                    strategy: self.strategy,
+                    depends_on: Vec::new(),
+                    kind: self.kind.clone(),
+                    routes: None,
+                },
+            )]),
+            (None, false) => Ok(self
+                .services
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()),
         }
     }
 
-    /// The definition to send: `${VAR}` expanded in image, domain and command/entrypoint.
-    /// Returns the names of variables that are needed but not set.
-    pub fn spec(&self, lookup: &dyn Fn(&str) -> Option<String>) -> Result<AppSpec, SpecError> {
+    /// Resolve the file against the environment: expand `${VAR}`, read the files to ship, pick
+    /// the environment of each service and order the services so dependencies come first.
+    /// `base` is the directory of crabploy.toml. Syntax problems are an `Err`; variables that
+    /// are needed but not set are collected in `Plan::missing`.
+    pub fn plan(
+        &self,
+        base: &Path,
+        lookup: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Plan, String> {
+        let written = self.services_as_written()?;
+        let grouped = self.image.is_none();
         let mut missing = Vec::new();
-        let mut s = self.raw_spec();
-        let mut ex = |t: &str| interpolate(t, lookup, &mut missing).map_err(SpecError::Syntax);
-        s.image = ex(&s.image)?;
-        s.domain = ex(&s.domain)?;
-        for argv in [&mut s.command, &mut s.entrypoint].into_iter().flatten() {
-            for a in argv.iter_mut() {
-                *a = ex(a)?;
+        let mut planned: Vec<(String, Vec<String>, PlannedService)> = Vec::new();
+        for (key, sf) in &written {
+            let svc = plan_service(&self.name, grouped, key, sf, base, lookup, &mut missing)
+                .map_err(|m| {
+                    if grouped {
+                        format!("service {key}: {m}")
+                    } else {
+                        m
+                    }
+                })?;
+            planned.push((key.clone(), sf.depends_on.clone(), svc));
+        }
+        // dependencies must exist, then order them (Kahn, alphabetical among the ready ones)
+        for (key, deps, _) in &planned {
+            for d in deps {
+                if !planned.iter().any(|(k, _, _)| k == d) {
+                    return Err(format!(
+                        "service {key} depends_on {d}, which is not defined"
+                    ));
+                }
+                if d == key {
+                    return Err(format!("service {key} depends on itself"));
+                }
             }
         }
-        if !missing.is_empty() {
-            return Err(SpecError::Missing(missing));
+        let mut ordered: Vec<PlannedService> = Vec::new();
+        let mut done: Vec<String> = Vec::new();
+        while ordered.len() < planned.len() {
+            let next = planned
+                .iter()
+                .find(|(k, deps, _)| !done.contains(k) && deps.iter().all(|d| done.contains(d)));
+            match next {
+                Some((k, _, svc)) => {
+                    done.push(k.clone());
+                    ordered.push(svc.clone());
+                }
+                None => {
+                    let stuck: Vec<&str> = planned
+                        .iter()
+                        .filter(|(k, _, _)| !done.contains(k))
+                        .map(|(k, _, _)| k.as_str())
+                        .collect();
+                    return Err(format!(
+                        "depends_on has a cycle among: {}",
+                        stuck.join(", ")
+                    ));
+                }
+            }
         }
-        s.validate().map_err(SpecError::Syntax)?;
-        Ok(s)
+        Ok(Plan {
+            app: self.name.clone(),
+            grouped,
+            services: ordered,
+            missing,
+        })
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_service(
+    app: &str,
+    grouped: bool,
+    key: &str,
+    sf: &ServiceFile,
+    base: &Path,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    missing: &mut Vec<String>,
+) -> Result<PlannedService, String> {
+    if sf.routes.is_some() {
+        return Err("`routes` (several hosts or paths per service) is not supported yet".into());
+    }
+    let mut miss = Vec::new();
+    let mut ex = |t: &str| interpolate(t, lookup, &mut miss);
+    let image_full = ex(&sf.image)?;
+    let (image, tag) = split_image_tag(&image_full);
+    let domain = ex(&sf.domain)?;
+    let mut command = sf.command.clone();
+    let mut entrypoint = sf.entrypoint.clone();
+    for argv in [&mut command, &mut entrypoint].into_iter().flatten() {
+        for a in argv.iter_mut() {
+            *a = ex(a)?;
+        }
+    }
+    // `./path:/target` ships files; anything else is a named volume
+    let mut volumes = Vec::new();
+    let mut files: Vec<FileMount> = Vec::new();
+    for v in &sf.volumes {
+        match v.split_once(':') {
+            Some((src, rest)) if src.starts_with("./") || src.starts_with("../") => {
+                let target = rest
+                    .strip_suffix(":ro")
+                    .or(rest.strip_suffix(":rw"))
+                    .unwrap_or(rest);
+                files.extend(read_files(base, src, target)?);
+            }
+            _ => volumes.push(v.clone()),
+        }
+    }
+    let (values, req, optional) = collect_env(&sf.env, sf.env_names_from.as_deref(), base, lookup)?;
+    merge_missing(&mut miss, req);
+    merge_missing(missing, miss);
+
+    let kind = sf.kind.clone().unwrap_or_else(default_kind);
+    let name = if grouped {
+        service_app_name(app, key)
+    } else {
+        app.to_owned()
+    };
+    let spec = AppSpec {
+        name,
+        image,
+        domain,
+        port: sf.port,
+        health: sf.health.clone(),
+        protected: sf.protected.unwrap_or(kind == "database"),
+        command,
+        entrypoint,
+        strategy: sf.strategy.unwrap_or(if volumes.is_empty() {
+            Strategy::BlueGreen
+        } else {
+            Strategy::Recreate
+        }),
+        volumes,
+        group: if grouped {
+            app.to_owned()
+        } else {
+            String::new()
+        },
+        service: if grouped {
+            key.to_owned()
+        } else {
+            String::new()
+        },
+        kind,
+        files,
+    };
+    // Shape check now, unless a variable is still missing (its value could change the result).
+    if missing.is_empty() {
+        spec.validate()?;
+    }
+    Ok(PlannedService {
+        key: key.to_owned(),
+        spec,
+        tag,
+        env: values,
+        env_not_set: optional,
+    })
+}
+
+/// Read `src` (a file, or a directory with all its files) relative to `base`, to be placed at
+/// `target` in the container. Refuses anything that resolves outside `base`.
+fn read_files(base: &Path, src: &str, target: &str) -> Result<Vec<FileMount>, String> {
+    let root = base
+        .canonicalize()
+        .map_err(|e| format!("cannot read {}: {e}", base.display()))?;
+    let path = base
+        .join(src)
+        .canonicalize()
+        .map_err(|e| format!("cannot read {src}: {e}"))?;
+    if !path.starts_with(&root) {
+        return Err(format!(
+            "{src} is outside the app's folder; only files next to crabploy.toml can be shipped"
+        ));
+    }
+    let mut out = Vec::new();
+    let mut total = 0usize;
+    let mut stack = vec![(path.clone(), target.trim_end_matches('/').to_owned())];
+    while let Some((p, t)) = stack.pop() {
+        let meta =
+            std::fs::metadata(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+        if meta.is_dir() {
+            let mut entries: Vec<_> = std::fs::read_dir(&p)
+                .map_err(|e| format!("cannot read {}: {e}", p.display()))?
+                .filter_map(|e| e.ok())
+                .collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                let child = e.path().canonicalize().map_err(|e| e.to_string())?;
+                if !child.starts_with(&root) {
+                    return Err(format!(
+                        "{} resolves outside the app's folder",
+                        e.path().display()
+                    ));
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                stack.push((child, format!("{t}/{name}")));
+            }
+        } else {
+            let content =
+                std::fs::read(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+            total += content.len();
+            if total > crabploy_types::MAX_FILES_BYTES {
+                return Err(format!(
+                    "{src} is larger than the {} byte limit for shipped files",
+                    crabploy_types::MAX_FILES_BYTES
+                ));
+            }
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::PermissionsExt;
+                (meta.permissions().mode() & 0o777) | 0o400
+            };
+            #[cfg(not(unix))]
+            let mode = 0o644;
+            out.push(FileMount {
+                target: t,
+                content: crabploy_types::b64::encode(&content),
+                mode,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.target.cmp(&b.target));
+    Ok(out)
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SpecError {
     Syntax(String),
     Missing(Vec<String>),
+}
+
+/// The variables in a `.env` file: `KEY=value`, optional `export `, single or double quotes,
+/// `#` comments. Process environment variables win over it.
+pub fn parse_dotenv(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line
+            .strip_prefix("export ")
+            .map(str::trim_start)
+            .unwrap_or(line);
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let valid = !name.is_empty()
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            continue;
+        }
+        let value = value.trim();
+        let value = if let Some(inner) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))
+        {
+            // the `'\''` sequence is how a single quote is written inside single quotes
+            inner.replace("'\\''", "'")
+        } else if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+            inner.replace("\\\"", "\"").replace("\\\\", "\\")
+        } else {
+            // unquoted: a trailing ` # comment` is not part of the value
+            value
+                .split_once(" #")
+                .map(|(v, _)| v.trim_end())
+                .unwrap_or(value)
+                .to_owned()
+        };
+        out.insert(name.to_owned(), value);
+    }
+    out
 }
 
 /// The names in a dotenv-style schema file (varlock's `.env.schema`, see docs/spec/verified.md):
@@ -201,52 +574,45 @@ pub fn names_from_schema(text: &str) -> Vec<String> {
     names
 }
 
-pub struct EnvCollected {
-    pub values: BTreeMap<String, String>,
-    /// Variables that must be set (listed by name, or referenced as `${VAR}` without a default)
-    /// but are not: an error.
-    pub missing_required: Vec<String>,
-    /// Names that only the schema file listed and are not set: skipped with a note.
-    pub missing_optional: Vec<String>,
-}
-
 /// Pick the values to send. With `env = ["A", "B"]` the values come from the environment
 /// (unset is an error). With an `[env]` table the values are written in the file and may use
 /// `${VAR}`. Names from `env_names_from` are added when set and skipped quietly when not.
 /// `lookup` is the process environment, injected so tests do not touch it.
+///
+/// Returns (values, names that must be set but are not, names only the schema listed and not set).
+#[allow(clippy::type_complexity)]
 pub fn collect_env(
-    file: &AppFile,
+    field: &EnvField,
+    names_from: Option<&str>,
     base_dir: &Path,
     lookup: &dyn Fn(&str) -> Option<String>,
-) -> Result<EnvCollected, String> {
-    let mut out = EnvCollected {
-        values: BTreeMap::new(),
-        missing_required: vec![],
-        missing_optional: vec![],
-    };
+) -> Result<(BTreeMap<String, String>, Vec<String>, Vec<String>), String> {
+    let mut values = BTreeMap::new();
+    let mut missing_required = Vec::new();
+    let mut missing_optional = Vec::new();
     let mut explicit: Vec<String> = Vec::new();
-    match &file.env {
+    match field {
         EnvField::Names(names) => {
             for name in names {
                 explicit.push(name.clone());
                 match lookup(name) {
                     Some(v) => {
-                        out.values.insert(name.clone(), v);
+                        values.insert(name.clone(), v);
                     }
-                    None => out.missing_required.push(name.clone()),
+                    None => missing_required.push(name.clone()),
                 }
             }
         }
         EnvField::Values(map) => {
             for (name, raw) in map {
                 explicit.push(name.clone());
-                let v = interpolate(raw, lookup, &mut out.missing_required)
+                let v = interpolate(raw, lookup, &mut missing_required)
                     .map_err(|e| format!("env {name}: {e}"))?;
-                out.values.insert(name.clone(), v);
+                values.insert(name.clone(), v);
             }
         }
     }
-    if let Some(rel) = &file.env_names_from {
+    if let Some(rel) = names_from {
         let path = base_dir.join(rel);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("cannot read env_names_from {}: {e}", path.display()))?;
@@ -256,13 +622,13 @@ pub fn collect_env(
             }
             match lookup(&name) {
                 Some(v) => {
-                    out.values.insert(name, v);
+                    values.insert(name, v);
                 }
-                None => out.missing_optional.push(name),
+                None => missing_optional.push(name),
             }
         }
     }
-    Ok(out)
+    Ok((values, missing_required, missing_optional))
 }
 
 #[cfg(test)]
@@ -271,6 +637,15 @@ mod tests {
 
     fn parse(s: &str) -> Result<AppFile, String> {
         toml::from_str(s).map_err(|e| e.to_string())
+    }
+
+    fn lookup_from(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        let m: BTreeMap<&'static str, &'static str> = pairs.iter().copied().collect();
+        move |n| m.get(n).map(|v| v.to_string())
+    }
+
+    fn plan_of(text: &str, lk: &dyn Fn(&str) -> Option<String>) -> Result<Plan, String> {
+        parse(text)?.plan(Path::new("."), lk)
     }
 
     #[test]
@@ -282,7 +657,13 @@ mod tests {
             (f.port, f.health.as_str(), f.protected),
             (3000, "/up", false)
         );
-        assert!(f.raw_spec().validate().is_ok());
+        let p = f.plan(Path::new("."), &|_| None).unwrap();
+        assert!(!p.grouped && p.services.len() == 1 && p.missing.is_empty());
+        let s = &p.services[0];
+        assert_eq!(s.spec.name, "myapp");
+        assert_eq!(s.spec.image, "ghcr.io/x/myapp");
+        assert!(s.spec.group.is_empty() && s.spec.service.is_empty());
+        assert_eq!(s.tag, "");
     }
 
     #[test]
@@ -294,9 +675,15 @@ mod tests {
         );
     }
 
-    fn lookup_from(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        let m: BTreeMap<&'static str, &'static str> = pairs.iter().copied().collect();
-        move |n| m.get(n).map(|v| v.to_string())
+    #[test]
+    fn a_file_needs_an_image_or_services_but_not_both() {
+        let none = parse("name = \"a\"").unwrap();
+        assert!(none.plan(Path::new("."), &|_| None).is_err());
+        let both = parse("name = \"a\"\nimage = \"i\"\n[services.x]\nimage = \"j\"").unwrap();
+        assert!(both
+            .plan(Path::new("."), &|_| None)
+            .unwrap_err()
+            .contains("not both"));
     }
 
     #[test]
@@ -331,10 +718,10 @@ mod tests {
 
     #[test]
     fn a_full_app_file_with_a_table_env_volumes_and_command() {
-        let f = parse(
-            r#"
+        let lk = lookup_from(&[("DB_PASSWORD", "s3cret")]);
+        let text = r#"
 name = "db"
-image = "postgres:${PG_VERSION:-17}-alpine"
+image = "postgres"
 port = 5432
 health = "tcp"
 protected = true
@@ -344,52 +731,231 @@ command = ["postgres", "-c", "wal_level=logical"]
 [env]
 POSTGRES_PASSWORD = "${DB_PASSWORD}"
 POSTGRES_DB = "app"
-"#,
-        )
-        .unwrap();
-        let lk = lookup_from(&[("DB_PASSWORD", "s3cret")]);
-        let spec = f.spec(&lk).unwrap();
-        assert_eq!(spec.image, "postgres:17-alpine");
-        assert!(spec.is_internal() && spec.protected);
-        assert_eq!(spec.strategy, Strategy::Recreate);
-        let env = collect_env(&f, Path::new("."), &lk).unwrap();
-        assert_eq!(env.values["POSTGRES_PASSWORD"], "s3cret");
-        assert_eq!(env.values["POSTGRES_DB"], "app");
+"#;
+        let p = plan_of(text, &lk).unwrap();
+        let s = &p.services[0];
+        assert!(s.spec.is_internal() && s.spec.protected);
+        assert_eq!(s.spec.strategy, Strategy::Recreate);
+        assert_eq!(s.env["POSTGRES_PASSWORD"], "s3cret");
+        assert_eq!(s.env["POSTGRES_DB"], "app");
         // without the password set, we are told which variable is missing
-        let none = lookup_from(&[]);
-        let env = collect_env(&f, Path::new("."), &none).unwrap();
-        assert_eq!(env.missing_required, ["DB_PASSWORD"]);
-        assert_eq!(
-            f.spec(&none).unwrap().image,
-            "postgres:17-alpine",
-            "defaults need no variable"
-        );
+        let none = plan_of(text, &lookup_from(&[])).unwrap();
+        assert_eq!(none.missing, ["DB_PASSWORD"]);
     }
 
     #[test]
     fn domain_auto_is_accepted() {
-        let f = parse("name = \"a\"\nimage = \"i\"\ndomain = \"auto\"").unwrap();
-        assert!(f.raw_spec().validate().is_ok());
-        let spec = f.spec(&|_| None).unwrap();
+        let p = plan_of("name = \"a\"\nimage = \"i\"\ndomain = \"auto\"", &|_| None).unwrap();
         assert_eq!(
-            spec.domain, "auto",
+            p.services[0].spec.domain, "auto",
             "the server resolves it, the client sends it as is"
         );
     }
 
     #[test]
     fn apps_with_volumes_default_to_recreate() {
-        let f = parse("name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]").unwrap();
-        assert_eq!(f.raw_spec().strategy, Strategy::Recreate);
-        let g = parse("name = \"a\"\nimage = \"i\"").unwrap();
-        assert_eq!(g.raw_spec().strategy, Strategy::BlueGreen);
-        let h =
-            parse("name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]\nstrategy = \"bluegreen\"")
-                .unwrap();
+        let strategy = |t: &str| plan_of(t, &|_| None).unwrap().services[0].spec.strategy;
+        assert_eq!(
+            strategy("name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]"),
+            Strategy::Recreate
+        );
+        assert_eq!(strategy("name = \"a\"\nimage = \"i\""), Strategy::BlueGreen);
+        let bad = plan_of(
+            "name = \"a\"\nimage = \"i\"\nvolumes = [\"d:/data\"]\nstrategy = \"bluegreen\"",
+            &|_| None,
+        );
         assert!(
-            h.raw_spec().validate().is_err(),
+            bad.is_err(),
             "an explicit bluegreen with a volume is refused"
         );
+    }
+
+    #[test]
+    fn image_tags_are_split_off() {
+        assert_eq!(
+            split_image_tag("postgres:17-alpine"),
+            ("postgres".into(), "17-alpine".into())
+        );
+        assert_eq!(split_image_tag("postgres"), ("postgres".into(), "".into()));
+        assert_eq!(
+            split_image_tag("localhost:5000/y"),
+            ("localhost:5000/y".into(), "".into())
+        );
+        assert_eq!(
+            split_image_tag("localhost:5000/y:v2"),
+            ("localhost:5000/y".into(), "v2".into())
+        );
+        assert_eq!(
+            split_image_tag("x/y@sha256:abc"),
+            ("x/y".into(), "@sha256:abc".into())
+        );
+    }
+
+    const STACK: &str = r#"
+name = "cms"
+
+[services.web]
+image = "cms/app:1.2"
+depends_on = ["database", "cache"]
+domain = "${DOMAIN}"
+port = 8055
+health = "tcp"
+volumes = ["uploads:/uploads"]
+[services.web.env]
+DB_HOST = "database"
+DB_PASSWORD = "${DB_PASSWORD}"
+
+[services.database]
+image = "postgres:16-alpine"
+kind = "database"
+port = 5432
+health = "tcp"
+volumes = ["pg:/var/lib/postgresql/data"]
+[services.database.env]
+POSTGRES_PASSWORD = "${DB_PASSWORD}"
+
+[services.cache]
+image = "redis:7"
+kind = "database"
+port = 6379
+health = "tcp"
+
+[inputs.DOMAIN]
+required = true
+[generate]
+DB_PASSWORD = "password:24"
+"#;
+
+    #[test]
+    fn services_deploy_in_dependency_order_with_their_own_names_and_defaults() {
+        let lk = lookup_from(&[("DOMAIN", "cms.example.com"), ("DB_PASSWORD", "pw")]);
+        let p = plan_of(STACK, &lk).unwrap();
+        assert!(p.grouped && p.missing.is_empty());
+        let order: Vec<&str> = p.services.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(
+            order,
+            ["cache", "database", "web"],
+            "dependencies first, then by name"
+        );
+        let web = &p.services[2];
+        assert_eq!(web.spec.name, "cms-web");
+        assert_eq!(
+            (web.spec.group.as_str(), web.spec.service.as_str()),
+            ("cms", "web")
+        );
+        assert_eq!(web.spec.domain, "cms.example.com");
+        assert_eq!(
+            (web.spec.image.as_str(), web.tag.as_str()),
+            ("cms/app", "1.2")
+        );
+        assert!(!web.spec.protected, "an app is not protected by default");
+        assert_eq!(
+            web.env["DB_HOST"], "database",
+            "service names are used as written"
+        );
+        let db = &p.services[1];
+        assert!(db.spec.protected, "a database is protected by default");
+        assert_eq!(db.spec.strategy, Strategy::Recreate, "it owns a volume");
+        assert_eq!(db.spec.kind, "database");
+        assert!(db.spec.is_internal());
+        // without the inputs, every missing name is reported once
+        let none = plan_of(STACK, &lookup_from(&[])).unwrap();
+        assert_eq!(none.missing, ["DB_PASSWORD", "DOMAIN"]);
+    }
+
+    #[test]
+    fn service_problems_are_reported_by_name() {
+        let lk = |_: &str| None;
+        let e = plan_of(
+            "name = \"a\"\n[services.x]\nimage = \"i\"\ndepends_on = [\"y\"]",
+            &lk,
+        )
+        .unwrap_err();
+        assert!(e.contains("depends_on y"), "{e}");
+        let e = plan_of(
+            "name = \"a\"\n[services.x]\nimage = \"i\"\ndepends_on = [\"y\"]\n[services.y]\nimage = \"i\"\ndepends_on = [\"x\"]",
+            &lk,
+        )
+        .unwrap_err();
+        assert!(e.contains("cycle"), "{e}");
+        let e = plan_of(
+            "name = \"a\"\n[services.x]\nimage = \"i\"\nkind = \"cache\"",
+            &lk,
+        )
+        .unwrap_err();
+        assert!(e.contains("service x") && e.contains("kind"), "{e}");
+        let e = plan_of(
+            "name = \"a\"\n[[services.x.routes]]\nhost = \"h\"\n[services.x]\nimage = \"i\"",
+            &lk,
+        );
+        assert!(e.is_err(), "routes are not supported yet");
+    }
+
+    #[test]
+    fn service_names_become_valid_app_names() {
+        let p = plan_of(
+            "name = \"plausible\"\n[services.plausible_events_db]\nimage = \"i\"\nhealth = \"tcp\"\n[services.x]\nimage = \"i\"",
+            &|_| None,
+        )
+        .unwrap();
+        let names: Vec<_> = p.services.iter().map(|s| s.spec.name.as_str()).collect();
+        assert_eq!(names, ["plausible-plausible-events-db", "plausible-x"]);
+        // the DNS name other services use stays as written
+        assert_eq!(p.services[0].spec.service, "plausible_events_db");
+    }
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("crabploy-af-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    use std::path::PathBuf;
+
+    #[test]
+    fn files_and_directories_next_to_the_file_are_shipped_and_nothing_else() {
+        let d = tmpdir("files");
+        std::fs::create_dir_all(d.join("files/conf")).unwrap();
+        std::fs::write(d.join("files/a.xml"), "<a/>").unwrap();
+        std::fs::write(d.join("files/conf/b.xml"), "<b/>").unwrap();
+        std::fs::write(d.join("outside.txt"), "no").ok();
+        let text = |vols: &str| format!("name = \"a\"\nimage = \"i\"\nvolumes = [{vols}]");
+        let f = parse(&text(
+            "\"./files/a.xml:/etc/app/a.xml:ro\", \"./files/conf:/etc/app/conf.d\", \"data:/data\"",
+        ))
+        .unwrap();
+        let p = f.plan(&d, &|_| None).unwrap();
+        let spec = &p.services[0].spec;
+        let targets: Vec<&str> = spec.files.iter().map(|f| f.target.as_str()).collect();
+        assert_eq!(targets, ["/etc/app/a.xml", "/etc/app/conf.d/b.xml"]);
+        assert_eq!(
+            crabploy_types::b64::decode(&spec.files[0].content).unwrap(),
+            b"<a/>"
+        );
+        assert_eq!(spec.volumes, ["data:/data"], "named volumes stay volumes");
+        // a path that leaves the folder is refused
+        let sub = d.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let f = parse(&text("\"../outside.txt:/x\"")).unwrap();
+        let e = f.plan(&sub, &|_| None).unwrap_err();
+        assert!(e.contains("outside"), "{e}");
+        // a file that does not exist is a clear error
+        let f = parse(&text("\"./nope:/x\"")).unwrap();
+        assert!(f.plan(&d, &|_| None).unwrap_err().contains("nope"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dotenv_files_are_read_the_way_people_write_them() {
+        let m = parse_dotenv(
+            "# c\nA=1\nexport B = two # trailing\nC='it'\\''s'\nD=\"say \\\"hi\\\"\"\nnot a name=1\nE=\n",
+        );
+        assert_eq!(m["A"], "1");
+        assert_eq!(m["B"], "two");
+        assert_eq!(m["C"], "it's");
+        assert_eq!(m["D"], "say \"hi\"");
+        assert_eq!(m["E"], "");
+        assert!(!m.contains_key("not a name"));
     }
 
     #[test]
@@ -419,8 +985,7 @@ no_equals_here
 
     #[test]
     fn env_collection_sends_only_the_named_variables() {
-        let dir = std::env::temp_dir().join(format!("crabploy-env-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tmpdir("env");
         std::fs::write(
             dir.join(".env.schema"),
             "FROM_SCHEMA=\nOPTIONAL_UNSET=\nEXPLICIT=\n",
@@ -437,13 +1002,16 @@ no_equals_here
             ("HOME", "/home/x"),
         ]
         .into();
-        let got = collect_env(&f, &dir, &|n| process_env.get(n).map(|v| v.to_string())).unwrap();
+        let p = f
+            .plan(&dir, &|n| process_env.get(n).map(|v| v.to_string()))
+            .unwrap();
+        let s = &p.services[0];
         assert_eq!(
-            got.values.keys().collect::<Vec<_>>(),
+            s.env.keys().collect::<Vec<_>>(),
             ["EXPLICIT", "FROM_SCHEMA"],
             "PATH and HOME must not leak"
         );
-        assert_eq!(got.missing_required, ["REQUIRED_UNSET"]);
-        assert_eq!(got.missing_optional, ["OPTIONAL_UNSET"]);
+        assert_eq!(p.missing, ["REQUIRED_UNSET"]);
+        assert_eq!(s.env_not_set, ["OPTIONAL_UNSET"]);
     }
 }

@@ -171,6 +171,10 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
             entrypoint: None,
             volumes: Vec::new(),
             strategy: Default::default(),
+            group: String::new(),
+            service: String::new(),
+            kind: "app".into(),
+            files: Vec::new(),
         },
     };
     Ok(AppRow {
@@ -259,11 +263,11 @@ impl Store {
         let spec_json =
             serde_json::to_string(spec).map_err(|e| StoreError::Corrupt(e.to_string()))?;
         conn.execute(
-            "INSERT INTO apps (name, image, domain, port, health, protected, created_at, spec_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(name) DO UPDATE SET image=excluded.image, domain=excluded.domain,
-               port=excluded.port, health=excluded.health, protected=excluded.protected,
-               spec_json=excluded.spec_json",
+            "INSERT INTO apps (name, kind, image, domain, port, health, protected, created_at, spec_json)
+             VALUES (?1, ?9, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(name) DO UPDATE SET kind=excluded.kind, image=excluded.image,
+               domain=excluded.domain, port=excluded.port, health=excluded.health,
+               protected=excluded.protected, spec_json=excluded.spec_json",
             params![
                 spec.name,
                 spec.image,
@@ -272,10 +276,20 @@ impl Store {
                 spec.health,
                 spec.protected as i64,
                 now_secs(),
-                spec_json
+                spec_json,
+                spec.kind
             ],
         )?;
         Ok(())
+    }
+
+    /// Apps that belong to the multi-service app `group`.
+    pub fn list_group(&self, group: &str) -> Result<Vec<AppRow>> {
+        Ok(self
+            .list_apps()?
+            .into_iter()
+            .filter(|a| a.spec.group == group)
+            .collect())
     }
 
     pub fn get_app(&self, name: &str) -> Result<Option<AppRow>> {
@@ -472,6 +486,10 @@ mod tests {
             entrypoint: None,
             volumes: Vec::new(),
             strategy: Default::default(),
+            group: String::new(),
+            service: String::new(),
+            kind: "app".into(),
+            files: Vec::new(),
         }
     }
 

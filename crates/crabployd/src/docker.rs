@@ -17,10 +17,12 @@ use serde_json::{json, Value};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
+/// The network single-service apps share. A multi-service app gets its own (`network_name`).
 pub const NETWORK: &str = "crabploy";
 pub const LABEL_APP: &str = "crabploy.app";
 pub const LABEL_DEPLOY: &str = "crabploy.deploy";
 pub const LABEL_KIND: &str = "crabploy.kind";
+pub const LABEL_GROUP: &str = "crabploy.group";
 
 #[derive(Debug)]
 pub enum DockerError {
@@ -64,6 +66,8 @@ pub struct ContainerSpec {
     pub binds: Vec<String>,
     /// Extra names other containers on the network can use to reach this one.
     pub aliases: Vec<String>,
+    /// The network to join (`crabploy` or `crabploy_<group>`).
+    pub network: String,
 }
 
 #[derive(Debug, Clone)]
@@ -75,7 +79,7 @@ pub struct Inspect {
     /// How many times Docker restarted it (our restart policy brings crashed apps back).
     pub restart_count: i64,
     pub status: String,
-    /// IP on the `crabploy` network, when the container is attached and running.
+    /// IP on the app's network, when the container is attached and running.
     pub ip: Option<String>,
 }
 
@@ -139,6 +143,35 @@ impl Docker {
             .map_err(|e| DockerError::Unavailable(e.to_string()))
     }
 
+    async fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+        content_type: &str,
+    ) -> Result<Response<Incoming>> {
+        let stream = UnixStream::connect(&self.socket)
+            .await
+            .map_err(|e| DockerError::Unavailable(format!("{}: {e}", self.socket.display())))?;
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|e| DockerError::Unavailable(e.to_string()))?;
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "docker")
+            .header("content-type", content_type)
+            .body(Full::new(Bytes::from(body)))
+            .map_err(|e| DockerError::Other(e.to_string()))?;
+        sender
+            .send_request(req)
+            .await
+            .map_err(|e| DockerError::Unavailable(e.to_string()))
+    }
+
     async fn read_all(resp: Response<Incoming>) -> Result<(StatusCode, Bytes)> {
         let status = resp.status();
         let body = resp
@@ -178,25 +211,75 @@ impl Docker {
         self.call(Method::GET, "/_ping", None).await.map(|_| ())
     }
 
-    /// Create the `crabploy` bridge network if it does not exist yet.
-    pub async fn ensure_network(&self) -> Result<()> {
+    /// Create the bridge network `name` if it does not exist yet.
+    pub async fn ensure_network(&self, name: &str) -> Result<()> {
         match self
-            .call(Method::GET, &format!("/networks/{NETWORK}"), None)
+            .call(Method::GET, &format!("/networks/{}", urlencode(name)), None)
             .await
         {
             Ok(_) => Ok(()),
-            Err(DockerError::Api { status: 404, .. }) => self
-                .call(
-                    Method::POST,
-                    "/networks/create",
-                    Some(
-                        json!({"Name": NETWORK, "Driver": "bridge", "CheckDuplicate": true,
+            Err(DockerError::Api { status: 404, .. }) => {
+                match self
+                    .call(
+                        Method::POST,
+                        "/networks/create",
+                        Some(
+                            json!({"Name": name, "Driver": "bridge", "CheckDuplicate": true,
                                  "Labels": {LABEL_KIND: "network"}}),
-                    ),
-                )
-                .await
-                .map(|_| ()),
+                        ),
+                    )
+                    .await
+                {
+                    Ok(_) => Ok(()),
+                    // two deploys creating the same network at once: the second one is fine
+                    Err(DockerError::Api { status: 409, .. }) => Ok(()),
+                    Err(e) => Err(e),
+                }
+            }
             Err(e) => Err(e),
+        }
+    }
+
+    /// Remove a network. Missing counts as removed; one that is still in use is left alone.
+    pub async fn remove_network(&self, name: &str) -> Result<()> {
+        match self
+            .call(
+                Method::DELETE,
+                &format!("/networks/{}", urlencode(name)),
+                None,
+            )
+            .await
+        {
+            Ok(_) | Err(DockerError::Api { status: 404, .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Put files into a container (created, not necessarily started) as one tar archive
+    /// extracted at `/`. Missing parent directories are created; existing ones are untouched.
+    pub async fn put_files(&self, id: &str, files: &[crabploy_types::FileMount]) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let mut entries = Vec::new();
+        for f in files {
+            let content = crabploy_types::b64::decode(&f.content).map_err(DockerError::Other)?;
+            entries.push((f.target.trim_start_matches('/').to_owned(), f.mode, content));
+        }
+        let tar = tar_archive(&entries).map_err(DockerError::Other)?;
+        let resp = self
+            .send_raw(
+                Method::PUT,
+                &format!("/containers/{id}/archive?path=%2F"),
+                tar,
+                "application/x-tar",
+            )
+            .await?;
+        let (status, body) = Self::read_all(resp).await?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(Self::api_error(status, &body))
         }
     }
 
@@ -256,12 +339,12 @@ impl Docker {
             "Labels": spec.labels,
             "ExposedPorts": { port_key: {} },
             "HostConfig": {
-                "NetworkMode": NETWORK,
+                "NetworkMode": spec.network,
                 "RestartPolicy": {"Name": "unless-stopped"},
                 "Binds": spec.binds,
             },
             "NetworkingConfig": {
-                "EndpointsConfig": { NETWORK: { "Aliases": spec.aliases } }
+                "EndpointsConfig": { spec.network.clone(): { "Aliases": spec.aliases } }
             },
         });
         if let Some(cmd) = &spec.cmd {
@@ -342,7 +425,8 @@ impl Docker {
         }
     }
 
-    pub async fn inspect(&self, id: &str) -> Result<Option<Inspect>> {
+    /// `network` is the one whose address the caller wants (`Inspect::ip`).
+    pub async fn inspect(&self, id: &str, network: &str) -> Result<Option<Inspect>> {
         let out = match self
             .call(Method::GET, &format!("/containers/{id}/json"), None)
             .await
@@ -353,7 +437,7 @@ impl Docker {
         };
         let v: Value =
             serde_json::from_slice(&out).map_err(|e| DockerError::Other(e.to_string()))?;
-        let ip = v["NetworkSettings"]["Networks"][NETWORK]["IPAddress"]
+        let ip = v["NetworkSettings"]["Networks"][network]["IPAddress"]
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
@@ -560,9 +644,82 @@ pub fn base64url(data: &[u8]) -> String {
     out
 }
 
+/// A tar archive (ustar) of regular files: `(path without a leading slash, mode, content)`.
+/// No directory entries: Docker creates missing parents and leaves existing ones alone.
+pub fn tar_archive(files: &[(String, u32, Vec<u8>)]) -> std::result::Result<Vec<u8>, String> {
+    fn octal(buf: &mut [u8], value: u64) {
+        let width = buf.len() - 1;
+        let s = format!("{value:0width$o}");
+        buf[..width].copy_from_slice(s.as_bytes());
+        buf[width] = 0;
+    }
+    let mut out = Vec::new();
+    for (path, mode, content) in files {
+        // ustar: a name of at most 100 bytes, or a prefix of at most 155 plus a name of 100.
+        let (prefix, name) = if path.len() <= 100 {
+            ("", path.as_str())
+        } else {
+            let cut = path
+                .match_indices('/')
+                .map(|(i, _)| i)
+                .find(|i| *i <= 155 && path.len() - i - 1 <= 100 && path.len() - i - 1 > 0)
+                .ok_or_else(|| format!("path too long for a tar header: {path}"))?;
+            (&path[..cut], &path[cut + 1..])
+        };
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        octal(&mut h[100..108], u64::from(*mode & 0o7777));
+        octal(&mut h[108..116], 0); // uid
+        octal(&mut h[116..124], 0); // gid
+        octal(&mut h[124..136], content.len() as u64);
+        octal(&mut h[136..148], 0); // mtime
+        h[148..156].fill(b' '); // checksum placeholder
+        h[156] = b'0'; // regular file
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[263..265].copy_from_slice(b"00");
+        h[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+        let sum: u64 = h.iter().map(|b| u64::from(*b)).sum();
+        let chk = format!("{sum:06o}\0 ");
+        h[148..156].copy_from_slice(chk.as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(content);
+        let pad = (512 - content.len() % 512) % 512;
+        out.extend(std::iter::repeat_n(0u8, pad));
+    }
+    out.extend(std::iter::repeat_n(0u8, 1024));
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tar_archives_have_valid_headers_and_padding() {
+        let t = tar_archive(&[
+            ("etc/app/a.conf".into(), 0o640, b"hello".to_vec()),
+            ("b".into(), 0o644, vec![7u8; 512]),
+        ])
+        .unwrap();
+        // 2 headers + 1 block + 1 block (512 bytes exactly) + 1024 end
+        assert_eq!(t.len(), 512 + 512 + 512 + 512 + 1024);
+        assert_eq!(&t[..14], b"etc/app/a.conf");
+        assert_eq!(&t[257..262], b"ustar");
+        assert_eq!(&t[100..107], b"0000640");
+        assert_eq!(&t[124..135], b"00000000005");
+        // checksum: sum of all header bytes with the checksum field as spaces
+        let mut hdr = t[..512].to_vec();
+        let stored = std::str::from_utf8(&hdr[148..154]).unwrap().to_owned();
+        hdr[148..156].fill(b' ');
+        let sum: u64 = hdr.iter().map(|b| *b as u64).sum();
+        assert_eq!(stored, format!("{sum:06o}"));
+        // a long path goes through the prefix field
+        let long = format!("{}/{}", "d".repeat(90), "f".repeat(90));
+        let t = tar_archive(&[(long.clone(), 0o644, vec![])]).unwrap();
+        assert_eq!(&t[345..345 + 90], "d".repeat(90).as_bytes());
+        assert_eq!(&t[..90], "f".repeat(90).as_bytes());
+        assert!(tar_archive(&[("x".repeat(300), 0o644, vec![])]).is_err());
+    }
 
     #[test]
     fn image_refs_split_into_name_and_tag() {

@@ -6,13 +6,13 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use crabploy_types::{
-    code, exit, AppStatus, DeployRequest, DeploysResponse, ErrorBody, ErrorResponse, RegistryAuth,
-    RollbackRequest, StatusResponse, StreamLine,
+    b64, code, exit, AppStatus, DeployOk, DeployRequest, DeploysResponse, ErrorBody, ErrorResponse,
+    RegistryAuth, RollbackRequest, StatusResponse, StreamLine,
 };
 use hyper::Method;
 use serde::Serialize;
 
-use crate::appfile::{collect_env, AppFile, SpecError};
+use crate::appfile::{parse_dotenv, AppFile, Plan};
 use crate::cfg::{self, Config, Context, ResolveError, Store};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
@@ -63,13 +63,21 @@ pub enum Command {
         #[arg(long)]
         to: Option<String>,
     },
-    /// Show an app's logs.
+    /// Show an app's logs. A multi-service app shows every service, prefixed with its name.
     Logs {
         app: String,
+        /// Only this service of a multi-service app.
+        #[arg(long, short = 's')]
+        service: Option<String>,
         #[arg(long, short = 'f')]
         follow: bool,
         #[arg(long, default_value_t = 100)]
         lines: usize,
+    },
+    /// Prepare the environment a crabploy.toml needs (the `.env` next to it).
+    Env {
+        #[command(subcommand)]
+        action: EnvAction,
     },
     /// Remove an app and its containers. Protected apps refuse without --force-protected.
     Destroy {
@@ -95,6 +103,19 @@ pub struct LoginArgs {
 pub enum ContextAction {
     Ls,
     Use { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum EnvAction {
+    /// Write `.env` from `vars.toml`: your inputs as given, secrets generated once and kept.
+    Init {
+        /// The app definition file; `vars.toml` and `.env` live next to it.
+        #[arg(long, short = 'f', default_value = "crabploy.toml")]
+        file: PathBuf,
+        /// An input, as NAME=value. Repeat for several (for example --set DOMAIN=cms.example.com).
+        #[arg(long = "set", value_name = "NAME=value")]
+        set: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -134,6 +155,7 @@ pub async fn run(args: Vec<String>) -> i32 {
     match &cli.command {
         Command::Login(a) => login(&cli, &out, &store, a).await,
         Command::Context { action } => context(&out, &store, action),
+        Command::Env { action } => env_cmd(&out, action),
         _ => with_api(&cli, &out, &store).await,
     }
 }
@@ -178,12 +200,19 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         Command::Deploy(a) => deploy(out, &api, a, app_file.expect("loaded above")).await,
         Command::Status { app } => status(out, &api, &target.name, app.as_deref()).await,
         Command::Rollback { app, to } => rollback(out, &api, app, to.clone()).await,
-        Command::Logs { app, follow, lines } => logs(out, &api, app, *follow, *lines).await,
+        Command::Logs {
+            app,
+            service,
+            follow,
+            lines,
+        } => logs(out, &api, app, service.as_deref(), *follow, *lines).await,
         Command::Destroy {
             app,
             force_protected,
         } => destroy(cli, out, &api, app, *force_protected).await,
-        Command::Login(_) | Command::Context { .. } => unreachable!("handled before"),
+        Command::Login(_) | Command::Context { .. } | Command::Env { .. } => {
+            unreachable!("handled before")
+        }
     }
 }
 
@@ -304,8 +333,14 @@ fn context(out: &Out, store: &Store, action: &ContextAction) -> i32 {
     }
 }
 
-/// Run a streaming job (deploy or rollback) and turn its last line into an exit code.
-async fn stream_job(out: &Out, api: &Api, path: &str, body: &impl Serialize) -> i32 {
+/// Run a streaming job (deploy or rollback). Prints as it goes and returns the exit code and,
+/// on success, the daemon's final line.
+async fn run_stream(
+    out: &Out,
+    api: &Api,
+    path: &str,
+    body: &impl Serialize,
+) -> (i32, Option<DeployOk>) {
     let mut result: Option<StreamLine> = None;
     let r = api
         .stream_lines(Method::POST, path, Some(body), |line| {
@@ -323,7 +358,7 @@ async fn stream_job(out: &Out, api: &Api, path: &str, body: &impl Serialize) -> 
         })
         .await;
     match (r, result) {
-        (Err(e), _) => api_failure(out, e),
+        (Err(e), _) => (api_failure(out, e), None),
         (Ok(()), Some(StreamLine::Ok(ok))) => {
             match &ok.url {
                 Some(url) => out.info(format!(
@@ -335,13 +370,13 @@ async fn stream_job(out: &Out, api: &Api, path: &str, body: &impl Serialize) -> 
                     ok.app, ok.deploy_id
                 )),
             }
-            exit::OK
+            (exit::OK, Some(ok))
         }
         (Ok(()), Some(StreamLine::Err(ErrorResponse { error, .. }))) => {
             if !out.json {
                 out.error(&error);
             }
-            exit_code_for(&error.code)
+            (exit_code_for(&error.code), None)
         }
         _ => {
             let e = ErrorBody::new(
@@ -350,64 +385,87 @@ async fn stream_job(out: &Out, api: &Api, path: &str, body: &impl Serialize) -> 
             )
             .hint("Run `crabploy status` to see what is live; the deploy continues on the server.");
             out.error(&e);
-            exit::UNREACHABLE
+            (exit::UNREACHABLE, None)
         }
     }
 }
 
-async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
+async fn stream_job(out: &Out, api: &Api, path: &str, body: &impl Serialize) -> i32 {
+    run_stream(out, api, path, body).await.0
+}
+
+/// What `deploy --dry-run` shows for one service: names only, never values; shipped files as
+/// path and size.
+fn describe_spec(spec: &crabploy_types::AppSpec) -> serde_json::Value {
+    let mut v = serde_json::to_value(spec).unwrap_or_default();
+    if let Some(files) = v.get_mut("files") {
+        let list: Vec<serde_json::Value> = spec
+            .files
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "target": f.target,
+                    "bytes": b64::decode(&f.content).map(|b| b.len()).unwrap_or(0),
+                    "mode": format!("{:o}", f.mode),
+                })
+            })
+            .collect();
+        *files = serde_json::Value::Array(list);
+    }
+    v
+}
+
+fn fail_missing(out: &Out, file: &std::path::Path, names: &[String]) -> i32 {
+    out.fail(
+        "usage",
+        format!(
+            "these variables are needed by {} but not set: {}",
+            file.display(),
+            names.join(", ")
+        ),
+        Some("Put them in the environment (`varlock run -- crabploy deploy`), or in a `.env` next to the file (`crabploy env init` writes one from vars.toml)."),
+    )
+}
+
+/// The variables a deploy can use: the process environment first, then the `.env` next to
+/// crabploy.toml.
+fn env_lookup(base: &std::path::Path) -> impl Fn(&str) -> Option<String> {
+    let dotenv = std::fs::read_to_string(base.join(".env"))
+        .map(|t| parse_dotenv(&t))
+        .unwrap_or_default();
+    move |n: &str| std::env::var(n).ok().or_else(|| dotenv.get(n).cloned())
+}
+
+fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<Plan, i32> {
     let base = a
         .file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let lookup = |n: &str| std::env::var(n).ok();
-    let env = match collect_env(&file, &base, &lookup) {
-        Ok(e) => e,
-        Err(m) => return out.fail("usage", m, None),
+    let lookup = env_lookup(&base);
+    let plan = file
+        .plan(&base, &lookup)
+        .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
+    if !plan.missing.is_empty() {
+        return Err(fail_missing(out, &a.file, &plan.missing));
+    }
+    Ok(plan)
+}
+
+async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
+    let plan = match plan_for(out, a, &file) {
+        Ok(p) => p,
+        Err(code) => return code,
     };
-    let spec = match file.spec(&lookup) {
-        Ok(s) => s,
-        Err(SpecError::Syntax(m)) => {
-            return out.fail("usage", format!("{}: {m}", a.file.display()), None)
-        }
-        Err(SpecError::Missing(names)) => {
-            let mut all = env.missing_required.clone();
-            for n in names {
-                if !all.contains(&n) {
-                    all.push(n);
-                }
-            }
-            return out.fail(
-                "usage",
-                format!(
-                    "these variables are needed by {} but not set: {}",
-                    a.file.display(),
-                    all.join(", ")
-                ),
-                Some(
-                    "Run the deploy through your env tool, e.g. `varlock run -- crabploy deploy`.",
-                ),
+    for svc in &plan.services {
+        if !svc.env_not_set.is_empty() && !out.json {
+            eprintln!(
+                "note: not set, so not sent to {}: {}",
+                svc.key,
+                svc.env_not_set.join(", ")
             );
         }
-    };
-    if !env.missing_required.is_empty() {
-        return out.fail(
-            "usage",
-            format!(
-                "these variables are needed by {} but not set: {}",
-                a.file.display(),
-                env.missing_required.join(", ")
-            ),
-            Some("Run the deploy through your env tool, e.g. `varlock run -- crabploy deploy`."),
-        );
-    }
-    if !env.missing_optional.is_empty() && !out.json {
-        eprintln!(
-            "note: not set, so not sent: {}",
-            env.missing_optional.join(", ")
-        );
     }
     let registry = match (
         std::env::var("CRABPLOY_REGISTRY_USER"),
@@ -418,31 +476,168 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         }
         _ => None,
     };
+    let tag_for = |svc: &crate::appfile::PlannedService| {
+        if svc.tag.is_empty() {
+            a.tag.clone()
+        } else {
+            svc.tag.clone()
+        }
+    };
     if a.dry_run {
-        let names: Vec<&String> = env.values.keys().collect();
-        out.json_value(&serde_json::json!({
-            "ok": true,
-            "dry_run": true,
-            "app": spec,
-            "tag": a.tag,
-            "env_names": names,
-            "env_not_set": env.missing_optional,
-            "registry_auth": registry.is_some(),
-        }));
+        if !plan.grouped {
+            let svc = &plan.services[0];
+            out.json_value(&serde_json::json!({
+                "ok": true,
+                "dry_run": true,
+                "app": describe_spec(&svc.spec),
+                "tag": tag_for(svc),
+                "env_names": svc.env.keys().collect::<Vec<_>>(),
+                "env_not_set": svc.env_not_set,
+                "registry_auth": registry.is_some(),
+            }));
+        } else {
+            let services: Vec<_> = plan
+                .services
+                .iter()
+                .map(|svc| {
+                    serde_json::json!({
+                        "service": svc.key,
+                        "app": describe_spec(&svc.spec),
+                        "tag": tag_for(svc),
+                        "env_names": svc.env.keys().collect::<Vec<_>>(),
+                        "env_not_set": svc.env_not_set,
+                    })
+                })
+                .collect();
+            out.json_value(&serde_json::json!({
+                "ok": true,
+                "dry_run": true,
+                "app": plan.app,
+                "services": services,
+                "registry_auth": registry.is_some(),
+            }));
+        }
         return exit::OK;
     }
-    let req = DeployRequest {
-        app: spec,
-        tag: a.tag.clone(),
-        env: env.values,
-        registry,
-    };
-    stream_job(out, api, &format!("/v1/apps/{}/deploys", file.name), &req).await
+
+    let total = plan.services.len();
+    let mut results: Vec<DeployOk> = Vec::new();
+    for (i, svc) in plan.services.iter().enumerate() {
+        if plan.grouped {
+            if out.json {
+                out.json_value(&serde_json::json!({
+                    "event": "service", "status": "started", "message": svc.key,
+                }));
+            } else {
+                println!("[{}/{total}] service {}", i + 1, svc.key);
+            }
+        }
+        let req = DeployRequest {
+            app: svc.spec.clone(),
+            tag: tag_for(svc),
+            env: svc.env.clone(),
+            registry: registry.clone(),
+        };
+        let (code, ok) = run_stream(
+            out,
+            api,
+            &format!("/v1/apps/{}/deploys", svc.spec.name),
+            &req,
+        )
+        .await;
+        if code != exit::OK {
+            if plan.grouped && !out.json {
+                eprintln!(
+                    "stopped at service {} ({} of {total} done); services before it keep running",
+                    svc.key, i
+                );
+            }
+            return code;
+        }
+        results.extend(ok);
+    }
+    if plan.grouped {
+        if out.json {
+            out.json_value(&serde_json::json!({
+                "ok": true,
+                "app": plan.app,
+                "services": results,
+            }));
+        } else {
+            println!("done: {} ({total} services) is up", plan.app);
+        }
+    }
+    exit::OK
+}
+
+async fn fetch_status(api: &Api) -> Result<StatusResponse, ApiError> {
+    api.json(Method::GET, "/v1/status", None::<&()>).await
+}
+
+/// The services of the multi-service app `name`, if there is one: `(service key, app name,
+/// kind, protected)`, in the order destroy wants them (apps before databases).
+fn group_members(st: &StatusResponse, name: &str) -> Vec<AppStatus> {
+    let mut m: Vec<AppStatus> = st
+        .apps
+        .iter()
+        .filter(|a| !a.group.is_empty() && a.group == name)
+        .cloned()
+        .collect();
+    m.sort_by(|a, b| (a.kind == "database", &a.name).cmp(&(b.kind == "database", &b.name)));
+    m
 }
 
 async fn rollback(out: &Out, api: &Api, app: &str, to: Option<String>) -> i32 {
-    let req = RollbackRequest { to, registry: None };
-    stream_job(out, api, &format!("/v1/apps/{app}/rollback"), &req).await
+    // a multi-service app: go back with every service that is not a database
+    let members = match fetch_status(api).await {
+        Ok(st) => group_members(&st, app),
+        Err(_) => Vec::new(),
+    };
+    if members.is_empty() {
+        let req = RollbackRequest { to, registry: None };
+        return stream_job(out, api, &format!("/v1/apps/{app}/rollback"), &req).await;
+    }
+    if to.is_some() {
+        return out.fail(
+            "usage",
+            format!("{app} has several services, so --to cannot name one deploy"),
+            Some("Roll back one service with its app name (see `crabploy status`), for example `crabploy rollback <service-app> --to <deploy-id>`."),
+        );
+    }
+    let mut done = 0;
+    let mut last_error = exit::OK;
+    for m in members.iter().filter(|m| m.kind != "database") {
+        if !out.json {
+            println!("service {}", m.service);
+        }
+        let req = RollbackRequest {
+            to: None,
+            registry: None,
+        };
+        let (code, _) = run_stream(out, api, &format!("/v1/apps/{}/rollback", m.name), &req).await;
+        match code {
+            exit::OK => done += 1,
+            c => {
+                last_error = c;
+                if !out.json {
+                    eprintln!("service {} was not rolled back", m.service);
+                }
+            }
+        }
+    }
+    if done == 0 && last_error != exit::OK {
+        return last_error;
+    }
+    if !out.json {
+        println!(
+            "rolled back {done} service(s) of {app}; databases are never rolled back automatically"
+        );
+    }
+    if last_error != exit::OK {
+        last_error
+    } else {
+        exit::OK
+    }
 }
 
 #[derive(Serialize)]
@@ -452,12 +647,13 @@ struct StatusOut {
 }
 
 async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> i32 {
-    let mut st: StatusResponse = match api.json(Method::GET, "/v1/status", None::<&()>).await {
+    let mut st: StatusResponse = match fetch_status(api).await {
         Ok(s) => s,
         Err(e) => return api_failure(out, e),
     };
     if let Some(name) = only {
-        st.apps.retain(|a| a.name == name);
+        st.apps
+            .retain(|a| a.name == name || (!a.group.is_empty() && a.group == name));
         if st.apps.is_empty() {
             return out.fail(
                 code::NOT_FOUND,
@@ -476,38 +672,115 @@ async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> 
     if st.apps.is_empty() {
         println!("Nothing is deployed on {server_name} yet.");
     }
-    for a in &st.apps {
+    let line = |a: &AppStatus, label: &str, indent: &str| {
         let health = serde_json::to_value(a.health)
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
         println!(
-            "{}  {}  {}  {}{}",
-            a.name,
+            "{indent}{label}  {}  {}  {}{}",
             health,
-            a.domain,
+            if a.domain.is_empty() { "-" } else { &a.domain },
             a.image,
             if a.protected { "  (protected)" } else { "" }
         );
+    };
+    let mut printed_groups: Vec<String> = Vec::new();
+    for a in &st.apps {
+        if a.group.is_empty() {
+            line(a, &a.name, "");
+        } else if !printed_groups.contains(&a.group) {
+            printed_groups.push(a.group.clone());
+            println!("{}", a.group);
+            for m in st.apps.iter().filter(|m| m.group == a.group) {
+                line(m, &m.service, "  ");
+            }
+        }
     }
     exit::OK
 }
 
-async fn logs(out: &Out, api: &Api, app: &str, follow: bool, lines: usize) -> i32 {
-    let path = format!(
-        "/v1/apps/{app}/logs?lines={lines}{}",
-        if follow { "&follow=true" } else { "" }
-    );
-    let r = api
-        .stream_lines(Method::GET, &path, None::<&()>, |l| println!("{l}"))
-        .await;
-    match r {
-        Ok(()) => exit::OK,
-        Err(e) => api_failure(out, e),
+async fn logs(
+    out: &Out,
+    api: &Api,
+    app: &str,
+    service: Option<&str>,
+    follow: bool,
+    lines: usize,
+) -> i32 {
+    let st = fetch_status(api).await.ok();
+    let members = st.map(|s| group_members(&s, app)).unwrap_or_default();
+    let targets: Vec<(String, String)> = if members.is_empty() {
+        if service.is_some() {
+            return out.fail("usage", format!("{app} is not a multi-service app"), None);
+        }
+        vec![(app.to_owned(), String::new())]
+    } else {
+        let picked: Vec<_> = members
+            .iter()
+            .filter(|m| service.is_none_or(|s| m.service == s))
+            .map(|m| (m.name.clone(), m.service.clone()))
+            .collect();
+        if picked.is_empty() {
+            let names: Vec<_> = members.iter().map(|m| m.service.as_str()).collect();
+            return out.fail(
+                "usage",
+                format!("{app} has no service {:?}", service.unwrap_or("")),
+                Some(&format!("Its services: {}", names.join(", "))),
+            );
+        }
+        picked
+    };
+    if follow && targets.len() > 1 {
+        return out.fail(
+            "usage",
+            format!("{app} has several services; follow one with --service <name>"),
+            None,
+        );
     }
+    for (name, label) in &targets {
+        let path = format!(
+            "/v1/apps/{name}/logs?lines={lines}{}",
+            if follow { "&follow=true" } else { "" }
+        );
+        let r = api
+            .stream_lines(Method::GET, &path, None::<&()>, |l| {
+                if label.is_empty() {
+                    println!("{l}");
+                } else {
+                    println!("{label} | {l}");
+                }
+            })
+            .await;
+        if let Err(e) = r {
+            return api_failure(out, e);
+        }
+    }
+    exit::OK
 }
 
 async fn destroy(cli: &Cli, out: &Out, api: &Api, app: &str, force_protected: bool) -> i32 {
+    let members = match fetch_status(api).await {
+        Ok(st) => group_members(&st, app),
+        Err(_) => Vec::new(),
+    };
+    if !members.is_empty() && !force_protected {
+        let protected: Vec<&str> = members
+            .iter()
+            .filter(|m| m.protected)
+            .map(|m| m.service.as_str())
+            .collect();
+        if !protected.is_empty() {
+            return out.fail(
+                code::PROTECTED,
+                format!(
+                    "{app} has protected services ({}) and will not be destroyed",
+                    protected.join(", ")
+                ),
+                Some("If you really mean it, run the command again with --force-protected. This also deletes their volumes."),
+            );
+        }
+    }
     if !cli.yes {
         if !std::io::stdin().is_terminal() {
             return out.fail(
@@ -522,27 +795,262 @@ async fn destroy(cli: &Cli, out: &Out, api: &Api, app: &str, force_protected: bo
             return out.fail("usage", "not confirmed, nothing was destroyed", None);
         }
     }
-    let path = format!(
-        "/v1/apps/{app}{}",
-        if force_protected {
-            "?force_protected=1"
-        } else {
-            ""
-        }
-    );
-    match api
-        .json::<serde_json::Value>(Method::DELETE, &path, None::<&()>)
-        .await
-    {
-        Ok(v) => {
-            if out.json {
-                out.json_value(&v);
+    let one = |name: String| {
+        format!(
+            "/v1/apps/{name}{}",
+            if force_protected {
+                "?force_protected=1"
             } else {
-                println!("Destroyed {app}.");
+                ""
             }
-            exit::OK
+        )
+    };
+    let names: Vec<String> = if members.is_empty() {
+        vec![app.to_owned()]
+    } else {
+        members.iter().map(|m| m.name.clone()).collect()
+    };
+    for name in &names {
+        match api
+            .json::<serde_json::Value>(Method::DELETE, &one(name.clone()), None::<&()>)
+            .await
+        {
+            Ok(v) => {
+                if out.json && names.len() == 1 {
+                    out.json_value(&v);
+                }
+            }
+            Err(e) => return api_failure(out, e),
         }
-        Err(e) => api_failure(out, e),
+    }
+    if out.json {
+        if names.len() > 1 {
+            out.json_value(&serde_json::json!({"ok": true, "app": app, "destroyed": names}));
+        }
+    } else {
+        println!("Destroyed {app}.");
+    }
+    exit::OK
+}
+
+// ---------------------------------------------------------------------------------------
+// crabploy env init
+// ---------------------------------------------------------------------------------------
+
+fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = vec![0u8; n];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+/// One secret from a generator spec: `password:N` (letters and digits), `base64:N` (N random
+/// bytes, base64), `hash:N` (N hex characters), `uuid`.
+pub fn generate_secret(spec: &str) -> Result<String, String> {
+    let (kind, arg) = spec.split_once(':').unwrap_or((spec, ""));
+    let n: usize = if arg.is_empty() {
+        32
+    } else {
+        arg.parse().map_err(|_| format!("bad length in {spec:?}"))?
+    };
+    if n == 0 || n > 1024 {
+        return Err(format!("length in {spec:?} must be 1 to 1024"));
+    }
+    let io = |e: std::io::Error| format!("cannot read random bytes: {e}");
+    match kind {
+        "password" => {
+            const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            // 248 is the largest multiple of 62 below 256: dropping bytes above it keeps it uniform
+            let mut out = String::new();
+            while out.len() < n {
+                for b in random_bytes(n * 2).map_err(io)? {
+                    if b < 248 && out.len() < n {
+                        out.push(CHARS[b as usize % 62] as char);
+                    }
+                }
+            }
+            Ok(out)
+        }
+        "base64" => Ok(b64::encode(&random_bytes(n).map_err(io)?)),
+        "hash" => {
+            let bytes = random_bytes(n.div_ceil(2)).map_err(io)?;
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            Ok(hex[..n].to_owned())
+        }
+        "uuid" => {
+            let mut b = random_bytes(16).map_err(io)?;
+            b[6] = b[6] & 0x0f | 0x40;
+            b[8] = b[8] & 0x3f | 0x80;
+            let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            Ok(format!(
+                "{}-{}-{}-{}-{}",
+                &h[0..8],
+                &h[8..12],
+                &h[12..16],
+                &h[16..20],
+                &h[20..32]
+            ))
+        }
+        _ => Err(format!(
+            "unknown generator {spec:?} (use password:N, base64:N, hash:N or uuid)"
+        )),
+    }
+}
+
+fn shell_quote(v: &str) -> String {
+    format!("'{}'", v.replace('\'', "'\\''"))
+}
+
+fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
+    let EnvAction::Init { file, set } = action;
+    let dir = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let vars_path = dir.join("vars.toml");
+    let vars_text = match std::fs::read_to_string(&vars_path) {
+        Ok(t) => t,
+        Err(e) => {
+            return out.fail(
+                "usage",
+                format!("cannot read {}: {e}", vars_path.display()),
+                Some("`crabploy env init` reads the inputs and secrets a template needs from vars.toml next to crabploy.toml."),
+            )
+        }
+    };
+    let vars: toml::Value = match toml::from_str(&vars_text) {
+        Ok(v) => v,
+        Err(e) => return out.fail("usage", format!("{}: {e}", vars_path.display()), None),
+    };
+    let mut given = std::collections::BTreeMap::new();
+    for kv in set {
+        match kv.split_once('=') {
+            Some((k, v)) if !k.is_empty() => {
+                given.insert(k.to_owned(), v.to_owned());
+            }
+            _ => {
+                return out.fail(
+                    "usage",
+                    format!("--set expects NAME=value, got {kv:?}"),
+                    None,
+                )
+            }
+        }
+    }
+    let env_path = dir.join(".env");
+    let existing = std::fs::read_to_string(&env_path)
+        .map(|t| parse_dotenv(&t))
+        .unwrap_or_default();
+    let mut result = existing.clone();
+    let (mut generated, mut kept, mut set_now) = (Vec::new(), Vec::new(), Vec::new());
+    let mut missing = Vec::new();
+    // secrets: generated once, then kept (a database password must not change on redeploy)
+    if let Some(gen) = vars.get("generate").and_then(|g| g.as_table()) {
+        for (name, spec) in gen {
+            if let Some(v) = given.get(name) {
+                result.insert(name.clone(), v.clone());
+                set_now.push(name.clone());
+            } else if existing.contains_key(name) {
+                kept.push(name.clone());
+            } else {
+                let Some(spec) = spec.as_str() else {
+                    return out.fail("usage", format!("generate.{name} must be a string"), None);
+                };
+                match generate_secret(spec) {
+                    Ok(v) => {
+                        result.insert(name.clone(), v);
+                        generated.push(name.clone());
+                    }
+                    Err(m) => return out.fail("usage", format!("generate.{name}: {m}"), None),
+                }
+            }
+        }
+    }
+    if let Some(inputs) = vars.get("inputs").and_then(|g| g.as_table()) {
+        for (name, def) in inputs {
+            if vars.get("generate").and_then(|g| g.get(name)).is_some() {
+                continue;
+            }
+            if let Some(v) = given.get(name) {
+                result.insert(name.clone(), v.clone());
+                set_now.push(name.clone());
+            } else if existing.contains_key(name) {
+                kept.push(name.clone());
+            } else if def
+                .get("required")
+                .and_then(|r| r.as_bool())
+                .unwrap_or(false)
+            {
+                let why = def
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("");
+                missing.push(format!("{name} ({why})"));
+            }
+        }
+    }
+    if !missing.is_empty() {
+        return out.fail(
+            "usage",
+            format!("these inputs are required: {}", missing.join("; ")),
+            Some("Pass them with --set NAME=value."),
+        );
+    }
+    for k in given.keys() {
+        if !result.contains_key(k) {
+            result.insert(k.clone(), given[k].clone());
+            set_now.push(k.clone());
+        }
+    }
+    let mut text = String::from("# Written by `crabploy env init`. Secrets are kept on re-runs.\n");
+    for (k, v) in &result {
+        text.push_str(&format!("{k}={}\n", shell_quote(v)));
+    }
+    if let Err(e) = write_private(&env_path, &text) {
+        return out.fail(
+            code::INTERNAL,
+            format!("cannot write {}: {e}", env_path.display()),
+            None,
+        );
+    }
+    if out.json {
+        out.json_value(&serde_json::json!({
+            "ok": true,
+            "file": env_path.display().to_string(),
+            "generated": generated,
+            "kept": kept,
+            "set": set_now,
+        }));
+    } else {
+        println!(
+            "Wrote {} ({} generated, {} kept, {} set).",
+            env_path.display(),
+            generated.len(),
+            kept.len(),
+            set_now.len()
+        );
+        println!("Keep it out of git; it holds your secrets.");
+    }
+    exit::OK
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(text.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, text)
     }
 }
 
