@@ -32,7 +32,8 @@ const BRANDS: Record<string, string> = {
  "postgresql": "<path fill=\"currentColor\" d=\"M23.56 14.723a.5.5 0 0 0-.057-.12q-.21-.395-1.007-.231c-1.654.34-2.294.13-2.526-.02c1.342-2.048 2.445-4.522 3.041-6.83c.272-1.05.798-3.523.122-4.73a1.6 1.6 0 0 0-.15-.236C21.693.91 19.8.025 17.51.001c-1.495-.016-2.77.346-3.116.479a10 10 0 0 0-.516-.082a8 8 0 0 0-1.312-.127c-1.182-.019-2.203.264-3.05.84C8.66.79 4.729-.534 2.296 1.19C.935 2.153.309 3.873.43 6.304c.041.818.507 3.334 1.243 5.744q.69 2.26 1.433 3.582q.83 1.493 1.714 1.79c.448.148 1.133.143 1.858-.729a56 56 0 0 1 1.945-2.206c.435.235.906.362 1.39.377v.004a11 11 0 0 0-.247.305c-.339.43-.41.52-1.5.745c-.31.064-1.134.233-1.146.811a.6.6 0 0 0 .091.327c.227.423.922.61 1.015.633c1.335.333 2.505.092 3.372-.679c-.017 2.231.077 4.418.345 5.088c.221.553.762 1.904 2.47 1.904q.375.001.829-.094c1.782-.382 2.556-1.17 2.855-2.906c.15-.87.402-2.875.539-4.101c.017-.07.036-.12.057-.136c0 0 .07-.048.427.03l.044.007l.254.022l.015.001c.847.039 1.911-.142 2.531-.43c.644-.3 1.806-1.033 1.595-1.67M2.37 11.876c-.744-2.435-1.178-4.885-1.212-5.571c-.109-2.172.417-3.683 1.562-4.493c1.837-1.299 4.84-.54 6.108-.13l-.01.01C6.795 3.734 6.843 7.226 6.85 7.44c0 .082.006.199.016.36c.034.586.1 1.68-.074 2.918c-.16 1.15.194 2.276.973 3.089q.12.126.252.237c-.347.371-1.1 1.193-1.903 2.158c-.568.682-.96.551-1.088.508c-.392-.13-.813-.587-1.239-1.322c-.48-.839-.963-2.032-1.415-3.512m6.007 5.088a1.6 1.6 0 0 1-.432-.178c.089-.039.237-.09.483-.14c1.284-.265 1.482-.451 1.915-1a8 8 0 0 1 .367-.443a.4.4 0 0 0 .074-.13c.17-.151.272-.11.436-.042c.156.065.308.26.37.475c.03.102.062.295-.045.445c-.904 1.266-2.222 1.25-3.168 1.013m2.094-3.988l-.052.14c-.133.357-.257.689-.334 1.004c-.667-.002-1.317-.288-1.81-.803c-.628-.655-.913-1.566-.783-2.5c.183-1.308.116-2.447.08-3.059l-.013-.22c.296-.262 1.666-.996 2.643-.772c.446.102.718.406.83.928c.585 2.704.078 3.83-.33 4.736a9 9 0 0 0-.23.546m7.364 4.572q-.024.266-.062.596l-.146.438a.4.4 0 0 0-.018.108c-.006.475-.054.649-.115.87a4.8 4.8 0 0 0-.18 1.057c-.11 1.414-.878 2.227-2.417 2.556c-1.515.325-1.784-.496-2.02-1.221a7 7 0 0 0-.078-.227c-.215-.586-.19-1.412-.157-2.555c.016-.561-.025-1.901-.33-2.646q.006-.44.019-.892a.4.4 0 0 0-.016-.113a2 2 0 0 0-.044-.208c-.122-.428-.42-.786-.78-.935c-.142-.059-.403-.167-.717-.087c.067-.276.183-.587.309-.925l.053-.142c.06-.16.134-.325.213-.5c.426-.948 1.01-2.246.376-5.178c-.237-1.098-1.03-1.634-2.232-1.51c-.72.075-1.38.366-1.709.532a6 6 0 0 0-.196.104c.092-1.106.439-3.174 1.736-4.482a4 4 0 0 1 .303-.276a.35.35 0 0 0 .145-.064c.752-.57 1.695-.85 2.802-.833q.616.01 1.174.081c1.94.355 3.244 1.447 4.036 2.383c.814.962 1.255 1.931 1.431 2.454c-1.323-.134-2.223.127-2.68.78c-.992 1.418.544 4.172 1.282 5.496c.135.242.252.452.289.54c.24.583.551.972.778 1.256c.07.087.138.171.189.245c-.4.116-1.12.383-1.055 1.717a35 35 0 0 1-.084.815c-.046.208-.07.46-.1.766m.89-1.621c-.04-.832.27-.919.597-1.01l.135-.041a1 1 0 0 0 .134.103c.57.376 1.583.421 3.007.134c-.202.177-.519.4-.953.601c-.41.19-1.096.333-1.747.364c-.72.034-1.086-.08-1.173-.151m.57-9.271a7 7 0 0 1-.105 1.001c-.055.358-.112.728-.127 1.177c-.014.436.04.89.093 1.33c.107.887.216 1.8-.207 2.701a4 4 0 0 1-.188-.385a8 8 0 0 0-.325-.617c-.616-1.104-2.057-3.69-1.32-4.744c.38-.543 1.342-.566 2.179-.463m.228 7.013l-.085-.107l-.035-.044c.726-1.2.584-2.387.457-3.439c-.052-.432-.1-.84-.088-1.222c.013-.407.066-.755.118-1.092c.064-.415.13-.844.111-1.35a.6.6 0 0 0 .012-.19c-.046-.486-.6-1.938-1.73-3.253a7.8 7.8 0 0 0-2.688-2.04A9.3 9.3 0 0 1 17.62.746c2.052.046 3.675.814 4.824 2.283a1 1 0 0 1 .067.1c.723 1.356-.276 6.275-2.987 10.54m-8.816-6.116c-.025.18-.31.423-.621.423l-.081-.006a.8.8 0 0 1-.506-.315c-.046-.06-.12-.178-.106-.285a.22.22 0 0 1 .093-.149c.118-.089.352-.122.61-.086c.316.044.642.193.61.418m7.93-.411c.011.08-.049.2-.153.31a.72.72 0 0 1-.408.223l-.075.005c-.293 0-.541-.234-.56-.371c-.024-.177.264-.31.56-.352c.298-.042.612.009.636.185\"/>",
  "letsencrypt": "<path fill=\"currentColor\" d=\"M11.991 0a.883.883 0 0 0-.871.817v3.02a.883.883 0 0 0 .88.884a.883.883 0 0 0 .88-.88V.816A.883.883 0 0 0 11.991 0m7.705 3.109a.88.88 0 0 0-.521.174L16.8 5.231a.88.88 0 0 0 .559 1.563a.88.88 0 0 0 .56-.2l2.37-1.951a.88.88 0 0 0-.594-1.534M4.32 3.122a.883.883 0 0 0-.611 1.52l2.37 1.951a.88.88 0 0 0 .56.2v-.002a.88.88 0 0 0 .56-1.56L4.828 3.283a.9.9 0 0 0-.508-.16zm7.66 3.228a5.046 5.046 0 0 0-5.026 5.045v1.488H5.787a.967.967 0 0 0-.965.964v9.189a.967.967 0 0 0 .965.964h12.426a.967.967 0 0 0 .964-.964v-9.19a.967.967 0 0 0-.964-.963h-1.168v-1.488A5.046 5.046 0 0 0 11.98 6.35m.012 2.893a2.15 2.15 0 0 1 2.16 2.152v1.488H9.847v-1.488a2.15 2.15 0 0 1 2.145-2.152m7.382.503a.883.883 0 1 0 .07 1.763h3.027a.883.883 0 0 0 0-1.76h-3.027zM1.529 9.75a.883.883 0 0 0 0 1.76h2.999a.883.883 0 0 0 0-1.76zm10.46 6.774a1.28 1.28 0 0 1 .64 2.393v1.245a.63.63 0 0 1-1.259 0v-1.245a1.28 1.28 0 0 1 .619-2.393\"/>",
  "cloudflare": "<path d=\"M16.493 17.4c.135-.52.08-.983-.161-1.338-.215-.328-.592-.519-1.05-.519l-8.663-.109a.148.148 0 01-.135-.082c-.027-.054-.027-.109-.027-.163.027-.082.108-.164.189-.164l8.744-.11c1.05-.054 2.153-.9 2.556-1.937l.511-1.31c.027-.055.027-.11.027-.164C17.92 8.91 15.66 7 12.942 7c-2.503 0-4.628 1.638-5.381 3.903a2.432 2.432 0 00-1.803-.491c-1.21.109-2.153 1.092-2.287 2.32-.027.328 0 .628.054.9C1.56 13.688 0 15.326 0 17.319c0 .19.027.355.027.545 0 .082.08.137.161.137h15.983c.08 0 .188-.055.215-.164l.107-.437\"></path><path d=\"M19.238 11.75h-.242c-.054 0-.108.054-.135.109l-.35 1.2c-.134.52-.08.983.162 1.338.215.328.592.518 1.05.518l1.855.11c.054 0 .108.027.135.082.027.054.027.109.027.163-.027.082-.108.164-.188.164l-1.91.11c-1.05.054-2.153.9-2.557 1.937l-.134.355c-.027.055.026.137.107.137h6.592c.081 0 .162-.055.162-.137.107-.41.188-.846.188-1.31-.027-2.62-2.153-4.777-4.762-4.777\"></path>",
- "github": "<path d=\"M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z\"></path>"
+ "github": "<path d=\"M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z\"></path>",
+ "rust": "<path fill=\"currentColor\" d=\"m23.835 11.703l-1.008-.623l-.028-.294l.866-.807a.348.348 0 0 0-.116-.578l-1.106-.414a9 9 0 0 0-.087-.285l.69-.96a.346.346 0 0 0-.226-.544l-1.166-.19a9 9 0 0 0-.14-.261l.49-1.076a.34.34 0 0 0-.028-.336a.35.35 0 0 0-.3-.154l-1.185.041a7 7 0 0 0-.188-.227l.273-1.153a.347.347 0 0 0-.417-.417l-1.153.273l-.228-.188l.041-1.184a.344.344 0 0 0-.49-.328l-1.076.49l-.262-.14l-.19-1.167a.348.348 0 0 0-.545-.226l-.96.69a9 9 0 0 0-.285-.086L14.597.453a.348.348 0 0 0-.578-.116l-.807.867a9 9 0 0 0-.294-.028L12.295.168a.346.346 0 0 0-.59 0l-.623 1.008l-.294.028L9.98.337a.346.346 0 0 0-.578.116l-.414 1.106l-.285.086l-.959-.69a.348.348 0 0 0-.545.226l-.19 1.167a9 9 0 0 0-.262.14l-1.076-.49a.346.346 0 0 0-.49.328l.041 1.184a8 8 0 0 0-.228.187l-1.153-.272a.347.347 0 0 0-.417.417l.271 1.153l-.186.227l-1.184-.042a.346.346 0 0 0-.328.49l.49 1.077a9 9 0 0 0-.14.262l-1.166.19a.348.348 0 0 0-.226.544l.69.958l-.087.286l-1.106.414a.348.348 0 0 0-.116.578l.866.807a9 9 0 0 0-.028.294l-1.008.623a.344.344 0 0 0 0 .59l1.008.623q.012.147.028.294l-.866.807a.346.346 0 0 0 .116.578l1.106.415q.042.144.087.285l-.69.959a.345.345 0 0 0 .227.544l1.166.19q.069.132.14.262l-.49 1.076a.346.346 0 0 0 .328.49l1.183-.041q.093.115.187.227l-.27 1.154a.346.346 0 0 0 .416.417l1.153-.272q.113.096.228.187l-.041 1.184a.344.344 0 0 0 .49.327l1.076-.49q.13.073.262.14l.19 1.167a.348.348 0 0 0 .545.227l.959-.69a9 9 0 0 0 .285.086l.414 1.107a.345.345 0 0 0 .578.115l.808-.865l.294.03l.623 1.006a.347.347 0 0 0 .59 0l.623-1.007q.148-.013.294-.03l.807.866a.348.348 0 0 0 .578-.115l.414-1.107a9 9 0 0 0 .285-.087l.959.69a.345.345 0 0 0 .545-.226l.19-1.166l.262-.14l1.076.49a.347.347 0 0 0 .49-.328l-.041-1.184a7 7 0 0 0 .227-.187l1.153.272a.347.347 0 0 0 .417-.416l-.272-1.155q.095-.112.187-.227l1.184.041a.344.344 0 0 0 .328-.49l-.49-1.076q.072-.13.141-.262l1.166-.19a.348.348 0 0 0 .226-.544l-.69-.959l.087-.285l1.106-.414a.346.346 0 0 0 .116-.579l-.866-.807q.016-.147.028-.294l1.008-.624a.344.344 0 0 0 0-.589zm-6.742 8.355a.714.714 0 0 1 .299-1.396a.714.714 0 1 1-.3 1.396zm-.342-2.314a.65.65 0 0 0-.771.5l-.358 1.669a8.7 8.7 0 0 1-3.619.78a8.7 8.7 0 0 1-3.695-.815L7.95 18.21a.65.65 0 0 0-.772-.5l-1.473.317a9 9 0 0 1-.761-.898h7.167c.081 0 .136-.014.136-.088v-2.536c0-.074-.054-.088-.136-.088h-2.096v-1.608h2.268c.206 0 1.106.059 1.393 1.209c.09.353.288 1.504.424 1.873c.134.413.683 1.238 1.268 1.238h3.572a1 1 0 0 0 .13-.013a9 9 0 0 1-.813.952zm-9.914 2.28a.714.714 0 1 1-.3-1.396a.714.714 0 0 1 .3 1.396M4.117 8.997a.714.714 0 1 1-1.303.58a.714.714 0 0 1 1.304-.58m-.834 1.981l1.534-.682a.65.65 0 0 0 .33-.858l-.316-.715h1.244v5.602H3.567a8.8 8.8 0 0 1-.284-3.348zm6.734-.543V8.784h2.96c.153 0 1.08.177 1.08.87c0 .574-.712.78-1.296.78zm10.757 1.486q0 .329-.024.651h-.9c-.09 0-.127.059-.127.148v.413c0 .973-.548 1.184-1.03 1.238c-.457.052-.964-.191-1.027-.472c-.27-1.518-.72-1.843-1.43-2.403c.882-.56 1.799-1.386 1.799-2.492c0-1.193-.82-1.945-1.377-2.315c-.783-.516-1.65-.62-1.883-.62H5.468a8.77 8.77 0 0 1 4.907-2.77l1.098 1.152a.65.65 0 0 0 .918.02l1.227-1.173a8.78 8.78 0 0 1 6.004 4.276l-.84 1.898a.65.65 0 0 0 .33.859l1.618.718q.042.43.042.872zm-9.3-9.6a.713.713 0 1 1 .984 1.032a.714.714 0 0 1-.984-1.031m8.339 6.71a.71.71 0 0 1 .939-.362a.714.714 0 1 1-.94.364z\"/>"
 }
 
 function Icon(props: { name: string; class?: string }) {
@@ -66,25 +67,24 @@ const STEPS = [
   { icon: "git-pull-request", t: "PR previews expire on their own." },
 ]
 
-const FEATURES = [
-  { icon: "rocket", t: "Ship in one command", b: "Deploy with one command. Zero downtime." },
-  { icon: "undo-2", t: "Roll back instantly", b: "One command returns to the last good version." },
-  { icon: "shield-check", t: "Bad deploys never go live", b: "Failed health checks keep the old version serving." },
-  { icon: "git-pull-request", t: "Preview every PR", b: "Own URL per PR. Cleans itself up." },
-  { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS." },
-  { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ ready-made templates." },
-  { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI." },
-  { icon: "terminal", t: "Made for agents", b: "Every command speaks JSON." },
+const STRIP = [
+  { icon: "laptop", t: "Install", cmd: "curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh" },
+  { icon: "key-round", t: "Log in", cmd: "crabploy login https://deploy.example.com" },
+  { icon: "rocket", t: "Deploy", cmd: "crabploy deploy" },
 ]
 
-const COMMANDS = [
-  ["deploy", "Ship the app"],
-  ["status", "What runs"],
-  ["rollback", "Previous version"],
-  ["logs", "App logs"],
-  ["cleanup", "Expired previews"],
-  ["destroy", "Remove an app"],
+const FEATURES = [
+  { icon: "rocket", t: "Rolling deploys", b: "Health-checked rollouts. Zero downtime.", badge: "" },
+  { icon: "shield-check", t: "Bad deploys rejected", b: "A failing version never gets traffic.", badge: "" },
+  { icon: "undo-2", t: "Instant rollback", b: "One command to the last good version.", badge: "" },
+  { icon: "git-pull-request", t: "Preview every PR", b: "Own URL per PR. Cleans itself up.", badge: "" },
+  { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS.", badge: "" },
+  { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ ready-made templates.", badge: "" },
+  { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI.", badge: "" },
+  { icon: "server", t: "Multiple machines", b: "One login, many servers.", badge: "Coming soon" },
 ]
+
+const AGENT_JSON = `{"app":{"domain":"hello.example.com","health":"tcp","image":"traefik/whoami","name":"hello","port":80,"protected":false,"strategy":"bluegreen"},"dry_run":true,"env_names":[],"env_not_set":[],"ok":true,"registry_auth":false,"tag":"latest"}`
 
 const WORKS_WITH = [
   { k: "docker", n: "Docker" },
@@ -93,24 +93,6 @@ const WORKS_WITH = [
   { k: "cloudflare", n: "Cloudflare R2" },
   { k: "github", n: "GitHub Actions" },
 ]
-
-const DRY_RUN = `{
-  "app": {
-    "domain": "hello.example.com",
-    "health": "tcp",
-    "image": "traefik/whoami",
-    "name": "hello",
-    "port": 80,
-    "protected": false,
-    "strategy": "bluegreen"
-  },
-  "dry_run": true,
-  "env_names": [],
-  "env_not_set": [],
-  "ok": true,
-  "registry_auth": false,
-  "tag": "latest"
-}`
 
 export default function Page() {
   let root: HTMLDivElement | undefined
@@ -221,11 +203,42 @@ export default function Page() {
         </div>
       </div>
 
+      <section class="cp-wrap cp-three" aria-labelledby="three-h">
+        <h2 id="three-h" class="cp-h2">
+          <Icon name="zap" />
+          Three steps
+        </h2>
+        <ol class="cp-three__list">
+          <For each={STRIP}>
+            {(s, i) => (
+              <li class="cp-three__item">
+                <div class="cp-three__head">
+                  <span class="cp-three__n">{i() + 1}</span>
+                  <Icon name={s.icon} />
+                  <h3>{s.t}</h3>
+                </div>
+                <pre class="cp-three__cmd">
+                  <code>{s.cmd}</code>
+                </pre>
+              </li>
+            )}
+          </For>
+        </ol>
+      </section>
+
       <section class="cp-wrap">
         <h2 class="cp-h2">
           <Icon name="circle-check" />
           Why Crabploy
         </h2>
+        <div class="cp-light">
+          <Brand name="rust" />
+          <div>
+            <h3>Tiny Rust binary</h3>
+            <p>About 5 MB. Under 5 MB of RAM at idle.</p>
+            <small>Measured on Debian 12: daemon and proxy.</small>
+          </div>
+        </div>
         <ul class="cp-list">
           <For each={FEATURES}>
             {(x) => (
@@ -233,6 +246,7 @@ export default function Page() {
                 <h3>
                   <Icon name={x.icon} />
                   {x.t}
+                  {x.badge ? <span class="cp-badge">{x.badge}</span> : null}
                 </h3>
                 <p>{x.b}</p>
               </li>
@@ -326,43 +340,29 @@ export default function Page() {
         <div>
           <h2 class="cp-h2">
             <Icon name="terminal" />
-            JSON everywhere
+            Built for agents
           </h2>
-          <p class="cp-p">
-            Every command takes <code>--json</code>.
-          </p>
-          <figure class="cp-file">
-            <figcaption>crabploy deploy --dry-run --json</figcaption>
+          <p class="cp-p">Predictable JSON. No prompts. API keys for CI.</p>
+          <figure class="cp-file cp-file--wrap cp-file--agent">
+            <figcaption>an agent deploys</figcaption>
             <pre>
-              <code>{DRY_RUN}</code>
+              <code>
+                <span class="mut">$</span> crabploy deploy --dry-run --json{"\n"}
+                <span class="json">{AGENT_JSON}</span>{"\n"}
+                <span class="mut"># ok is true, so ship it</span>{"\n"}
+                <span class="mut">$</span> crabploy deploy --json --yes
+              </code>
             </pre>
           </figure>
         </div>
       </section>
 
-      <section class="cp-wrap cp-two cp-two--top">
-        <div>
-          <h2 class="cp-h2">
-            <Icon name="terminal" />
-            Commands
-          </h2>
-          <dl class="cp-cmds">
-            <For each={COMMANDS}>
-              {(c) => (
-                <>
-                  <dt>crabploy {c[0]}</dt>
-                  <dd>{c[1]}</dd>
-                </>
-              )}
-            </For>
-          </dl>
-        </div>
-        <div>
-          <h2 class="cp-h2">
-            <Icon name="package" />
-            Works with
-          </h2>
-          <ul class="cp-brands">
+      <section class="cp-wrap">
+        <h2 class="cp-h2">
+          <Icon name="package" />
+          Works with
+        </h2>
+        <ul class="cp-brands">
           <For each={WORKS_WITH}>
             {(b) => (
               <li>
@@ -372,7 +372,6 @@ export default function Page() {
             )}
           </For>
         </ul>
-        </div>
       </section>
 
       <div class="cp-foot cp-wrap">
@@ -559,10 +558,10 @@ const css = `
 /* feature list */
 .cp-list { list-style: none; margin: 1.2rem 0 0; padding: 0; display: grid; border-top: 1.5px solid var(--ink); }
 .cp-list li { padding: 1rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.2rem; }
-.cp-list h3 { display: flex; align-items: center; gap: 0.6rem; margin: 0; color: var(--ink); font-size: 1.12rem; font-weight: 700; }
+.cp-list h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem; margin: 0; color: var(--ink); font-size: 1.12rem; font-weight: 700; }
 .cp-list h3 .cp-i { color: var(--accent); }
 .cp-list p { margin: 0; padding-left: 1.75rem; }
-@media (min-width: 820px) { .cp-list li { grid-template-columns: 16rem 1fr; align-items: center; gap: 2rem; } .cp-list p { padding-left: 0; } }
+@media (min-width: 820px) { .cp-list li { grid-template-columns: 22rem 1fr; align-items: center; gap: 2rem; } .cp-list p { padding-left: 0; } }
 
 /* commands */
 .cp-cmds { margin: 1.2rem 0 0; border-top: 1.5px solid var(--ink); }
@@ -579,6 +578,29 @@ const css = `
 .cp-brands { list-style: none; margin: 1rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.7rem 1.6rem; }
 .cp-brands li { display: inline-flex; align-items: center; gap: 0.55rem; color: var(--ink); font-weight: 550; }
 .cp-brands .cp-brand__svg { width: 1.5rem; height: 1.5rem; color: var(--ink2); }
+
+/* three steps */
+.cp-three__list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.9rem; counter-reset: s; }
+@media (min-width: 820px) { .cp-three__list { grid-template-columns: repeat(3, 1fr); gap: 1.1rem; } }
+.cp-three__item { display: flex; flex-direction: column; gap: 0.6rem; }
+.cp-three__head { display: flex; align-items: center; gap: 0.6rem; color: var(--ink); }
+.cp-three__head h3 { margin: 0; font-size: 1.2rem; font-weight: 700; }
+.cp-three__head .cp-i { color: var(--accent); }
+.cp-three__n { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; font-family: var(--mono); font-size: 0.85rem; font-weight: 600; }
+:is(.dark) .cp-three__n { color: #1a0f0a; }
+.cp-three__cmd { flex: 1; margin: 0; padding: 0.95rem 1rem; border-radius: 14px; background: var(--term); color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; word-break: break-word; user-select: all; }
+.cp-three__cmd code { font-size: inherit; }
+
+/* light callout and badge */
+.cp-light { display: flex; align-items: center; gap: 1.1rem; margin-top: 1.2rem; padding: 1.1rem 1.3rem; border-radius: 20px; background: var(--accent-soft); color: var(--ink); }
+.cp-light .cp-brand__svg { width: 3rem; height: 3rem; flex: none; color: var(--accent); }
+.cp-light h3 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.cp-light p { margin: 0.1rem 0 0; font-size: 1.05rem; }
+.cp-light small { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.8rem; }
+.cp-badge { margin-left: 0.4rem; white-space: nowrap; padding: 0.12rem 0.6rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+:is(.dark) .cp-badge { color: #1a0f0a; }
+.cp-file--agent .mut { color: var(--term-mute); }
+.cp-file--agent .json { color: var(--term-str); word-break: break-all; }
 
 .cp-foot { display: flex; align-items: center; gap: 0.8rem; padding-top: 3.5rem; padding-bottom: 1rem; color: var(--mute); font-size: 0.95rem; }
 .cp-foot p { margin: 0; }

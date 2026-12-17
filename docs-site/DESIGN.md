@@ -10,6 +10,14 @@ The landing page is `docs-site/docs/index.tsx`. This note records the goals, the
 - Sell: every section answers "why do I need this?" with a benefit, stated with confidence. Claims are limited to what is built and true. Status, limits and the roadmap live in the docs, not on the landing page.
 - Work first on a phone, then on a desktop; light and dark; without JavaScript; with reduced motion.
 
+## What the visitor should feel, in order
+
+1. "It looks simple enough, I get it." A numbered three-step strip near the top: install, `crabploy login`, `crabploy deploy`, each with its real command. The hero command box, the one-file example and the short lists repeat the simplicity.
+2. "It's Rust and very light." A callout with the Rust mark: "About 5 MB. Under 5 MB of RAM at idle." The figures come from the measurement pages: `crabployd` is 5.1 MB (static musl, `dist` profile) in `docs/spec/backups-status.md`, and the daemon with its proxy read 1.97 MB idle (peak 3.84 MB) on a Debian 12 VM in `docs/spec/footprint.md`, up to 4.6 MB RSS in the container readings in `docs/spec/backups-status.md`. "Under 5 MB" is the bound that holds for all of them. Update the words if those pages change; never state a number that is not in them.
+3. "I can do rolling deploys like Vercel." Rolling deploys with health checks, a failing version that never gets traffic, instant rollback, a preview URL per PR.
+4. "It can do multiple machines." One line with a "Coming soon" badge. This is the only roadmap item allowed on the page.
+5. "Agents can use it, I can be lazy." Predictable JSON, no prompts, API keys for CI, and a short agent session. The JSON in the session is the real `crabploy deploy --dry-run --json` output.
+
 ## Copy rules
 
 - Headline of at most 6 words. One supporting line under 14 words.
@@ -17,8 +25,8 @@ The landing page is `docs-site/docs/index.tsx`. This note records the goals, the
 - No paragraph longer than 2 short sentences. Feature items are a title plus at most 8 words.
 - No filler adjectives, no "we" voice. The `crabploy.toml` example and the real `--dry-run --json` output do the explaining.
 - Lead with outcomes: ship in one command, roll back instantly, bad deploys never go live, a preview for every PR, backups and recovery, 800+ templates, logins and API keys, JSON for agents. Each benefit is a plain headline plus at most 8 words and an icon.
-- No hedging, limitations, roadmap or status language on the page (no "currently", "not yet", "planned", "coming soon", "in progress", "tested in"). A feature that is not built or not ready is not mentioned. A footprint or speed claim appears only with a measured number; none is on the page today.
-- Current count: 124 words of prose on the page (code, command names, the logo row and the decorative framing pieces excluded). Keep it near 150 or lower when editing.
+- No hedging, limitations, roadmap or status language on the page, with one exception: the "Coming soon" teaser for multiple machines (no "currently", "not yet", "planned", "coming soon", "in progress", "tested in"). A feature that is not built or not ready is not mentioned. A footprint or speed claim appears only with a measured number; none is on the page today.
+- Current count: about 150 words of prose on the page (code, command names, the logo row and the decorative framing pieces excluded). Keep it near 150 or lower when editing.
 - The docs pages keep the detail they need.
 
 ## What the page does not use
