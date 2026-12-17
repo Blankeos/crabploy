@@ -104,6 +104,16 @@ Centered. The headline, one supporting line, the install command and the buttons
 
 **Lessons from the haloy.dev section.** A story told left to right, real text inside the frames, a clear end state, and a visible sense of progress (here: the numbered dots).
 
+## Polish pass (Dec 2026)
+
+- **Why Crabploy** is a ruled grid (hairline rows, the icon inline in the accent colour), not eight bordered cards with tinted icon tiles.
+- **Template gallery** is one ruled grid with shared hairlines instead of 15 separate bordered tiles; phones show three rows (nine apps) and the "All templates" button.
+- **Get started** is a 2 x 2 grid from 760 px up (number + title, no extra icon); commands wrap at slashes and pipes (`<wbr>`), never in the middle of a word.
+- **One file** shows the same four-line `build = "."` file as the slideshow, and the agent session is the real `crabploy deploy --dry-run --json` output of that file (it wraps at commas and colons).
+- **Hero:** the "Install guide" link sits in the command box's footer row, not as an orphan line under it.
+- **Works with** lists only products Crabploy works with (Rust is the language, shown in the proof line) and has its own plug icon.
+- **The page ends** on a short call to action ("Deploy your first app tonight." + the server command + Quickstart and GitHub) and a footer with Docs, Templates, Compare and GitHub. The footer makes no licence claim until the repository has one.
+
 ## Files
 
 - `docs/index.tsx`: the page, the inlined icons and the styles.

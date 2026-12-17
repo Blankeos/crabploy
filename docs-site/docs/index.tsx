@@ -47,10 +47,9 @@ const FEATURES = [
   { icon: "boxes", t: "Nodes", b: "Add machines under one primary.", badge: "Coming soon" },
 ]
 
-const AGENT_JSON = `{"app":{"domain":"hello.example.com","health":"tcp","image":"traefik/whoami","name":"hello","port":80,"protected":false,"strategy":"bluegreen"},"dry_run":true,"env_names":[],"env_not_set":[],"ok":true,"registry_auth":false,"tag":"latest"}`
+const AGENT_JSON = `{"app":{"build":{"dockerfile":"Dockerfile"},"domain":"my-app.example.com","health":"/up","image":"","name":"my-app","port":3000,"protected":false,"strategy":"bluegreen"},"build":{"args":[],"context":"./.","dockerfile":"Dockerfile"},"dry_run":true,"env_names":[],"env_not_set":[],"ok":true,"registry_auth":false,"tag":"latest"}`
 
 const WORKS_WITH = [
-  { k: "rust", n: "Rust" },
   { k: "docker", n: "Docker" },
   { k: "postgresql", n: "PostgreSQL" },
   { k: "letsencrypt", n: "Let's Encrypt" },
@@ -163,10 +162,13 @@ export default function Page() {
                 </pre>
               </div>
             </div>
+            <div class="cp-cmd__foot">
+              <a href={withBasePath("/install")}>
+                Install guide
+                <Icon name="arrow-right" />
+              </a>
+            </div>
           </div>
-          <p class="cp-small cp-small--c">
-            <a href={withBasePath("/install")}>Install guide</a>
-          </p>
 
           <div class="cp-actions">
             <a class="cp-btn cp-btn--line" href={withBasePath("/introduction")}>
@@ -195,7 +197,6 @@ export default function Page() {
               <li class="cp-three__item">
                 <div class="cp-three__head">
                   <span class="cp-three__n">{i() + 1}</span>
-                  <Icon name={s.icon} />
                   <h3>{s.t}</h3>
                 </div>
                 <StripCmd cmd={s.cmd} where={s.where} icon={s.whereIcon} />
@@ -213,7 +214,7 @@ export default function Page() {
         <ul class="cp-why">
           <For each={FEATURES}>
             {(x) => (
-              <li class="cp-why__card">
+              <li class="cp-why__item">
                 <span class="cp-why__ico" aria-hidden="true">
                   <Icon name={x.icon} />
                 </span>
@@ -267,15 +268,13 @@ export default function Page() {
             <figcaption>crabploy.toml</figcaption>
             <pre>
               <code>
-                <span class="k">name</span>   = <span class="s">"hello"</span>
+                <span class="k">name</span>   = <span class="s">"my-app"</span>
                 {"\n"}
-                <span class="k">image</span>  = <span class="s">"traefik/whoami"</span>
+                <span class="k">build</span>  = <span class="s">"."</span>
                 {"\n"}
-                <span class="k">domain</span> = <span class="s">"hello.example.com"</span>
+                <span class="k">port</span>   = <span class="n">3000</span>
                 {"\n"}
-                <span class="k">port</span>   = <span class="n">80</span>
-                {"\n"}
-                <span class="k">health</span> = <span class="s">"tcp"</span>
+                <span class="k">domain</span> = <span class="s">"my-app.example.com"</span>
               </code>
             </pre>
           </figure>
@@ -291,7 +290,7 @@ export default function Page() {
             <pre>
               <code>
                 <span class="mut">$</span> crabploy deploy --dry-run --json{"\n"}
-                <span class="json">{AGENT_JSON}</span>{"\n"}
+                <span class="json">{breakable(AGENT_JSON, /([,:])/)}</span>{"\n"}
                 <span class="mut"># ok is true, so ship it</span>{"\n"}
                 <span class="mut">$</span> crabploy deploy --json --yes
               </code>
@@ -302,7 +301,7 @@ export default function Page() {
 
       <section class="cp-wrap">
         <h2 class="cp-h2">
-          <Icon name="package" />
+          <Icon name="plug" />
           Works with
         </h2>
         <ul class="cp-brands">
@@ -317,15 +316,44 @@ export default function Page() {
         </ul>
       </section>
 
-      <div class="cp-foot cp-wrap">
-        <PixelCrab class="cp-foot__crab" />
-        <span class="cp-wordmark">crabploy</span>
-        <p>
-          Open source. <a href="https://github.com/blankeos/crabploy">github.com/blankeos/crabploy</a>
-        </p>
-      </div>
+      <section class="cp-wrap cp-end" aria-labelledby="end-h">
+        <PixelCrab class="cp-end__crab" />
+        <h2 id="end-h" class="cp-end__h">Deploy your first app tonight.</h2>
+        <p class="cp-end__p">Start on your server. It prints your next step.</p>
+        <StripCmd cmd={STRIP[0].cmd} where={STRIP[0].where} icon={STRIP[0].whereIcon} />
+        <div class="cp-actions">
+          <a class="cp-btn cp-btn--ink" href={withBasePath("/quickstart")}>
+            Quickstart
+            <Icon name="arrow-right" />
+          </a>
+          <a class="cp-btn cp-btn--line" href="https://github.com/blankeos/crabploy" target="_blank" rel="noopener noreferrer">
+            <Brand name="github" />
+            GitHub
+            <span class="cp-sr">(opens in a new tab)</span>
+          </a>
+        </div>
+      </section>
+
+      <footer class="cp-foot cp-wrap">
+        <span class="cp-foot__brand">
+          <PixelCrab class="cp-foot__crab" />
+          <span class="cp-wordmark">crabploy</span>
+        </span>
+        <nav class="cp-foot__nav" aria-label="Footer">
+          <a href={withBasePath("/introduction")}>Docs</a>
+          <a href={withBasePath("/templates")}>Templates</a>
+          <a href={withBasePath("/compare")}>Compare</a>
+          <a href="https://github.com/blankeos/crabploy" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </footer>
     </div>
   )
+}
+
+/** Long commands and JSON wrap at slashes, pipes and commas instead of in the middle of a word. */
+function breakable(text: string, at: RegExp = /(\/|\s\|)/) {
+  const parts = text.split(at)
+  return parts.map((p, i) => (i % 2 === 1 ? [p, <wbr />] : p))
 }
 
 function StripCmd(props: { cmd: string; where: string; icon: string; copyText?: string }) {
@@ -342,7 +370,7 @@ function StripCmd(props: { cmd: string; where: string; icon: string; copyText?: 
         </span>
       </div>
       <pre class="cp-three__cmd" onClick={() => void copy.run()}>
-        <code>{props.cmd}</code>
+        <code>{breakable(props.cmd)}</code>
       </pre>
     </div>
   )
@@ -430,6 +458,11 @@ const css = `
 .cp-cmd__panel pre { margin: 0; font-family: var(--mono); font-size: clamp(0.8rem, 2.4vw, 0.94rem); line-height: 1.7; white-space: pre-wrap; word-break: break-word; cursor: pointer; }
 .cp-cmd__panel code { font-size: inherit; }
 .cp-cmd__panel .mut { color: var(--term-mute); }
+.cp-cmd__foot { display: flex; justify-content: flex-end; padding: 0 0.6rem 0.55rem; }
+.cp-cmd__foot a { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2.75rem; padding: 0 0.6rem; border-radius: 10px; color: var(--term-mute); font-size: 0.9rem; font-weight: 600; text-decoration: none; transition: color 0.18s var(--ease), background-color 0.18s var(--ease); }
+.cp-cmd__foot a:hover { color: var(--term-ink); background: rgba(255,255,255,0.06); }
+.cp-cmd__foot .cp-i { width: 0.95rem; height: 0.95rem; vertical-align: 0; transition: transform 0.18s var(--ease); }
+.cp-cmd__foot a:hover .cp-i { transform: translateX(2px); }
 .cp-copy { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.95rem; border: 0; border-radius: 11px; background: var(--accent); color: #fff; font: 600 0.95rem var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: transform 0.18s var(--ease), filter 0.18s var(--ease), background-color 0.18s var(--ease); }
 :is(.dark) .cp-copy { color: #1a0f0a; }
 .cp-copy, .cp-tab, .cp-btn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -474,6 +507,10 @@ const css = `
 .cp-btn:active { transform: translateY(1px); }
 .cp-btn--line { border-color: var(--line); color: var(--ink); background: var(--card); }
 .cp-btn--line:hover { border-color: var(--ink); }
+.cp .cp-btn--ink { background: var(--ink); color: var(--bg); }
+.cp .cp-btn--ink:hover { color: var(--bg); filter: brightness(1.15); }
+.cp-btn .cp-i { transition: transform 0.18s var(--ease); }
+.cp-btn:hover .cp-i { transform: translateX(2px); }
 .cp-btn .cp-i, .cp-btn .cp-brand__svg { width: 1.05rem; height: 1.05rem; }
 .cp-brand__svg { width: 1.2rem; height: 1.2rem; flex: none; }
 .cp-status { margin: 1rem 0 0; font-size: 0.92rem; color: var(--mute); }
@@ -484,6 +521,8 @@ const css = `
 .cp-h2 { display: flex; align-items: center; gap: 0.55rem; margin: 0 0 0.9rem; color: var(--ink); font-size: clamp(1.4rem, 4vw, 1.9rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
 .cp-h2 .cp-i { color: var(--accent); width: 1.1em; height: 1.1em; }
 .cp-p { margin: 0 0 1rem; max-width: 34rem; }
+/* the slideshow is a 46rem column: its title sits on that column, not on the page edge */
+.cp .sl > .cp-h2 { max-width: 46rem; margin-left: auto; margin-right: auto; }
 .cp-small { margin: 0.9rem 0 0; font-size: 0.95rem; color: var(--mute); }
 .cp-two { display: grid; gap: clamp(2rem, 5vw, 3.5rem); }
 @media (min-width: 880px) { .cp-two { grid-template-columns: 1fr 1fr; } }
@@ -499,18 +538,16 @@ const css = `
 .cp-file .k { color: var(--term-key); } .cp-file .s { color: var(--term-str); } .cp-file .n { color: var(--term-num); }
 .cp-file--wrap pre { white-space: pre-wrap; word-break: break-word; }
 
-/* feature list */
-.cp-why { list-style: none; margin: 1.1rem 0 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: 1fr; }
-@media (min-width: 640px) { .cp-why { grid-template-columns: repeat(2, 1fr); gap: 0.9rem; } }
+/* feature list: a ruled grid, no cards */
+.cp-why { list-style: none; margin: 1.3rem 0 0; padding: 0; display: grid; grid-template-columns: 1fr; border-top: 1px solid var(--line); }
+@media (min-width: 640px) { .cp-why { grid-template-columns: repeat(2, 1fr); column-gap: 2rem; } }
 @media (min-width: 1100px) { .cp-why { grid-template-columns: repeat(4, 1fr); } }
-.cp-why__card { display: grid; grid-template-columns: auto 1fr; column-gap: 0.85rem; row-gap: 0.15rem; align-items: center; padding: 0.95rem 1.05rem; border-radius: 18px; background: var(--card); border: 1.5px solid var(--line); }
-@media (min-width: 640px) { .cp-why__card { grid-template-columns: 1fr; align-items: start; align-content: start; row-gap: 0.4rem; padding: 1.15rem 1.2rem 1.25rem; } }
-.cp-why__ico { grid-row: 1 / span 2; width: 2.6rem; height: 2.6rem; display: grid; place-items: center; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
-.cp-why__ico .cp-i { width: 1.35rem; height: 1.35rem; vertical-align: 0; }
-@media (min-width: 640px) { .cp-why__ico { grid-row: auto; margin-bottom: 0.3rem; } }
-.cp-why__card h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 0.15rem 0.5rem; margin: 0; color: var(--ink); font-size: 1.1rem; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
-.cp-why__card p { margin: 0; color: var(--mute); font-size: 0.98rem; line-height: 1.4; }
-.cp-proof { display: flex; align-items: center; gap: 0.6rem; margin: 1rem 0 0; color: var(--mute); font-size: 0.92rem; }
+.cp-why__item { display: grid; grid-template-columns: auto 1fr; column-gap: 0.8rem; row-gap: 0.2rem; align-content: start; padding: 1.05rem 0 1.15rem; border-bottom: 1px solid var(--line); }
+.cp-why__ico { grid-row: 1 / span 2; padding-top: 0.12rem; color: var(--accent); }
+.cp-why__ico .cp-i { width: 1.3rem; height: 1.3rem; vertical-align: 0; }
+.cp-why__item h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 0.15rem 0.5rem; margin: 0; color: var(--ink); font-size: 1.08rem; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
+.cp-why__item p { margin: 0; color: var(--mute); font-size: 0.97rem; line-height: 1.45; text-wrap: pretty; }
+.cp-proof { display: flex; align-items: center; gap: 0.6rem; margin: 1.1rem 0 0; color: var(--mute); font-size: 0.92rem; }
 .cp-proof .cp-brand__svg { width: 1.4rem; height: 1.4rem; flex: none; color: var(--mute); }
 
 /* commands */
@@ -531,11 +568,10 @@ const css = `
 
 /* three steps */
 .cp-three__list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.9rem; counter-reset: s; }
-@media (min-width: 640px) { .cp-three__list { grid-template-columns: repeat(2, 1fr); gap: 1.1rem; } }
-@media (min-width: 1000px) { .cp-three__list { grid-template-columns: repeat(4, 1fr); } }
+@media (min-width: 760px) { .cp-three__list { grid-template-columns: repeat(2, 1fr); gap: 1.4rem 1.6rem; } }
 .cp-three__item { display: flex; flex-direction: column; gap: 0.6rem; }
 .cp-three__head { display: flex; align-items: center; gap: 0.6rem; color: var(--ink); }
-.cp-three__head h3 { margin: 0; font-size: 1.2rem; font-weight: 700; }
+.cp-three__head h3 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; }
 .cp-three__head .cp-i { color: var(--accent); }
 .cp-three__n { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; font-family: var(--mono); font-size: 0.85rem; font-weight: 600; }
 :is(.dark) .cp-three__n { color: #1a0f0a; }
@@ -549,28 +585,39 @@ const css = `
 .cp-three__bar .cp-copy { position: relative; width: 100%; min-width: 0; min-height: 0; height: 1.85rem; padding: 0 0.5rem; gap: 0.35rem; font-size: 0.82rem; border-radius: 9px; }
 .cp-three__bar .cp-copy::after { content: ""; position: absolute; inset: -0.55rem; } /* a 44 px tap target without a taller bar */
 @media (max-width: 560px) { .cp-three__bar .cp-copy { padding: 0; } }
-.cp-three__cmd { flex: 1; margin: 0; padding: 0.8rem 1rem 1rem; color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.cp-three__cmd { flex: 1; margin: 0; padding: 0.8rem 1rem 1rem; color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: break-word; cursor: pointer; }
 .cp-three__cmd code { font-size: inherit; }
 
 /* light callout and badge */
 .cp-badge { padding: 0.1rem 0.55rem; border-radius: 999px; background: transparent; border: 1.2px solid var(--line); color: var(--mute); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .cp-file--agent .mut { color: var(--term-mute); }
-.cp-file--agent .json { color: var(--term-str); word-break: break-all; }
+.cp-file--agent .json { color: var(--term-str); }
 
-/* template gallery */
-.cp-tpl { list-style: none; margin: 1.1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
-@media (min-width: 640px) { .cp-tpl { grid-template-columns: repeat(5, 1fr); gap: 0.75rem; } }
-.cp-tpl__item { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.95rem 0.4rem 0.8rem; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-align: center; color: var(--ink2); transition: color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease); }
-.cp-tpl__item:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-2px); }
-.cp-tpl__logo { width: 2rem; height: 2rem; margin-bottom: 0.45rem; background: currentColor; -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
+/* template gallery: one ruled grid (shared hairlines), not 15 separate tiles */
+.cp-tpl { list-style: none; margin: 1.3rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+@media (min-width: 640px) { .cp-tpl { grid-template-columns: repeat(5, 1fr); } }
+@media (max-width: 639px) { .cp-tpl__item:nth-child(n+10) { display: none; } } /* phones: three rows, then 'All templates' */
+.cp-tpl__item { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 1.15rem 0.4rem 1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: center; color: var(--ink2); transition: color 0.2s var(--ease), background-color 0.2s var(--ease); }
+.cp-tpl__item:hover { color: var(--accent); background: var(--card); }
+.cp-tpl__logo { width: 2rem; height: 2rem; margin-bottom: 0.5rem; background: currentColor; -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
 .cp-tpl__item b { color: var(--ink); font-size: 0.92rem; font-weight: 650; line-height: 1.2; }
-.cp-tpl__item small { color: var(--mute); font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.cp-tpl__item small { color: var(--mute); font-size: 0.8rem; }
 
-.cp-foot { display: flex; align-items: center; gap: 0.8rem; padding-top: 3.5rem; padding-bottom: 1rem; color: var(--mute); font-size: 0.95rem; }
-.cp-foot { flex-wrap: wrap; }
-.cp-foot p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* the closing call to action */
+.cp-end { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: clamp(3.4rem, 8vw, 5.5rem) !important; }
+.cp-end__crab { width: 3.25rem; height: 2rem; color: var(--accent); margin-bottom: 1rem; }
+.cp-end__h { margin: 0; max-width: 16ch; color: var(--ink); font-size: clamp(2rem, 6vw, 3.2rem); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
+.cp-end__p { margin: 0.8rem 0 1.4rem; color: var(--mute); }
+.cp-end .cp-three__box { width: 100%; max-width: 40rem; text-align: left; }
+.cp-end .cp-actions { margin-top: 1.4rem; }
+
+.cp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.4rem; padding-bottom: 1rem; background: linear-gradient(var(--line), var(--line)) center top / calc(100% - 2.5rem) 1px no-repeat; color: var(--mute); font-size: 0.95rem; }
+.cp-foot__brand { display: inline-flex; align-items: center; gap: 0.7rem; }
 .cp-foot__crab { width: 2.6rem; height: 1.6rem; flex: none; color: var(--accent); }
-.cp-wordmark { font-family: var(--pixel); font-weight: 700; font-size: 1.5rem; letter-spacing: 0.02em; color: var(--ink); margin-right: 0.6rem; }
+.cp-wordmark { font-family: var(--pixel); font-weight: 700; font-size: 1.4rem; letter-spacing: 0.02em; color: var(--ink); }
+.cp-foot__nav { display: flex; flex-wrap: wrap; gap: 0.2rem 1.4rem; }
+.cp-foot__nav a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--mute); text-decoration: none; }
+.cp-foot__nav a:hover { color: var(--accent); }
 
 @media (prefers-reduced-motion: no-preference) {
   .cp-hero > * { animation: cp-in 0.6s var(--ease) both; }
