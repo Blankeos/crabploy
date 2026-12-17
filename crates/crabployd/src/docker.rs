@@ -75,6 +75,8 @@ pub struct ContainerSpec {
     pub cmd: Option<Vec<String>>,
     /// Override the image entrypoint (argv).
     pub entrypoint: Option<Vec<String>>,
+    /// Run as this user (`uid`, `uid:gid` or a name), like `docker run --user`.
+    pub user: Option<String>,
     /// Docker bind strings for named volumes, e.g. `crabploy_db_data:/var/lib/data:ro`.
     pub binds: Vec<String>,
     /// Extra names other containers on the network can use to reach this one.
@@ -498,6 +500,9 @@ impl Docker {
         }
         if let Some(ep) = &spec.entrypoint {
             body["Entrypoint"] = json!(ep);
+        }
+        if let Some(user) = &spec.user {
+            body["User"] = json!(user);
         }
         let out = self
             .call(

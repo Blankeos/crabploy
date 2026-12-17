@@ -56,6 +56,8 @@ async fn container_lifecycle_inspect_logs_labels() {
         labels,
         port: 3000,
         entrypoint: None,
+        // runs as this user instead of the image's (root for busybox)
+        user: Some("1000:1000".into()),
         binds: vec![],
         aliases: vec![],
         network: "crabploy".into(),
@@ -63,7 +65,8 @@ async fn container_lifecycle_inspect_logs_labels() {
         cmd: Some(vec![
             "sh".into(),
             "-c".into(),
-            "echo \"$GREETING\"; echo oops 1>&2; httpd -f -p 3000 -h /tmp".into(),
+            "echo \"$GREETING\"; echo \"uid=$(id -u)\"; echo oops 1>&2; httpd -f -p 3000 -h /tmp"
+                .into(),
         ]),
     };
     let id = d.create(&spec).await.unwrap();
@@ -99,11 +102,15 @@ async fn container_lifecycle_inspect_logs_labels() {
     let mut logs = Vec::new();
     for _ in 0..30 {
         logs = d.logs_tail(&id, 20).await.unwrap();
-        if logs.len() >= 2 {
+        if logs.len() >= 3 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    assert!(
+        logs.contains(&"uid=1000".to_string()),
+        "the container must run as the given user; logs: {logs:?}"
+    );
     assert!(
         logs.contains(&"hello from env".to_string()),
         "logs: {logs:?}"
@@ -156,6 +163,7 @@ async fn files_are_placed_and_a_group_has_its_own_network() {
         labels: BTreeMap::new(),
         port: 3000,
         entrypoint: None,
+        user: None,
         binds: vec![],
         aliases: vec![alias.to_owned()],
         network: network.clone(),

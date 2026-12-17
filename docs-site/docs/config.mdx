@@ -49,6 +49,7 @@ Details, the exact line each deploy prints and the tags it pushes: [Where builds
 | `protected` | Refuses `destroy` without `--force-protected`. Databases are protected by default. |
 | `strategy` | `bluegreen` (default) or `recreate`. An app with volumes uses `recreate`, because two copies cannot share one volume. |
 | `command`, `entrypoint` | Replace the image's, as a list of arguments (no shell). |
+| `user` | Run the container as this user, like `docker run --user`: `"1000"`, `"1000:1000"` or a name the image knows. Unset uses the image's own user. |
 
 ```toml
 # a Dockerfile in another folder, with build arguments

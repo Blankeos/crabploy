@@ -94,6 +94,9 @@ pub struct ServiceFile {
     pub command: Option<Vec<String>>,
     #[serde(default)]
     pub entrypoint: Option<Vec<String>>,
+    /// Run the container as this user (`uid`, `uid:gid` or a name), like `docker run --user`.
+    #[serde(default)]
+    pub user: Option<String>,
     /// `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship a file or a
     /// directory from next to this crabploy.toml into the container.
     #[serde(default)]
@@ -184,6 +187,9 @@ pub struct AppFile {
     pub command: Option<Vec<String>>,
     #[serde(default)]
     pub entrypoint: Option<Vec<String>>,
+    /// Run the container as this user (`uid`, `uid:gid` or a name), like `docker run --user`.
+    #[serde(default)]
+    pub user: Option<String>,
     /// Named volumes, `name:/path[:ro]` (or `./path:/path` to ship files).
     #[serde(default)]
     pub volumes: Vec<String>,
@@ -591,6 +597,7 @@ impl AppFile {
                     env_names_from: self.env_names_from.clone(),
                     command: self.command.clone(),
                     entrypoint: self.entrypoint.clone(),
+                    user: self.user.clone(),
                     volumes: self.volumes.clone(),
                     strategy: self.strategy,
                     publish: self.publish.clone(),
@@ -1036,6 +1043,10 @@ fn plan_service(
             strip_prefix: r.strip_prefix,
         });
     }
+    let user = match sf.user.as_deref() {
+        Some(u) => Some(ex(u)?),
+        None => None,
+    };
     let mut command = sf.command.clone();
     let mut entrypoint = sf.entrypoint.clone();
     for argv in [&mut command, &mut entrypoint].into_iter().flatten() {
@@ -1095,6 +1106,7 @@ fn plan_service(
         protected: sf.protected.unwrap_or(kind == "database"),
         command,
         entrypoint,
+        user,
         strategy: sf
             .strategy
             .unwrap_or(if volumes.is_empty() && ports.is_empty() {
@@ -1455,6 +1467,18 @@ mod tests {
         assert_eq!(s.spec.image, "ghcr.io/x/myapp");
         assert!(s.spec.group.is_empty() && s.spec.service.is_empty());
         assert_eq!(s.tag, "");
+    }
+
+    #[test]
+    fn user_is_passed_through_with_variables_expanded() {
+        let lk = lookup_from(&[("APP_UID", "1000")]);
+        let p = plan_of("name = \"a\"\nimage = \"x\"\nuser = \"${APP_UID}:0\"", &lk).unwrap();
+        assert_eq!(p.services[0].spec.user.as_deref(), Some("1000:0"));
+        let p = plan_of("name = \"a\"\nimage = \"x\"", &|_| None).unwrap();
+        assert_eq!(
+            p.services[0].spec.user, None,
+            "unset means the image's own user"
+        );
     }
 
     #[test]

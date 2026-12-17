@@ -223,12 +223,20 @@ async fn native_templates_deploy_and_answer_http() {
             status: None,
             note: String::new(),
         };
-        let mut init: Vec<String> = vec!["env".into(), "init".into(), "--set".into(), format!("DOMAIN={host}")];
+        let mut init: Vec<String> = vec![
+            "env".into(),
+            "init".into(),
+            "--set".into(),
+            format!("DOMAIN={host}"),
+        ];
         // other required inputs (a second public hostname, for example) get their own test hostname
         for key in required_inputs(&work) {
             if key != "DOMAIN" {
                 init.push("--set".into());
-                init.push(format!("{key}={}.{host}", key.to_lowercase().replace('_', "-")));
+                init.push(format!(
+                    "{key}={}.{host}",
+                    key.to_lowercase().replace('_', "-")
+                ));
             }
         }
         init.push("--yes".into());

@@ -373,6 +373,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         protected: false,
         command: None,
         entrypoint: None,
+        user: None,
         volumes: Vec::new(),
         strategy: Default::default(),
         group: String::new(),

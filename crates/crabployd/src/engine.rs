@@ -561,6 +561,7 @@ async fn attempt(
             port: spec.port,
             cmd: spec.command.clone(),
             entrypoint: spec.entrypoint.clone(),
+            user: spec.user.clone(),
             binds,
             aliases,
             network: network.clone(),

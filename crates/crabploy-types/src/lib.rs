@@ -189,6 +189,10 @@ pub struct AppSpec {
     /// Replace the image's entrypoint (argv, no shell).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrypoint: Option<Vec<String>>,
+    /// Run the container as this user (`uid`, `uid:gid` or a name the image knows), like
+    /// `docker run --user`. Unset: the image's own user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Named volumes: `name:/path/in/container[:ro]`. The volume is created on first use and kept
     /// across deploys; only `destroy` removes it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
