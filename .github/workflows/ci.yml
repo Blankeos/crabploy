@@ -1,14 +1,19 @@
 name: ci
+# fast: every push and pull request (no Docker, a minute or two).
+# full: the real-Docker tests, on pull requests, every night and by hand.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  fast:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,10 +31,23 @@ jobs:
             echo "::error file=docs-site/docs/cli.mdx::The CLI reference is out of date. Run 'just cli-docs' and commit the result."
             exit 1
           }
+      - run: scripts/test-fast.sh --locked
+      - run: scripts/check-deps.sh
+
+  full:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked --workspace --bins
       - run: cargo test --locked --workspace
         env:
           CRABPLOY_REQUIRE_DOCKER: "1"
           # Docker Hub rate-limits GitHub's runners (429), so the tests use a public mirror.
           CRABPLOY_TEST_BUSYBOX: public.ecr.aws/docker/library/busybox:1.37
           CRABPLOY_TEST_REGISTRY_IMAGE: public.ecr.aws/docker/library/registry:2
-      - run: scripts/check-deps.sh

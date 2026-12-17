@@ -9,7 +9,16 @@ dev *args:
 serve *args:
     cargo r -p crabployd -- {{ args }}
 
-# Run the workspace tests inside a Linux container with real Docker (see scripts/test-in-linux.sh).
+# Fast tests: unit, CLI, API and proxy tests that need no Docker (about 40 s warm). Run on every change.
+test-fast *args:
+    scripts/test-fast.sh {{ args }}
+
+# Every test, with real Docker, in a Linux container like a VPS (about 15 minutes). Run once per task.
+# Set CRABPLOY_LINUX_TARGET_VOLUME=<name> to give a parallel run its own build cache.
+test-full:
+    scripts/test-in-linux.sh --workspace
+
+# Some tests inside the Linux container, e.g. `just test-linux -p crabployd --test engine`.
 test-linux *args:
     scripts/test-in-linux.sh {{ args }}
 
