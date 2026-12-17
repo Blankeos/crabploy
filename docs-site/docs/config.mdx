@@ -18,7 +18,7 @@ health = "/up"                    # a path that returns 2xx, or "tcp" (default /
 | Key | Meaning |
 | --- | --- |
 | `name` | App name, unique on the server. |
-| `image` | Image name, with a tag if you want to pin one. Use `build` instead to [build on the server](/build-on-the-server) (see [where builds happen](/build-on-the-server)). |
+| `image` | Image name, with a tag if you want to pin one. Building in CI and pushing to a registry is the [recommended way](/build-on-the-server). Use `build` instead to build from a Dockerfile (see [where builds happen](/build-on-the-server)). |
 | `build` | A folder with a Dockerfile, relative to this file (`"."`). The server builds the image, or your machine does with `--build local`. Instead of `image`, never together. |
 | `dockerfile` | With `build`: the Dockerfile inside the folder (default `Dockerfile`). |
 | `build_args` | With `build`: a table of build arguments. `${VAR}` is filled in from the environment. |

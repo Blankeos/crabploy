@@ -4,13 +4,13 @@ The user guide for building (ADR 0028). The same text is on the docs site as "Wh
 
 An image has to be built somewhere. Pick one per deploy:
 
-1. **On the server** (available): `build = "."` uploads your folder and the server builds the Dockerfile. Simplest: no CI, no registry. The build uses the server's CPU and memory. Details below.
-2. **On your laptop or CI, push straight to the server** (**planned**, not built): Docker builds on your machine, Crabploy streams the image to the server, no registry. It would upload the whole image on each deploy at first, and the CPU type has to match the server's (an Apple-silicon laptop builds arm64, most servers are amd64).
-3. **On CI or your laptop, push to a registry, the server pulls** (available): `image = "ghcr.io/you/shop"` and `crabploy deploy --tag <tag>`; for a private image set `CRABPLOY_REGISTRY_USER` and `CRABPLOY_REGISTRY_PASSWORD` for the deploy. Kamal's default flow is this one; Crabploy supports it too.
+1. **On CI or your laptop, push to a registry, the server pulls** (available, **recommended**): the same proven flow Kamal uses. `image = "ghcr.io/you/shop"` and `crabploy deploy --tag <tag>`; for a private image set `CRABPLOY_REGISTRY_USER` and `CRABPLOY_REGISTRY_PASSWORD` for the deploy. Builds never use the server's CPU or memory, the registry caches layers, and rollbacks pull a known image.
+2. **On your laptop or CI, push straight to the server** (available): `crabploy deploy --build local` builds with Docker where you are, for the server's CPU, and uploads the image to the server, no registry. It uploads the whole image on each deploy for now. See [ADR 0031](../adr/0031-build-locally-and-upload-the-image.md).
+3. **On the server** (available): `build = "."` uploads your folder and the server builds the Dockerfile. Simplest to start: no CI, no registry. The build uses the server's CPU and memory. Details below.
 
-Which one: a small team or hobby app, 1. Heavy builds or a small VPS, 2 or 3. Already have CI with a registry, 3. An app can mix them per service.
+Which one: real projects, 1 (recommended). Off-server builds without a registry, 2. Just trying it out or no CI yet, 3. An app can mix them per service.
 
-## 1. Build on the server
+## 3. Build on the server
 
 Have a Dockerfile? You do not need a registry. Put `build` in the file and `crabploy deploy` sends your folder to the server, which builds the image there and swaps it in.
 
@@ -86,7 +86,7 @@ If a build is bigger than the limit (**256 MB** compressed), the upload is refus
 
 ## ⚖️ Build here or build in CI?
 
-Building on the server is the simple way: no registry, no extra account, one command. It uses the server's CPU and memory while it runs, and a big build on a small server slows the apps for a while. If that matters, build in CI, push the image and keep `image = "..."`. Both work, and an app can mix them.
+Building on the server is the simple way to start: no registry, no extra account, one command. It uses the server's CPU and memory while it runs, and a big build on a small server slows the apps for a while. For real projects the recommended way is option 1: build in CI, push the image to a registry and keep `image = "..."`. An app can mix them.
 
 ## 🧱 What you need
 

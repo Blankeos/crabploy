@@ -2,6 +2,7 @@
 
 - Status: ✅ Accepted
 - Date: 2026-12-18
+- Recommended approach (2026-12-18): build in CI or on a laptop and push to a registry that the server pulls (`image = "..."`), the same flow Kamal uses. The three ways are numbered 1 registry (recommended), 2 build locally and upload (this ADR), 3 build on the server (ADR 0028); see the docs page "Where builds happen".
 - Extends [ADR 0028](0028-build-on-the-server.md)
 
 ## Context

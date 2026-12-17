@@ -2,6 +2,7 @@
 
 - Status: ✅ Accepted (extended by [ADR 0031](0031-build-locally-and-upload-the-image.md): building on the deployer's machine and uploading the image)
 - Date: 2026-12-17
+- Recommended approach (2026-12-18): build in CI or on a laptop and push to a registry that the server pulls (`image = "..."`), the same flow Kamal uses. The three ways are numbered 1 registry (recommended), 2 build locally and upload (ADR 0031), 3 build on the server (this ADR); see the docs page "Where builds happen".
 
 ## Context
 Until now a service needed a ready image (`image = "ghcr.io/you/app:tag"`): the owner, or CI, built it and pushed it to a registry, and the server pulled it. The introduction page listed this as a non-goal ("not a build system"), and ADR 0013 dropped a Crabploy-run registry. Two things changed the weighing:
