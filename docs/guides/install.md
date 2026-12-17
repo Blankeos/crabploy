@@ -3,7 +3,7 @@
 Two one-paste installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing anything. Both are safe to re-run: re-running is the upgrade.
 
 - The **client installer** is the shell installer that [cargo-dist](https://axodotdev.github.io/cargo-dist/) generates for every release, the same as for the other Blankeos CLIs.
-- The **server installer** (`install-server.sh`) is ours, because it also sets up systemd, checks Docker and the ports, waits for TLS and creates the first admin key. It downloads the daemon archive that cargo-dist built.
+- The **server installer** (`install-server.sh`) is ours, because it also sets up systemd, checks Docker and the ports, waits for TLS and creates the setup code for the first admin. It downloads the daemon archive that cargo-dist built.
 
 > **Where the commands come from.** The URLs below are the GitHub release of this repository. If the installers move to a domain later, only the base URL changes: `CRABPLOY_BASE_URL` overrides it for the server installer, and the client installer's address is the first part of the line.
 
@@ -21,7 +21,7 @@ curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install
   | sudo sh -s -- --host auto
 ```
 
-At the end it prints the exact line to paste on your laptop, with a one-time key.
+At the end it prints the exact line to paste on your laptop, with a one-time setup code.
 
 | Flag | What it does |
 |---|---|
@@ -47,11 +47,11 @@ What the installer checks, in order: it runs as root on Linux (amd64 or arm64) w
 
 ## 💻 Client (laptop or CI)
 
-Install `crabploy`, then log in to your server. The server installer prints this as one line with your server address and key filled in:
+Install `crabploy`, then log in to your server. The server installer prints this as one line with your server address and the one-time setup code filled in; the login asks you to choose the first admin's username and password:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh \
-  && "${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://deploy.example.com --token <one-time-key>
+  && "${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://deploy.example.com --code <setup-code>
 ```
 
 The installer puts `crabploy` in `$CARGO_HOME/bin` (`~/.cargo/bin` by default), adds that folder to your shell's `PATH` for new terminals, and verifies the archive's checksum. Pin a version with a versioned URL (`.../releases/download/vX.Y.Z/crabploy-installer.sh`). To install to another folder, set `CRABPLOY_INSTALL_DIR`; to leave your shell profile alone, set `CRABPLOY_NO_MODIFY_PATH=1`. Other settings are listed in the installer's `--help`.
