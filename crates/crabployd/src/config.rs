@@ -47,6 +47,10 @@ pub struct Config {
     pub public_ip: Option<std::net::IpAddr>,
     /// `sha256:<hex>` of the bootstrap admin key (slice 1 auth; replaced by logins in slice 2).
     pub bootstrap_key_hash: String,
+    /// `sha256:<hex>` of the one-time setup code that creates the first admin. Absent once the
+    /// server has no code to give out (for example after `crabployd reset-admin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_code_hash: Option<String>,
 }
 
 fn d_http() -> SocketAddr {
@@ -97,6 +101,11 @@ impl Config {
             || self.bootstrap_key_hash.len() != 7 + 64
         {
             return Err("bootstrap_key_hash must be `sha256:` followed by 64 hex digits".into());
+        }
+        if let Some(h) = &self.setup_code_hash {
+            if !h.starts_with("sha256:") || h.len() != 7 + 64 {
+                return Err("setup_code_hash must be `sha256:` followed by 64 hex digits".into());
+            }
         }
         if let Some(ip) = self.public_ip {
             crate::wildcard_dns::check_public_ip(ip).map_err(|e| format!("public_ip: {e}"))?;

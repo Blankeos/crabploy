@@ -117,7 +117,8 @@ pub async fn dispatch(
         Route::Logs { app } => logs(&state, &app, req.uri().query()).await,
         Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
         Route::Cleanup => cleanup(&state, req.uri().query()).await,
-        Route::Health | Route::NotFound | Route::MethodNotAllowed => error(
+        // handled in api.rs, or not a route
+        _ => error(
             StatusCode::NOT_FOUND,
             ErrorBody::new(code::NOT_FOUND, "no such route"),
         ),

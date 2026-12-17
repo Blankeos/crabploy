@@ -32,6 +32,10 @@ pub mod code {
     pub const DOCKER_UNAVAILABLE: &str = "docker_unavailable";
     pub const NO_PREVIOUS: &str = "no_previous_deploy";
     pub const INTERNAL: &str = "internal";
+    /// Too many failed logins; try again later (HTTP 429, CLI exit 3).
+    pub const RATE_LIMITED: &str = "rate_limited";
+    /// The username is taken, the setup code was already spent, etc. (HTTP 409).
+    pub const ALREADY_EXISTS: &str = "already_exists";
 
     /// Codes that mean "your deploy was rejected, the old version still serves" (exit 4).
     pub fn is_deploy_rejection(c: &str) -> bool {
@@ -689,6 +693,223 @@ pub struct DeploysResponse {
 pub struct HealthResponse {
     pub ok: bool,
     pub version: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slice 2: accounts, tokens, audit (ADR 0010)
+// ---------------------------------------------------------------------------------------------
+
+/// What an account or token may do. `Admin` can do everything; `Member` can deploy, roll back and
+/// read, but cannot manage users or keys and cannot destroy.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Member,
+    Admin,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Admin => "admin",
+            Role::Member => "member",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Role> {
+        match s {
+            "admin" => Some(Role::Admin),
+            "member" => Some(Role::Member),
+            _ => None,
+        }
+    }
+}
+
+/// Longest username and the allowed characters, shared by the client and the daemon.
+pub fn valid_username(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 32 {
+        return Err("a username has 1 to 32 characters".into());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_' || c == '.')
+    {
+        return Err(
+            "a username uses lowercase letters, digits, dashes, underscores and dots".into(),
+        );
+    }
+    Ok(())
+}
+
+/// Passwords must be at least this long. Length is the only rule (no composition rules).
+pub const MIN_PASSWORD_LEN: usize = 10;
+/// Passwords longer than this are rejected before hashing (keeps hashing cost bounded).
+pub const MAX_PASSWORD_LEN: usize = 256;
+
+pub fn valid_password(pw: &str) -> Result<(), String> {
+    let n = pw.chars().count();
+    if n < MIN_PASSWORD_LEN {
+        return Err(format!(
+            "a password needs at least {MIN_PASSWORD_LEN} characters"
+        ));
+    }
+    if pw.len() > MAX_PASSWORD_LEN {
+        return Err(format!(
+            "a password has at most {MAX_PASSWORD_LEN} bytes"
+        ));
+    }
+    Ok(())
+}
+
+/// `POST /v1/login`. Either `username` + `password` for an existing account, or `code` +
+/// `username` + `password` to create the first admin with the one-time setup code.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// A label for this session in `whoami` and the audit log (for example the machine name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoginResponse {
+    pub ok: bool,
+    pub token: String,
+    pub username: String,
+    pub role: Role,
+    /// RFC 3339; the session slides forward each time it is used.
+    pub expires_at: String,
+    /// True when this login created the first admin from the setup code.
+    #[serde(default)]
+    pub first_admin: bool,
+}
+
+/// `GET /v1/whoami`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WhoAmI {
+    pub ok: bool,
+    /// The account name; for the slice 1 bootstrap key this is `bootstrap`.
+    pub username: String,
+    pub role: Role,
+    /// `session`, `api_key` or `bootstrap`.
+    pub kind: String,
+    pub token_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+/// `POST /v1/users`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewUser {
+    pub username: String,
+    pub password: String,
+    pub role: Role,
+}
+
+/// `PUT /v1/users/{name}/password`: an admin sets any password; a member may only change their own.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetPassword {
+    pub password: String,
+    /// Required when changing your own password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserInfo {
+    pub username: String,
+    pub role: Role,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_login: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UsersResponse {
+    pub ok: bool,
+    pub users: Vec<UserInfo>,
+}
+
+/// `POST /v1/keys`: create an API key. `expires_in_days` is optional (no expiry by default).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewKey {
+    pub label: String,
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_days: Option<u32>,
+}
+
+/// The key is shown once, in the response to its creation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewKeyResponse {
+    pub ok: bool,
+    pub id: String,
+    pub key: String,
+    pub label: String,
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyInfo {
+    pub id: String,
+    pub label: String,
+    pub role: Role,
+    /// `api_key` or `session`.
+    pub kind: String,
+    pub owner: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeysResponse {
+    pub ok: bool,
+    pub keys: Vec<KeyInfo>,
+}
+
+/// One audit record: who did what, when, with what result.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub at: String,
+    /// The account name, or `-` for an unauthenticated attempt.
+    pub actor: String,
+    /// The token id used, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
+    /// For example `deploy`, `rollback`, `destroy`, `login`, `user.add`, `key.revoke`.
+    pub action: String,
+    /// The app, user or key the action was about.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target: String,
+    /// `ok`, `denied` or `failed`.
+    pub result: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditResponse {
+    pub ok: bool,
+    pub entries: Vec<AuditEntry>,
+}
+
+/// A bare `{"ok":true}` for actions with nothing else to say (logout, remove, revoke).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Done {
+    pub ok: bool,
 }
 
 #[cfg(test)]

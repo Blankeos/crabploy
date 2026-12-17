@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use crabploy_types::{code, ErrorBody, ErrorResponse, HealthResponse};
+use crabploy_types::{code, ErrorBody, ErrorResponse, HealthResponse, Role};
 use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -16,7 +16,7 @@ use hyper_util::rt::TokioIo;
 use serde::{de::DeserializeOwned, Serialize};
 use tokio::net::TcpListener;
 
-use crate::auth;
+use crate::accounts::{self, PeerIp};
 use crate::state::State;
 
 pub type ApiBody = BoxBody<Bytes, Infallible>;
@@ -80,7 +80,7 @@ pub async fn read_json<T: DeserializeOwned>(
 }
 
 /// Which route a request is for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Health,
     Status,
@@ -90,6 +90,15 @@ pub enum Route {
     Logs { app: String },
     Destroy { app: String },
     Cleanup,
+    Login,
+    Logout,
+    WhoAmI,
+    Users,
+    UserOne { name: String },
+    UserPassword { name: String },
+    Keys,
+    KeyOne { id: String },
+    Audit,
     NotFound,
     MethodNotAllowed,
 }
@@ -118,22 +127,60 @@ pub fn route(method: &Method, path: &str) -> Route {
             app: app.to_string(),
         },
         (["cleanup"], &Method::POST) => Route::Cleanup,
-        (["health"] | ["status"] | ["cleanup"], _)
+        (["login"], &Method::POST) => Route::Login,
+        (["logout"], &Method::POST) => Route::Logout,
+        (["whoami"], &Method::GET) => Route::WhoAmI,
+        (["users"], &Method::GET | &Method::POST) => Route::Users,
+        (["users", name], &Method::DELETE) => Route::UserOne {
+            name: name.to_string(),
+        },
+        (["users", name, "password"], &Method::PUT) => Route::UserPassword {
+            name: name.to_string(),
+        },
+        (["keys"], &Method::GET | &Method::POST) => Route::Keys,
+        (["keys", id], &Method::DELETE) => Route::KeyOne { id: id.to_string() },
+        (["audit"], &Method::GET) => Route::Audit,
+        (["health"] | ["status"] | ["cleanup"] | ["login"] | ["logout"] | ["whoami"] | ["users"] | ["keys"] | ["audit"], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
-        | (["apps", _], _) => Route::MethodNotAllowed,
+        | (["apps", _], _)
+        | (["users", _] | ["keys", _] | ["users", _, "password"], _) => Route::MethodNotAllowed,
         _ => Route::NotFound,
     }
 }
 
-fn authorized(state: &State, req: &Request<Incoming>) -> bool {
-    let header = req
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    auth::bearer(header).is_some_and(|t| auth::verify(&state.cfg.bootstrap_key_hash, t))
+/// The least role that may call a route. Members may deploy, roll back and read; managing
+/// accounts and keys, reading the audit log and destroying apps are admin only (ADR 0010).
+fn min_role(route: &Route) -> Role {
+    match route {
+        Route::Destroy { .. }
+        | Route::Users
+        | Route::UserOne { .. }
+        | Route::Keys
+        | Route::KeyOne { .. }
+        | Route::Audit => Role::Admin,
+        _ => Role::Member,
+    }
 }
 
-pub async fn handle(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
+/// The audit action and target for the routes whose handlers do not write their own record.
+fn audit_action(route: &Route) -> Option<(&'static str, String)> {
+    match route {
+        Route::Deploy { app } => Some(("deploy", app.clone())),
+        Route::Rollback { app } => Some(("rollback", app.clone())),
+        Route::Destroy { app } => Some(("destroy", app.clone())),
+        _ => None,
+    }
+}
+
+fn result_for(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        200..=299 => "ok",
+        401 | 403 => "denied",
+        _ => "failed",
+    }
+}
+
+pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<ApiBody> {
     let route_ = route(req.method(), req.uri().path());
     match route_ {
         Route::Health => {
@@ -151,34 +198,85 @@ pub async fn handle(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBo
                 ErrorBody::new(code::NOT_FOUND, "no such route"),
             )
         }
+        // The one route that works without a token: it is how you get one.
+        Route::Login => return accounts::login(state, req).await,
         _ => {}
     }
     // Everything else needs a valid token. Check it before even saying "wrong method".
-    if !authorized(&state, &req) {
+    let header = req
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    let who = match accounts::authenticate(&state, header) {
+        Ok(w) => w,
+        Err(e) => return error(StatusCode::UNAUTHORIZED, e),
+    };
+    let ip = req.extensions().get::<PeerIp>().cloned().unwrap_or_default();
+    if matches!(route_, Route::MethodNotAllowed) {
         return error(
-            StatusCode::UNAUTHORIZED,
-            ErrorBody::new(code::UNAUTHORIZED, "missing or invalid token")
-                .hint("Run `crabploy login <server-url> --token <key>`."),
-        );
-    }
-    match route_ {
-        Route::MethodNotAllowed => error(
             StatusCode::METHOD_NOT_ALLOWED,
             ErrorBody::new(code::BAD_REQUEST, "method not allowed"),
-        ),
-        _ => crate::routes::dispatch(state, route_, req).await,
+        );
     }
+    if who.role < min_role(&route_) {
+        let action = audit_action(&route_)
+            .map(|(a, t)| (a.to_owned(), t))
+            .unwrap_or_else(|| (format!("{route_:?}").to_lowercase(), String::new()));
+        accounts::record(&state, Some(&who), &ip, &action.0, &action.1, "denied", "admin only");
+        return accounts::forbidden("this needs an admin account");
+    }
+    req.extensions_mut().insert(who.clone());
+    let query = req.uri().query().map(str::to_owned);
+    let resp = match &route_ {
+        Route::Logout => accounts::logout(&state, &who),
+        Route::WhoAmI => accounts::whoami(&who),
+        Route::Users if req.method() == Method::GET => accounts::list_users(&state),
+        Route::Users => accounts::add_user(state.clone(), &who, &ip, req).await,
+        Route::UserOne { name } => accounts::remove_user(&state, &who, &ip, name),
+        Route::UserPassword { name } => {
+            accounts::set_password(state.clone(), &who, &ip, name, req).await
+        }
+        Route::Keys if req.method() == Method::GET => accounts::list_keys(&state, query.as_deref()),
+        Route::Keys => accounts::add_key(state.clone(), &who, &ip, req).await,
+        Route::KeyOne { id } => accounts::revoke_key(&state, &who, &ip, id),
+        Route::Audit => accounts::audit(&state, query.as_deref()),
+        _ => crate::routes::dispatch(state.clone(), route_.clone(), req).await,
+    };
+    if let Some((action, target)) = audit_action(&route_) {
+        let status = resp.status();
+        let detail = if status.is_success() && matches!(route_, Route::Deploy { .. } | Route::Rollback { .. }) {
+            "accepted; the outcome is in the stream and in `crabploy status`"
+        } else {
+            ""
+        };
+        accounts::record(&state, Some(&who), &ip, action, &target, result_for(status), detail);
+    }
+    resp
 }
 
 pub async fn serve(listener: TcpListener, state: Arc<State>) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Ok((stream, peer)) = listener.accept().await else {
             continue;
         };
         let state = state.clone();
         tokio::spawn(async move {
-            let svc = service_fn(move |req| {
+            let svc = service_fn(move |mut req: Request<Incoming>| {
                 let state = state.clone();
+                // Behind the proxy every peer is loopback; the proxy sets the real client in
+                // X-Forwarded-For (it replaces whatever the client sent).
+                let client = if peer.ip().is_loopback() {
+                    req.headers()
+                        .get("x-forwarded-for")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.split(',').next())
+                        .map(|v| v.trim().to_owned())
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| peer.ip().to_string())
+                } else {
+                    peer.ip().to_string()
+                };
+                req.extensions_mut().insert(PeerIp(Some(client)));
                 async move { Ok::<_, Infallible>(handle(state, req).await) }
             });
             let _ = http1::Builder::new()

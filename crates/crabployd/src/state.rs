@@ -16,6 +16,7 @@ pub struct State {
     pub docker: Docker,
     pub router: Arc<Router>,
     pub certs: Arc<CertStore>,
+    pub accounts: crate::accounts::Accounts,
     deploying: Mutex<HashSet<String>>,
     /// Woken when a preview is created or its expiry moves, so the scheduler re-arms.
     pub preview_wake: tokio::sync::Notify,
@@ -47,6 +48,7 @@ impl State {
             docker,
             router,
             certs,
+            accounts: crate::accounts::Accounts::new(),
             deploying: Mutex::new(HashSet::new()),
             preview_wake: tokio::sync::Notify::new(),
         })

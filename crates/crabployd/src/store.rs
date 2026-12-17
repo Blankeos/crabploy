@@ -142,6 +142,45 @@ ALTER TABLE apps ADD COLUMN spec_json TEXT NOT NULL DEFAULT '';
 -- When a preview is deleted. Only rows whose spec carries a preview label ever have one.
 ALTER TABLE apps ADD COLUMN expires_at INTEGER;
 ",
+    "
+-- Slice 2 (ADR 0010): accounts, one kind of token (session or API key), audit log, small key/value.
+CREATE TABLE users (
+    username      TEXT PRIMARY KEY,
+    role          TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    password_hash TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    last_login    INTEGER
+);
+CREATE TABLE tokens (
+    id         TEXT PRIMARY KEY,
+    hash       TEXT NOT NULL UNIQUE,
+    kind       TEXT NOT NULL CHECK (kind IN ('session', 'api_key')),
+    owner      TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER,
+    expires_at INTEGER,
+    revoked    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX tokens_owner ON tokens(owner);
+CREATE TABLE audit (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       INTEGER NOT NULL,
+    actor    TEXT NOT NULL,
+    token_id TEXT,
+    action   TEXT NOT NULL,
+    target   TEXT NOT NULL DEFAULT '',
+    result   TEXT NOT NULL,
+    detail   TEXT NOT NULL DEFAULT '',
+    ip       TEXT
+);
+CREATE INDEX audit_at ON audit(at);
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -525,6 +564,334 @@ impl Store {
                 deploy_from_row,
             )
             .optional()?)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Accounts, tokens and the audit log (slice 2, ADR 0010)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserRow {
+    pub username: String,
+    pub role: crabploy_types::Role,
+    pub password_hash: String,
+    pub created_at: i64,
+    pub last_login: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenRow {
+    pub id: String,
+    /// `session` or `api_key`.
+    pub kind: String,
+    pub owner: String,
+    pub label: String,
+    pub role: crabploy_types::Role,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditRow {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub token_id: Option<String>,
+    pub action: String,
+    pub target: String,
+    pub result: String,
+    pub detail: String,
+    pub ip: Option<String>,
+}
+
+fn role_of(s: &str) -> crabploy_types::Role {
+    crabploy_types::Role::parse(s).unwrap_or(crabploy_types::Role::Member)
+}
+
+fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
+    Ok(UserRow {
+        username: r.get(0)?,
+        role: role_of(&r.get::<_, String>(1)?),
+        password_hash: r.get(2)?,
+        created_at: r.get(3)?,
+        last_login: r.get(4)?,
+    })
+}
+
+const TOKEN_COLS: &str =
+    "id, kind, owner, label, role, created_at, last_used, expires_at, revoked";
+
+fn token_row(r: &Row) -> rusqlite::Result<TokenRow> {
+    Ok(TokenRow {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        owner: r.get(2)?,
+        label: r.get(3)?,
+        role: role_of(&r.get::<_, String>(4)?),
+        created_at: r.get(5)?,
+        last_used: r.get(6)?,
+        expires_at: r.get(7)?,
+        revoked: r.get::<_, i64>(8)? != 0,
+    })
+}
+
+/// A username that already exists.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Exists;
+
+impl Store {
+    pub fn count_users(&self) -> Result<i64> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?)
+    }
+
+    pub fn count_admins(&self) -> Result<i64> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| {
+            r.get(0)
+        })?)
+    }
+
+    /// `Ok(Err(Exists))` when the username is taken.
+    pub fn create_user(
+        &self,
+        username: &str,
+        role: crabploy_types::Role,
+        password_hash: &str,
+    ) -> Result<std::result::Result<(), Exists>> {
+        let conn = self.conn.lock().expect("store lock");
+        match conn.execute(
+            "INSERT INTO users (username, role, password_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![username, role.as_str(), password_hash, now_secs()],
+        ) {
+            Ok(_) => Ok(Ok(())),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Ok(Err(Exists))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn get_user(&self, username: &str) -> Result<Option<UserRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                "SELECT username, role, password_hash, created_at, last_login FROM users WHERE username = ?1",
+                [username],
+                user_row,
+            )
+            .optional()?)
+    }
+
+    pub fn list_users(&self) -> Result<Vec<UserRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(
+            "SELECT username, role, password_hash, created_at, last_login FROM users ORDER BY username",
+        )?;
+        let rows = st.query_map([], user_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Removes the account and its sessions. API keys it created keep working (CI should not
+    /// break because a person left); an admin can revoke them. False when there was no such user.
+    pub fn delete_user(&self, username: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM tokens WHERE owner = ?1 AND kind = 'session'",
+            [username],
+        )?;
+        let n = tx.execute("DELETE FROM users WHERE username = ?1", [username])?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// Sets a new password and revokes the account's sessions (API keys it created keep working).
+    pub fn set_password(&self, username: &str, password_hash: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE users SET password_hash = ?2 WHERE username = ?1",
+            params![username, password_hash],
+        )?;
+        tx.execute(
+            "UPDATE tokens SET revoked = 1 WHERE owner = ?1 AND kind = 'session'",
+            [username],
+        )?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    pub fn set_role(&self, username: &str, role: crabploy_types::Role) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE users SET role = ?2 WHERE username = ?1",
+            params![username, role.as_str()],
+        )? > 0)
+    }
+
+    pub fn touch_login(&self, username: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE users SET last_login = ?2 WHERE username = ?1",
+            params![username, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    /// Store a token by the hash of its secret; the secret itself is never stored.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_token(
+        &self,
+        id: &str,
+        hash: &str,
+        kind: &str,
+        owner: &str,
+        label: &str,
+        role: crabploy_types::Role,
+        expires_at: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "INSERT INTO tokens (id, hash, kind, owner, label, role, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, hash, kind, owner, label, role.as_str(), now_secs(), expires_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn token_by_hash(&self, hash: &str) -> Result<Option<TokenRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!("SELECT {TOKEN_COLS} FROM tokens WHERE hash = ?1"),
+                [hash],
+                token_row,
+            )
+            .optional()?)
+    }
+
+    pub fn get_token(&self, id: &str) -> Result<Option<TokenRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                &format!("SELECT {TOKEN_COLS} FROM tokens WHERE id = ?1"),
+                [id],
+                token_row,
+            )
+            .optional()?)
+    }
+
+    /// Record use, and slide the expiry forward when one is given.
+    pub fn touch_token(&self, id: &str, new_expiry: Option<i64>) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        match new_expiry {
+            Some(e) => conn.execute(
+                "UPDATE tokens SET last_used = ?2, expires_at = ?3 WHERE id = ?1",
+                params![id, now_secs(), e],
+            )?,
+            None => conn.execute(
+                "UPDATE tokens SET last_used = ?2 WHERE id = ?1",
+                params![id, now_secs()],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// False when there is no such token. Revoking twice is fine.
+    pub fn revoke_token(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute("UPDATE tokens SET revoked = 1 WHERE id = ?1", [id])? > 0)
+    }
+
+    /// Revokes every token, session or key, that is not already revoked. Returns how many.
+    pub fn revoke_all_tokens(&self) -> Result<usize> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute("UPDATE tokens SET revoked = 1 WHERE revoked = 0", [])?)
+    }
+
+    pub fn list_tokens(&self, include_sessions: bool) -> Result<Vec<TokenRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let sql = if include_sessions {
+            format!("SELECT {TOKEN_COLS} FROM tokens ORDER BY created_at DESC, id")
+        } else {
+            format!("SELECT {TOKEN_COLS} FROM tokens WHERE kind = 'api_key' ORDER BY created_at DESC, id")
+        };
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map([], token_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_audit(
+        &self,
+        actor: &str,
+        token_id: Option<&str>,
+        action: &str,
+        target: &str,
+        result: &str,
+        detail: &str,
+        ip: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "INSERT INTO audit (at, actor, token_id, action, target, result, detail, ip)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![now_secs(), actor, token_id, action, target, result, detail, ip],
+        )?;
+        // keep the log bounded: every 1000th record, drop everything but the newest 200 000
+        let id = conn.last_insert_rowid();
+        if id % 1000 == 0 {
+            conn.execute("DELETE FROM audit WHERE id <= ?1", [id - 200_000])?;
+        }
+        Ok(())
+    }
+
+    /// Newest first. `since` is a unix time; `limit` caps the rows.
+    pub fn list_audit(&self, since: Option<i64>, limit: usize) -> Result<Vec<AuditRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(
+            "SELECT id, at, actor, token_id, action, target, result, detail, ip FROM audit
+             WHERE at >= ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = st
+            .query_map(params![since.unwrap_or(0), limit as i64], |r| {
+                Ok(AuditRow {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    actor: r.get(2)?,
+                    token_id: r.get(3)?,
+                    action: r.get(4)?,
+                    target: r.get(5)?,
+                    result: r.get(6)?,
+                    detail: r.get(7)?,
+                    ip: r.get(8)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn meta_get(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn meta_set(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
     }
 }
 
