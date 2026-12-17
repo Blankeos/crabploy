@@ -224,11 +224,12 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert_eq!(phone.run(&[], "", &["status", "--json"]).code, 0);
 
-    // 4. roles: the member cannot manage users or keys, read the audit log, or destroy
+    // 4. roles: the member cannot manage users or keys, or destroy; it may read the audit log
+    // (ADR 0035), which the API tests in roles.rs show without IPs or token ids.
+    assert_eq!(phone.run(&[], "", &["audit", "--json"]).code, 0);
     for args in [
         vec!["user", "ls", "--json"],
         vec!["key", "ls", "--json"],
-        vec!["audit", "--json"],
         vec!["destroy", "myapp", "--yes", "--json"],
     ] {
         let r = phone.run(&[], "", &args);

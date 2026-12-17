@@ -14,6 +14,7 @@ cargo test -p crabployd \
   --test accounts \
   --test api_skeleton \
   --test backups_api \
+  --test dashboard \
   --test e2e_accounts \
   --test envs_api \
   --test lifecycle \

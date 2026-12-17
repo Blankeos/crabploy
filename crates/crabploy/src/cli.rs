@@ -78,7 +78,7 @@ pub enum Command {
         #[command(subcommand)]
         action: SessionAction,
     },
-    /// Show who did what on this server (admin only).
+    /// Show who did what on this server (Developers see it without IP addresses or key ids).
     Audit {
         /// Only the last while, like 30m, 12h, 1d or 2w.
         #[arg(long)]

@@ -409,7 +409,7 @@ Who can do what on a server.
 - [`user`](#user): Manage accounts (admin only, except changing your own password).
 - [`key`](#key): Manage API keys for CI (admin only): add, list, revoke, roll.
 - [`session`](#session): See and end login sessions (you can manage your own; admins anyone's).
-- [`audit`](#audit): Show who did what on this server (admin only).
+- [`audit`](#audit): Show who did what on this server (Developers see it without IP addresses or key ids).
 
 #### user
 
@@ -639,7 +639,7 @@ crabploy session revoke [OPTIONS] [ID]
 
 #### audit
 
-Show who did what on this server (admin only).
+Show who did what on this server (Developers see it without IP addresses or key ids).
 
 ```sh
 crabploy audit [OPTIONS]

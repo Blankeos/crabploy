@@ -1027,7 +1027,7 @@ async fn an_admin_cannot_revoke_or_roll_the_owners_keys_or_end_its_session() {
 #[tokio::test]
 async fn a_demotion_applies_to_the_next_request_and_lowers_the_accounts_keys() {
     let r = rig().await;
-    // ada makes an Admin key, and her session reads the audit log
+    // ada makes an Admin key, and her session lists the accounts (an Admin action)
     let k = call_as(
         r.addr,
         Method::POST,
@@ -1038,13 +1038,13 @@ async fn a_demotion_applies_to_the_next_request_and_lowers_the_accounts_keys() {
     .await;
     let key: NewKeyResponse = serde_json::from_str(&k.body).unwrap();
     assert_eq!(
-        call_as(r.addr, Method::GET, "/v1/audit", &r.admin, None)
+        call_as(r.addr, Method::GET, "/v1/users", &r.admin, None)
             .await
             .status,
         200
     );
     assert_eq!(
-        call_as(r.addr, Method::GET, "/v1/audit", &key.key, None)
+        call_as(r.addr, Method::GET, "/v1/users", &key.key, None)
             .await
             .status,
         200
@@ -1062,14 +1062,14 @@ async fn a_demotion_applies_to_the_next_request_and_lowers_the_accounts_keys() {
     // the same session token, no new login: now a Developer
     assert_eq!(whoami(r.addr, &r.admin).await.role, Role::Developer);
     assert_eq!(
-        call_as(r.addr, Method::GET, "/v1/audit", &r.admin, None)
+        call_as(r.addr, Method::GET, "/v1/users", &r.admin, None)
             .await
             .status,
         403
     );
     // her key was lowered with her: it no longer outranks its maker
     assert_eq!(
-        call_as(r.addr, Method::GET, "/v1/audit", &key.key, None)
+        call_as(r.addr, Method::GET, "/v1/users", &key.key, None)
             .await
             .status,
         403
