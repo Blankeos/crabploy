@@ -1,6 +1,16 @@
-# Build on the server
+# Where builds happen
 
-The user guide for `build = "."` (ADR 0028). The same text is on the docs site as "Build on the server".
+The user guide for building (ADR 0028). The same text is on the docs site as "Where builds happen".
+
+An image has to be built somewhere. Pick one per deploy:
+
+1. **On the server** (available): `build = "."` uploads your folder and the server builds the Dockerfile. Simplest: no CI, no registry. The build uses the server's CPU and memory. Details below.
+2. **On your laptop or CI, push straight to the server** (**planned**, not built): Docker builds on your machine, Crabploy streams the image to the server, no registry. It would upload the whole image on each deploy at first, and the CPU type has to match the server's (an Apple-silicon laptop builds arm64, most servers are amd64).
+3. **On CI or your laptop, push to a registry, the server pulls** (available): `image = "ghcr.io/you/shop"` and `crabploy deploy --tag <tag>`; for a private image set `CRABPLOY_REGISTRY_USER` and `CRABPLOY_REGISTRY_PASSWORD` for the deploy. Kamal's default flow is this one; Crabploy supports it too.
+
+Which one: a small team or hobby app, 1. Heavy builds or a small VPS, 2 or 3. Already have CI with a registry, 3. An app can mix them per service.
+
+## 1. Build on the server
 
 Have a Dockerfile? You do not need a registry. Put `build` in the file and `crabploy deploy` sends your folder to the server, which builds the image there and swaps it in.
 

@@ -1,7 +1,95 @@
 ---
-title: Build on the server
-description: Deploy straight from a folder with a Dockerfile. The server builds the image, no registry and no CI needed.
+title: Where builds happen
+description: Three places to build your image - on the server, on your laptop or CI and push it straight to the server, or build anywhere and push to a registry. Pick one per deploy.
 ---
+
+An image has to be built somewhere. Crabploy does not care where, so pick what fits your app and your server. **Building on the server is the simplest.**
+
+## 🧭 Which one?
+
+- **Small team or hobby app: 1, build on the server.** One command, no registry, no CI.
+- **Heavy builds or a small VPS: 2 or 3.** The build runs somewhere else and your server only runs the result.
+- **You already have CI with a registry: 3.** Keep it. Crabploy pulls the image you pushed.
+
+<div className="fp-list">
+<div className="fp-item fp-item--start" id="where-server">
+<div className="ev-head"><span className="fp-n">1</span><span className="fp-title">On the server</span><span className="fp-chip fp-chip--now fp-chip--strong">Available</span></div>
+<div className="ev-body">
+<p>Your folder is uploaded and the server builds the Dockerfile. This is <code>build = "."</code>.</p>
+<ol>
+<li>Pack your folder (<code>.dockerignore</code> honoured).</li>
+<li>Upload it to the server.</li>
+<li>The server builds the image and streams the log to you.</li>
+<li>Health check, switch, done.</li>
+</ol>
+
+```toml
+name   = "shop"
+build  = "."
+port   = 3000
+domain = "shop.example.com"
+```
+
+<div className="ev-pc">
+<ul className="ev-pros"><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>Simplest: no CI, no registry, no extra account</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>Works from your laptop and from CI</span></li></ul>
+<ul className="ev-cons"><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>The build uses the server's CPU and memory</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>A private base image needs a one-time <code>docker login</code> on the server</span></li></ul>
+</div>
+<p><a href="#1-build-on-the-server">Details: upload rules, build arguments, limits</a></p>
+</div>
+</div>
+<div className="fp-item" id="where-push">
+<div className="ev-head"><span className="fp-n">2</span><span className="fp-title">On your laptop or CI, push straight to the server</span><span className="fp-chip fp-chip--planned">Planned</span></div>
+<div className="ev-body">
+<p>You build with Docker where it suits you, and Crabploy sends the finished image to the server over its own connection. No registry.</p>
+<ol>
+<li>Docker builds the image on your laptop or CI runner.</li>
+<li>The image is streamed to the server (a <code>docker save</code> stream).</li>
+<li>The server loads it.</li>
+<li>Health check, switch, done.</li>
+</ol>
+
+```bash
+# planned, working name:
+crabploy deploy --build local
+```
+
+<div className="ev-pc">
+<ul className="ev-pros"><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>The build runs off the server</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>No registry and no registry credentials</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>Works from CI too, through the GitHub Action</span></li></ul>
+<ul className="ev-cons"><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Uploads the whole image on every deploy at first (no layer reuse)</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>The CPU type must match the server's: an Apple-silicon laptop builds arm64, most servers are amd64. The plan is for the client to ask the server and build for it</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Needs Docker on the laptop or CI runner</span></li></ul>
+</div>
+<p>🧑 Not built yet. It is the next build feature, and this page will change when it lands.</p>
+</div>
+</div>
+<div className="fp-item" id="where-registry">
+<div className="ev-head"><span className="fp-n">3</span><span className="fp-title">On CI or your laptop, push to a registry, the server pulls</span><span className="fp-chip fp-chip--now">Available</span></div>
+<div className="ev-body">
+<p>The usual container flow. You build and push an image to a registry such as GitHub's <code>ghcr.io</code>, and the server pulls it. This is <code>image = "..."</code>.</p>
+<ol>
+<li>CI builds the image and pushes it to the registry.</li>
+<li><code>crabploy deploy --tag &lt;tag&gt;</code> tells the server which tag to run.</li>
+<li>The server pulls the image.</li>
+<li>Health check, switch, done.</li>
+</ol>
+
+```toml
+name   = "shop"
+image  = "ghcr.io/you/shop"
+port   = 3000
+domain = "shop.example.com"
+```
+
+<div className="ev-pc">
+<ul className="ev-pros"><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>Standard and well understood</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>Layers are cached, so only what changed is pulled</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>The server never builds anything</span></li></ul>
+<ul className="ev-cons"><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Needs a registry account and credentials</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>One more moving part to keep working</span></li></ul>
+</div>
+<p><a href="#3-build-elsewhere-and-push-to-a-registry">Details: tags, private images, CI</a></p>
+</div>
+</div>
+</div>
+
+[Kamal](/compare#why-not-kamal)'s default flow is this third one: build elsewhere, push to a registry, and the servers pull it. Crabploy supports it too, so you can keep that habit. An app can mix them, with one service built on the server and another pulled from a registry.
+
+## 1. Build on the server
 
 Have a Dockerfile? You do not need a registry. Put `build` in the file and `crabploy deploy` sends your folder to the server, which builds the image there and swaps it in.
 
@@ -75,11 +163,42 @@ The server keeps the last **3** builds of each app, so a rollback is instant and
 
 If a build is bigger than the limit (**256 MB** compressed), the upload is refused and says what to add to `.dockerignore`. `build_max_context_mb`, `build_timeout_secs` and `build_keep_images` in `server.toml` change the limits.
 
-## ⚖️ Build here or build in CI?
-
-Building on the server is the simple way: no registry, no extra account, one command. It uses the server's CPU and memory while it runs, and a big build on a small server slows the apps for a while. If that matters, build in CI, push the image and keep `image = "..."`. Both work, and an app can mix them.
-
 ## 🧱 What you need
 
 - The Docker command and its **buildx** plugin on the server. The server installer's Docker install includes both.
 - A base image that is public. For a private base image, run `docker login` once for the daemon's Docker settings (`<data dir>/.docker`). Crabploy does not pass registry credentials to builds yet.
+
+## 2. Build on your laptop or CI, push straight to the server
+
+<span className="fp-chip fp-chip--planned">Planned</span>
+
+Not built yet. The idea: `crabploy deploy --build local` builds the image with Docker on your machine (or the CI runner), streams it to the server, and the server loads it and runs the same health check, switch and rollback as any deploy. Rollback and image pruning would work the same as for server builds.
+
+Two things to know about it, so they do not surprise you later:
+
+- **The whole image is uploaded.** At first there is no layer reuse, so a deploy sends the full image each time. Reusing the layers the server already has is a planned improvement.
+- **The CPU type has to match.** Apple-silicon laptops build arm64 images, and most servers are amd64. The plan is for the client to ask the server which platform it runs and build for that one.
+
+Until it exists, use option 1 or option 3.
+
+## 3. Build elsewhere and push to a registry
+
+<span className="fp-chip fp-chip--now">Available</span>
+
+Build the image anywhere, push it, and name it in `crabploy.toml` without a tag. `crabploy deploy --tag <tag>` says which version to run, and `crabploy rollback <app>` goes back to the one before.
+
+```toml
+name   = "shop"
+image  = "ghcr.io/you/shop"
+port   = 3000
+domain = "shop.example.com"
+```
+
+```bash
+docker build -t ghcr.io/you/shop:v12 . && docker push ghcr.io/you/shop:v12
+crabploy deploy --tag v12
+```
+
+For a **private image**, set `CRABPLOY_REGISTRY_USER` and `CRABPLOY_REGISTRY_PASSWORD` in the environment of the deploy. They are used only for that deploy's pull. A public image needs nothing.
+
+The [GitHub Actions page](/github-actions) has a full workflow that builds with buildx, pushes to `ghcr.io` and deploys on every push, and a second one for preview deployments.
