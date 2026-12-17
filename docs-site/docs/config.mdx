@@ -20,7 +20,8 @@ health = "/up"                    # a path that returns 2xx, or "tcp" (default /
 | `name` | App name, unique on the server. |
 | `image` | Image name, with a tag if you want to pin one. |
 | `domain` | Public hostname. Empty means internal: no route, no certificate, reachable by other apps as `<name>:<port>`. `auto` asks the server for a [generated name](/domains). |
-| `port`, `health` | Container port and health check. `tcp` only checks that the port accepts connections. |
+| `port`, `health` | Container port and health check. `tcp` only checks that the port accepts connections. `running` only checks that the container stays up for a few seconds (a service that only speaks UDP). |
+| `ports` | Raw TCP and UDP ports to open on the server, like `["8890", "8809/udp"]`. For [game servers and relays](/game-servers). The service uses `recreate` and checks `tcp` unless told otherwise. |
 | `protected` | Refuses `destroy` without `--force-protected`. Databases are protected by default. |
 | `volumes` | `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship files from next to the file. |
 | `strategy` | `bluegreen` (default) or `recreate`. An app with volumes uses `recreate`, because two copies cannot share one volume. |

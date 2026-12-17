@@ -255,6 +255,7 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
             preview_ttl_secs: 0,
             backup: None,
             routes: vec![],
+            ports: vec![],
         },
     };
     Ok(AppRow {
@@ -1105,6 +1106,7 @@ mod tests {
             preview_ttl_secs: 0,
             backup: None,
             routes: vec![],
+            ports: vec![],
         }
     }
 

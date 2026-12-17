@@ -57,6 +57,7 @@ What we didn't pick, and why.
 | 0024 | Optional web dashboard: a static client-side SPA on the existing API (after milestone 1) | ✅ |
 | 0025 | A primary server and extra nodes (several machines, one login; single machine unchanged) | 🟡 Proposed |
 | 0026 | Encrypted off-server backups: server state snapshots and application data (age, S3-compatible storage) | ✅ |
+| 0027 | Published TCP and UDP ports (game servers and other non-HTTP services) | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

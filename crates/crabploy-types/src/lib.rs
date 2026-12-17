@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 mod backup;
 pub use backup::*;
+mod ports;
+pub use ports::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -159,7 +161,8 @@ pub struct AppSpec {
     pub domain: String,
     #[serde(default = "default_port")]
     pub port: u16,
-    /// A path that must answer 2xx (default `/up`), or `tcp`: the port accepts connections.
+    /// A path that must answer 2xx (default `/up`), `tcp`: the port accepts connections, or
+    /// `running`: the container stays up for a few seconds (for a service that only speaks UDP).
     #[serde(default = "default_health")]
     pub health: String,
     #[serde(default)]
@@ -206,6 +209,11 @@ pub struct AppSpec {
     /// How this service's data is backed up (`[services.<name>.backup]`), if at all (0026).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupSpec>,
+    /// Raw TCP and UDP ports this service opens on the server (ADR 0027): `"8890"`,
+    /// `"8809/udp"`, `"49152-51200/udp"`. The proxy is not involved; the service needs
+    /// `strategy = "recreate"` because one host port has one owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
 }
 
 /// One extra public route of a service, as written under `[[services.<name>.routes]]`.
@@ -522,8 +530,19 @@ impl AppSpec {
         if self.port == 0 {
             return Err("port must be 1 to 65535".into());
         }
-        if self.health != "tcp" && !self.health.starts_with('/') {
-            return Err("health must be a path starting with / or the word tcp".into());
+        if self.health != "tcp" && self.health != "running" && !self.health.starts_with('/') {
+            return Err(
+                "health must be a path starting with /, the word tcp, or the word running".into(),
+            );
+        }
+        if !self.ports.is_empty() {
+            validate_ports(&self.ports)?;
+            if self.strategy == Strategy::BlueGreen {
+                return Err("a service with ports must use strategy = \"recreate\": a host port has one owner, so the old version has to stop before the new one starts".into());
+            }
+            if !self.preview.is_empty() {
+                return Err("a preview deployment cannot publish ports: the host ports belong to one copy. Leave `ports` out of previews".into());
+            }
         }
         for v in &self.volumes {
             parse_volume(v)?;
@@ -731,6 +750,9 @@ pub struct DeployOk {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// The raw TCP/UDP ports the service publishes on the server (ADR 0027), if any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
 }
 
 /// One line of the stream. `untagged` order matters: results carry `ok`, events carry `event`.
@@ -772,6 +794,9 @@ pub struct AppStatus {
     /// RFC 3339 UTC, when a preview will be deleted. Empty for anything that is not a preview.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub expires_at: String,
+    /// Raw TCP/UDP ports the service publishes on the server (`8809/udp`). Empty for web apps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.
@@ -1377,5 +1402,34 @@ mod preview_tests {
         // none of it appears in the JSON of an ordinary app
         let json = serde_json::to_string(&spec()).unwrap();
         assert!(!json.contains("preview"), "{json}");
+    }
+
+    #[test]
+    fn ports_need_recreate_cannot_be_in_a_preview_and_health_may_be_running() {
+        let mut s = spec();
+        s.ports = vec!["8890".into(), "8809/udp".into()];
+        assert!(s
+            .validate()
+            .unwrap_err()
+            .contains("strategy = \"recreate\""));
+        s.strategy = Strategy::Recreate;
+        assert!(s.validate().is_ok());
+        s.ports = vec!["8890".into(), "8890:9000".into()];
+        assert!(s.validate().unwrap_err().contains("both want host port"));
+        s.ports = vec!["443".into()];
+        assert!(s.validate().unwrap_err().contains("HTTP proxy"));
+        s.ports = vec!["8809/udp".into()];
+        s.preview = "pr-1".into();
+        assert!(s
+            .validate()
+            .unwrap_err()
+            .contains("preview deployment cannot publish ports"));
+        s.preview.clear();
+        s.health = "running".into();
+        assert!(s.validate().is_ok());
+        s.health = "nonsense".into();
+        assert!(s.validate().is_err());
+        // an ordinary app's JSON does not carry the key, and an old record without it still loads
+        assert!(!serde_json::to_string(&spec()).unwrap().contains("ports"));
     }
 }

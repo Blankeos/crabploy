@@ -59,6 +59,7 @@ async fn container_lifecycle_inspect_logs_labels() {
         binds: vec![],
         aliases: vec![],
         network: "crabploy".into(),
+        ports: vec![],
         cmd: Some(vec![
             "sh".into(),
             "-c".into(),
@@ -158,6 +159,7 @@ async fn files_are_placed_and_a_group_has_its_own_network() {
         binds: vec![],
         aliases: vec![alias.to_owned()],
         network: network.clone(),
+        ports: vec![],
         cmd: Some(vec!["sh".into(), "-c".into(), cmd.into()]),
     };
     // `server` serves /srv; the file is placed in a directory that does not exist in the image

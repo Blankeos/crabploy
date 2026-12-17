@@ -52,6 +52,10 @@ pub struct ServiceFile {
     pub volumes: Vec<String>,
     #[serde(default)]
     pub strategy: Option<Strategy>,
+    /// Raw TCP/UDP ports to open on the server: `"8890"`, `"8809/udp"`, `"49152-51200/udp"`
+    /// (game servers, relays). A service with ports defaults to `strategy = "recreate"`.
+    #[serde(default)]
+    pub ports: Vec<String>,
     /// Services that must be running and healthy before this one starts.
     #[serde(default)]
     pub depends_on: Vec<String>,
@@ -116,9 +120,12 @@ pub struct AppFile {
     /// Named volumes, `name:/path[:ro]` (or `./path:/path` to ship files).
     #[serde(default)]
     pub volumes: Vec<String>,
-    /// `bluegreen` (default) or `recreate`. Apps with volumes default to `recreate`.
+    /// `bluegreen` (default) or `recreate`. Apps with volumes or ports default to `recreate`.
     #[serde(default)]
     pub strategy: Option<Strategy>,
+    /// Raw TCP/UDP ports to open on the server (the one-service form of the same key).
+    #[serde(default)]
+    pub ports: Vec<String>,
     #[serde(default)]
     pub kind: Option<String>,
     /// More public routes (the one-service form of `[[services.<name>.routes]]`).
@@ -354,6 +361,7 @@ impl AppFile {
                     entrypoint: self.entrypoint.clone(),
                     volumes: self.volumes.clone(),
                     strategy: self.strategy,
+                    ports: self.ports.clone(),
                     depends_on: Vec::new(),
                     kind: self.kind.clone(),
                     routes: self.routes.clone(),
@@ -485,6 +493,8 @@ impl Plan {
             svc.spec.preview = label.to_owned();
             svc.spec.preview_ttl_secs = ttl_secs;
             svc.spec.protected = false;
+            // The host ports belong to the real service; a preview copy runs without them.
+            svc.spec.ports.clear();
             svc.spec.domain = crabploy_types::preview_domain(&svc.spec.domain, label);
             for r in &mut svc.spec.routes {
                 r.host = crabploy_types::preview_domain(&r.host, label);
@@ -532,6 +542,7 @@ fn plan_service(
     // `./path:/target` ships files; anything else is a named volume. Variables are expanded
     // first, so `${DATA_DIR:-data}:/data` works.
     let vols: Vec<String> = sf.volumes.iter().map(|v| ex(v)).collect::<Result<_, _>>()?;
+    let ports: Vec<String> = sf.ports.iter().map(|p| ex(p)).collect::<Result<_, _>>()?;
     let mut volumes = Vec::new();
     let mut files: Vec<FileMount> = Vec::new();
     for v in &vols {
@@ -550,6 +561,16 @@ fn plan_service(
     merge_missing(&mut miss, req);
     merge_missing(missing, miss);
 
+    // A service that opens ports and has no web address has no page to ask for `/up`: check the
+    // first TCP port instead, or just that it stays up when it only speaks UDP.
+    let mut health = sf.health.clone();
+    if !ports.is_empty()
+        && health == crabploy_types::default_health()
+        && domain.is_empty()
+        && routes.is_empty()
+    {
+        health = "tcp".into();
+    }
     let kind = sf.kind.clone().unwrap_or_else(default_kind);
     let name = if grouped {
         service_app_name(app, key)
@@ -561,15 +582,17 @@ fn plan_service(
         image,
         domain,
         port: sf.port,
-        health: sf.health.clone(),
+        health,
         protected: sf.protected.unwrap_or(kind == "database"),
         command,
         entrypoint,
-        strategy: sf.strategy.unwrap_or(if volumes.is_empty() {
-            Strategy::BlueGreen
-        } else {
-            Strategy::Recreate
-        }),
+        strategy: sf
+            .strategy
+            .unwrap_or(if volumes.is_empty() && ports.is_empty() {
+                Strategy::BlueGreen
+            } else {
+                Strategy::Recreate
+            }),
         volumes,
         group: if grouped {
             app.to_owned()
@@ -587,6 +610,7 @@ fn plan_service(
         preview_ttl_secs: 0,
         backup: sf.backup.clone(),
         routes,
+        ports,
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
     if missing.is_empty() {
@@ -1299,5 +1323,66 @@ volumes = ["data:/var/lib/postgresql/data"]
     fn a_bad_label_is_rejected_before_anything_is_sent() {
         assert!(preview_plan("name = \"a\"\nimage = \"i\"\n", "PR_1", 0).is_err());
         assert!(preview_plan("name = \"a\"\nimage = \"i\"\n", "", 0).is_err());
+    }
+
+    #[test]
+    fn a_game_server_is_five_lines_and_gets_recreate_and_a_tcp_check() {
+        let p = plan_of(
+            "name = \"noray\"\nimage = \"ghcr.io/x/noray-go\"\nport = 8890\nports = [\"8890\", \"8809/udp\", \"49152-51200/udp\"]",
+            &|_| None,
+        )
+        .unwrap();
+        let s = &p.services[0].spec;
+        assert_eq!(s.ports, ["8890", "8809/udp", "49152-51200/udp"]);
+        assert_eq!(s.strategy, Strategy::Recreate, "one host port, one owner");
+        assert_eq!(s.health, "tcp", "no web page to ask for /up");
+        assert!(s.domain.is_empty());
+    }
+
+    #[test]
+    fn ports_with_a_web_address_keep_the_http_check_unless_told_otherwise() {
+        let h = |t: &str| {
+            plan_of(t, &|_| None).unwrap().services[0]
+                .spec
+                .health
+                .clone()
+        };
+        assert_eq!(
+            h("name = \"a\"\nimage = \"i\"\ndomain = \"a.b.c\"\nports = [\"2222\"]"),
+            "/up"
+        );
+        assert_eq!(
+            h("name = \"a\"\nimage = \"i\"\nports = [\"9/udp\"]\nhealth = \"running\""),
+            "running"
+        );
+    }
+
+    #[test]
+    fn a_bad_ports_entry_is_refused_before_anything_is_sent() {
+        let e = plan_of("name = \"a\"\nimage = \"i\"\nports = [\"80\"]", &|_| None).unwrap_err();
+        assert!(e.contains("HTTP proxy"), "{e}");
+        let e = plan_of("name = \"a\"\nimage = \"i\"\nports = [\"99999\"]", &|_| {
+            None
+        })
+        .unwrap_err();
+        assert!(e.contains("99999"), "{e}");
+    }
+
+    #[test]
+    fn ports_can_use_variables_and_a_preview_runs_without_them() {
+        let p = plan_of(
+            "name = \"a\"\nimage = \"i\"\nports = [\"${GAME_PORT:-7777}/udp\"]",
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(p.services[0].spec.ports, ["7777/udp"]);
+        let pv = preview_plan(
+            "name = \"a\"\nimage = \"i\"\nports = [\"7777/udp\"]",
+            "pr-3",
+            60,
+        )
+        .unwrap();
+        assert!(pv.services[0].spec.ports.is_empty());
+        assert_eq!(pv.services[0].spec.preview, "pr-3");
     }
 }

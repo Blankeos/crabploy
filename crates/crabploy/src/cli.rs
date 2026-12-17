@@ -638,6 +638,12 @@ async fn run_stream(
                     "done: {} is live at {url} (deploy {})",
                     ok.app, ok.deploy_id
                 )),
+                None if !ok.ports.is_empty() => out.info(format!(
+                    "done: {} is running, ports {} (deploy {})",
+                    ok.app,
+                    ok.ports.join(", "),
+                    ok.deploy_id
+                )),
                 None => out.info(format!(
                     "done: {} is running (internal, deploy {})",
                     ok.app, ok.deploy_id
@@ -973,6 +979,9 @@ async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> 
             a.image,
             if a.protected { "  (protected)" } else { "" }
         );
+        if !a.ports.is_empty() {
+            println!("{indent}  ports {}", a.ports.join(", "));
+        }
         if !a.preview.is_empty() {
             println!("{indent}  preview {}, expires {}", a.preview, a.expires_at);
         }

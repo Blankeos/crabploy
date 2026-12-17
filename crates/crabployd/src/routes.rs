@@ -189,6 +189,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                     .unwrap_or_default(),
                 preview: app.spec.preview.clone(),
                 expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
+                ports: app.spec.ports.clone(),
             }
         })
         .collect();

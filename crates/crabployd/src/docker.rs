@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bytes::Bytes;
-use crabploy_types::RegistryAuth;
+use crabploy_types::{PortSpec, Proto, RegistryAuth};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
@@ -70,6 +70,8 @@ pub struct ContainerSpec {
     pub aliases: Vec<String>,
     /// The network to join (`crabploy` or `crabploy_<group>`).
     pub network: String,
+    /// Raw TCP/UDP ports to open on the host (ADR 0027).
+    pub ports: Vec<PortSpec>,
 }
 
 /// A short-lived helper container (ADR 0026): run once, then removed.
@@ -347,15 +349,33 @@ impl Docker {
     pub async fn create(&self, spec: &ContainerSpec) -> Result<String> {
         let env: Vec<String> = spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let port_key = format!("{}/tcp", spec.port);
+        let mut exposed = serde_json::Map::new();
+        exposed.insert(port_key, json!({}));
+        let mut bindings = serde_json::Map::new();
+        for p in &spec.ports {
+            let host_ip = p.ip.map(|i| i.to_string()).unwrap_or_default();
+            for (host, container) in p.pairs() {
+                let key = format!("{container}/{}", p.proto.as_str());
+                exposed.insert(key.clone(), json!({}));
+                let entry = json!({"HostIp": host_ip, "HostPort": host.to_string()});
+                match bindings.get_mut(&key) {
+                    Some(Value::Array(a)) => a.push(entry),
+                    _ => {
+                        bindings.insert(key, json!([entry]));
+                    }
+                }
+            }
+        }
         let mut body = json!({
             "Image": spec.image,
             "Env": env,
             "Labels": spec.labels,
-            "ExposedPorts": { port_key: {} },
+            "ExposedPorts": exposed,
             "HostConfig": {
                 "NetworkMode": spec.network,
                 "RestartPolicy": {"Name": "unless-stopped"},
                 "Binds": spec.binds,
+                "PortBindings": bindings,
             },
             "NetworkingConfig": {
                 "EndpointsConfig": { spec.network.clone(): { "Aliases": spec.aliases } }
@@ -651,6 +671,50 @@ impl Docker {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    /// Every host port a running container publishes right now: (container id, name, spec). Used to
+    /// refuse a deploy early when something else already holds a port it wants (ADR 0027).
+    pub async fn published_ports(&self) -> Result<Vec<(String, String, PortSpec)>> {
+        let out = self.call(Method::GET, "/containers/json", None).await?;
+        let v: Value =
+            serde_json::from_slice(&out).map_err(|e| DockerError::Other(e.to_string()))?;
+        let mut found = Vec::new();
+        for c in v.as_array().into_iter().flatten() {
+            let id = c["Id"].as_str().unwrap_or("").to_owned();
+            let name = c["Names"][0]
+                .as_str()
+                .unwrap_or("")
+                .trim_start_matches('/')
+                .to_owned();
+            for p in c["Ports"].as_array().into_iter().flatten() {
+                let (Some(host), Some(kind)) = (p["PublicPort"].as_u64(), p["Type"].as_str())
+                else {
+                    continue;
+                };
+                let proto = if kind == "udp" {
+                    Proto::Udp
+                } else {
+                    Proto::Tcp
+                };
+                let ip = p["IP"]
+                    .as_str()
+                    .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
+                    .filter(|i| !i.is_unspecified());
+                found.push((
+                    id.clone(),
+                    name.clone(),
+                    PortSpec {
+                        ip,
+                        host: host as u16,
+                        container: host as u16,
+                        count: 1,
+                        proto,
+                    },
+                ));
+            }
+        }
+        Ok(found)
     }
 
     /// The last `tail` log lines (stdout and stderr merged), without following.

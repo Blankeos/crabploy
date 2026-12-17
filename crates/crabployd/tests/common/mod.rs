@@ -341,6 +341,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         preview_ttl_secs: 0,
         backup: None,
         routes: vec![],
+        ports: vec![],
     }
 }
 
