@@ -234,7 +234,17 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
             ErrorBody::new(code::BAD_REQUEST, "method not allowed"),
         );
     }
-    if who.role < min_role(&route_) {
+    // Members may destroy previews (CI closing a pull request) but never a real app (ADR 0005).
+    let member_destroys_preview = matches!(
+        &route_,
+        Route::Destroy { app } if state
+            .store
+            .get_app(app)
+            .ok()
+            .flatten()
+            .is_some_and(|row| !row.spec.preview.is_empty())
+    );
+    if who.role < min_role(&route_) && !member_destroys_preview {
         let action = audit_action(&route_)
             .map(|(a, t)| (a.to_owned(), t))
             .unwrap_or_else(|| (format!("{route_:?}").to_lowercase(), String::new()));

@@ -536,3 +536,27 @@ async fn method_and_route_errors_keep_the_agreed_shape() {
         assert_eq!(call(addr, m, p, None, None).await.status, 401);
     }
 }
+
+#[tokio::test]
+async fn a_member_may_destroy_a_preview_but_not_a_real_app() {
+    let (addr, state) = server().await;
+    let admin = first_admin(addr, "carlo").await;
+    add_member(addr, &admin, "dev").await;
+    let member: LoginResponse =
+        serde_json::from_str(&login(addr, "dev", PASSWORD).await.body).unwrap();
+    let mut real = spec("shop", "shop.example.com");
+    real.protected = false;
+    state.store.upsert_app(&real).unwrap();
+    let mut pv = spec("shop-pr-7", "pr-7.shop.example.com");
+    pv.preview = "pr-7".into();
+    state.store.upsert_app(&pv).unwrap();
+
+    let r = call(addr, Method::DELETE, "/v1/apps/shop", Some(&member.token), None).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    // for the preview the role check passes (what happens next needs Docker, so only the 403 matters)
+    let r = call(addr, Method::DELETE, "/v1/apps/shop-pr-7", Some(&member.token), None).await;
+    assert_ne!(r.status, 403, "{}", r.body);
+    // an admin may destroy a real app: not forbidden either
+    let r = call(addr, Method::DELETE, "/v1/apps/shop", Some(&admin), None).await;
+    assert_ne!(r.status, 403, "{}", r.body);
+}
