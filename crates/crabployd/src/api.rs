@@ -99,6 +99,11 @@ pub enum Route {
     UserPassword { name: String },
     Keys,
     KeyOne { id: String },
+    KeyRoll { id: String },
+    KeysRevoke,
+    Sessions,
+    SessionOne { id: String },
+    UserSessions { name: String },
     Audit,
     BackupsList,
     BackupsConfig,
@@ -145,7 +150,14 @@ pub fn route(method: &Method, path: &str) -> Route {
             name: name.to_string(),
         },
         (["keys"], &Method::GET | &Method::POST) => Route::Keys,
+        (["keys", "revoke"], &Method::POST) => Route::KeysRevoke,
         (["keys", id], &Method::DELETE) => Route::KeyOne { id: id.to_string() },
+        (["keys", id, "roll"], &Method::POST) => Route::KeyRoll { id: id.to_string() },
+        (["sessions"], &Method::GET) => Route::Sessions,
+        (["sessions", id], &Method::DELETE) => Route::SessionOne { id: id.to_string() },
+        (["users", name, "sessions"], &Method::DELETE) => Route::UserSessions {
+            name: name.to_string(),
+        },
         (["audit"], &Method::GET) => Route::Audit,
         (["backups"], &Method::GET) => Route::BackupsList,
         (["backups", "config"], &Method::PUT) => Route::BackupsConfig,
@@ -162,6 +174,8 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["whoami"]
             | ["users"]
             | ["keys"]
+            | ["sessions"]
+            | ["keys", "revoke"]
             | ["audit"]
             | ["backups"]
             | ["backups", "config" | "run" | "verify"]
@@ -171,7 +185,11 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["jobs", _], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _], _)
-        | (["users", _] | ["keys", _] | ["users", _, "password"], _) => Route::MethodNotAllowed,
+        | (
+            ["users", _] | ["keys", _] | ["sessions", _] | ["keys", _, "roll"]
+            | ["users", _, "password" | "sessions"],
+            _,
+        ) => Route::MethodNotAllowed,
         _ => Route::NotFound,
     }
 }
@@ -185,6 +203,8 @@ fn min_role(route: &Route) -> Role {
         | Route::UserOne { .. }
         | Route::Keys
         | Route::KeyOne { .. }
+        | Route::KeyRoll { .. }
+        | Route::KeysRevoke
         | Route::Audit
         | Route::BackupsList
         | Route::BackupsConfig
@@ -291,7 +311,16 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::WhoAmI => accounts::whoami(&who),
         Route::Users if req.method() == Method::GET => accounts::list_users(&state),
         Route::Users => accounts::add_user(state.clone(), &who, &ip, req).await,
-        Route::UserOne { name } => accounts::remove_user(&state, &who, &ip, name),
+        Route::UserOne { name } => {
+            accounts::remove_user(&state, &who, &ip, name, query.as_deref())
+        }
+        Route::UserSessions { name } => {
+            accounts::revoke_user_sessions(&state, &who, &ip, name, query.as_deref())
+        }
+        Route::Sessions => accounts::list_sessions(&state, &who, query.as_deref()),
+        Route::SessionOne { id } => accounts::revoke_session(&state, &who, &ip, id),
+        Route::KeyRoll { id } => accounts::roll_key(state.clone(), &who, &ip, id, req).await,
+        Route::KeysRevoke => accounts::revoke_keys(state.clone(), &who, &ip, req).await,
         Route::UserPassword { name } => {
             accounts::set_password(state.clone(), &who, &ip, name, req).await
         }

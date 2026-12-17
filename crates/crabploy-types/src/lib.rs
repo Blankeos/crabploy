@@ -992,6 +992,103 @@ pub struct KeyInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
     pub revoked: bool,
+    /// For a rerolled key: the id of the key it replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolled_from: Option<String>,
+}
+
+/// `POST /v1/keys/{id}/roll`: a new secret for the same key. The old secret stops working at
+/// once, or after `grace_secs` so CI can be updated without a gap.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RollKey {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_secs: Option<u64>,
+    /// A new lifetime in days; default: the same policy as the key being replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_days: Option<u32>,
+}
+
+/// The longest a rolled key's old secret may keep working.
+pub const MAX_ROLL_GRACE_SECS: u64 = 30 * 86_400;
+
+/// The new secret is shown once, here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RollKeyResponse {
+    pub ok: bool,
+    /// The new key's id.
+    pub id: String,
+    pub key: String,
+    pub label: String,
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// The id of the key that was replaced.
+    pub rolled_from: String,
+    /// True when the old secret was revoked at once.
+    pub old_revoked: bool,
+    /// When the old secret stops working, if there was a grace period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_valid_until: Option<String>,
+}
+
+/// `POST /v1/keys/revoke`: revoke every live API key of a user and/or with a label.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RevokeKeys {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// What `DELETE /v1/users/{name}` answers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserRemoved {
+    pub ok: bool,
+    /// Sessions that ended with the account.
+    pub sessions_ended: usize,
+    /// API keys the user had created that were revoked (only with `revoke_keys`).
+    pub keys_revoked: usize,
+    /// API keys the user had created that are still valid. They belong to CI, not to a login.
+    pub keys_left: usize,
+}
+
+/// What a bulk revoke of sessions or keys answers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RevokedResponse {
+    pub ok: bool,
+    pub revoked: usize,
+    /// Ids of the keys that were revoked (empty for sessions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
+}
+
+/// One login session. The secret is never shown: it exists only on the client that logged in.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub id: String,
+    pub user: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// The host name the client sent at login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+    /// The address the login came from, as the server saw it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    /// True for the session that made this request.
+    pub current: bool,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionsResponse {
+    pub ok: bool,
+    pub sessions: Vec<SessionInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

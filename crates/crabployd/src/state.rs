@@ -24,6 +24,9 @@ pub struct State {
     pub backup_wake: tokio::sync::Notify,
     /// One backup, verify or restore at a time.
     pub backup_lock: tokio::sync::Mutex<()>,
+    /// Seconds added to the system clock. Always 0 in production; tests move it to check expiry
+    /// and grace periods without waiting.
+    clock_offset: std::sync::atomic::AtomicI64,
     /// The latest long-running job (a backup run, a verify or a restore).
     pub job: Mutex<Option<JobState>>,
 }
@@ -73,7 +76,19 @@ impl State {
             backup_wake: tokio::sync::Notify::new(),
             backup_lock: tokio::sync::Mutex::new(()),
             job: Mutex::new(None),
+            clock_offset: std::sync::atomic::AtomicI64::new(0),
         })
+    }
+
+    /// The daemon's idea of "now" (unix seconds): the system clock plus the test offset.
+    pub fn now(&self) -> i64 {
+        crate::util::now_secs() + self.clock_offset.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Move the daemon's clock forward (tests only).
+    pub fn advance_clock(&self, secs: i64) {
+        self.clock_offset
+            .fetch_add(secs, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `None` when another deploy of this app is already running.

@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crabploy_types::{
     code, valid_password, valid_username, AuditEntry, AuditResponse, Done, ErrorBody, KeyInfo,
-    KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser, Role, SetPassword,
-    UserInfo, UsersResponse, WhoAmI,
+    KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys,
+    RevokedResponse, Role, RollKey, RollKeyResponse, SessionInfo, SessionsResponse, SetPassword,
+    UserInfo, UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
@@ -17,7 +18,8 @@ use hyper::{Request, Response, StatusCode};
 use crate::api::{error, error_for, json, read_json, ApiBody};
 use crate::auth;
 use crate::state::State;
-use crate::util::{now_secs, rfc3339};
+use crate::store::NewToken;
+use crate::util::rfc3339;
 
 /// A session lasts this long after its last use.
 pub const SESSION_SECS: i64 = 30 * 24 * 3600;
@@ -133,7 +135,7 @@ fn unauthorized(msg: &str) -> ErrorBody {
 /// Resolve the bearer token to an identity, or say why not.
 pub fn authenticate(state: &State, header: Option<&str>) -> Result<Identity, ErrorBody> {
     let token = auth::bearer(header).ok_or_else(|| unauthorized("missing or invalid token"))?;
-    let now = now_secs();
+    let now = state.now();
     let store_err = |e: crate::store::StoreError| ErrorBody::new(code::INTERNAL, e.to_string());
     // The slice 1 bootstrap key works only until the first admin exists.
     if auth::verify(&state.cfg.bootstrap_key_hash, token) {
@@ -174,7 +176,7 @@ pub fn authenticate(state: &State, header: Option<&str>) -> Result<Identity, Err
     };
     // Sliding expiry and "last used" are written at most once a minute, not on every call.
     if row.last_used.is_none_or(|t| now - t >= 60) {
-        let _ = state.store.touch_token(&row.id, new_expiry);
+        let _ = state.store.touch_token(&row.id, new_expiry, now);
     }
     Ok(Identity {
         username: row.owner.clone(),
@@ -218,24 +220,46 @@ fn bad(msg: impl Into<String>) -> Response<ApiBody> {
     error_for(ErrorBody::new(code::BAD_REQUEST, msg))
 }
 
+/// Where a login came from, for `session ls`. Neither is a secret.
+struct Origin<'a> {
+    ip: &'a PeerIp,
+    user_agent: Option<&'a str>,
+}
+
+fn user_agent_of<T>(req: &Request<T>) -> Option<String> {
+    req.headers()
+        .get(hyper::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.chars().filter(|c| !c.is_control()).take(200).collect())
+        .filter(|v: &String| !v.is_empty())
+}
+
+/// Make a session: a new secret is generated here, returned once, and only its hash is stored.
 fn session_for(
     state: &State,
     username: &str,
     label: Option<&str>,
+    origin: &Origin<'_>,
 ) -> Result<(String, i64), ErrorBody> {
     let token = auth::new_session_token();
-    let expires = now_secs() + SESSION_SECS;
+    let now = state.now();
+    let expires = now + SESSION_SECS;
     state
         .store
-        .create_token(
-            &auth::new_token_id(),
-            &auth::hash_key(&token),
-            "session",
-            username,
-            label.unwrap_or(""),
-            Role::Member, // unused for sessions: the account's current role applies
-            Some(expires),
-        )
+        .create_token(&NewToken {
+            id: &auth::new_token_id(),
+            hash: &auth::hash_key(&token),
+            kind: "session",
+            owner: username,
+            label: label.unwrap_or(""),
+            role: Role::Member, // unused for sessions: the account's current role applies
+            expires_at: Some(expires),
+            ip: origin.ip.0.as_deref(),
+            user_agent: origin.user_agent,
+            rolled_from: None,
+            ttl_days: None,
+            now,
+        })
         .map_err(|e| ErrorBody::new(code::INTERNAL, e.to_string()))?;
     Ok((token, expires))
 }
@@ -246,8 +270,9 @@ fn login_ok(
     role: Role,
     label: Option<&str>,
     first_admin: bool,
+    origin: &Origin<'_>,
 ) -> Response<ApiBody> {
-    match session_for(state, username, label) {
+    match session_for(state, username, label, origin) {
         Ok((token, expires)) => json(
             StatusCode::OK,
             &LoginResponse {
@@ -278,13 +303,14 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
         .get::<PeerIp>()
         .cloned()
         .unwrap_or_default();
+    let ua = user_agent_of(&req);
     let body: LoginRequest = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
-    let now = now_secs();
+    let now = state.now();
     if body.code.is_some() {
-        return first_admin(state, body, ip, now).await;
+        return first_admin(state, body, ip, ua, now).await;
     }
     let ip_key = format!("ip:{}", ip.0.as_deref().unwrap_or("?"));
     let user_key = format!("u:{}", body.username);
@@ -323,7 +349,17 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
         (Some(u), true) => {
             state.accounts.clear(&user_key);
             let _ = state.store.touch_login(&u.username);
-            let r = login_ok(&state, &u.username, u.role, body.label.as_deref(), false);
+            let r = login_ok(
+                &state,
+                &u.username,
+                u.role,
+                body.label.as_deref(),
+                false,
+                &Origin {
+                    ip: &ip,
+                    user_agent: ua.as_deref(),
+                },
+            );
             let who = Identity {
                 username: u.username.clone(),
                 role: u.role,
@@ -360,6 +396,7 @@ async fn first_admin(
     state: Arc<State>,
     body: LoginRequest,
     ip: PeerIp,
+    ua: Option<String>,
     now: i64,
 ) -> Response<ApiBody> {
     let code_in = auth::normalize_setup_code(body.code.as_deref().unwrap_or(""));
@@ -430,6 +467,10 @@ async fn first_admin(
         Role::Admin,
         body.label.as_deref(),
         true,
+        &Origin {
+            ip: &ip,
+            user_agent: ua.as_deref(),
+        },
     );
     let who = Identity {
         username: body.username.clone(),
@@ -538,7 +579,13 @@ pub async fn add_user(
     }
 }
 
-pub fn remove_user(state: &State, who: &Identity, ip: &PeerIp, name: &str) -> Response<ApiBody> {
+pub fn remove_user(
+    state: &State,
+    who: &Identity,
+    ip: &PeerIp,
+    name: &str,
+    query: Option<&str>,
+) -> Response<ApiBody> {
     let user = match state.store.get_user(name) {
         Ok(Some(u)) => u,
         Ok(None) => {
@@ -558,10 +605,54 @@ pub fn remove_user(state: &State, who: &Identity, ip: &PeerIp, name: &str) -> Re
             ),
         );
     }
+    let revoke_keys = query.is_some_and(|q| {
+        q.split('&')
+            .any(|kv| kv == "revoke_keys" || kv == "revoke_keys=1")
+    });
+    // how many sessions end with the account, for the answer and the audit log
+    let sessions = state
+        .store
+        .list_sessions(Some(name), false, state.now())
+        .map(|v| v.len())
+        .unwrap_or(0);
+    // API keys the user created keep working unless asked; say how many there are
+    let keys_left = state
+        .store
+        .list_tokens(false)
+        .map(|v| {
+            v.iter()
+                .filter(|t| t.owner == name && !t.revoked)
+                .count()
+        })
+        .unwrap_or(0);
+    let keys_revoked = if revoke_keys {
+        state.store.revoke_keys_of(name).unwrap_or(0)
+    } else {
+        0
+    };
     match state.store.delete_user(name) {
         Ok(_) => {
-            record(state, Some(who), ip, "user.rm", name, "ok", "");
-            json(StatusCode::OK, &Done { ok: true })
+            record(
+                state,
+                Some(who),
+                ip,
+                "user.rm",
+                name,
+                "ok",
+                &format!(
+                    "{sessions} sessions ended, {keys_revoked} keys revoked, {} keys left",
+                    keys_left.saturating_sub(keys_revoked)
+                ),
+            );
+            json(
+                StatusCode::OK,
+                &UserRemoved {
+                    ok: true,
+                    sessions_ended: sessions,
+                    keys_revoked,
+                    keys_left: keys_left.saturating_sub(keys_revoked),
+                },
+            )
         }
         Err(e) => internal(e),
     }
@@ -649,6 +740,10 @@ pub fn forbidden(msg: &str) -> Response<ApiBody> {
 }
 
 // ---- API keys -------------------------------------------------------------------------------
+//
+// The invariant (ADR 0010): the server never holds a usable secret. A new secret is generated
+// here, returned once in the response to the request that made it, and only its SHA-256 hash is
+// stored. Lists, the audit log and error messages carry ids and labels, never a secret.
 
 fn key_info(t: crate::store::TokenRow) -> KeyInfo {
     KeyInfo {
@@ -661,6 +756,7 @@ fn key_info(t: crate::store::TokenRow) -> KeyInfo {
         last_used: t.last_used.map(rfc3339),
         expires_at: t.expires_at.map(rfc3339),
         revoked: t.revoked,
+        rolled_from: t.rolled_from,
     }
 }
 
@@ -678,18 +774,23 @@ pub fn list_keys(state: &State, query: Option<&str>) -> Response<ApiBody> {
     }
 }
 
+fn valid_label(label: &str) -> bool {
+    !label.is_empty() && label.chars().count() <= 64 && !label.chars().any(char::is_control)
+}
+
 pub async fn add_key(
     state: Arc<State>,
     who: &Identity,
     ip: &PeerIp,
     req: Request<Incoming>,
 ) -> Response<ApiBody> {
+    let ua = user_agent_of(&req);
     let body: NewKey = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
     let label = body.label.trim();
-    if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
+    if !valid_label(label) {
         return bad("a key label has 1 to 64 characters, with no control characters");
     }
     if body.expires_in_days.is_some_and(|d| d == 0 || d > 3650) {
@@ -697,18 +798,22 @@ pub async fn add_key(
     }
     let key = auth::new_api_key();
     let id = auth::new_token_id();
-    let expires = body
-        .expires_in_days
-        .map(|d| now_secs() + i64::from(d) * 86_400);
-    if let Err(e) = state.store.create_token(
-        &id,
-        &auth::hash_key(&key),
-        "api_key",
-        &who.username,
+    let now = state.now();
+    let expires = body.expires_in_days.map(|d| now + i64::from(d) * 86_400);
+    if let Err(e) = state.store.create_token(&NewToken {
+        id: &id,
+        hash: &auth::hash_key(&key),
+        kind: "api_key",
+        owner: &who.username,
         label,
-        body.role,
-        expires,
-    ) {
+        role: body.role,
+        expires_at: expires,
+        ip: ip.0.as_deref(),
+        user_agent: ua.as_deref(),
+        rolled_from: None,
+        ttl_days: body.expires_in_days.map(i64::from),
+        now,
+    }) {
         return internal(e);
     }
     record(
@@ -747,6 +852,309 @@ pub fn revoke_key(state: &State, who: &Identity, ip: &PeerIp, id: &str) -> Respo
     }
 }
 
+/// `POST /v1/keys/revoke`: every live API key of a user and/or with a label.
+pub async fn revoke_keys(
+    state: Arc<State>,
+    who: &Identity,
+    ip: &PeerIp,
+    req: Request<Incoming>,
+) -> Response<ApiBody> {
+    let body: RevokeKeys = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if body.user.is_none() && body.label.is_none() {
+        return bad("name a user, a label, or both: revoking every key at once is not offered");
+    }
+    match state
+        .store
+        .revoke_keys_where(body.user.as_deref(), body.label.as_deref())
+    {
+        Ok(ids) => {
+            record(
+                &state,
+                Some(who),
+                ip,
+                "key.revoke-many",
+                &format!(
+                    "user={} label={}",
+                    body.user.as_deref().unwrap_or("*"),
+                    body.label.as_deref().unwrap_or("*")
+                ),
+                "ok",
+                &format!("{} keys: {}", ids.len(), ids.join(", ")),
+            );
+            json(
+                StatusCode::OK,
+                &RevokedResponse {
+                    ok: true,
+                    revoked: ids.len(),
+                    ids,
+                },
+            )
+        }
+        Err(e) => internal(e),
+    }
+}
+
+/// `POST /v1/keys/{id}/roll`: a new secret for the same key (same label, role and owner, and the
+/// same expiry policy unless a new one is asked for). The old secret is revoked at once, or ends
+/// after the grace period so CI can be updated without a gap. The new key has its own id and
+/// remembers which key it replaced (`rolled_from`); the audit log records both.
+pub async fn roll_key(
+    state: Arc<State>,
+    who: &Identity,
+    ip: &PeerIp,
+    id: &str,
+    req: Request<Incoming>,
+) -> Response<ApiBody> {
+    let ua = user_agent_of(&req);
+    let body: RollKey = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let grace = body.grace_secs.unwrap_or(0);
+    if grace > MAX_ROLL_GRACE_SECS {
+        return bad("the grace period is at most 30 days");
+    }
+    if body.expires_in_days.is_some_and(|d| d == 0 || d > 3650) {
+        return bad("expires_in_days is between 1 and 3650");
+    }
+    let old = match state.store.get_token(id) {
+        Ok(Some(t)) if t.kind == "api_key" => t,
+        Ok(_) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, format!("no API key with id {id}")),
+            )
+        }
+        Err(e) => return internal(e),
+    };
+    if old.revoked {
+        return error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(code::STATE_CONFLICT, format!("key {id} is revoked"))
+                .hint("A revoked key cannot be rolled. Create a new one with `crabploy key add`."),
+        );
+    }
+    let now = state.now();
+    // the same lifetime policy: the days it was made with, else what its expiry implies
+    let ttl_days = body.expires_in_days.map(i64::from).or(old.ttl_days).or_else(|| {
+        old.expires_at
+            .map(|e| ((e - old.created_at).max(86_400) + 86_399) / 86_400)
+    });
+    let expires = ttl_days.map(|d| now + d * 86_400);
+    let key = auth::new_api_key();
+    let new_id = auth::new_token_id();
+    if let Err(e) = state.store.create_token(&NewToken {
+        id: &new_id,
+        hash: &auth::hash_key(&key),
+        kind: "api_key",
+        owner: &old.owner,
+        label: &old.label,
+        role: old.role,
+        expires_at: expires,
+        ip: ip.0.as_deref(),
+        user_agent: ua.as_deref(),
+        rolled_from: Some(&old.id),
+        ttl_days,
+        now,
+    }) {
+        return internal(e);
+    }
+    // end the old secret: now, or when the grace period is over (never later than it already was)
+    let (old_revoked, valid_until) = if grace == 0 {
+        match state.store.revoke_token(&old.id) {
+            Ok(_) => (true, None),
+            Err(e) => return internal(e),
+        }
+    } else {
+        let until = now + grace as i64;
+        let until = old.expires_at.map_or(until, |e| e.min(until));
+        match state.store.set_token_expiry(&old.id, until) {
+            Ok(_) => (false, Some(until)),
+            Err(e) => return internal(e),
+        }
+    };
+    record(
+        &state,
+        Some(who),
+        ip,
+        "key.roll",
+        &new_id,
+        "ok",
+        &match valid_until {
+            None => format!("replaces {}; the old secret was revoked", old.id),
+            Some(u) => format!(
+                "replaces {}; the old secret works until {}",
+                old.id,
+                rfc3339(u)
+            ),
+        },
+    );
+    json(
+        StatusCode::CREATED,
+        &RollKeyResponse {
+            ok: true,
+            id: new_id,
+            key,
+            label: old.label,
+            role: old.role,
+            expires_at: expires.map(rfc3339),
+            rolled_from: old.id,
+            old_revoked,
+            old_valid_until: valid_until.map(rfc3339),
+        },
+    )
+}
+
+// ---- sessions -------------------------------------------------------------------------------
+
+fn session_info(t: crate::store::TokenRow, current_id: &str, now: i64) -> SessionInfo {
+    let revoked = t.revoked || t.expires_at.is_some_and(|e| e <= now);
+    SessionInfo {
+        current: t.id == current_id,
+        id: t.id,
+        user: t.owner,
+        created_at: rfc3339(t.created_at),
+        last_used: t.last_used.map(rfc3339),
+        expires_at: t.expires_at.map(rfc3339),
+        label: Some(t.label).filter(|l| !l.is_empty()),
+        user_agent: t.user_agent,
+        ip: t.ip,
+        revoked,
+    }
+}
+
+/// `GET /v1/sessions[?user=NAME][&all=1]`. An admin sees any user's sessions (every user's when
+/// none is named); a member sees only their own. Revoked and expired ones are left out unless
+/// `all=1`.
+pub fn list_sessions(state: &State, who: &Identity, query: Option<&str>) -> Response<ApiBody> {
+    let param = |name: &str| -> Option<String> {
+        query?
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .map(str::to_owned)
+    };
+    let all = query.is_some_and(|q| q.split('&').any(|kv| kv == "all" || kv == "all=1"));
+    let wanted = param("user");
+    let owner = if who.role == Role::Admin {
+        wanted
+    } else {
+        match wanted {
+            Some(u) if u != who.username => {
+                return forbidden("members can list only their own sessions")
+            }
+            _ => Some(who.username.clone()),
+        }
+    };
+    let now = state.now();
+    match state.store.list_sessions(owner.as_deref(), all, now) {
+        Ok(rows) => json(
+            StatusCode::OK,
+            &SessionsResponse {
+                ok: true,
+                sessions: rows
+                    .into_iter()
+                    .map(|t| session_info(t, &who.token_id, now))
+                    .collect(),
+            },
+        ),
+        Err(e) => internal(e),
+    }
+}
+
+/// `DELETE /v1/sessions/{id}`: sign one session out. An admin may end anyone's; a member only
+/// their own. The session's next request fails.
+pub fn revoke_session(state: &State, who: &Identity, ip: &PeerIp, id: &str) -> Response<ApiBody> {
+    let row = match state.store.get_token(id) {
+        Ok(Some(t)) if t.kind == "session" => t,
+        Ok(_) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, format!("no session with id {id}")),
+            )
+        }
+        Err(e) => return internal(e),
+    };
+    if who.role != Role::Admin && row.owner != who.username {
+        record(
+            state,
+            Some(who),
+            ip,
+            "session.revoke",
+            id,
+            "denied",
+            "not your session",
+        );
+        return forbidden("members can end only their own sessions");
+    }
+    match state.store.revoke_token(id) {
+        Ok(_) => {
+            record(
+                state,
+                Some(who),
+                ip,
+                "session.revoke",
+                id,
+                "ok",
+                &format!("session of {}", row.owner),
+            );
+            json(StatusCode::OK, &Done { ok: true })
+        }
+        Err(e) => internal(e),
+    }
+}
+
+/// `DELETE /v1/users/{name}/sessions[?keep_current=1]`: sign a user out everywhere.
+pub fn revoke_user_sessions(
+    state: &State,
+    who: &Identity,
+    ip: &PeerIp,
+    name: &str,
+    query: Option<&str>,
+) -> Response<ApiBody> {
+    if who.role != Role::Admin && who.username != name {
+        record(
+            state,
+            Some(who),
+            ip,
+            "session.revoke-all",
+            name,
+            "denied",
+            "not your account",
+        );
+        return forbidden("members can sign out only their own account");
+    }
+    let keep = query.is_some_and(|q| {
+        q.split('&')
+            .any(|kv| kv == "keep_current" || kv == "keep_current=1")
+    });
+    let keep_id = (keep && who.username == name && who.kind == "session").then_some(&*who.token_id);
+    match state.store.revoke_sessions_of(name, keep_id) {
+        Ok(n) => {
+            record(
+                state,
+                Some(who),
+                ip,
+                "session.revoke-all",
+                name,
+                "ok",
+                &format!("{n} sessions"),
+            );
+            json(
+                StatusCode::OK,
+                &RevokedResponse {
+                    ok: true,
+                    revoked: n,
+                    ids: vec![],
+                },
+            )
+        }
+        Err(e) => internal(e),
+    }
+}
+
 // ---- audit ----------------------------------------------------------------------------------
 
 /// `GET /v1/audit?since=<seconds ago>&limit=<n>`.
@@ -756,7 +1164,7 @@ pub fn audit(state: &State, query: Option<&str>) -> Response<ApiBody> {
             .split('&')
             .find_map(|kv| kv.strip_prefix(&format!("{name}="))?.parse().ok())
     };
-    let since = num("since").map(|ago| now_secs() - ago.max(0));
+    let since = num("since").map(|ago| state.now() - ago.max(0));
     let limit = num("limit").unwrap_or(100).clamp(1, 1000) as usize;
     match state.store.list_audit(since, limit) {
         Ok(rows) => json(

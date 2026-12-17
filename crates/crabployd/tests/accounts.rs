@@ -321,15 +321,20 @@ async fn expired_tokens_fail_and_a_session_ends_at_logout() {
     let key = crabployd::auth::new_api_key();
     state
         .store
-        .create_token(
-            "t_old",
-            &hash_key(&key),
-            "api_key",
-            "carlo",
-            "old",
-            Role::Member,
-            Some(crabployd::util::now_secs() - 60),
-        )
+        .create_token(&crabployd::store::NewToken {
+            id: "t_old",
+            hash: &hash_key(&key),
+            kind: "api_key",
+            owner: "carlo",
+            label: "old",
+            role: Role::Member,
+            expires_at: Some(crabployd::util::now_secs() - 60),
+            ip: None,
+            user_agent: None,
+            rolled_from: None,
+            ttl_days: None,
+            now: crabployd::util::now_secs(),
+        })
         .unwrap();
     let r = call(addr, Method::GET, "/v1/whoami", Some(&key), None).await;
     assert_eq!(r.status, 401);

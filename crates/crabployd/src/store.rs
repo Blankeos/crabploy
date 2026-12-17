@@ -181,6 +181,13 @@ CREATE TABLE meta (
     value TEXT NOT NULL
 );
 ",
+    "
+-- Session and key management (ADR 0010): where a login came from, and the lineage of rerolled keys.
+ALTER TABLE tokens ADD COLUMN ip TEXT;
+ALTER TABLE tokens ADD COLUMN user_agent TEXT;
+ALTER TABLE tokens ADD COLUMN rolled_from TEXT;
+ALTER TABLE tokens ADD COLUMN ttl_days INTEGER;
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -619,6 +626,30 @@ pub struct TokenRow {
     pub last_used: Option<i64>,
     pub expires_at: Option<i64>,
     pub revoked: bool,
+    /// Source address of the login (sessions) or of the request that made the key.
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+    /// For a rerolled API key: the id of the key it replaced.
+    pub rolled_from: Option<String>,
+    /// The lifetime in days an API key was created with, so a roll can keep the same policy.
+    pub ttl_days: Option<i64>,
+}
+
+/// What `create_token` needs. Only the hash of the secret is stored, never the secret.
+pub struct NewToken<'a> {
+    pub id: &'a str,
+    pub hash: &'a str,
+    pub kind: &'a str,
+    pub owner: &'a str,
+    pub label: &'a str,
+    pub role: crabploy_types::Role,
+    pub expires_at: Option<i64>,
+    pub ip: Option<&'a str>,
+    pub user_agent: Option<&'a str>,
+    pub rolled_from: Option<&'a str>,
+    pub ttl_days: Option<i64>,
+    /// The time to record as created (the daemon's clock, which tests may move).
+    pub now: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -648,7 +679,7 @@ fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
     })
 }
 
-const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked";
+const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked, ip, user_agent, rolled_from, ttl_days";
 
 fn token_row(r: &Row) -> rusqlite::Result<TokenRow> {
     Ok(TokenRow {
@@ -661,6 +692,10 @@ fn token_row(r: &Row) -> rusqlite::Result<TokenRow> {
         last_used: r.get(6)?,
         expires_at: r.get(7)?,
         revoked: r.get::<_, i64>(8)? != 0,
+        ip: r.get(9)?,
+        user_agent: r.get(10)?,
+        rolled_from: r.get(11)?,
+        ttl_days: r.get(12)?,
     })
 }
 
@@ -741,6 +776,15 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Revoke the live API keys that `owner` created. Returns how many.
+    pub fn revoke_keys_of(&self, owner: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE tokens SET revoked = 1 WHERE kind = 'api_key' AND owner = ?1 AND revoked = 0",
+            [owner],
+        )?)
+    }
+
     /// Sets a new password and revokes the account's sessions (API keys it created keep working).
     pub fn set_password(&self, username: &str, password_hash: &str) -> Result<bool> {
         let mut conn = self.conn.lock().expect("store lock");
@@ -776,29 +820,25 @@ impl Store {
 
     /// Store a token by the hash of its secret; the secret itself is never stored.
     #[allow(clippy::too_many_arguments)]
-    pub fn create_token(
-        &self,
-        id: &str,
-        hash: &str,
-        kind: &str,
-        owner: &str,
-        label: &str,
-        role: crabploy_types::Role,
-        expires_at: Option<i64>,
-    ) -> Result<()> {
+    pub fn create_token(&self, t: &NewToken<'_>) -> Result<()> {
         let conn = self.conn.lock().expect("store lock");
         conn.execute(
-            "INSERT INTO tokens (id, hash, kind, owner, label, role, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO tokens (id, hash, kind, owner, label, role, created_at, expires_at,
+                                 ip, user_agent, rolled_from, ttl_days)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
-                id,
-                hash,
-                kind,
-                owner,
-                label,
-                role.as_str(),
-                now_secs(),
-                expires_at
+                t.id,
+                t.hash,
+                t.kind,
+                t.owner,
+                t.label,
+                t.role.as_str(),
+                t.now,
+                t.expires_at,
+                t.ip,
+                t.user_agent,
+                t.rolled_from,
+                t.ttl_days
             ],
         )?;
         Ok(())
@@ -826,17 +866,17 @@ impl Store {
             .optional()?)
     }
 
-    /// Record use, and slide the expiry forward when one is given.
-    pub fn touch_token(&self, id: &str, new_expiry: Option<i64>) -> Result<()> {
+    /// Record use at `now`, and slide the expiry forward when one is given.
+    pub fn touch_token(&self, id: &str, new_expiry: Option<i64>, now: i64) -> Result<()> {
         let conn = self.conn.lock().expect("store lock");
         match new_expiry {
             Some(e) => conn.execute(
                 "UPDATE tokens SET last_used = ?2, expires_at = ?3 WHERE id = ?1",
-                params![id, now_secs(), e],
+                params![id, now, e],
             )?,
             None => conn.execute(
                 "UPDATE tokens SET last_used = ?2 WHERE id = ?1",
-                params![id, now_secs()],
+                params![id, now],
             )?,
         };
         Ok(())
@@ -852,6 +892,81 @@ impl Store {
     pub fn revoke_all_tokens(&self) -> Result<usize> {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn.execute("UPDATE tokens SET revoked = 1 WHERE revoked = 0", [])?)
+    }
+
+    /// Sessions, newest first. `owner` limits them to one account. Unless `include_inactive`,
+    /// revoked and expired sessions are left out.
+    pub fn list_sessions(
+        &self,
+        owner: Option<&str>,
+        include_inactive: bool,
+        now: i64,
+    ) -> Result<Vec<TokenRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut sql = format!("SELECT {TOKEN_COLS} FROM tokens WHERE kind = 'session'");
+        if owner.is_some() {
+            sql.push_str(" AND owner = ?1");
+        }
+        if !include_inactive {
+            sql.push_str(&format!(
+                " AND revoked = 0 AND (expires_at IS NULL OR expires_at > {now})"
+            ));
+        }
+        sql.push_str(" ORDER BY created_at DESC, id");
+        let mut st = conn.prepare(&sql)?;
+        let rows = match owner {
+            Some(o) => st.query_map([o], token_row)?,
+            None => st.query_map([], token_row)?,
+        }
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Revoke every live session of `owner`, except `keep` when given. Returns how many.
+    pub fn revoke_sessions_of(&self, owner: &str, keep: Option<&str>) -> Result<usize> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE tokens SET revoked = 1
+             WHERE kind = 'session' AND owner = ?1 AND revoked = 0 AND id <> ?2",
+            params![owner, keep.unwrap_or("")],
+        )?)
+    }
+
+    /// Revoke live API keys by owner and/or label (at least one is required by the caller).
+    /// Returns the ids that were revoked.
+    pub fn revoke_keys_where(
+        &self,
+        owner: Option<&str>,
+        label: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let ids: Vec<String> = {
+            let mut st = tx.prepare(
+                "SELECT id FROM tokens
+                 WHERE kind = 'api_key' AND revoked = 0
+                   AND (?1 IS NULL OR owner = ?1) AND (?2 IS NULL OR label = ?2)
+                 ORDER BY created_at, id",
+            )?;
+            let rows = st
+                .query_map(params![owner, label], |r| r.get(0))?
+                .collect::<std::result::Result<Vec<String>, _>>()?;
+            rows
+        };
+        for id in &ids {
+            tx.execute("UPDATE tokens SET revoked = 1 WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    /// Set a new expiry on a token (used to end a rolled key after its grace period).
+    pub fn set_token_expiry(&self, id: &str, expires_at: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE tokens SET expires_at = ?2 WHERE id = ?1",
+            params![id, expires_at],
+        )? > 0)
     }
 
     pub fn list_tokens(&self, include_sessions: bool) -> Result<Vec<TokenRow>> {
