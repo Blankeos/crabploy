@@ -73,7 +73,7 @@ jobs:
           done
           if [ "$RUNNER_OS" = "Linux" ]; then
             for f in dist/*; do
-              file "$f" | grep -q "statically linked" || { echo "not statically linked: $f"; file "$f"; exit 1; }
+              file "$f" | grep -Eq "statically linked|static-pie linked" || { echo "not statically linked: $f"; file "$f"; exit 1; }
             done
           fi
           ls -l dist
