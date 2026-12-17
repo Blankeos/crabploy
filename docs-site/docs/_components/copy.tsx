@@ -1,5 +1,5 @@
 import { createSignal, onCleanup } from "solid-js"
-import { Icon } from "./icons"
+import { DrawnCheck, Icon } from "./icons"
 
 /*
  * One way to copy a command, used everywhere on the landing page.
@@ -105,8 +105,21 @@ export function CopyButton(props: { copy: { state: () => CopyState; run: () => P
         void props.copy.run()
       }}
     >
-      <Icon name={s() === "done" ? "check" : "copy"} />
-      <span aria-live="polite">{LABEL[s()]}</span>
+      <span class="cp-copy__ico" aria-hidden="true">
+        <Icon name="copy" class="cp-ico-copy" />
+        <DrawnCheck class="cp-ico-check" />
+      </span>
+      <span class="cp-copy__label" aria-live="polite">
+        <span class="cp-l cp-l--idle" aria-hidden={s() !== "idle"}>
+          {LABEL.idle}
+        </span>
+        <span class="cp-l cp-l--done" aria-hidden={s() !== "done"}>
+          {LABEL.done}
+        </span>
+        <span class="cp-l cp-l--fail" aria-hidden={s() !== "fail"}>
+          {LABEL.fail}
+        </span>
+      </span>
     </button>
   )
 }

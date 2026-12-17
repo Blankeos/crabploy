@@ -38,3 +38,12 @@ export function Icon(props: { name: string; class?: string }) {
     />
   )
 }
+
+/** A check mark that draws itself (the stroke is animated by CSS). */
+export function DrawnCheck(props: { class?: string }) {
+  return (
+    <svg class={`cp-i cp-check ${props.class ?? ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20 6L9 17l-5-5" />
+    </svg>
+  )
+}
