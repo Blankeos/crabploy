@@ -24,6 +24,10 @@ The server is the source of truth (0003), so losing the server means losing the 
 - `state/<UTC timestamp>.tar.age`
 - `data/<app>/<service>/<UTC timestamp>.<engine>.age`
 
+## Relation to other ADRs
+- 0003, 0007 and 0013: the server is the source of truth, recovery rebuilds from these backups, and there is no registry file.
+- 0025 (proposed, several machines): each daemon would back up its own state under its own prefix in the same storage, which the object layout already allows. Nothing here depends on it.
+
 ## Consequences
 - ➕ A fresh VPS can be rebuilt from storage, the identity and the storage credentials alone.
 - ➕ No new always-on component. Idle cost is one timer.
