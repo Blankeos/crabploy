@@ -24,6 +24,9 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | | |
 | --- | --- |
 | Accounts, roles, sessions, API keys, revoke, audit log | ✅ API tests and real binaries, login from a second config |
+| List and end sessions (own, or anyone's as an admin); sign out everywhere; account removal and password reset end sessions | ✅ API tests, golden tests, real binaries from two machines |
+| Roll a key (immediate, or with a grace period); revoke keys by user or label | ✅ API tests with a movable clock, real binaries with a 4 second grace period |
+| No secret is stored, listed or logged | ✅ a search of the database files, a snapshot, the backup archive, every list and audit answer, and the daemon's log |
 | macOS keychain storage | 🟡 built, not covered by tests |
 
 ## 🔖 Previews

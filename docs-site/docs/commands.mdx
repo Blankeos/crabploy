@@ -26,7 +26,8 @@ description: Every command of the crabploy CLI.
 | `destroy <app> [--preview <label>] [--force-protected]` | Remove an app, its containers and volumes. |
 | `cleanup [--dry-run]` | Remove expired previews now. |
 | `user add \| ls \| rm \| passwd` | Manage accounts (admin). |
-| `key add \| ls \| revoke` | Manage API keys for CI (admin). |
+| `key add \| ls \| revoke \| roll` | Manage API keys for CI (admin). `roll <id> --grace 10m` makes a new secret and ends the old one now or after the grace period; `revoke --user NAME` or `--label L` revokes several. |
+| `session ls \| revoke` | See and end login sessions. Yours, or anyone's if you are an admin; `revoke --all` signs a user out everywhere. |
 | `audit [--since 1d] [--limit N]` | Who did what (admin). |
 | `backup init \| now \| ls \| verify` | Encrypted off-server backups of the server state and your databases (admin). See [Backups and recovery](/recovery). |
 | `restore <app> -i <identity> [--key <backup>]`, `restore --all -i <identity>` | Put a service's data back from a backup, or rebuild a whole server. |

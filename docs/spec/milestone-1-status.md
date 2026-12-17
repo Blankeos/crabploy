@@ -60,6 +60,7 @@ Where each part of milestone 1 stands, and what is left to check on a real serve
 - ⏳ A start-up failure of the rybbit template (task T6 notes).
 - 🧑 Haloy idle-RAM reading, to compare with ours.
 - 🧑 Decision: a public repository or a domain for the installer URLs (task Z2), and a licence (N6).
+- Added after milestone 1: session listing and revocation, key rolling with a grace period, bulk key revoke, a stated and tested no-usable-secret invariant, and a dependency policy (see docs/spec/milestone-1-tasks.md, "Session management, key rolling and supply-chain hygiene").
 - Out of milestone 1 by design: a web UI (ADR 0024 describes an optional one), automatic failover, and an overview across servers. Backups and restore were built right after the milestone: see backups-status.md.
 
 ## 🧑 Verification checklist for a real VPS

@@ -35,7 +35,7 @@ The UI is capped at **four screens**:
 1. **Apps list:** every app with status, health, domain and running version.
 2. **App page:** one app's deploy history with rollback, and its live logs.
 3. **Previews:** active previews with their expiry.
-4. **Admin:** accounts and API keys (admins only), plus the login screen.
+4. **Admin:** accounts, login sessions and API keys (admins only), plus the login screen. Its actions map to API endpoints that already exist (no UI is built): list, revoke and sign-out-everywhere for sessions (`GET /v1/sessions`, `DELETE /v1/sessions/{id}`, `DELETE /v1/users/{name}/sessions`); list, create, revoke, roll and bulk revoke for keys (`GET /v1/keys`, `POST /v1/keys`, `DELETE /v1/keys/{id}`, `POST /v1/keys/{id}/roll`, `POST /v1/keys/revoke`); list, add, remove and reset password for accounts (`/v1/users`). A member's own screen shows only their sessions.
 
 This list is a limit. A fifth screen needs a new ADR that supersedes this one.
 

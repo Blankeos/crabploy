@@ -30,12 +30,28 @@ Errors already have one stable shape: `{ "error": { code, message, hint?, last_l
 | 3 | **Logs are plain text with no metadata.** | A log view needs timestamps and stdout/stderr, and a multi-service app needs per-service logs. Today it follows only the live container of the one service the app name refers to. | Offer an NDJSON form (`{ts, stream, service, line}`) next to the text form, with a `service` filter for multi-service apps. Keep the 10 000 line cap and add a clean end on client disconnect. |
 | 4 | **Deploy history is thin.** Only id, image, status and `created_at`. | A history screen should show who deployed, when it finished and why a deploy failed. | Add `finished_at`, `actor` (from the audit log once slice 2 lands) and a short `error` for failed deploys. No pagination is needed while history is pruned to a handful of entries per app. If the cap grows, add `limit` and a `before` cursor. |
 | 5 | **No audit log read.** | Admin screen, and the answer to "who changed this". | `GET /v1/audit?limit=&before=` with cursor pagination, admin only, JSON items with `ts`, `actor`, `action`, `target`, `result`. |
-| 6 | **Accounts and API keys have no JSON admin endpoints yet.** | Admin screens. | List, create and revoke for accounts and keys, admin only. A new key's secret is returned once at creation and never again. List responses carry labels, role, created, last used and expiry only. |
+| 6 | ✅ **Accounts, sessions and API keys have JSON admin endpoints (built).** See the table below. | Admin screens. | Nothing left to build for the admin screen's actions. A new key's secret is returned once, at creation or roll, and never again. List responses carry labels, role, created, last used and expiry only. |
 | 7 | **Previews are not listed with their expiry.** | The previews screen needs to show what will expire and when. | In `GET /status` (or a filtered `?kind=preview`), add `label` and `expires_at` for previews once slice 3 lands. |
 | 8 | **Status probes health on every call.** Each call fans out one probe per app with a 2 s timeout. | A dashboard polls. At a personal scale this is fine, but every open tab multiplies the probes. | Cache the last health result for a few seconds in the daemon, and let the UI poll gently (an interval of 10 s or more). Consider a streamed status later only if polling proves too costly. |
 | 9 | **Streaming from the browser.** `EventSource` cannot send an `Authorization` header, and a streamed `fetch` is awkward to reconnect. | Live logs and deploy progress. | With the cookie session, `EventSource` and same-origin `fetch` both work. Prefer SSE framing as an alternative to NDJSON for logs only if the UI needs automatic reconnect. |
 | 10 | **Version skew.** The daemon and a UI build can differ. | Avoid confusing failures after upgrades. | Use the version already in `GET /health`. The UI shows a banner when its own version and the daemon's major version differ. Document that API changes inside `/v1/` stay additive. |
 | 11 | **No CORS and none wanted.** | The UI is same-origin. | Keep it that way: send no CORS headers, and reject state-changing requests whose `Origin` does not match the API host. |
+
+## 🔑 The admin screen's actions, and the endpoints behind them (built)
+
+| Action in the UI | Endpoint | Who |
+|---|---|---|
+| See sessions (mine, or anyone's) | `GET /v1/sessions[?user=NAME][&all=1]` | member: own only; admin: any |
+| End one session | `DELETE /v1/sessions/{id}` | member: own; admin: any |
+| Sign a user out everywhere | `DELETE /v1/users/{name}/sessions[?keep_current=1]` | member: self; admin: any |
+| List, add, remove accounts; reset a password | `GET/POST /v1/users`, `DELETE /v1/users/{name}[?revoke_keys=1]`, `PUT /v1/users/{name}/password` | admin (own password: member) |
+| List keys | `GET /v1/keys[?all=1]` | admin |
+| Create a key (secret shown once) | `POST /v1/keys` | admin |
+| Roll a key (new secret shown once; optional grace for the old one) | `POST /v1/keys/{id}/roll` with `{grace_secs?, expires_in_days?}` | admin |
+| Revoke a key, or all of a user's or a label's keys | `DELETE /v1/keys/{id}`, `POST /v1/keys/revoke` with `{user?, label?}` | admin |
+| Read the audit log | `GET /v1/audit` | admin |
+
+Every list is secret-free: a session or key secret appears only in the answer to the request that created it. The UI must show a new secret once, in a copy box, and never store it.
 
 ## 🙅 Deliberately not needed
 - Creating or deploying an app from the UI. A deploy needs the app config and an image, which belong to the CLI and CI. The UI shows, rolls back, reads logs and administers access.
