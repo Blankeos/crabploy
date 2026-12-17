@@ -1,6 +1,6 @@
 # 🧭 API readiness for a UI
 
-Companion to [ADR 0024](../adr/0024-optional-web-dashboard-static-spa.md). This note lists what a thin dashboard would need from the daemon API that is missing or awkward today. **Nothing here is implemented**, and none of it is part of milestone 1.
+Companion to [ADR 0024](../adr/0024-optional-web-dashboard-static-spa.md), which caps the UI at four screens (apps list, app page, previews, admin) and keeps everything else CLI-only. This note lists what that thin dashboard would need from the daemon API that is missing or awkward today. **Nothing here is implemented**, and none of it is part of milestone 1.
 
 Read against: `crates/crabployd/src/api.rs` (routes), `routes.rs` (handlers) and `crates/crabploy-types` as of 2026-12-17. Routes today, all under `/v1/`, authenticated with `Authorization: Bearer`:
 

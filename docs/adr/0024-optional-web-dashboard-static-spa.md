@@ -30,16 +30,26 @@ The session token is held in an **`HttpOnly`, `Secure`, `SameSite=Strict` cookie
 - Assets are precompressed at build time (gzip and brotli) and sent as-is, so the daemon does no compression work.
 - **Memory and CPU budget: static files only.** Embedded assets are expected to stay in the low hundreds of kilobytes. No background work is added to the daemon for the UI.
 
-### 🎯 Scope of the first UI version (deliberately small)
-In: apps list with status and health, deploy history with rollback, live logs, previews (with expiry), and for admins the accounts and API keys screens.
+### 🎯 Scope: a hard limit, not a starting point
+The UI is capped at **four screens**:
+1. **Apps list:** every app with status, health, domain and running version.
+2. **App page:** one app's deploy history with rollback, and its live logs.
+3. **Previews:** active previews with their expiry.
+4. **Admin:** accounts and API keys (admins only), plus the login screen.
 
-Out, explicitly:
-- Anything beyond what the CLI does. Creating and deploying an app stays with the CLI and CI, because it needs the app config and an image.
-- Team, organisation or billing features, usage analytics and "insights" dashboards.
-- Server-side metrics collectors. Monitoring stays as decided in ADR 0014.
-- A settings maze, theming systems, onboarding wizards and any screen that exists only because another tool has it.
+This list is a limit. A fifth screen needs a new ADR that supersedes this one.
 
-A new screen must beat the "what we will not build" list in ADR 0017.
+### 🚫 What the UI will not do
+- Create or deploy apps. That needs the app config and an image and stays with the CLI and CI.
+- A settings maze, theming systems, per-feature toggles or preferences pages.
+- Built-in monitoring dashboards, charts or metrics collectors. Monitoring stays as decided in ADR 0014.
+- A template marketplace or template browser.
+- Onboarding wizards, guided setup flows or in-app tutorials.
+- Team, organisation or billing features, usage analytics and "insights" pages.
+- Anything beyond what the CLI does (ADR 0017).
+
+### 📏 Rule: CLI-only stays CLI-only
+If a capability does not fit the four screens above, it stays a CLI-only feature. It does not get a new screen, tab, modal or settings page. The UI is allowed to be incomplete; it is not allowed to grow in order to catch up with the CLI.
 
 ### 🧰 UI stack
 The stack is intentionally left to the maintainer. Selection criteria, in order: small built size and no runtime dependencies beyond the framework; static output with no server runtime; strong CSP compatibility (no inline script, no `eval`); a mature ecosystem for tables, forms and log views; tests that run without a browser farm; and low upgrade churn.
