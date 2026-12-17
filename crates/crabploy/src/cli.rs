@@ -103,7 +103,11 @@ pub enum Command {
     },
     /// Ship the app described by crabploy.toml: pull, health check, zero-downtime swap.
     Deploy(DeployArgs),
-    /// Show what runs on the server.
+    /// List your apps, one line each: state, URL, last deploy, who deployed. Use --all-servers for
+    /// every server you are logged in to.
+    #[command(visible_aliases = ["list", "projects"])]
+    Ls(LsArgs),
+    /// Show what runs on the server, in detail. See `crabploy ls` for a one-line-per-app list.
     Status {
         /// Only this app.
         app: Option<String>,
@@ -517,6 +521,30 @@ pub struct EnvApp {
     pub targets: Vec<String>,
 }
 
+#[derive(Args, Clone)]
+pub struct LsArgs {
+    /// Only apps whose name starts with this.
+    pub name: Option<String>,
+    /// The same as the name: only apps whose name starts with this.
+    #[arg(long, value_name = "PREFIX", conflicts_with = "name")]
+    pub filter: Option<String>,
+    /// Also list preview deployments, under the app they copy.
+    #[arg(long, short = 'a')]
+    pub previews: bool,
+    /// List every server you are logged in to, asked at the same time with each login's own
+    /// credentials. A server that does not answer in 3 seconds is shown as unreachable and does not
+    /// fail the command; it fails only when none answers.
+    #[arg(long = "all-servers", short = 'A')]
+    pub all_servers: bool,
+    /// Only apps in this state: running, building, queued, failed, stopped, restart-needed,
+    /// rebuild-needed, unknown or no-version.
+    #[arg(long)]
+    pub state: Option<String>,
+    /// Order: `name` (the default) or `deployed` (newest first).
+    #[arg(long, value_name = "ORDER")]
+    pub sort: Option<String>,
+}
+
 #[derive(Args)]
 pub struct DeployArgs {
     /// Image tag to deploy.
@@ -586,6 +614,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         Command::Env {
             action: action @ EnvAction::Init { .. },
         } => env_cmd(&out, action),
+        Command::Ls(a) if a.all_servers => crate::ls::all_servers(&cli, &out, &store, a).await,
         Command::Backup { action } => crate::backup_cmd::backup(&cli, &out, &store, action).await,
         Command::Restore(a) => crate::backup_cmd::restore(&cli, &out, &store, a).await,
         _ => with_api(&cli, &out, &store).await,
@@ -621,6 +650,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
 
     match &cli.command {
         Command::Deploy(a) => deploy(out, &api, a, app_file.expect("loaded above")).await,
+        Command::Ls(a) => crate::ls::run(out, &api, &target.name, a).await,
         Command::Status { app } => status(out, &api, &target.name, app.as_deref()).await,
         Command::Restart {
             app,

@@ -134,7 +134,7 @@ pub async fn dispatch(
         Route::Deploys { app } => deploys(&state, &app),
         Route::Deploy { app } => deploy(state, &app, req).await,
         Route::Rollback { app } => rollback(state, &app, req).await,
-        Route::Restart { app } => restart(state, &app).await,
+        Route::Restart { app } => restart(state, &app, &req).await,
         Route::Context { app, id } => {
             let q = req.uri().query().map(str::to_owned);
             crate::build::upload_part(&state, &app, &id, q.as_deref(), req).await
@@ -203,6 +203,17 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 .as_ref()
                 .map(|d| crate::envs::needs(state, d).to_owned())
                 .unwrap_or_default();
+            let newest = state.store.newest_deploy_of(&app.spec.name).ok().flatten();
+            let deployed_by = deploy
+                .as_ref()
+                .map(|d| d.created_by.clone())
+                .unwrap_or_default();
+            let mut hosts: Vec<String> = Vec::new();
+            for c in app.spec.claims() {
+                if !hosts.contains(&c.host) {
+                    hosts.push(c.host);
+                }
+            }
             AppStatus {
                 name: app.spec.name.clone(),
                 kind: app.kind.clone(),
@@ -221,6 +232,10 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
                 ports: app.spec.ports.clone(),
                 needs,
+                hosts,
+                latest: newest.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
+                latest_at: newest.map(|n| rfc3339(n.1)).unwrap_or_default(),
+                deployed_by,
                 build: building
                     .get(&app.spec.name)
                     .map(|s| (*s).to_owned())
@@ -376,6 +391,9 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
         let mut input = input;
         input.cancel = Some(left);
         let result = engine::run_deploy(&state, input, &tx).await;
+        if let (Ok(ok), Some(w)) = (&result, who.as_ref()) {
+            let _ = state.store.set_deploy_by(&ok.deploy_id, &w.username);
+        }
         // The audit log says that a build ran and which argument NAMES it had: never a value.
         if builds {
             let detail = if build_args.is_empty() {
@@ -407,7 +425,8 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
 
 /// `POST /v1/apps/{app}/restart`: a new version of the same image with the current server envs,
 /// through the usual health-checked swap.
-async fn restart(state: Arc<State>, app: &str) -> Response<ApiBody> {
+async fn restart(state: Arc<State>, app: &str, req: &Request<Incoming>) -> Response<ApiBody> {
+    let who = req.extensions().get::<crate::accounts::Identity>().cloned();
     match state.store.get_app(app) {
         Ok(Some(_)) => {}
         Ok(None) => return not_found(app),
@@ -415,11 +434,16 @@ async fn restart(state: Arc<State>, app: &str) -> Response<ApiBody> {
     }
     let app = app.to_owned();
     stream_job(state, move |state, tx| async move {
-        engine::run_restart(&state, &app, &tx).await
+        let result = engine::run_restart(&state, &app, &tx).await;
+        if let (Ok(ok), Some(w)) = (&result, who.as_ref()) {
+            let _ = state.store.set_deploy_by(&ok.deploy_id, &w.username);
+        }
+        result
     })
 }
 
 async fn rollback(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
+    let who = req.extensions().get::<crate::accounts::Identity>().cloned();
     let body: RollbackRequest = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -431,7 +455,11 @@ async fn rollback(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respo
     }
     let app = app.to_owned();
     stream_job(state, move |state, tx| async move {
-        engine::run_rollback(&state, &app, body.to, body.registry, &tx).await
+        let result = engine::run_rollback(&state, &app, body.to, body.registry, &tx).await;
+        if let (Ok(ok), Some(w)) = (&result, who.as_ref()) {
+            let _ = state.store.set_deploy_by(&ok.deploy_id, &w.username);
+        }
+        result
     })
 }
 

@@ -16,7 +16,7 @@ Every command and option is in the **[CLI reference](/cli)**. It is generated fr
 
 - **`login <host>`**: log in and save the server as a profile. **Logging in saves the server**: `crabploy profiles` lists them, `crabploy use <name>` switches.
 - **`deploy`**: ship the app in `crabploy.toml`. Add `--preview <label>` for a [preview deployment](/previews).
-- **`status`**, **`logs <app>`**: what runs, and its logs. `logs --build` shows the last build on the server.
+- **`ls`**: see what you have deployed, one line per app (`--previews`, `--state failed`, `--json`). `ls --all-servers` lists every server you are logged in to, asking them all at once. **`status`**, **`logs <app>`**: what runs in more detail, and its logs. `logs --build` shows the last build on the server.
 - **`rollback <app>`**: back to the previous version through the same health-checked swap.
 - **`env init`**: write a local `.env` from a template's `vars.toml`. **`env ls | get | set | rm | edit | pull | push`** and **`restart <app>`** work on the [server envs](/server-envs).
 - **`backup`**, **`restore`**: encrypted backups off the server, and getting data back (see [Backups and recovery](/recovery)).

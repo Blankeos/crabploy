@@ -943,6 +943,19 @@ pub struct AppStatus {
     /// `restart` or `rebuild`: its server envs changed since this version started (ADR 0029).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub needs: String,
+    /// Every public host of the service (`domain` is the first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    /// The status of the newest deploy of this service (`live`, `failed`, `deploying`, ...). It
+    /// differs from what is running when the latest deploy was rejected.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub latest: String,
+    /// RFC 3339, when that newest deploy was made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub latest_at: String,
+    /// Who made the deploy that is running now (a username, or the label of an API key's owner).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub deployed_by: String,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.

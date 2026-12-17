@@ -13,4 +13,5 @@ pub mod envs;
 #[cfg(test)]
 mod expansion_tests;
 pub mod http;
+pub mod ls;
 pub mod output;

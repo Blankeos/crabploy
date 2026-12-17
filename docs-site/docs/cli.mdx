@@ -120,7 +120,7 @@ crabploy use [OPTIONS] <NAME>
 Ship an app, look at it, roll it back, and remove it.
 
 - [`deploy`](#deploy): Ship the app described by crabploy.toml: pull, health check, zero-downtime swap.
-- [`status`](#status): Show what runs on the server.
+- [`status`](#status): Show what runs on the server, in detail.
 - [`rollback`](#rollback): Go back to the previous (or a chosen) version through the same health-checked swap.
 - [`logs`](#logs): Show an app's logs.
 - [`restart`](#restart): Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
@@ -147,7 +147,7 @@ crabploy deploy [OPTIONS]
 
 #### status
 
-Show what runs on the server.
+Show what runs on the server, in detail. See `crabploy ls` for a one-line-per-app list.
 
 ```sh
 crabploy status [OPTIONS] [APP]
@@ -724,4 +724,32 @@ crabploy restore [OPTIONS] \
 - `--all`: Rebuild a whole server: start every service from its stored definition, restore each one's data, then start the rest.
 - `--key <KEY>`: Restore from this backup object instead of the newest (see `crabploy backup ls`).
 - `-i, --identity <FILE>`: The identity file `crabploy backup init` wrote. Required.
+
+### Other
+
+More commands.
+
+- [`ls`](#ls): List your apps, one line each: state, URL, last deploy, who deployed.
+
+#### ls
+
+List your apps, one line each: state, URL, last deploy, who deployed. Use `--all-servers` for every server you are logged in to.
+
+```sh
+crabploy ls [OPTIONS] [NAME]
+```
+
+Also called `list`, `projects`.
+
+**Arguments**
+
+- `[NAME]`: Only apps whose name starts with this.
+
+**Options**
+
+- `--filter <PREFIX>`: The same as the name: only apps whose name starts with this.
+- `-a, --previews`: Also list preview deployments, under the app they copy.
+- `-A, --all-servers`: List every server you are logged in to, asked at the same time with each login's own credentials. A server that does not answer in 3 seconds is shown as unreachable and does not fail the command; it fails only when none answers.
+- `--state <STATE>`: Only apps in this state: running, building, queued, failed, stopped, restart-needed, rebuild-needed, unknown or no-version.
+- `--sort <ORDER>`: Order: `name` (the default) or `deployed` (newest first).
 

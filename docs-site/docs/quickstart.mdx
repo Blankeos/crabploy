@@ -45,10 +45,16 @@ port   = 3000
 
 ```bash
 crabploy deploy --tag v1
-crabploy status
+crabploy ls            # see what you have deployed: one line per app
+crabploy status        # the same in more detail
 ```
 
-Add `--json` to any command for output that scripts and agents can parse.
+```text
+NAME   STATE    SVC  URL                    DEPLOYED  BY     IMAGE
+hello  running  1    hello.example.com      just now  carlo  v1
+```
+
+`crabploy ls --all-servers` lists every server you are logged in to. Add `--json` to any command for output that scripts and agents can parse.
 
   </Step>
   <Step title="Roll back if it goes wrong">

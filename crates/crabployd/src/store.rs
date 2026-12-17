@@ -98,6 +98,8 @@ pub struct DeployRow {
     /// The revisions of the app's server envs this deploy was made with (see `env_revs`).
     pub runtime_rev: i64,
     pub build_rev: i64,
+    /// The account that made this deploy (empty for deploys from before it was recorded).
+    pub created_by: String,
     /// `deploying`, `live`, `superseded`, `failed`, `interrupted`.
     pub status: String,
     pub container: Option<String>,
@@ -312,6 +314,10 @@ ALTER TABLE deploys ADD COLUMN env_sent_json TEXT NOT NULL DEFAULT '';
 ALTER TABLE deploys ADD COLUMN runtime_rev INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE deploys ADD COLUMN build_rev INTEGER NOT NULL DEFAULT 0;
 ",
+    "
+-- Who made a deploy, for `crabploy ls` (the username that called deploy, rollback or restart).
+ALTER TABLE deploys ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -333,7 +339,7 @@ fn decode_domain(stored: String) -> String {
 }
 
 const DEPLOY_COLS: &str =
-    "id, app, image, spec_json, env_json, status, container, upstream, created_at, live_since, error, env_sent_json, runtime_rev, build_rev";
+    "id, app, image, spec_json, env_json, status, container, upstream, created_at, live_since, error, env_sent_json, runtime_rev, build_rev, created_by";
 
 /// Maps a `deploys` row. The environment columns hold sealed text (`enc1:...`); rows from before
 /// the server envs existed hold plain JSON until `seal_old_environments` has run.
@@ -375,6 +381,7 @@ fn deploy_mapper(
             sent_env,
             runtime_rev: r.get(12)?,
             build_rev: r.get(13)?,
+            created_by: r.get(14)?,
             status: r.get(5)?,
             container: r.get(6)?,
             upstream: r.get(7)?,
@@ -1325,6 +1332,28 @@ impl Store {
     }
 
     // ---- server envs (ADR 0029) ---------------------------------------------------------------
+
+    /// Record who made a deploy (after it went live).
+    pub fn set_deploy_by(&self, id: &str, by: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE deploys SET created_by = ?2 WHERE id = ?1",
+            params![id, by],
+        )?;
+        Ok(())
+    }
+
+    /// The newest deploy of an app, whatever happened to it: `(status, created_at)`.
+    pub fn newest_deploy_of(&self, app: &str) -> Result<Option<(String, i64)>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                "SELECT status, created_at FROM deploys WHERE app = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+                [app],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
 
     /// Seal the environments of deploys made before the server envs existed. Runs at every start
     /// and does nothing once every row is sealed.
