@@ -21,7 +21,7 @@ Sign in with the same username and password as the CLI. Your role decides what y
 ## 📱 What you can do
 
 - **Apps.** Every app with its state, address or ports, and who deployed it and when. A banner says how many apps need you (a failed deploy, an app that is down, a restart or rebuild needed); tap **Review** to see only those. Search by name, filter by **Needs you** or **Previews**.
-- **An app's overview.** Its status, **Restart** and **Redeploy**, the deploy history with **Roll back** on any earlier version, the details (image, address, ports, the running deploy), and **Destroy** (you type the app's name to confirm; Developers can destroy previews only).
+- **An app's overview.** Its status, **Restart** and **Redeploy**, the deploy history with **Roll back** on any earlier version, the details (image, address, ports, the running deploy), and **Destroy**, which removes the app with its volumes and their data (you type the app's name to confirm; Developers can destroy previews only; a protected app is refused).
 - **Logs.** A live tail with timestamps. The last 200 lines load first, new lines appear as they come, error lines are highlighted, search marks matches, and **Follow** keeps you at the bottom (scroll up and it stops; tap it again to return). If the connection drops it reconnects on its own. An app with several services has a switcher.
 
 Every action asks first in a sheet at the bottom of the screen, shows its progress, and is written to the audit log like the same action from the CLI.

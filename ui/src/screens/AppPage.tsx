@@ -215,11 +215,17 @@ function Overview({ app, me, refresh, showLogs }: { app: AppStatus; me: Me; refr
           <div className="danger-zone">
             <div className="row-main">
               <h3>Destroy app</h3>
-              <p>Removes its containers, routes and previews. Volumes are kept.</p>
+              <p>
+                {app.protected
+                  ? "This app is protected: the server refuses to destroy it. Use the CLI with --force-protected if you really mean it."
+                  : "Removes its containers, its route and its volumes (its data)."}
+              </p>
             </div>
-            <Button tone="ghost" onClick={() => setPending({ kind: "destroy" })}>
-              Destroy
-            </Button>
+            {!app.protected && (
+              <Button tone="ghost" onClick={() => setPending({ kind: "destroy" })}>
+                Destroy
+              </Button>
+            )}
           </div>
         </section>
       )}
@@ -287,7 +293,7 @@ function ActionSheet({
             }
           : {
               title: `Destroy ${app.name}?`,
-              desc: "This removes its containers, routes and previews. Volumes are kept. This cannot be undone.",
+              desc: "This removes its containers, its route and its volumes, with the data in them. This cannot be undone.",
               go: "Destroy",
             };
 
