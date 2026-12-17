@@ -29,7 +29,7 @@ jobs:
       # actionlint checks the YAML, the expressions and the shell of every workflow, including
       # the samples users copy. A pinned version, built from source by the Go toolchain.
       - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - run: $(go env GOPATH)/bin/actionlint -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/preview.yml examples/ci/template.yml
+      - run: '"$(go env GOPATH)"/bin/actionlint -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/preview.yml examples/ci/template.yml'
 
   e2e:
     runs-on: ubuntu-latest
@@ -55,7 +55,8 @@ jobs:
             --config "$work/server.toml" --data-dir "$work/data" \
             --http-listen 127.0.0.1:8080 --api-listen 127.0.0.1:8787 | tee "$work/init.txt"
           # a short health deadline, so the broken deploy is rejected quickly
-          printf 'health_deadline_secs = 15\ndrain_secs = 2\n' >> "$work/server.toml"
+          sed -i 's/^health_deadline_secs = .*/health_deadline_secs = 15/; s/^drain_secs = .*/drain_secs = 2/' "$work/server.toml"
+          grep -E '^(health_deadline_secs|drain_secs)' "$work/server.toml"
           nohup target/release/crabployd run --config "$work/server.toml" > "$work/daemon.log" 2>&1 &
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8787/v1/health > /dev/null && break; sleep 0.2; done
           curl -fsS http://127.0.0.1:8787/v1/health
@@ -77,10 +78,10 @@ jobs:
       - name: Build the sample app images and push them to the registry
         run: |
           for spec in "v1 v1 yes" "v2 v2 yes" "broken broken no" "pr7 preview yes"; do
-            set -- $spec
-            docker build -q -f .github/e2e/Dockerfile --build-arg "VERSION=$2" --build-arg "HEALTHY=$3" \
-              -t "localhost:5000/e2e/app:$1" .github/e2e
-            docker push -q "localhost:5000/e2e/app:$1"
+            read -r tag version healthy <<< "$spec"
+            docker build -q -f .github/e2e/Dockerfile --build-arg "VERSION=$version" --build-arg "HEALTHY=$healthy" \
+              -t "localhost:5000/e2e/app:$tag" .github/e2e
+            docker push -q "localhost:5000/e2e/app:$tag"
           done
           mkdir -p "$RUNNER_TEMP/app"
           cat > "$RUNNER_TEMP/app/crabploy.toml" <<'TOML'
