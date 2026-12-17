@@ -1,11 +1,104 @@
 ---
 title: Failover philosophy
-description: Crabploy recovers fast instead of failing over automatically. What that means when a server dies.
+description: Seven ways to plan for a dead server, and why Crabploy starts with recovering fast instead of failing over automatically.
 ---
 
-**Keep it simple: make a server quick to replace, instead of making it impossible to break.**
+**A server can die. There are several ways to plan for that, and they cost very different amounts of complexity.** Here they are in one list, with where Crabploy stands on each. Crabploy starts with number 1.
 
-Crabploy does not run a cluster. It has no leader election, no scheduler that moves apps between machines, and no automatic failover. A lost server is replaced from an encrypted backup, and that replacement is meant to be fast and rehearsed. This is the same stance Kamal takes: stateless apps are the easy case, and the hard part is the data, which gets an explicit backup and restore.
+## 🧭 Seven ways to think about failover
+
+<div className="fp-list">
+
+<div className="fp-card fp-card--start">
+<div className="fp-head"><span className="fp-n">1</span><h3>Recover fast</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--start">Crabploy starts here</span><span className="fp-chip fp-chip--ok">Today</span></div>
+<p><b>What it is.</b> A server is easy to replace. Encrypted backups live off the machine, and a dead server is rebuilt onto a fresh VPS. No second machine runs in the meantime.</p>
+<p><b>Who uses it.</b> Teams that keep their infrastructure simple. Kamal is built the same way: plain commands and no cluster manager (see the quotes below).</p>
+<p><b>The cost.</b> Minutes of downtime when a machine dies. Data newer than the last backup is lost. It only works if it is practised.</p>
+<p><b>Crabploy.</b> ✅ Today: backups, <code>restore</code>, <code>backup verify</code>. One local test rebuilt a server with six apps in 56 seconds.</p>
+</div>
+
+<div className="fp-card">
+<div className="fp-head"><span className="fp-n">2</span><h3>Back up and restore by hand</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--ok">Today, part of 1</span></div>
+<p><b>What it is.</b> One server, a backup somewhere, and a restore when something breaks. The steps are yours to write down.</p>
+<p><b>Who uses it.</b> Simple single-server setups.</p>
+<p><b>The cost.</b> Slower and less predictable, because nobody has practised the rebuild.</p>
+<p><b>Crabploy.</b> ✅ This is the floor under 1. Number 1 adds the tooling and the rehearsal.</p>
+</div>
+
+<div className="fp-card">
+<div className="fp-head"><span className="fp-n">3</span><h3>Load-balanced stateless replicas</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--plan">Planned</span></div>
+<p><b>What it is.</b> Several copies of an app, with visitors spread across them. If one copy or one machine fails, the others keep serving.</p>
+<p><b>Who uses it.</b> Most web platforms, behind a load balancer or several DNS addresses.</p>
+<p><b>The cost.</b> Apps must be stateless. Sessions and uploads need a shared place, databases are not copied this way, and certificates across machines need their own design.</p>
+<p><b>Crabploy.</b> 🟡 Planned in stages: <code>replicas = N</code> on one machine first (smoother updates, all your CPU cores, no protection from losing the machine), then across nodes with DNS or an outside load balancer you choose.</p>
+</div>
+
+<div className="fp-card">
+<div className="fp-head"><span className="fp-n">4</span><h3>Warm standby, promoted by hand</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--later">Later, only if needed</span></div>
+<p><b>What it is.</b> A second machine already holds a copy of the control state (accounts, app definitions). If the first dies, a person runs one command to promote it.</p>
+<p><b>Who uses it.</b> Setups that accept a human in the loop.</p>
+<p><b>The cost.</b> A copy that must be kept up to date, and a second machine that must stay patched. A person decides, so two machines never both lead by accident.</p>
+<p><b>Crabploy.</b> 🕓 Kept open for later, only if real use shows the need.</p>
+</div>
+
+<div className="fp-card">
+<div className="fp-head"><span className="fp-n">5</span><h3>Automatic failover with an election</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--no">Not planned</span></div>
+<p><b>What it is.</b> The machines vote on who is in charge and promote a new leader on their own. It needs three voters or an outside referee. With two machines, a network split can make both believe they lead.</p>
+<p><b>Who uses it.</b> Cluster software: Kubernetes, Nomad and Docker Swarm each run a group of controllers that agree on a leader.</p>
+<p><b>The cost.</b> Constant heartbeat traffic and memory, and a real risk of harm: a slow network looks like a dead machine.</p>
+<p><b>Crabploy.</b> 🚫 Out of scope.</p>
+</div>
+
+<div className="fp-card">
+<div className="fp-head"><span className="fp-n">6</span><h3>Rescheduling across a cluster</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--no">Not planned</span></div>
+<p><b>What it is.</b> A scheduler notices that a machine is gone and starts its apps on other machines.</p>
+<p><b>Who uses it.</b> Kubernetes, Nomad, Docker Swarm.</p>
+<p><b>The cost.</b> A cluster manager to run, images and secrets available everywhere, and for apps with data, replicated or shared storage.</p>
+<p><b>Crabploy.</b> 🚫 Out of scope. You choose where an app runs.</p>
+</div>
+
+<div className="fp-card">
+<div className="fp-head"><span className="fp-n">7</span><h3>Managed platform failover</h3></div>
+<div className="fp-chips"><span className="fp-chip fp-chip--no">Not Crabploy's job</span></div>
+<p><b>What it is.</b> Someone else runs the machines and the failover: a cloud provider or a hosted platform.</p>
+<p><b>Who uses it.</b> Anyone renting a platform. Kamal's own docs name Heroku, Fly.io and Render as examples.</p>
+<p><b>The cost.</b> You pay a premium and depend on the provider.</p>
+<p><b>Crabploy.</b> ➖ Crabploy runs on your own server and does not provide this.</p>
+</div>
+
+</div>
+
+## 1️⃣ We start with 1: recover fast
+
+The numbering stays the same on this page: **1 is always recover fast.** Crabploy does not run a cluster. A lost server is replaced from an encrypted backup, and that replacement is meant to be fast and rehearsed.
+
+### 🦀 The Kamal and DHH way
+
+Kamal is a deploy tool from 37signals, the makers of Basecamp and HEY. Its design is a good picture of the same instinct: keep the tool simple and let a person run it, instead of building a system that decides things by itself. Three short passages, copied exactly from their sources:
+
+<figure className="fp-quote">
+<blockquote>Kamal marries the procedural simplicity of Capistrano with the advantages of modern containerization techniques. It sits on top of basic Docker, and harvests all the benefits you get from isolated containers with a sliver of the complexity associated with most other solutions.</blockquote>
+<figcaption>David Heinemeier Hansson (DHH), <a href="https://world.hey.com/dhh/introducing-kamal-9330a267">Introducing Kamal</a>, February 28, 2023</figcaption>
+</figure>
+
+<figure className="fp-quote">
+<blockquote>Kamal was our ticket out of the cloud. A simple tool for deploying containerized applications onto our own hardware, without the need for the complexity of something like Kubernetes.</blockquote>
+<figcaption>David Heinemeier Hansson (DHH), <a href="https://world.hey.com/dhh/kamal-2-thou-need-not-paas-c9e8bd53">Kamal 2: Thou need not PaaS</a>, October 3, 2024</figcaption>
+</figure>
+
+<figure className="fp-quote">
+<blockquote>Docker Swarm is much simpler than Kubernetes, but it’s still built on the same declarative model that uses state reconciliation. Kamal is intentionally designed around imperative commands, like Capistrano.</blockquote>
+<figcaption>Kamal documentation, <a href="https://kamal-deploy.org/">Kamal — Deploy web apps anywhere</a> (the "Why not just run Capistrano, Kubernetes or Docker Swarm?" section)</figcaption>
+</figure>
+
+> [!NOTE]
+> **What these pages do and do not say.** None of them discusses failover directly. They describe what Kamal chooses to be: simple, run by hand, with no state-reconciling cluster. The link to failover is ours. Automatic failover is exactly the kind of system that reconciles state on its own (numbers 5 and 6 above), so Crabploy leaves it out and puts the effort into making a rebuild fast and rehearsed instead. Sources were read on 2026-12-17; see the end of this page.
 
 ## 🧭 Why not automatic failover?
 
@@ -66,8 +159,8 @@ A backup you have never restored is a hope. Once in a while, restore the newest 
 
 ## 🚫 What Crabploy deliberately does not do
 
-- Move an app to another machine by itself.
-- Elect a new primary when the first one disappears.
+- Move an app to another machine by itself (6).
+- Elect a new primary when the first one disappears (5).
 - Keep database volumes in step across machines.
 - Promise zero downtime when a whole machine is lost.
 
@@ -80,13 +173,21 @@ Three ideas about more than one machine are easy to mix up. Only the first exist
 | Idea | Status |
 | --- | --- |
 | One CLI, many servers | ✅ Today |
-| Replicas, load balancing | 🟡 Planned |
+| Replicas, load balancing (3) | 🟡 Planned |
 | Nodes | 🟡 Coming soon |
-| Failover | 🧯 Recover fast |
+| Failover | 🧯 Recover fast (1) |
 
 - **One CLI, many servers** ([read more](/servers)): log in once per server, pick one per command.
-- **Replicas** help with traffic and smoother updates. They do not protect you from a lost machine, and an app that keeps data on its own disk or in memory cannot simply be copied. Across machines, visitors would be sent to each one by DNS records or an outside load balancer that you choose.
-- **Nodes**: recovery stays fast and manual: a stable address for the primary, a command to replace a node, and a guided `crabploy recover`.
-- **Maybe later, only if real use needs it:** a standby copy of the primary that you promote **by hand**. Never an election that happens by itself.
+- **Replicas (3)** help with traffic and smoother updates. They do not protect you from a lost machine, and an app that keeps data on its own disk or in memory cannot simply be copied. The decision so far: `replicas = N` on one machine ships before nodes. Across machines, visitors would be sent to each one by DNS records or an outside load balancer that you choose.
+- **Nodes**: recovery stays fast and manual: a stable address for the primary, a command to replace a node, and a guided `crabploy recover`. Whether those two commands are in the first nodes release is still open.
+- **Maybe later, only if real use needs it (4):** a standby copy of the primary that you promote **by hand**. Never an election that happens by itself.
 
 The reasoning, the costs of each piece, and the open questions are in ADR 0025.
+
+## 📚 Sources checked
+
+Read on **2026-12-17**. Quotes above are copied exactly from these pages; where a page shows a date, it is given.
+
+- David Heinemeier Hansson, [Introducing Kamal](https://world.hey.com/dhh/introducing-kamal-9330a267), February 28, 2023.
+- David Heinemeier Hansson, [Kamal 2: Thou need not PaaS](https://world.hey.com/dhh/kamal-2-thou-need-not-paas-c9e8bd53), October 3, 2024.
+- Kamal documentation, [Kamal — Deploy web apps anywhere](https://kamal-deploy.org/) (no date shown).

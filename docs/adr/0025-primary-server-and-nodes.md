@@ -3,6 +3,18 @@
 - Status: 🟡 Proposed (not part of milestone 1; nothing in this ADR is built)
 - Date: 2026-12-18
 
+## ✅ Decisions recorded (2026-12-17)
+
+The maintainer accepted two of the recommendations in sections 11 and 12. The status of this ADR stays Proposed, because the node model (sections 1 to 10) is not accepted.
+
+| Decision | Result |
+|---|---|
+| **1.** Recover fast is the stated failover philosophy. Automatic failover (Path 1, section 11) is out of scope for v1 and v1.x. (Open question 6.) | ✅ Accepted |
+| **2.** `replicas = N` on one machine ships before nodes (section 12.4). (Open question 9.) | ✅ Accepted |
+| **3.** Whether `crabploy nodes replace` and a guided `crabploy recover` are part of the first nodes release. (Open question 7.) | ⏳ Open |
+
+All other open questions at the end of this ADR remain open.
+
 ## 🧭 In one minute
 
 - **Every server you log in to is a primary**, even a single machine with no nodes. A primary is simply any `crabployd` you log in to. Logging in always targets a primary, and CLI profiles are always primaries. Users never log in to a node directly.
@@ -173,7 +185,15 @@ Verdict: feasible as a large, separate project. It would turn a tool with a few 
 
 #### 11.3 Path 2: recover fast instead of failing over
 
-The stated philosophy: a replaceable server, a rehearsed rebuild, and no promise of zero downtime. The same stance as 0007 and as Kamal's: stateless apps are the easy case, data persistence is the hard part and gets explicit backup and restore.
+The stated philosophy: a replaceable server, a rehearsed rebuild, and no promise of zero downtime. This follows 0007: stateless apps are the easy case, data persistence is the hard part and gets explicit backup and restore.
+
+**Why recover fast (sources).** Kamal and its author describe the same preference for simple, hand-run tooling over a system that reconciles state by itself. These passages are copied exactly; none of them discusses failover directly, and the link to failover is this ADR's own reasoning. Read on 2026-12-17.
+
+- "Kamal marries the procedural simplicity of Capistrano with the advantages of modern containerization techniques. It sits on top of basic Docker, and harvests all the benefits you get from isolated containers with a sliver of the complexity associated with most other solutions." David Heinemeier Hansson, [Introducing Kamal](https://world.hey.com/dhh/introducing-kamal-9330a267), February 28, 2023.
+- "Kamal was our ticket out of the cloud. A simple tool for deploying containerized applications onto our own hardware, without the need for the complexity of something like Kubernetes." David Heinemeier Hansson, [Kamal 2: Thou need not PaaS](https://world.hey.com/dhh/kamal-2-thou-need-not-paas-c9e8bd53), October 3, 2024.
+- "Docker Swarm is much simpler than Kubernetes, but it’s still built on the same declarative model that uses state reconciliation. Kamal is intentionally designed around imperative commands, like Capistrano." Kamal documentation, [Kamal — Deploy web apps anywhere](https://kamal-deploy.org/).
+
+Automatic failover is a state-reconciling system of the kind these passages set aside (Path 1 above). The user-facing version of this reasoning, with the seven failover approaches side by side, is the "Failover philosophy" docs page.
 
 What exists today (0026):
 - Encrypted off-server snapshots of the server state and of the data of each service, on a timer.
@@ -271,9 +291,9 @@ Open decisions: whether `replicas` ships before nodes (recommended), the default
 3. Should an app be allowed to run on **several nodes at once** (the same app on node A and node B), or is one node per app a hard rule for now? The proposal assumes one node per app.
 4. Should a node's apps remain **manageable directly** (CLI to the node) when the primary is down, as an emergency path, or is "restore the primary first" enough?
 5. When a primary is rebuilt from backup at a **new address**, is re-joining nodes by hand acceptable, or should nodes find the new primary through a stable DNS name you control? Section 11.3 recommends the DNS name.
-6. Is **Path 2 (recover fast, section 11)** accepted as the stated failover philosophy, with automatic failover (Path 1) out of scope for v1 and v1.x?
+6. ✅ **Accepted (2026-12-17).** Path 2 (recover fast, section 11) is the stated failover philosophy, with automatic failover (Path 1) out of scope for v1 and v1.x.
 7. If nodes are built, should `crabploy nodes replace` and `crabploy recover` (section 11.3) be part of the **first** nodes release, or can they follow it?
 8. Is a **warm standby primary with manual promotion** worth keeping as a "later, only if needed" option, or should it be ruled out now?
-9. Should `replicas = N` on one machine ship **before** nodes (recommended, section 12.4)?
+9. ✅ **Accepted (2026-12-17).** `replicas = N` on one machine ships **before** nodes (section 12.4).
 10. Default balancing policy for replicas: round-robin, or fewest in-flight requests?
 11. How does a service declare that it is **stateless** and safe to replicate, and should a service with a volume or a `[backup]` section refuse `replicas > 1` by default?

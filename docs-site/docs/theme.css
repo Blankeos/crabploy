@@ -62,3 +62,39 @@ header a > img[alt="Crabploy"] + span {
 @keyframes cp-icon-in { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
 @keyframes cp-ghost-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.5); } }
 @keyframes cp-draw { from { stroke-dasharray: 60; stroke-dashoffset: 60; } to { stroke-dasharray: 60; stroke-dashoffset: 0; } }
+
+/* Failover philosophy page: the seven ways as cards, and the quotes */
+.prose .fp-list { display: grid; gap: 0.8rem; grid-template-columns: 1fr; margin: 1.2rem 0 2rem; }
+@media (min-width: 820px) { .prose .fp-list { grid-template-columns: 1fr 1fr; } .prose .fp-card--start { grid-column: 1 / -1; } }
+.prose .fp-card { border: 1.5px solid var(--border); border-radius: 16px; padding: 0.9rem 1.05rem 0.5rem; background: color-mix(in srgb, var(--card, transparent) 70%, transparent); }
+.prose .fp-card--start { border-color: var(--gd-accent); background: color-mix(in srgb, var(--gd-accent) 7%, transparent); }
+.prose .fp-card p { margin: 0.45rem 0; font-size: 0.95rem; line-height: 1.5; }
+.prose .fp-card code { font-size: 0.85em; }
+.prose .fp-head { display: flex; align-items: center; gap: 0.6rem; }
+.prose .fp-head h3 { margin: 0; font-size: 1.12rem; line-height: 1.25; }
+.prose .fp-n { flex: none; width: 1.8rem; height: 1.8rem; display: grid; place-items: center; border-radius: 50%; background: var(--muted, #eee); color: inherit; font-weight: 700; font-size: 0.95rem; }
+.prose .fp-card--start .fp-n { background: var(--gd-accent); color: #fff; }
+.prose .fp-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.55rem 0 0.2rem; }
+.prose .fp-chip { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; border: 1.2px solid var(--border); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+.prose .fp-chip--start { background: var(--gd-accent); border-color: var(--gd-accent); color: #fff; }
+.prose .fp-chip--ok { border-color: #2b9a57; color: #2b7a49; }
+:is(.dark) .prose .fp-chip--ok { color: #7fd49a; border-color: #4aa874; }
+.prose .fp-chip--plan { border-color: #c98a1b; color: #94650d; }
+:is(.dark) .prose .fp-chip--plan { color: #e3b04a; border-color: #b8862b; }
+.prose .fp-chip--later, .prose .fp-chip--no { color: var(--muted-foreground, #666); }
+.prose .fp-quote { margin: 1.1rem 0; padding: 0.15rem 0 0.15rem 1rem; border-left: 3px solid var(--gd-accent); }
+.prose .fp-quote blockquote { margin: 0; padding: 0; border: 0; font-size: 1.02rem; line-height: 1.55; font-style: normal; quotes: none; color: var(--foreground, inherit); }
+.prose .fp-quote blockquote::before, .prose .fp-quote blockquote::after { content: none; }
+.prose .fp-quote figcaption { text-align: left; margin-top: 0.5rem; font-size: 0.86rem; color: var(--muted-foreground, #666); }
+
+/* Comparison page: each row is a small card that stacks on a phone instead of a wide table */
+.prose .cmp-list { display: grid; gap: 0.7rem; margin: 1.1rem 0 1.6rem; }
+.prose .cmp-row { border: 1.5px solid var(--border); border-radius: 14px; padding: 0.7rem 0.9rem 0.8rem; }
+.prose .cmp-row h4 { margin: 0 0 0.45rem; font-size: 1.02rem; }
+.prose .cmp-cols { display: grid; gap: 0.5rem; grid-template-columns: 1fr; }
+@media (min-width: 820px) { .prose .cmp-cols--3 { grid-template-columns: repeat(3, 1fr); } .prose .cmp-cols--2 { grid-template-columns: 1fr 1fr; } .prose .cmp-cols--4 { grid-template-columns: repeat(4, 1fr); } .prose .cmp-cols { gap: 0.8rem; } }
+.prose .cmp-cell { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.93rem; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
+.prose .cmp-who { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground, #666); }
+.prose .cmp-cell--us { border-left: 3px solid var(--gd-accent); padding-left: 0.6rem; margin-left: -0.1rem; }
+.prose .cmp-cell--us .cmp-who { color: var(--gd-accent); }
+.prose .cmp-cell code { font-size: 0.85em; }
