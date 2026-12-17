@@ -25,10 +25,11 @@ docker run -d --name "$PEBBLE" -p 14000:14000 -p 15000:15000 \
   ghcr.io/letsencrypt/pebble:latest -config /test/config/pebble-config.json >/dev/null
 for i in $(seq 1 30); do curl -sk https://localhost:14000/dir >/dev/null && break; sleep 1; done
 
-cargo build --release --quiet
+cargo build --release --quiet --example demo
+TARGET_DIR=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 python3 scripts/backend.py A 9101 & A_PID=$!
 python3 scripts/backend.py B 9102 & B_PID=$!
-./target/release/examples/demo --http 0.0.0.0:5002 --https 127.0.0.1:5443 --admin 127.0.0.1:9900 \
+"$TARGET_DIR/release/examples/demo" --http 0.0.0.0:5002 --https 127.0.0.1:5443 --admin 127.0.0.1:9900 \
   --acme-directory https://localhost:14000/dir --acme-root pebble/certs/pebble.minica.pem \
   --acme-email spike@example.com --state "$WORK/state" 2> "$WORK/proxy.log" & PROXY_PID=$!
 sleep 1
@@ -61,6 +62,21 @@ echo "          requests during the wait: ok=$OK failed=$FAIL"
 echo "          serial before: $S1"
 echo "          serial after : ${CHANGED:-<unchanged>}"
 kill -0 "$PROXY_PID" 2>/dev/null && echo "          proxy PID $PROXY_PID is the same process (no restart)"
-echo "IDLE RAM (full proxy: HTTP+HTTPS+ACME+2 certs, after the loop, macOS RSS): $(ps -o rss= -p "$PROXY_PID" | tr -d " ") KB; binary $(stat -f %z target/release/demo 2>/dev/null || stat -c %s target/release/demo) bytes"
+echo "IDLE RAM (full proxy: HTTP+HTTPS+ACME+2 certs, after the loop, macOS RSS): $(ps -o rss= -p "$PROXY_PID" | tr -d " ") KB; binary $(stat -f %z "$TARGET_DIR/release/examples/demo" 2>/dev/null || stat -c %s "$TARGET_DIR/release/examples/demo") bytes"
+
+# PROOF 1e: a restart reuses the saved ACME account and the saved certificates (no new account,
+# the same certificates are served right away, no new order is needed for hosts that are fresh).
+ACC_BEFORE=$(md5 -q "$WORK/state/acme-account.json" 2>/dev/null || md5sum "$WORK/state/acme-account.json" | cut -d" " -f1)
+SERIAL_BEFORE=$(serial a.test | sed 's/ notAfter.*//' || true)
+kill "$PROXY_PID"; wait "$PROXY_PID" 2>/dev/null || true
+"$TARGET_DIR/release/examples/demo" --http 0.0.0.0:5002 --https 127.0.0.1:5443 --admin 127.0.0.1:9900 \
+  --acme-directory https://localhost:14000/dir --acme-root pebble/certs/pebble.minica.pem \
+  --acme-email spike@example.com --state "$WORK/state" 2> "$WORK/proxy2.log" & PROXY_PID=$!
+sleep 1; put a.test 9101 >/dev/null; put b.test 9102 >/dev/null
+SERIAL_AFTER=""
+for i in $(seq 1 20); do SERIAL_AFTER=$(serial a.test | sed 's/ notAfter.*//' || true); [ -n "$SERIAL_AFTER" ] && break; sleep 0.5; done
+ACC_AFTER=$(md5 -q "$WORK/state/acme-account.json" 2>/dev/null || md5sum "$WORK/state/acme-account.json" | cut -d" " -f1)
+echo "PROOF 1e  restart: account file unchanged: $([ "$ACC_BEFORE" = "$ACC_AFTER" ] && echo yes || echo NO); served cert right after restart: ${SERIAL_AFTER:-<none>} (before: $SERIAL_BEFORE)"
+echo "          certificates installed by the second run (0 = all reused from disk): $(grep -c 'installed' "$WORK/proxy2.log" || true)"
 echo "--- proxy log ---"; cat "$WORK/proxy.log"
 [ -n "$CHANGED" ] && [ "$FAIL" = 0 ] && echo "RESULT: PROVED" || { echo "RESULT: NOT PROVED"; exit 1; }
