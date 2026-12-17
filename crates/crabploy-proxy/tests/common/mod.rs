@@ -97,6 +97,21 @@ async fn app(
             .unwrap();
     }
     hits.fetch_add(1, Ordering::SeqCst);
+    // A backend named "path..." answers with the path and query it received.
+    if name.starts_with("path") {
+        let pq = req
+            .uri()
+            .path_and_query()
+            .map(|p| p.as_str().to_owned())
+            .unwrap_or_default();
+        let prefix = req
+            .headers()
+            .get("x-forwarded-prefix")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("-")
+            .to_owned();
+        return Response::new(Full::new(Bytes::from(format!("{pq} prefix={prefix}"))));
+    }
     match path.as_str() {
         "/slow" => {
             tokio::time::sleep(Duration::from_millis(1500)).await;

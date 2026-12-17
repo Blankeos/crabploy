@@ -129,11 +129,14 @@ impl Body for Tracked {
 #[derive(Debug)]
 pub enum SwapError {
     Unhealthy(HealthError),
+    /// The route table itself is invalid (empty, duplicate or malformed prefix).
+    BadRoutes(String),
 }
 impl std::fmt::Display for SwapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SwapError::Unhealthy(e) => write!(f, "{e}"),
+            SwapError::BadRoutes(e) => write!(f, "invalid routes: {e}"),
         }
     }
 }
@@ -144,6 +147,170 @@ pub struct SwapReport {
     /// Requests still running on the old target when the drain timeout hit (0 = clean).
     pub abandoned: usize,
     pub had_previous: bool,
+}
+
+/// One route of an app: requests whose path starts with `prefix` (on a segment boundary) go to
+/// `addr`. `prefix` "/" matches everything. With `strip_prefix` the prefix is removed from the
+/// path before it is forwarded (`/api/users` becomes `/users`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteSpec {
+    pub prefix: String,
+    pub strip_prefix: bool,
+    pub addr: SocketAddr,
+}
+
+impl RouteSpec {
+    /// The single catch-all route most apps have.
+    pub fn root(addr: SocketAddr) -> Self {
+        Self {
+            prefix: "/".into(),
+            strip_prefix: false,
+            addr,
+        }
+    }
+}
+
+struct RouteEntry {
+    prefix: String,
+    strip: bool,
+    target: Arc<Target>,
+}
+
+/// The routes of one host, longest prefix first, so the first match is the most specific.
+struct HostRoutes {
+    entries: Vec<RouteEntry>,
+}
+
+/// Trim a trailing slash (except for "/") and check the prefix is something we can match on.
+fn clean_prefix(prefix: &str) -> Result<String, String> {
+    if !prefix.starts_with('/') {
+        return Err(format!("prefix {prefix:?} must start with '/'"));
+    }
+    if prefix.contains(['?', '#']) || prefix.contains("//") {
+        return Err(format!("prefix {prefix:?} must be a plain path"));
+    }
+    if prefix.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err(format!("prefix {prefix:?} must not contain dot segments"));
+    }
+    let t = prefix.trim_end_matches('/');
+    Ok(if t.is_empty() {
+        "/".into()
+    } else {
+        t.to_owned()
+    })
+}
+
+impl HostRoutes {
+    fn new(specs: &[RouteSpec]) -> Result<Self, String> {
+        if specs.is_empty() {
+            return Err("an app needs at least one route".into());
+        }
+        let mut entries = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let prefix = clean_prefix(&spec.prefix)?;
+            if entries.iter().any(|e: &RouteEntry| e.prefix == prefix) {
+                return Err(format!("duplicate prefix {prefix:?}"));
+            }
+            entries.push(RouteEntry {
+                strip: spec.strip_prefix && prefix != "/",
+                prefix,
+                target: Target::new(spec.addr),
+            });
+        }
+        // Longest prefix first; the order among equal lengths cannot matter (no duplicates).
+        entries.sort_by(|a, b| b.prefix.len().cmp(&a.prefix.len()));
+        Ok(Self { entries })
+    }
+
+    fn find(&self, path: &str) -> Option<&RouteEntry> {
+        self.entries
+            .iter()
+            .find(|e| prefix_matches(&e.prefix, path))
+    }
+
+    fn targets(&self) -> Vec<Arc<Target>> {
+        self.entries.iter().map(|e| e.target.clone()).collect()
+    }
+
+    fn root_addr(&self) -> Option<SocketAddr> {
+        self.entries
+            .iter()
+            .find(|e| e.prefix == "/")
+            .or(self.entries.first())
+            .map(|e| e.target.addr)
+    }
+}
+
+/// `/api` matches `/api` and `/api/...` but not `/apiary`.
+fn prefix_matches(prefix: &str, path: &str) -> bool {
+    prefix == "/"
+        || path == prefix
+        || (path.starts_with(prefix) && path.as_bytes().get(prefix.len()) == Some(&b'/'))
+}
+
+/// Resolve `.` and `..` segments (also in their `%2e` spellings) so `/api/../admin` is routed
+/// and forwarded as `/admin`, and cannot reach a service the rule for `/api` was meant to keep
+/// separate. Paths without such segments are returned untouched (no re-encoding).
+pub fn normalize_path(path: &str) -> std::borrow::Cow<'_, str> {
+    let is_dot = |seg: &str| matches!(seg.to_ascii_lowercase().as_str(), "." | "%2e");
+    let is_dotdot = |seg: &str| {
+        matches!(
+            seg.to_ascii_lowercase().as_str(),
+            ".." | ".%2e" | "%2e." | "%2e%2e"
+        )
+    };
+    if !path.split('/').any(|s| is_dot(s) || is_dotdot(s)) {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    let mut out: Vec<&str> = Vec::new();
+    let segs: Vec<&str> = path.split('/').collect();
+    for (i, seg) in segs.iter().enumerate() {
+        if is_dot(seg) {
+            if i == segs.len() - 1 {
+                out.push("");
+            }
+        } else if is_dotdot(seg) {
+            if out.len() > 1 {
+                out.pop();
+            }
+            if i == segs.len() - 1 {
+                out.push("");
+            }
+        } else {
+            out.push(seg);
+        }
+    }
+    let joined = out.join("/");
+    std::borrow::Cow::Owned(if joined.starts_with('/') {
+        joined
+    } else {
+        format!("/{joined}")
+    })
+}
+
+/// The targets a route-table change replaced. The caller drains them once the new state is
+/// recorded.
+pub struct OldRoutes(Vec<Arc<Target>>);
+
+impl OldRoutes {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Wait for in-flight requests on every old target, in parallel. Returns how many were
+    /// still running when the timeout hit (0 = clean drain).
+    pub async fn drain(&self, timeout: Duration) -> usize {
+        let mut set = tokio::task::JoinSet::new();
+        for t in &self.0 {
+            let t = t.clone();
+            set.spawn(async move { t.drain(timeout).await });
+        }
+        let mut abandoned = 0;
+        while let Some(r) = set.join_next().await {
+            abandoned += r.unwrap_or(0);
+        }
+        abandoned
+    }
 }
 
 /// Behavior knobs that are safe to leave at their defaults.
@@ -167,7 +334,7 @@ impl Default for RouterOpts {
 }
 
 pub struct Router {
-    routes: ArcSwap<HashMap<String, Arc<Target>>>,
+    routes: ArcSwap<HashMap<String, Arc<HostRoutes>>>,
     client: Client<HttpConnector, Incoming>,
     opts: RouterOpts,
 }
@@ -196,12 +363,12 @@ impl Router {
         }
     }
 
-    /// In-flight requests on the current target of `host` (for tests and `status`).
+    /// In-flight requests on the current targets of `host` (for tests and `status`).
     pub fn inflight(&self, host: &str) -> Option<usize> {
         self.routes
             .load()
             .get(&host.to_ascii_lowercase())
-            .map(|t| t.inflight())
+            .map(|hr| hr.entries.iter().map(|e| e.target.inflight()).sum())
     }
 
     pub fn hosts(&self) -> Vec<String> {
@@ -212,14 +379,39 @@ impl Router {
         self.routes.load().contains_key(&host.to_ascii_lowercase())
     }
 
+    /// One address per host: the catch-all route (or the first route when there is none).
     pub fn snapshot(&self) -> Vec<(String, SocketAddr)> {
         let mut v: Vec<_> = self
             .routes
             .load()
             .iter()
-            .map(|(h, t)| (h.clone(), t.addr))
+            .filter_map(|(h, hr)| hr.root_addr().map(|a| (h.clone(), a)))
             .collect();
         v.sort();
+        v
+    }
+
+    /// Every route of every host, for `status`: host, prefix, strip flag, backend address.
+    pub fn routes_snapshot(&self) -> Vec<(String, Vec<RouteSpec>)> {
+        let mut v: Vec<_> = self
+            .routes
+            .load()
+            .iter()
+            .map(|(h, hr)| {
+                let mut specs: Vec<RouteSpec> = hr
+                    .entries
+                    .iter()
+                    .map(|e| RouteSpec {
+                        prefix: e.prefix.clone(),
+                        strip_prefix: e.strip,
+                        addr: e.target.addr,
+                    })
+                    .collect();
+                specs.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+                (h.clone(), specs)
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
         v
     }
 
@@ -233,37 +425,54 @@ impl Router {
         health: &HealthOpts,
         drain_timeout: Duration,
     ) -> Result<SwapReport, SwapError> {
-        wait_until_healthy(new_addr, health)
+        self.swap_routes(host, &[RouteSpec::root(new_addr)], health, drain_timeout)
             .await
-            .map_err(SwapError::Unhealthy)?;
-        let host = host.to_ascii_lowercase();
-        let new = Target::new(new_addr);
-        let mut old: Option<Arc<Target>> = None;
-        self.routes.rcu(|current| {
-            let mut next = HashMap::clone(current);
-            old = next.insert(host.clone(), new.clone());
-            next
-        });
-        let abandoned = match &old {
-            Some(old) => old.drain(drain_timeout).await,
-            None => 0,
-        };
+    }
+
+    /// The same for an app with several routes: every new backend must be healthy, then the
+    /// whole route table of the host is replaced in one step (a request sees either all the old
+    /// routes or all the new ones), then every old backend drains. If any new backend is
+    /// unhealthy the host keeps its old routes untouched.
+    pub async fn swap_routes(
+        &self,
+        host: &str,
+        specs: &[RouteSpec],
+        health: &HealthOpts,
+        drain_timeout: Duration,
+    ) -> Result<SwapReport, SwapError> {
+        let new = Arc::new(HostRoutes::new(specs).map_err(SwapError::BadRoutes)?);
+        let mut checks = tokio::task::JoinSet::new();
+        for e in &new.entries {
+            let (addr, health) = (e.target.addr, health.clone());
+            checks.spawn(async move { wait_until_healthy(addr, &health).await });
+        }
+        while let Some(r) = checks.join_next().await {
+            match r {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return Err(SwapError::Unhealthy(e)),
+                Err(_) => return Err(SwapError::BadRoutes("health check task failed".into())),
+            }
+        }
+        let old = self.install(host, new);
+        let had_previous = !old.is_empty();
+        let abandoned = old.drain(drain_timeout).await;
         Ok(SwapReport {
             abandoned,
-            had_previous: old.is_some(),
+            had_previous,
         })
     }
 
     /// Point `host` at `addr` right now, with no health check and no drain. Used when the
     /// daemon starts and restores the routes of apps that were already live.
     pub fn restore(&self, host: &str, addr: SocketAddr) {
-        let host = host.to_ascii_lowercase();
-        let new = Target::new(addr);
-        self.routes.rcu(|current| {
-            let mut next = HashMap::clone(current);
-            next.insert(host.clone(), new.clone());
-            next
-        });
+        let _ = self.restore_routes(host, &[RouteSpec::root(addr)]);
+    }
+
+    /// `restore` for an app with several routes.
+    pub fn restore_routes(&self, host: &str, specs: &[RouteSpec]) -> Result<(), String> {
+        let new = Arc::new(HostRoutes::new(specs)?);
+        let _ = self.install(host, new);
+        Ok(())
     }
 
     /// The atomic cutover of a deploy whose new target is already known healthy: one step
@@ -271,15 +480,28 @@ impl Router {
     /// (`Target::drain`) after it has recorded the new state. A broken target must never
     /// reach this call; `swap` is the all-in-one version that checks health first.
     pub fn switch(&self, host: &str, new_addr: SocketAddr) -> Option<Arc<Target>> {
+        let old = self
+            .switch_routes(host, &[RouteSpec::root(new_addr)])
+            .expect("a single root route is always valid");
+        old.0.into_iter().next()
+    }
+
+    /// `switch` for an app with several routes: the whole table is replaced in one step. The
+    /// caller drains the returned `OldRoutes` after recording the new state.
+    pub fn switch_routes(&self, host: &str, specs: &[RouteSpec]) -> Result<OldRoutes, String> {
+        let new = Arc::new(HostRoutes::new(specs)?);
+        Ok(self.install(host, new))
+    }
+
+    fn install(&self, host: &str, new: Arc<HostRoutes>) -> OldRoutes {
         let host = host.to_ascii_lowercase();
-        let new = Target::new(new_addr);
         let mut old = None;
         self.routes.rcu(|current| {
             let mut next = HashMap::clone(current);
             old = next.insert(host.clone(), new.clone());
             next
         });
-        old
+        OldRoutes(old.map(|o| o.targets()).unwrap_or_default())
     }
 
     pub fn remove(&self, host: &str) {
@@ -308,20 +530,40 @@ impl Router {
             return Ok(full(StatusCode::BAD_REQUEST, "missing Host header\n"));
         };
 
-        // Find the target and take a slot; retry if it started draining meanwhile.
-        let (target, guard) = {
+        // Resolve dot segments first, so the route (and the app) sees the path it was routed by.
+        let raw_path = req.uri().path().to_owned();
+        let path = normalize_path(&raw_path).into_owned();
+
+        // Find the route (longest matching prefix) and take a slot on its target; retry if it
+        // started draining meanwhile.
+        let (target, guard, strip_prefix) = {
             let mut found = None;
+            let mut host_known = false;
             for _ in 0..3 {
-                let Some(t) = self.routes.load().get(&host).cloned() else {
+                let Some(hr) = self.routes.load().get(&host).cloned() else {
                     break;
                 };
-                if let Some(g) = t.acquire() {
-                    found = Some((t, g));
+                host_known = true;
+                let Some(entry) = hr.find(&path) else {
+                    break;
+                };
+                if let Some(g) = entry.target.acquire() {
+                    found = Some((
+                        entry.target.clone(),
+                        g,
+                        entry.strip.then(|| entry.prefix.clone()),
+                    ));
                     break;
                 }
             }
             match found {
                 Some(x) => x,
+                None if host_known => {
+                    return Ok(full(
+                        StatusCode::NOT_FOUND,
+                        "no route of this app matches the path\n",
+                    ))
+                }
                 None => {
                     return Ok(full(
                         StatusCode::NOT_FOUND,
@@ -337,13 +579,32 @@ impl Router {
         let client_upgrade = wants_upgrade.then(|| hyper::upgrade::on(&mut req));
 
         let (mut parts, body) = req.into_parts();
-        let path = parts
-            .uri
-            .path_and_query()
-            .map(|p| p.as_str())
-            .unwrap_or("/")
-            .to_owned();
-        parts.uri = format!("http://{}{}", target.addr, path)
+        let forwarded_path = match &strip_prefix {
+            Some(prefix) => {
+                let rest = &path[prefix.len()..];
+                if rest.is_empty() {
+                    "/".to_owned()
+                } else {
+                    rest.to_owned()
+                }
+            }
+            None => path.clone(),
+        };
+        // Keep the original text (and its percent-encoding) when nothing was changed.
+        let path_and_query = if forwarded_path == raw_path {
+            parts
+                .uri
+                .path_and_query()
+                .map(|p| p.as_str())
+                .unwrap_or("/")
+                .to_owned()
+        } else {
+            match parts.uri.query() {
+                Some(q) => format!("{forwarded_path}?{q}"),
+                None => forwarded_path,
+            }
+        };
+        parts.uri = format!("http://{}{}", target.addr, path_and_query)
             .parse::<Uri>()
             .expect("valid uri");
         // Backends are always spoken to over HTTP/1.1, whatever the client used.
@@ -359,6 +620,14 @@ impl Router {
         parts
             .headers
             .insert(HOST, HeaderValue::from_str(&host).expect("host is ascii"));
+        if !self.opts.trust_forwarded_headers {
+            parts.headers.remove("x-forwarded-prefix");
+        }
+        if let Some(prefix) = &strip_prefix {
+            if let Ok(v) = HeaderValue::from_str(prefix) {
+                parts.headers.insert("x-forwarded-prefix", v);
+            }
+        }
         let out = Request::from_parts(parts, body);
 
         let mut resp =
