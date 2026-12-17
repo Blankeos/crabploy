@@ -40,7 +40,7 @@ What we didn't pick, and why.
 | 0007 | Failover vs. recovery | ✅ |
 | 0008 | Philosophy | ✅ |
 | 0009 | Full Rust replacement of Haloy | ✅ |
-| 0010 | Access and login | ✅ login design and roles (admin + member), 🟡 rotation, audit export |
+| 0010 | Access and login | ✅ built: login, setup code, roles (admin + member), API keys, audit in the store, reset-admin; 🟡 network exposure, audit export beyond the CLI |
 | 0011 | Env integration: wrap the deploy with varlock | ✅ (🟡 which names `deploy` sends, see spec) |
 | 0012 | Proxy: our own Rust proxy in the daemon, no fallback | ✅ |
 | 0013 | Where the registry lives: git for intent + daemon for reality, after milestone 1 | ✅ |

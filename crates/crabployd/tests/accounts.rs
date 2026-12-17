@@ -551,10 +551,24 @@ async fn a_member_may_destroy_a_preview_but_not_a_real_app() {
     pv.preview = "pr-7".into();
     state.store.upsert_app(&pv).unwrap();
 
-    let r = call(addr, Method::DELETE, "/v1/apps/shop", Some(&member.token), None).await;
+    let r = call(
+        addr,
+        Method::DELETE,
+        "/v1/apps/shop",
+        Some(&member.token),
+        None,
+    )
+    .await;
     assert_eq!(r.status, 403, "{}", r.body);
     // for the preview the role check passes (what happens next needs Docker, so only the 403 matters)
-    let r = call(addr, Method::DELETE, "/v1/apps/shop-pr-7", Some(&member.token), None).await;
+    let r = call(
+        addr,
+        Method::DELETE,
+        "/v1/apps/shop-pr-7",
+        Some(&member.token),
+        None,
+    )
+    .await;
     assert_ne!(r.status, 403, "{}", r.body);
     // an admin may destroy a real app: not forbidden either
     let r = call(addr, Method::DELETE, "/v1/apps/shop", Some(&admin), None).await;

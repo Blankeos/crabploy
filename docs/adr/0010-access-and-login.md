@@ -1,6 +1,6 @@
 # 0010. Access and login
 
-- Status: ✅ Accepted (login design and roles: admin + member); the rest is 🟡 open (listed below)
+- Status: ✅ Accepted and built (login, roles, API keys, audit, recovery); network exposure and an audit export are still 🟡 open (listed below)
 - Date: 2026-12-17
 
 ## Context
@@ -56,14 +56,24 @@ Honest cost: it needs a tiny **approval page served by the daemon**. That is the
 - Roles can be added by attaching a role to the token owner. The token format does not change.
 - Token hashes live in the embedded store, so moving or exporting them is a normal data task.
 
-## Still open 🟡 (not decided yet)
-1. ~~**Roles model**~~ ✅ Settled (2026-12-17): **admin and member only in v1**. Read-only comes later.
-   - **admin:** everything, including users, API keys, the audit log, and destroying protected apps.
-   - **member:** deploy, roll back, status, logs, previews and cleanup. Cannot manage users or keys, and cannot destroy.
-   - An API key carries a role (default **member**).
-2. **Rotation:** exact session lifetime, whether sessions refresh silently, how a leaked key is rotated.
-3. **Audit log destination:** the daemon's store only, an exportable file, or shipped elsewhere.
-4. **Network exposure:** the API must not be a wide-open internet surface (TLS only, optional IP allowlist, port choice). Likely settles together with the proxy ([ADR 0012](0012-proxy.md)).
+## Decided while building (2026-12-18)
+1. **Roles ✅:** **admin and member only in v1**. Read-only comes later.
+   - **admin:** everything: accounts, API keys, the audit log, destroying apps (including protected ones with the explicit flag).
+   - **member:** deploy, roll back, status, logs, previews and cleanup, and destroying **previews**. Cannot manage accounts or keys, read the audit log, or destroy a real app.
+   - An API key carries a role (default **member**). A login session always has the account's *current* role, so demoting someone applies immediately.
+2. **Login mechanics ✅:** `POST /v1/login` with a username and password returns a session token. Passwords are hashed with **Argon2id** (the `argon2` crate's recommended defaults, a random salt per password, a PHC string so the parameters can be raised later). At most **two hashes run at once** (each uses about 19 MiB while it runs), so a burst of logins cannot spike memory. A password is 10 to 256 characters; length is the only rule.
+3. **Tokens ✅:** `cbs_` (session) and `cbk_` (API key) followed by 256 random bits. Only the SHA-256 of the token is stored. A session lasts **30 days after its last use** (the expiry slides; it is written at most once a minute). API keys have an optional expiry in whole days (1 to 3650). Revoking takes effect on the next call. Changing a password ends that account's sessions; removing an account ends its sessions; API keys it created keep working until an admin revokes them (CI should not break because someone left).
+4. **Rotation ✅:** there is no silent refresh to rotate. To rotate a leaked API key: create a new one, switch CI to it, revoke the old one (`crabploy key add`, then `crabploy key revoke`). To rotate a session: `crabploy logout` and `crabploy login`.
+5. **First admin ✅:** `crabployd init` prints a **one-time setup code** (`XXXXX-XXXXX`, ten characters from a 31-letter alphabet, about 49 bits; only its hash is stored in `server.toml`). The first `crabploy login --code ...` chooses the admin's username and password and spends the code. The code is also refused once any admin exists, wrong codes are limited to **10 per hour** from anywhere, and the check-and-create step is serialised so two clients cannot both spend it. The slice 1 **bootstrap key stops working as soon as an admin exists**.
+6. **Rate limits ✅:** 5 failed logins per account and 20 per client address in 15 minutes; after that a login (even with the right password) gets `429 rate_limited` until the window ends. A missing account and a wrong password give the same answer and take the same time. The counters live in memory, so restarting the daemon clears them. The client address comes from the `X-Forwarded-For` header our proxy sets when the request arrives through it.
+7. **Recovery ✅:** `crabployd reset-admin --username NAME` on the server sets a new random password for that admin (creating the account if needed), ends its sessions and prints the password once. It works directly on the data directory, so it needs the same access as root on that machine. This replaces the root-only socket idea: same trust level, nothing extra listening.
+8. **Audit log destination ✅:** the daemon's own SQLite store (table `audit`), bounded to the newest 200 000 records. Read it with `crabploy audit [--since 1d] [--limit N] [--json]` (admin only); export is `crabploy audit --json`. Recorded: logins (ok and failed), the setup, user and key changes, password changes, deploy, rollback and destroy requests, and every refused (403) attempt. A deploy or rollback is recorded when it is *accepted*; the outcome is in the stream and in `status`. Unauthenticated bad-token calls are not recorded (a scan would fill the log); failed *logins* are. No password, token or key is ever written to it.
+9. **Client storage ✅:** the **macOS keychain** when there is one, otherwise a file with `0600` permissions; the CLI says which. Linux and CI use the file (no dependable keychain on a server). `CRABPLOY_TOKEN` / `CRABPLOY_SERVER` override everything, for CI. `CRABPLOY_TOKEN_STORE=file|keychain` forces the choice.
+
+## Still open 🟡
+- **Network exposure:** the API is reachable only through the proxy's HTTPS on the API host (it listens on loopback). An IP allowlist or a separate port is not built. Revisit with real traffic.
+- **Audit export beyond the CLI:** shipping the log elsewhere (a file or a webhook) is not built. `crabploy audit --json` is the export for now.
+- **Device-code login:** still later, still just another way to mint the same token (see above).
 
 ## Consequences
 - ➕ One simple path for people (`crabploy login`) and one for CI (an API key), with a single token kind behind both.

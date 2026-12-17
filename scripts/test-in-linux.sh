@@ -16,7 +16,7 @@ exec docker run --rm --network host \
   -v "$PWD":/work \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v crabploy-cargo-registry:/usr/local/cargo/registry \
-  -v crabploy-linux-target:/target \
+  -v "${CRABPLOY_LINUX_TARGET_VOLUME:-crabploy-linux-target}":/target \
   -e CARGO_TARGET_DIR=/target \
   -e CRABPLOY_REQUIRE_DOCKER=1 \
   -e CRABPLOY_TEST_REAL_IMAGES \

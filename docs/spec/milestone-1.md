@@ -235,7 +235,7 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 - **Accounts:** `crabploy user add <name> --role admin|member`, `user ls`, `user rm`, `user passwd`. Passwords hashed with Argon2id, failed logins rate limited per account and per IP.
 - **API keys for CI:** `crabploy key add --label github-ci [--role member] [--expires 90d]` prints the key once. `key ls`, `key revoke`. CI sets `CRABPLOY_TOKEN`.
 - **Roles:** admin and member as defined in 0010.
-- **First admin:** the server installer prints a **one-time setup code**; the first `crabploy login --code ...` lets you choose the admin username and password, and the code is spent. After that, user and key commands work from any machine with an admin token. The **bootstrap key from slice 1 is revoked** once an admin exists (it is not kept as a second way in). The root-only socket `/run/crabploy/admin.sock` stays for **recovery** only (for example a lost admin password).
+- **First admin:** the server installer prints a **one-time setup code**; the first `crabploy login --code ...` lets you choose the admin username and password, and the code is spent. After that, user and key commands work from any machine with an admin token. The **bootstrap key from slice 1 stops working** once an admin exists. Recovery on the server itself: `crabployd reset-admin --username NAME` (ADR 0010).
 - **Audit:** every write is recorded (who, what, when, result) in the store. `crabploy audit [--since 1d] [--json]`, admin only. 🟡 Export destination is open (ADR 0010).
 - 🟡 Token rotation tooling and the exact session lifetime stay open (default 30 days sliding, as in 0010).
 

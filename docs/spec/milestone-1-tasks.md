@@ -38,12 +38,23 @@ Companion to [`milestone-1.md`](milestone-1.md). Ordered. Each task is small and
 
 | # | Task | Done when |
 |---|---|---|
-| **S2.1** | 🦀 **Users.** Table, Argon2id hashing, per-account and per-IP rate limiting. | Tests: right/wrong password, lockout window. |
-| **S2.2** | 🦀 **Tokens and roles.** Hash-only storage, session tokens (30 d sliding), revoke, role check (admin, member) in the middleware. | A member gets `403` on user/key/destroy; a revoked token fails on its next call. |
-| **S2.3** | 🦀 **`login`, `logout`, `whoami`** and client token storage (keychain, else `0600` file; says which). | Login from a second machine, then `status` works. |
-| **S2.4** | 🦀 **First admin and user/key commands.** One-time setup code printed by the installer and spent by the first `login --code`; `user add/ls/rm/passwd` and `key add/ls/revoke` through the API; root-only `admin.sock` for recovery (`crabployd reset-admin`); retire the bootstrap key once an admin exists. | A new server gets its first admin from the pasted client line alone; the bootstrap key then stops working; a lost admin password is recoverable on the server. |
-| **S2.5** | 🦀 **Audit log.** Every write recorded (who, what, when, result); `audit` command. | Deploy, key creation and a failed login all show up. |
+| **S2.1** | 🦀 **Users.** Table, Argon2id hashing, per-account and per-IP rate limiting. | ✅ Built. Verified: unit and API tests (right and wrong password, the same answer for a missing account, lockout after 5 failures, setup-code guessing limit). |
+| **S2.2** | 🦀 **Tokens and roles.** Hash-only storage, session tokens (30 d sliding), revoke, role check (admin, member) in the middleware. | ✅ Built. Verified: API tests (member gets `403` on users, keys, audit, destroy; a revoked token fails on its next call; expired and logged-out sessions fail), and through the real binaries. |
+| **S2.3** | 🦀 **`login`, `logout`, `whoami`** and client token storage (keychain, else `0600` file; says which). | ✅ Built. Verified: golden tests for the CLI and `e2e_accounts` with the real binaries (login from a second config directory, then `status`). 🟡 The macOS keychain path is built but not exercised by tests (tests use the file store on purpose); try it once on a Mac with `crabploy login` and check `crabploy whoami`. |
+| **S2.4** | 🦀 **First admin and user/key commands.** One-time setup code printed by the installer and spent by the first `login --code`; `user add/ls/rm/passwd` and `key add/ls/revoke` through the API; root-only `admin.sock` for recovery (`crabployd reset-admin`); retire the bootstrap key once an admin exists. | ✅ Built (the root-only socket became `crabployd reset-admin`, see ADR 0010). Verified: `e2e_accounts` (setup code spent once, bootstrap key refused after, user add, member login from a second machine, reset-admin recovery). 🟡 The installers print and use the setup code; verified by script syntax and the updated installer test expectations, not yet re-run against a fresh VM in this session. |
+| **S2.5** | 🦀 **Audit log.** Every write recorded (who, what, when, result); `audit` command. | ✅ Built. Verified: API and e2e tests (setup, login ok and failed, key add and revoke, user add, denied destroy, no secrets in the log). |
 | **S2.6** | 🧑 **Slice 2 real-VPS test.** Spec "done test" item 4. | Passes from a different machine with a CI-style API key. |
+
+### 🧑 Verifying slice 2 on a real server (S2.6)
+Run these from two different machines (a laptop and, say, a second laptop):
+1. On the server: `curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com`. It prints a laptop line with `--code`.
+2. Laptop: paste that line. Choose a username and a password of at least 10 characters. Then `crabploy whoami` says `admin`.
+3. Laptop: `crabploy user add dev --role member` (it asks for a password), then `crabploy key add --label github-ci --expires 90d` and copy the key.
+4. Second machine: `crabploy login https://deploy.example.com --username dev`, then `crabploy status` works, `crabploy user ls` is refused (exit 3), and `crabploy destroy <app> --yes` is refused.
+5. CI-style, no login at all: `CRABPLOY_SERVER=https://deploy.example.com CRABPLOY_TOKEN=<key> crabploy status` works.
+6. Laptop: `crabploy key revoke <id>`, then repeat step 5: it fails with `revoked`.
+7. Laptop: `crabploy audit --since 1h` shows the setup, the logins, the key and the refused attempts.
+8. Lost password: on the server run `crabployd reset-admin --username <name>`.
 
 ## 3️⃣ Slice 3: previews
 
@@ -87,8 +98,8 @@ Order: (1) slice 1 engine end to end, (2) `crabploy.toml` expressive enough for 
 | # | Task | Why |
 |---|---|---|
 | **N1** | 🦀 **Refresh a container's address if Docker gives it a new one** (after a crash restart by `unless-stopped`). Today the route keeps the address from deploy time; it only refreshes when the daemon starts. | A crashed app that Docker restarts could come back on a new IP and stay unreachable until a daemon restart. The status test saw the same IP after a manual stop/start, but that is not guaranteed. |
-| **N2** | 🦀 **Keychain storage for the client token** (slice 2, ADR 0010). Slice 1 keeps it in `tokens.toml` with 0600. | Planned, now explicit. |
-| **N3** | 🦀 **`--code` login** in the client installer and CLI (slice 2). | Planned. The installer says it is not available yet. |
+| **N2** | 🦀 **Keychain storage for the client token** (slice 2, ADR 0010). | ✅ Built for macOS (keychain, else the `0600` file). 🟡 Not covered by automated tests. |
+| **N3** | 🦀 **`--code` login** in the client installer and CLI (slice 2). | ✅ Built (CLI tested end to end; installer updated). |
 | **N4** | 🦀 **Reject a bad ACME contact email early.** With a made-up address (`ci@example.com`) Let's Encrypt refuses the account and the daemon only logs "issuing failed" every 15 minutes. | Seen on the Debian VM. The installer should check the address shape, and the daemon should retry without a contact or say what to fix in `status`. ✅ **Daemon side done 2026-12-18**: a refused contact address no longer blocks HTTPS; the account is created without it and a note is recorded (verified against Let's Encrypt staging with `ci@example.com`, which was refused and then registered without a contact). The installer address-shape check is still open. |
 | **N5** | 🧑 **Run the server installer on amd64** and on Ubuntu. Only Debian 12 arm64 has been tested. | The release build only produced arm64 here. |
 | **N6** | 🧑 **Pick a license** for the repo. Cargo manifests have no `license` yet because none was chosen. | Needed before making the repo public. |
