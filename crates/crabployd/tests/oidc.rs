@@ -519,3 +519,125 @@ async fn an_existing_account_links_google_by_setting_its_email() {
     .await;
     assert_eq!(r.status, 400, "{}", r.body);
 }
+
+// ---- the dashboard's "Continue with Google" (ADR 0035) ---------------------------------------
+
+/// A GET with an optional cookie; returns the answer and every `Set-Cookie` it carried.
+async fn get_cookie(addr: SocketAddr, path: &str, cookie: Option<&str>) -> (Raw, Vec<String>) {
+    let client: Client<HttpConnector, Full<Bytes>> =
+        Client::builder(TokioExecutor::new()).build_http();
+    let mut req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("http://{addr}{path}"));
+    if let Some(c) = cookie {
+        req = req.header("cookie", c);
+    }
+    let resp = client
+        .request(req.body(Full::new(Bytes::new())).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let location = resp
+        .headers()
+        .get("location")
+        .map(|v| v.to_str().unwrap().to_owned());
+    let cookies = resp
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_owned())
+        .collect();
+    let body =
+        String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned();
+    (
+        Raw {
+            status,
+            location,
+            body,
+        },
+        cookies,
+    )
+}
+
+fn pair(set_cookie: &str) -> &str {
+    set_cookie.split(';').next().unwrap()
+}
+
+#[tokio::test]
+async fn the_dashboard_signs_in_with_google_into_a_cookie_session_for_the_browser_that_started_it()
+{
+    let s = setup().await;
+    let methods = call(s.addr, Method::GET, "/v1/auth/methods", None, None).await;
+    assert!(methods.body.contains("\"google\":true"), "{}", methods.body);
+    invite(&s, "mia@example.com").await;
+
+    // Someone else's callback link: started in their browser, opened in ours (no binding
+    // cookie). Nobody gets signed in.
+    let (theirs, _) = get_cookie(s.addr, "/auth/oidc/google/dashboard", None).await;
+    let their_back = s.idp.authorize(
+        theirs.location.as_deref().unwrap(),
+        person("g-mia", "mia@example.com"),
+    );
+    let (r, set) = get_cookie(s.addr, &their_back, None).await;
+    assert_eq!(
+        (r.status, r.location.as_deref()),
+        (302, Some("/?google=failed"))
+    );
+    assert!(
+        !set.iter().any(|c| c.starts_with("crabploy_session=")),
+        "{set:?}"
+    );
+
+    // Our own: the start binds the sign-in to this browser
+    let (go, set) = get_cookie(s.addr, "/auth/oidc/google/dashboard", None).await;
+    assert_eq!(go.status, 302, "{}", go.body);
+    let binding = set
+        .iter()
+        .find(|c| c.starts_with("crabploy_oidc="))
+        .expect("a binding cookie");
+    assert!(
+        binding.contains("HttpOnly") && binding.contains("SameSite=Lax"),
+        "{binding}"
+    );
+    let back = s.idp.authorize(
+        go.location.as_deref().unwrap(),
+        person("g-mia", "mia@example.com"),
+    );
+    let (r, set) = get_cookie(s.addr, &back, Some(pair(binding))).await;
+    assert_eq!((r.status, r.location.as_deref()), (302, Some("/")));
+    let session = set
+        .iter()
+        .find(|c| c.starts_with("crabploy_session="))
+        .expect("a session cookie");
+    assert!(
+        session.contains("HttpOnly") && session.contains("SameSite=Strict"),
+        "{session}"
+    );
+    assert!(
+        set.iter()
+            .any(|c| c.starts_with("crabploy_oidc=;") && c.contains("Max-Age=0")),
+        "the binding cookie is cleared: {set:?}"
+    );
+    // the cookie is a session like a password sign-in's
+    let me = get_cookie(s.addr, "/v1/me", Some(pair(session))).await.0;
+    let me: WhoAmI = serde_json::from_str(&me.body).unwrap();
+    assert_eq!((me.username.as_str(), me.kind.as_str()), ("mia", "session"));
+
+    // a Google account nobody invited goes back to the sign-in screen, signed out
+    let (go, set) = get_cookie(s.addr, "/auth/oidc/google/dashboard", None).await;
+    let binding = set
+        .iter()
+        .find(|c| c.starts_with("crabploy_oidc="))
+        .unwrap()
+        .clone();
+    let back = s.idp.authorize(
+        go.location.as_deref().unwrap(),
+        person("g-x", "stranger@example.com"),
+    );
+    let (r, set) = get_cookie(s.addr, &back, Some(pair(&binding))).await;
+    assert_eq!(
+        (r.status, r.location.as_deref()),
+        (302, Some("/?google=no-access"))
+    );
+    assert!(!set.iter().any(|c| c.starts_with("crabploy_session=")));
+}

@@ -130,6 +130,8 @@ pub enum Route {
     SessionLogout,
     LoginDevice,
     LoginDevicePoll,
+    /// How people can sign in here (no token).
+    AuthMethods,
     Logout,
     WhoAmI,
     Users,
@@ -226,6 +228,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["login"], &Method::POST) => Route::Login,
         (["login", "device"], &Method::POST) => Route::LoginDevice,
         (["login", "device", "poll"], &Method::POST) => Route::LoginDevicePoll,
+        (["auth", "methods"], &Method::GET) => Route::AuthMethods,
         (["logout"], &Method::POST) => Route::Logout,
         (["whoami"] | ["me"], &Method::GET) => Route::WhoAmI,
         (["session"], &Method::POST) => Route::SessionLogin,
@@ -291,6 +294,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "context", _], _)
         | (["apps", _, "restart" | "redeploy" | "envs"], _)
         | (["session" | "me"], _)
+        | (["auth", "methods"], _)
         | (["apps", _, "envs", _], _)
         | (["apps", _], _)
         | (
@@ -340,6 +344,7 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::Login
         | Route::LoginDevice
         | Route::LoginDevicePoll
+        | Route::AuthMethods
         | Route::UserEmail { .. }
         | Route::Logout
         | Route::SessionLogin
@@ -409,6 +414,22 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::Login => return accounts::login(state, req).await,
         Route::LoginDevice => return crate::oidc::device_start(state, req).await,
         Route::LoginDevicePoll => return crate::oidc::device_poll(state, req).await,
+        Route::AuthMethods => {
+            return match state.store.oidc_get() {
+                Ok(google) => json(
+                    StatusCode::OK,
+                    &crabploy_types::AuthMethods {
+                        ok: true,
+                        password: true,
+                        google: google.is_some(),
+                    },
+                ),
+                Err(e) => error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorBody::new(code::INTERNAL, e.to_string()),
+                ),
+            }
+        }
         Route::SessionLogin => return crate::ui::login(state, req).await,
         _ => {}
     }

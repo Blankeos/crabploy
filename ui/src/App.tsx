@@ -6,6 +6,7 @@ import { appState } from "@/format";
 import { Link, useRouter } from "@/router";
 import { Apps } from "@/screens/Apps";
 import { SignIn } from "@/screens/SignIn";
+import type { AppTab } from "@/screens/AppPage";
 
 const SECTIONS: { to: string; label: string; icon: IconName }[] = [
   { to: "/", label: "Apps", icon: "layers" },
@@ -19,6 +20,9 @@ const POLL_MS = 10_000;
 // The app page (deploy history, logs, the action sheets) loads on first visit to an app, so the
 // Apps list is quick on a phone.
 const AppPage = lazy(() => import("@/screens/AppPage").then((m) => ({ default: m.AppPage })));
+// Activity and People load on first visit too.
+const Activity = lazy(() => import("@/screens/Activity").then((m) => ({ default: m.Activity })));
+const People = lazy(() => import("@/screens/People").then((m) => ({ default: m.People })));
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -78,14 +82,14 @@ export function App() {
   };
 
   const needs = (apps ?? []).filter((a) => appState(a).needsYou).length;
-  const m = path.match(/^\/apps\/([^/]+)(\/logs)?\/?$/);
+  const m = path.match(/^\/apps\/([^/]+)(?:\/(logs|env|previews))?\/?$/);
   let screen;
   if (m) {
     screen = (
       <AppPage
         key={m[1]}
         name={decodeURIComponent(m[1])}
-        tab={m[2] ? "logs" : "overview"}
+        tab={(m[2] as AppTab | undefined) ?? "overview"}
         apps={apps}
         me={me}
         refresh={refresh}
@@ -93,6 +97,10 @@ export function App() {
     );
   } else if (path === "/" || path === "/signin") {
     screen = <Apps apps={apps} error={error} onSignOut={signOut} />;
+  } else if (path === "/activity") {
+    screen = <Activity apps={apps} />;
+  } else if (path === "/people") {
+    screen = <People me={me} onSignOut={signOut} />;
   } else {
     const section = SECTIONS.find((s) => s.to === path);
     screen = <Soon title={section?.label ?? "Not found"} known={!!section} />;

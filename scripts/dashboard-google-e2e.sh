@@ -1,0 +1,58 @@
+#!/bin/sh
+# "Continue with Google" on the dashboard (ADR 0035), in Chromium and WebKit, against the real
+# daemon built in this worktree and a fake OpenID Connect provider (ui/e2e/fake-oidc.mjs). Runs on
+# this machine: sign-in needs no containers, so no Docker lock.
+#   scripts/dashboard-google-e2e.sh
+set -eu
+cd "$(dirname "$0")/.."
+cargo build -q -p crabployd
+BIN="$PWD/target/debug/crabployd"
+D=$(mktemp -d "${TMPDIR:-/tmp}/crabploy-google-e2e.XXXXXX")
+PIDS=""
+cleanup() {
+  for p in $PIDS; do kill "$p" 2>/dev/null || true; done
+  rm -rf "$D"
+}
+trap cleanup EXIT INT TERM
+
+free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+HTTP_PORT=$(free_port)
+API_PORT=$(free_port)
+
+node ui/e2e/fake-oidc.mjs > "$D/issuer" &
+PIDS="$PIDS $!"
+until [ -s "$D/issuer" ]; do sleep 0.1; done
+ISSUER=$(head -1 "$D/issuer")
+
+DOCKER_SOCK="$HOME/.orbstack/run/docker.sock"
+[ -S "$DOCKER_SOCK" ] || DOCKER_SOCK=/var/run/docker.sock
+KEY_HASH="sha256:$(printf 'dash-google-key' | shasum -a 256 | cut -d' ' -f1)"
+cat > "$D/server.toml" <<T
+host = "127.0.0.1"
+bootstrap_key_hash = "$KEY_HASH"
+server_id = "dash-google-e2e"
+tls = false
+http_listen = "127.0.0.1:$HTTP_PORT"
+api_listen = "127.0.0.1:$API_PORT"
+data_dir = "$D"
+docker_socket = "$DOCKER_SOCK"
+T
+PASSWORD="a long enough password"
+printf '%s\n' "$PASSWORD" | "$BIN" create-owner --username carlo --config "$D/server.toml" >/dev/null
+printf '%s\n' "GOCSPX-dash-e2e-not-a-secret" | "$BIN" auth google set --client-id dash-e2e.apps.example \
+  --issuer "$ISSUER" --client-secret-stdin --force --config "$D/server.toml" >/dev/null
+"$BIN" run --config "$D/server.toml" > "$D/daemon.log" 2>&1 &
+PIDS="$PIDS $!"
+BASE="http://127.0.0.1:$HTTP_PORT"
+i=0
+until curl -s -m 1 "$BASE/v1/health" >/dev/null 2>&1; do
+  i=$((i + 1)); [ "$i" -lt 300 ] || { cat "$D/daemon.log" >&2; exit 1; }
+  sleep 0.1
+done
+TOKEN=$(curl -s "$BASE/v1/login" -H 'content-type: application/json' \
+  -d "{\"username\":\"carlo\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+curl -s -o /dev/null "$BASE/v1/users" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"username":"mia@example.com","role":"developer"}'
+
+cd ui
+CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_ISSUER="$ISSUER" node e2e/google.e2e.mjs

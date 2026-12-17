@@ -6,9 +6,12 @@ import { Sheet } from "@/components/Sheet";
 import { Tabs, TabsItem, TabsPanel } from "@/components/ui/tabs";
 import { address, ago, appState, deployLine, imageTag, shortId } from "@/format";
 import { useRouter } from "@/router";
+import { Env } from "@/screens/Env";
 import { Logs } from "@/screens/Logs";
+import { Previews } from "@/screens/Previews";
 
-const TABS = ["Overview", "Logs"] as const;
+export type AppTab = "overview" | "logs" | "env" | "previews";
+const TAB_LABEL: Record<AppTab, string> = { overview: "Overview", logs: "Logs", env: "Env", previews: "Previews" };
 
 export function AppPage({
   name,
@@ -18,16 +21,18 @@ export function AppPage({
   refresh,
 }: {
   name: string;
-  tab: "overview" | "logs";
+  tab: AppTab;
   apps: AppStatus[] | null;
   me: Me;
   refresh: () => void;
 }) {
   const { go } = useRouter();
   const app = apps?.find((a) => a.name === name);
-  const index = tab === "logs" ? 1 : 0;
+  // a preview has no previews of its own
+  const tabs: AppTab[] = app?.preview ? ["overview", "logs", "env"] : ["overview", "logs", "env", "previews"];
+  const index = Math.max(0, tabs.indexOf(tab));
   const base = `/apps/${encodeURIComponent(name)}`;
-  const select = (i: number) => go(i === 1 ? `${base}/logs` : base, true);
+  const select = (i: number) => go(tabs[i] === "overview" ? base : `${base}/${tabs[i]}`, true);
 
   if (apps && !app) {
     return (
@@ -49,8 +54,8 @@ export function AppPage({
       />
       <div className="seg">
         <Tabs selectedIndex={index} onSelect={select} idPrefix="app" aria-label="App sections">
-          {TABS.map((t, i) => (
-            <TabsItem key={t} index={i} label={t} />
+          {tabs.map((t, i) => (
+            <TabsItem key={t} index={i} label={TAB_LABEL[t]} />
           ))}
         </Tabs>
       </div>
@@ -62,12 +67,15 @@ export function AppPage({
           exit={{ opacity: 0, y: -4 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
         >
-          <TabsPanel index={0} selectedIndex={index} idPrefix="app" className="page-panel">
-            {app && <Overview app={app} me={me} refresh={refresh} showLogs={() => select(1)} />}
-          </TabsPanel>
-          <TabsPanel index={1} selectedIndex={index} idPrefix="app">
-            {app && <Logs app={app} apps={apps ?? []} />}
-          </TabsPanel>
+          {/* every tab has its panel (the tabs point at them); only the selected one has content */}
+          {tabs.map((t, i) => (
+            <TabsPanel key={t} index={i} selectedIndex={index} idPrefix="app" className="page-panel">
+              {app && t === "overview" && <Overview app={app} me={me} refresh={refresh} showLogs={() => select(1)} />}
+              {app && t === "logs" && <Logs app={app} apps={apps ?? []} />}
+              {app && t === "env" && <Env app={app} me={me} refresh={refresh} />}
+              {app && t === "previews" && <Previews app={app} apps={apps ?? []} refresh={refresh} />}
+            </TabsPanel>
+          ))}
         </m.div>
       </AnimatePresence>
     </div>

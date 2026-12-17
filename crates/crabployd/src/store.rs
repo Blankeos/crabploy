@@ -923,6 +923,32 @@ pub struct NewToken<'a> {
     pub now: i64,
 }
 
+/// Which audit entries to list, newest first.
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter {
+    /// Only entries at or after this time (unix seconds).
+    pub since: Option<i64>,
+    /// Only entries older than this id: the next page after the last one seen.
+    pub before: Option<i64>,
+    /// Only what this account did.
+    pub actor: Option<String>,
+    /// Only what happened to this app or its previews.
+    pub app: Option<String>,
+    pub kind: AuditKind,
+    pub limit: usize,
+}
+
+/// The activity feed's filters: everything, what happened to apps, or who got in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AuditKind {
+    #[default]
+    All,
+    /// Deploys, rollbacks, restarts, redeploys, destroys, cleanups and env changes.
+    Apps,
+    /// Sign-ins and sign-outs, accounts, keys, sessions and the Owner role.
+    Access,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRow {
     pub id: i64,
@@ -1558,26 +1584,62 @@ impl Store {
     }
 
     /// Newest first. `since` is a unix time; `limit` caps the rows.
-    pub fn list_audit(&self, since: Option<i64>, limit: usize) -> Result<Vec<AuditRow>> {
+    pub fn list_audit(&self, f: &AuditFilter) -> Result<Vec<AuditRow>> {
         let conn = self.conn.lock().expect("store lock");
-        let mut st = conn.prepare(
+        // An app's entries are its own and its previews' (`shop--pr-4`). `_` and `%` are LIKE
+        // wildcards, so the prefix is escaped.
+        let app_prefix = f.app.as_ref().map(|a| {
+            format!(
+                "{}--%",
+                a.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            )
+        });
+        let kind = match f.kind {
+            AuditKind::All => "1",
+            AuditKind::Apps => {
+                "(action IN ('deploy','rollback','restart','redeploy','destroy','cleanup') \
+                  OR action LIKE 'env.%')"
+            }
+            AuditKind::Access => {
+                "(action LIKE 'login%' OR action = 'logout' OR action LIKE 'user.%' \
+                  OR action LIKE 'key.%' OR action LIKE 'session.%' OR action LIKE 'owner.%')"
+            }
+        };
+        let sql = format!(
             "SELECT id, at, actor, token_id, action, target, result, detail, ip FROM audit
-             WHERE at >= ?1 ORDER BY id DESC LIMIT ?2",
-        )?;
+             WHERE at >= ?1 AND id < ?2
+               AND (?3 IS NULL OR actor = ?3)
+               AND (?4 IS NULL OR target = ?4 OR target LIKE ?5 ESCAPE '\\')
+               AND {kind}
+             ORDER BY id DESC LIMIT ?6"
+        );
+        let mut st = conn.prepare(&sql)?;
         let rows = st
-            .query_map(params![since.unwrap_or(0), limit as i64], |r| {
-                Ok(AuditRow {
-                    id: r.get(0)?,
-                    at: r.get(1)?,
-                    actor: r.get(2)?,
-                    token_id: r.get(3)?,
-                    action: r.get(4)?,
-                    target: r.get(5)?,
-                    result: r.get(6)?,
-                    detail: r.get(7)?,
-                    ip: r.get(8)?,
-                })
-            })?
+            .query_map(
+                params![
+                    f.since.unwrap_or(0),
+                    f.before.unwrap_or(i64::MAX),
+                    f.actor,
+                    f.app,
+                    app_prefix,
+                    f.limit as i64
+                ],
+                |r| {
+                    Ok(AuditRow {
+                        id: r.get(0)?,
+                        at: r.get(1)?,
+                        actor: r.get(2)?,
+                        token_id: r.get(3)?,
+                        action: r.get(4)?,
+                        target: r.get(5)?,
+                        result: r.get(6)?,
+                        detail: r.get(7)?,
+                        ip: r.get(8)?,
+                    })
+                },
+            )?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }

@@ -317,9 +317,21 @@ struct Device {
     status: DeviceStatus,
 }
 
+/// Who a browser sign-in is for: a terminal waiting on `crabploy login --google`, or the web
+/// dashboard (ADR 0035), which gets its cookie session straight from the callback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SignInFor {
+    Device(String),
+    /// `binding` is also in a short-lived cookie set when the sign-in started, so a callback link
+    /// made by someone else cannot sign this browser in to their account.
+    Dashboard {
+        binding: String,
+    },
+}
+
 #[derive(Debug, Clone)]
 struct BrowserSignIn {
-    device_hash: String,
+    for_: SignInFor,
     nonce: String,
     verifier: String,
     expires_at: i64,
@@ -747,7 +759,18 @@ pub async fn web(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody>
             Some(c) => redirect(&format!("/login/device?code={}", enc(&c))),
             None => redirect("/login/device"),
         },
-        CALLBACK_PATH => callback(&state, query.as_deref(), &peer(&req)).await,
+        DASHBOARD_START_PATH => start_dashboard(&state, &peer(&req)).await,
+        CALLBACK_PATH => {
+            let ua = user_agent_of(&req);
+            callback(
+                &state,
+                query.as_deref(),
+                &peer(&req),
+                req.headers(),
+                ua.as_deref(),
+            )
+            .await
+        }
         _ => page(
             StatusCode::NOT_FOUND,
             "Not found",
@@ -922,15 +945,29 @@ async fn start_browser(state: &State, req: Request<Incoming>) -> Response<ApiBod
         }
         Err(e) => return failure_page(&e.to_string()),
     };
-    let provider = match state.oidc.provider(&settings, now).await {
+    redirect_to_provider(state, &settings, SignInFor::Device(hash), now)
+        .await
+        .unwrap_or_else(|r| r)
+}
+
+/// Remember a pending sign-in and send the browser to the provider (code flow with PKCE and a
+/// nonce). `Err` is a page to show instead.
+async fn redirect_to_provider(
+    state: &State,
+    settings: &OidcSettings,
+    for_: SignInFor,
+    now: i64,
+) -> Result<Response<ApiBody>, Response<ApiBody>> {
+    let provider = match state.oidc.provider(settings, now).await {
         Ok(p) => p,
-        Err(e) => return failure_page(&e),
+        Err(e) => return Err(failure_page(&e)),
     };
     let st = random_hex(32);
     let nonce = random_hex(32);
     let verifier = b64url_encode(&random_bytes(32));
     {
         let mut b = state.oidc.browser.lock().expect("lock");
+        b.retain(|_, p| p.expires_at > now);
         if b.len() >= MAX_PENDING {
             // full: the oldest unfinished browser step gives way
             if let Some(oldest) = b
@@ -944,7 +981,7 @@ async fn start_browser(state: &State, req: Request<Incoming>) -> Response<ApiBod
         b.insert(
             st.clone(),
             BrowserSignIn {
-                device_hash: hash,
+                for_,
                 nonce: nonce.clone(),
                 verifier: verifier.clone(),
                 expires_at: now + PENDING_SECS,
@@ -966,12 +1003,101 @@ async fn start_browser(state: &State, req: Request<Incoming>) -> Response<ApiBod
         nonce,
         pkce_challenge(&verifier),
     );
-    Response::builder()
+    Ok(Response::builder()
         .status(StatusCode::FOUND)
         .header(LOCATION, url)
         .header(CACHE_CONTROL, "no-store")
         .body(Full::new(Bytes::new()).boxed())
-        .expect("response")
+        .expect("response"))
+}
+
+/// The cookie that ties a dashboard sign-in to the browser that started it. `SameSite=Lax`: it
+/// must come back on the provider's top-level redirect to the callback.
+const BINDING_COOKIE: &str = "crabploy_oidc";
+/// The dashboard's own Google sign-in start (ADR 0035).
+pub const DASHBOARD_START_PATH: &str = "/auth/oidc/google/dashboard";
+
+fn binding_cookie(value: &str, max_age: i64, secure: bool) -> String {
+    format!(
+        "{BINDING_COOKIE}={value}; Path=/auth/oidc/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+fn cookie_value(headers: &hyper::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(hyper::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| {
+            let (k, v) = kv.trim().split_once('=')?;
+            (k == name && !v.is_empty()).then(|| v.to_owned())
+        })
+}
+
+/// Back to the dashboard: `/` when signed in, or the sign-in screen with a fixed reason code
+/// (never provider text, so nobody can put words on the page through a crafted link).
+fn back_to_dashboard(location: &str, cookies: &[String]) -> Response<ApiBody> {
+    let mut b = Response::builder()
+        .status(StatusCode::FOUND)
+        .header(LOCATION, location)
+        .header(CACHE_CONTROL, "no-store");
+    for c in cookies {
+        b = b.header(hyper::header::SET_COOKIE, c);
+    }
+    b.body(Full::new(Bytes::new()).boxed()).expect("response")
+}
+
+/// How many dashboard sign-ins one address may start per window: anyone can start one, and each
+/// holds a slot of the pending list for 10 minutes.
+const MAX_DASHBOARD_STARTS_IP: u32 = 30;
+
+/// `GET /auth/oidc/google/dashboard`: the dashboard's "Continue with Google".
+async fn start_dashboard(state: &State, ip: &PeerIp) -> Response<ApiBody> {
+    let now = state.now();
+    if !state.cfg.ui {
+        return page(
+            StatusCode::NOT_FOUND,
+            "Not found",
+            "<p>There is nothing here.</p>",
+        );
+    }
+    let ip_key = format!("oidc-start:{}", ip.0.as_deref().unwrap_or("?"));
+    if state
+        .accounts
+        .blocked(&ip_key, MAX_DASHBOARD_STARTS_IP, WINDOW_SECS, now)
+    {
+        return back_to_dashboard("/?google=busy", &[]);
+    }
+    state.accounts.fail(&ip_key, WINDOW_SECS, now);
+    let settings = match state.store.oidc_get() {
+        Ok(Some(s)) => s,
+        Ok(None) => return back_to_dashboard("/?google=off", &[]),
+        Err(e) => return failure_page(&e.to_string()),
+    };
+    let binding = random_hex(32);
+    match redirect_to_provider(
+        state,
+        &settings,
+        SignInFor::Dashboard {
+            binding: binding.clone(),
+        },
+        now,
+    )
+    .await
+    {
+        Ok(mut r) => {
+            r.headers_mut().append(
+                hyper::header::SET_COOKIE,
+                binding_cookie(&binding, PENDING_SECS, state.cfg.tls)
+                    .parse()
+                    .expect("cookie header"),
+            );
+            r
+        }
+        Err(page) => page,
+    }
 }
 
 fn random_bytes(n: usize) -> Vec<u8> {
@@ -995,7 +1121,13 @@ fn settle(state: &State, device_hash: &str, status: DeviceStatus) {
     }
 }
 
-async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<ApiBody> {
+async fn callback(
+    state: &State,
+    query: Option<&str>,
+    ip: &PeerIp,
+    headers: &hyper::HeaderMap,
+    user_agent: Option<&str>,
+) -> Response<ApiBody> {
     let now = state.now();
     let ip_key = format!("oidc-cb:{}", ip.0.as_deref().unwrap_or("?"));
     if state
@@ -1017,11 +1149,24 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
         .and_then(|st| state.oidc.browser.lock().expect("lock").remove(&st));
     let Some(p) = pending.filter(|p| p.expires_at > now) else {
         fail("unknown or expired state");
+        if cookie_value(headers, BINDING_COOKIE).is_some() {
+            return back_to_dashboard("/?google=expired", &[binding_cookie("", 0, state.cfg.tls)]);
+        }
         return page(
             StatusCode::BAD_REQUEST,
             "Sign-in expired",
             "<h1>This sign-in expired</h1><p>Run <code>crabploy login</code> again.</p>",
         );
+    };
+    let device_hash = match &p.for_ {
+        SignInFor::Device(h) => h.clone(),
+        SignInFor::Dashboard { binding } => {
+            let binding = binding.clone();
+            return dashboard_callback(
+                state, query, ip, headers, user_agent, &p, &binding, &ip_key,
+            )
+            .await;
+        }
     };
     if let Some(e) = query_param(query, "error") {
         let msg = if e == "access_denied" {
@@ -1033,7 +1178,7 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
             )
         };
         fail(&msg);
-        settle(state, &p.device_hash, DeviceStatus::Denied(msg.clone()));
+        settle(state, &device_hash, DeviceStatus::Denied(msg.clone()));
         return page(
             StatusCode::OK,
             "Sign-in cancelled",
@@ -1055,7 +1200,7 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
             fail(&e);
             settle(
                 state,
-                &p.device_hash,
+                &device_hash,
                 DeviceStatus::Denied(format!("Google sign-in failed: {e}")),
             );
             return failure_page(&e);
@@ -1066,7 +1211,7 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
         Ok(found) => found,
         Err(e) => {
             fail(&format!("{}: {e}", claims.email));
-            settle(state, &p.device_hash, DeviceStatus::Denied(e.clone()));
+            settle(state, &device_hash, DeviceStatus::Denied(e.clone()));
             return page(
                 StatusCode::FORBIDDEN,
                 "No access",
@@ -1079,7 +1224,7 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
         .devices
         .lock()
         .expect("lock")
-        .get(&p.device_hash)
+        .get(&device_hash)
         .cloned();
     let Some(device) = device.filter(|d| matches!(d.status, DeviceStatus::Pending)) else {
         return failure_page("the terminal's sign-in expired: run `crabploy login` again");
@@ -1094,11 +1239,7 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
     ) {
         Ok(resp) => {
             state.accounts.clear(&ip_key);
-            settle(
-                state,
-                &p.device_hash,
-                DeviceStatus::Approved(Box::new(resp)),
-            );
+            settle(state, &device_hash, DeviceStatus::Approved(Box::new(resp)));
             page(
                 StatusCode::OK,
                 "Signed in",
@@ -1110,6 +1251,79 @@ async fn callback(state: &State, query: Option<&str>, ip: &PeerIp) -> Response<A
             )
         }
         Err(e) => failure_page(&e.message),
+    }
+}
+
+/// The end of a dashboard sign-in: the cookie session and back to the dashboard, or back to its
+/// sign-in screen with a reason code.
+#[allow(clippy::too_many_arguments)]
+async fn dashboard_callback(
+    state: &State,
+    query: Option<&str>,
+    ip: &PeerIp,
+    headers: &hyper::HeaderMap,
+    user_agent: Option<&str>,
+    p: &BrowserSignIn,
+    binding: &str,
+    ip_key: &str,
+) -> Response<ApiBody> {
+    let now = state.now();
+    let clear = binding_cookie("", 0, state.cfg.tls);
+    let fail = |msg: &str| {
+        state.accounts.fail(ip_key, WINDOW_SECS, now);
+        crate::accounts::record(state, None, ip, "login.google", "", "failed", msg);
+    };
+    let back = |reason: &str| back_to_dashboard(&format!("/?google={reason}"), &[clear.clone()]);
+    // The browser that comes back must be the one that started: otherwise a callback link made
+    // with someone else's Google account could sign this browser in as them.
+    let came_back_with = cookie_value(headers, BINDING_COOKIE).unwrap_or_default();
+    if !constant_eq(came_back_with.as_bytes(), binding.as_bytes()) {
+        fail("the sign-in came back to a different browser");
+        return back("failed");
+    }
+    if let Some(e) = query_param(query, "error") {
+        let cancelled = e == "access_denied";
+        fail(if cancelled {
+            "you cancelled the sign-in at Google"
+        } else {
+            "Google refused the sign-in"
+        });
+        return back(if cancelled { "cancelled" } else { "failed" });
+    }
+    let Some(code_) = query_param(query, "code").filter(|c| !c.is_empty()) else {
+        fail("no code in the callback");
+        return back("failed");
+    };
+    let settings = match state.store.oidc_get() {
+        Ok(Some(s)) => s,
+        _ => return back("off"),
+    };
+    let claims = match exchange_and_verify(state, &settings, &code_, p, now).await {
+        Ok(c) => c,
+        Err(e) => {
+            fail(&e);
+            return back("failed");
+        }
+    };
+    let (user, linked) = match find_account(state, &claims) {
+        Ok(found) => found,
+        Err(e) => {
+            fail(&format!("{}: {e}", claims.email));
+            return back("no-access");
+        }
+    };
+    match crate::accounts::google_session(state, &user, Some("browser"), ip, user_agent, linked) {
+        Ok(resp) => {
+            state.accounts.clear(ip_key);
+            back_to_dashboard(
+                "/",
+                &[crate::ui::session_cookie(&resp.token, state.cfg.tls), clear],
+            )
+        }
+        Err(e) => {
+            fail(&e.message);
+            back("failed")
+        }
     }
 }
 

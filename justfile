@@ -26,9 +26,11 @@ test-linux *args:
 ui-build:
     cd ui && bun install --frozen-lockfile && bun run lint:spacing && bun run build
 
-# The dashboard in Chromium and WebKit (iPhone) against a real daemon in the Linux test container.
+# The dashboard in Chromium and WebKit (iPhone) against a real daemon in the Linux test container,
+# then "Continue with Google" against a fake provider on this machine.
 ui-e2e:
     scripts/dashboard-e2e.sh
+    scripts/dashboard-google-e2e.sh
 
 # Build release artifacts with cargo-dist.
 dist-build *args:

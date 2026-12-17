@@ -561,3 +561,139 @@ async fn logs_stream_as_ndjson_redeploy_runs_and_a_failed_deploy_keeps_the_apps_
         .all(|x| x.status != "live" || x.last_logs.is_empty()));
     cleanup(&d, &app).await;
 }
+
+/// The Activity screen's filters: one app (and its previews, never an app whose name merely
+/// starts the same or matches a LIKE wildcard), one person, deploys or access, and pages by id
+/// that neither repeat nor skip an entry.
+#[tokio::test]
+async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps() {
+    let (addr, _) = server(true).await;
+    let bearer = owner(addr).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/users",
+        Some(&bearer),
+        Some(
+            &serde_json::json!({"username": "dev", "password": PASSWORD, "role": "developer"})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let dev = serde_json::from_str::<LoginResponse>(
+        &call(
+            addr,
+            Method::POST,
+            "/v1/login",
+            None,
+            Some(&serde_json::json!({"username": "dev", "password": PASSWORD}).to_string()),
+        )
+        .await
+        .body,
+    )
+    .unwrap()
+    .token;
+    // things that happen to apps (none exist, so they fail, and are still recorded)
+    for (token, method, path) in [
+        (&bearer, Method::DELETE, "/v1/apps/shop"),
+        (&bearer, Method::POST, "/v1/apps/shop--pr-1/rollback"),
+        (&bearer, Method::DELETE, "/v1/apps/shopfront"),
+        (&bearer, Method::DELETE, "/v1/apps/sho_"),
+        (&dev, Method::POST, "/v1/apps/shop/restart"),
+    ] {
+        call(addr, method, path, Some(token), Some("{}")).await;
+    }
+    let feed = |q: &'static str| async move {
+        let r = call(
+            addr,
+            Method::GET,
+            &format!("/v1/audit?{q}"),
+            Some(&dev),
+            None,
+        )
+        .await;
+        assert_eq!(r.status, 200, "{q}: {}", r.body);
+        serde_json::from_str::<crabploy_types::AuditResponse>(&r.body)
+            .unwrap()
+            .entries
+    };
+    let pairs = |es: &[crabploy_types::AuditEntry]| -> Vec<(String, String, String)> {
+        es.iter()
+            .map(|e| (e.actor.clone(), e.action.clone(), e.target.clone()))
+            .collect()
+    };
+
+    assert_eq!(
+        pairs(&feed("app=shop").await),
+        vec![
+            ("dev".into(), "restart".into(), "shop".into()),
+            ("carlo".into(), "rollback".into(), "shop--pr-1".into()),
+            ("carlo".into(), "destroy".into(), "shop".into()),
+        ]
+    );
+    // `_` is a literal character, not "any one character"
+    assert_eq!(
+        pairs(&feed("app=sho_").await),
+        vec![("carlo".into(), "destroy".into(), "sho_".into())]
+    );
+    let by_dev = feed("actor=dev").await;
+    assert!(by_dev.iter().all(|e| e.actor == "dev"), "{by_dev:?}");
+    assert!(by_dev.iter().any(|e| e.action == "login"), "{by_dev:?}");
+    let apps = feed("kind=apps").await;
+    assert_eq!(apps.len(), 5, "{apps:?}");
+    let access = feed("kind=access").await;
+    assert!(
+        access.iter().any(|e| e.action == "user.add")
+            && access.iter().all(|e| {
+                e.action.starts_with("login")
+                    || ["user.", "key.", "session.", "owner."]
+                        .iter()
+                        .any(|p| e.action.starts_with(p))
+            }),
+        "{access:?}"
+    );
+    assert_eq!(
+        call(
+            addr,
+            Method::GET,
+            "/v1/audit?kind=secrets",
+            Some(&dev),
+            None
+        )
+        .await
+        .status,
+        400
+    );
+
+    // two at a time, each page starting below the last id seen, ends with everything once
+    let everything = feed("limit=1000").await;
+    let mut paged = Vec::new();
+    let mut before: Option<i64> = None;
+    loop {
+        let q = match before {
+            Some(id) => format!("/v1/audit?limit=2&before={id}"),
+            None => "/v1/audit?limit=2".into(),
+        };
+        let r = call(addr, Method::GET, &q, Some(&dev), None).await;
+        let page = serde_json::from_str::<crabploy_types::AuditResponse>(&r.body)
+            .unwrap()
+            .entries;
+        if page.is_empty() {
+            break;
+        }
+        before = page.last().map(|e| e.id);
+        paged.extend(page);
+    }
+    assert_eq!(paged, everything);
+}
+
+/// The sign-in screen offers Google only when the server has it set up.
+#[tokio::test]
+async fn the_sign_in_methods_say_whether_google_is_set_up() {
+    let (addr, _) = server(true).await;
+    let r = call(addr, Method::GET, "/v1/auth/methods", None, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let m: crabploy_types::AuthMethods = serde_json::from_str(&r.body).unwrap();
+    assert!(m.password && !m.google, "{m:?}");
+}

@@ -942,6 +942,18 @@ pub fn parse_days(s: &str) -> Result<u32, String> {
         .ok_or_else(|| "the expiry is between 1 day and 10 years".into())
 }
 
+/// A value for a URL query: unreserved characters as they are, every other byte as `%XX`.
+fn query_escape(v: &str) -> String {
+    v.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// `30m`, `12h`, `1d`, `2w` as seconds, for `audit --since`.
 pub fn parse_since(s: &str) -> Result<u64, String> {
     let s = s.trim();
@@ -1322,12 +1334,25 @@ pub async fn session(cli: &Cli, out: &Out, store: &Store, action: &SessionAction
     }
 }
 
-pub async fn audit(cli: &Cli, out: &Out, store: &Store, since: Option<&str>, limit: usize) -> i32 {
+pub async fn audit(
+    cli: &Cli,
+    out: &Out,
+    store: &Store,
+    since: Option<&str>,
+    limit: usize,
+    app: Option<&str>,
+    user: Option<&str>,
+) -> i32 {
     let (_, api) = match target(cli, out, store) {
         Ok(x) => x,
         Err(c) => return c,
     };
     let mut path = format!("/v1/audit?limit={limit}");
+    for (name, value) in [("app", app), ("actor", user)] {
+        if let Some(v) = value {
+            path.push_str(&format!("&{name}={}", query_escape(v)));
+        }
+    }
     if let Some(s) = since {
         match parse_since(s) {
             Ok(secs) => path.push_str(&format!("&since={secs}")),

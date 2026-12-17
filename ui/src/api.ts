@@ -74,6 +74,102 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return json as T;
 }
 
+export type EnvTarget = "production" | "preview" | "all";
+export type EnvScope = "runtime" | "build";
+
+export interface EnvInfo {
+  key: string;
+  scope: EnvScope;
+  target: EnvTarget;
+  updated_by: string;
+  updated_at: string;
+  /** Only with `reveal` and a role that may read values (never for a Developer). */
+  value?: string;
+}
+
+export interface EnvList {
+  app: string;
+  envs: EnvInfo[];
+  /** `restart`, `rebuild` or empty: what production needs to pick up a change. */
+  needs?: string;
+  previews?: { name: string; preview: string; needs: string }[];
+}
+
+export interface EnvChanges {
+  set?: { key: string; value: string; scope?: EnvScope; target?: EnvTarget }[];
+  remove?: { key: string; target?: EnvTarget }[];
+}
+
+export interface UserInfo {
+  username: string;
+  role: Role;
+  created_at: string;
+  last_login?: string;
+  email?: string;
+  google: boolean;
+  password: boolean;
+}
+
+export interface KeyInfo {
+  id: string;
+  label: string;
+  role: Role;
+  kind: string;
+  owner: string;
+  created_at: string;
+  last_used?: string;
+  expires_at?: string;
+  revoked: boolean;
+  rolled_from?: string;
+}
+
+export interface NewSecret {
+  id: string;
+  key: string;
+  label: string;
+  role: Role;
+  expires_at?: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  user: string;
+  created_at: string;
+  last_used?: string;
+  expires_at?: string;
+  label?: string;
+  user_agent?: string;
+  ip?: string;
+  current: boolean;
+  revoked: boolean;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target?: string;
+  result: "ok" | "denied" | "failed" | string;
+  detail?: string;
+  ip?: string;
+}
+
+export interface AuditQuery {
+  before?: number;
+  app?: string;
+  actor?: string;
+  kind?: "all" | "apps" | "access";
+  limit?: number;
+}
+
+const enc = encodeURIComponent;
+const qs = (o: Record<string, string | number | boolean | undefined>) =>
+  Object.entries(o)
+    .filter(([, v]) => v !== undefined && v !== "" && v !== false)
+    .map(([k, v]) => `${k}=${enc(String(v))}`)
+    .join("&");
+
 export const api = {
   me: () => call<Me & { kind: string }>("GET", "me"),
   health: () => call<{ ok: boolean; version: string }>("GET", "health"),
@@ -84,6 +180,31 @@ export const api = {
   deploys: (app: string) =>
     call<{ deploys: DeployInfo[] }>("GET", `apps/${encodeURIComponent(app)}/deploys`),
   destroy: (app: string) => call<unknown>("DELETE", `apps/${encodeURIComponent(app)}`),
+  authMethods: () => call<{ password: boolean; google: boolean }>("GET", "auth/methods"),
+
+  envs: (app: string, reveal = false) => call<EnvList>("GET", `apps/${enc(app)}/envs${reveal ? "?reveal=1" : ""}`),
+  /** One value, for a role that may read it (each read is in the audit log). */
+  envValue: (app: string, key: string, target: EnvTarget) =>
+    call<{ value: string }>("GET", `apps/${enc(app)}/envs/${enc(key)}?target=${target}`),
+  changeEnvs: (app: string, changes: EnvChanges) =>
+    call<{ needs?: string; warnings?: string[] }>("PUT", `apps/${enc(app)}/envs`, changes),
+
+  users: () => call<{ users: UserInfo[] }>("GET", "users"),
+  addUser: (body: { username: string; password?: string; role: Role; email?: string }) =>
+    call<{ username: string; email?: string; password: boolean }>("POST", "users", body),
+  setRole: (name: string, role: Role) => call<unknown>("PUT", `users/${enc(name)}/role`, { role }),
+  removeUser: (name: string) => call<unknown>("DELETE", `users/${enc(name)}`),
+
+  keys: () => call<{ keys: KeyInfo[] }>("GET", "keys"),
+  addKey: (label: string, role: Role) => call<NewSecret>("POST", "keys", { label, role }),
+  rollKey: (id: string) => call<NewSecret & { rolled_from: string }>("POST", `keys/${enc(id)}/roll`, {}),
+  deleteKey: (id: string) => call<unknown>("DELETE", `keys/${enc(id)}`),
+
+  /** Live sign-ins: your own, or everyone's for an Admin or the Owner. */
+  sessions: () => call<{ sessions: SessionInfo[] }>("GET", "sessions"),
+  endSession: (id: string) => call<unknown>("DELETE", `sessions/${enc(id)}`),
+
+  audit: (q: AuditQuery) => call<{ entries: AuditEntry[] }>("GET", `audit?${qs({ ...q })}`),
 };
 
 /** One line of a streamed action (deploy, rollback, restart, redeploy). */

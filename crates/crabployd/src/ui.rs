@@ -256,6 +256,12 @@ fn split_port(authority: &str) -> (&str, Option<u16>) {
     }
 }
 
+/// The `Set-Cookie` value that signs this browser in with `token` (also used by the Google
+/// sign-in callback, ADR 0035).
+pub(crate) fn session_cookie(token: &str, secure: bool) -> String {
+    set_cookie(token, accounts::SESSION_SECS, secure)
+}
+
 fn set_cookie(token: &str, max_age: i64, secure: bool) -> String {
     format!(
         "{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",

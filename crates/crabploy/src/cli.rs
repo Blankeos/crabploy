@@ -86,6 +86,12 @@ pub enum Command {
         /// Most entries to show.
         #[arg(long, default_value_t = 100)]
         limit: usize,
+        /// Only what happened to this app and its previews.
+        #[arg(long)]
+        app: Option<String>,
+        /// Only what this person (or key's maker) did.
+        #[arg(long)]
+        user: Option<String>,
     },
     /// List the servers you are logged in to, and which one is current.
     #[command(visible_alias = "servers")]
@@ -306,8 +312,9 @@ pub enum KeyAction {
         #[arg(long)]
         all: bool,
     },
-    /// Revoke a key: its next call fails. Name one key by id, or several with --user and/or
-    /// --label.
+    /// Revoke (delete) a key: its next call fails. Name one key by id, or several with --user
+    /// and/or --label.
+    #[command(visible_aliases = ["rm", "delete"])]
     Revoke {
         /// The key's id (see `key ls`).
         id: Option<String>,
@@ -726,8 +733,22 @@ pub async fn run(args: Vec<String>) -> i32 {
         Command::User { action } => crate::account::user(&cli, &out, &store, action).await,
         Command::Key { action } => crate::account::key(&cli, &out, &store, action).await,
         Command::Session { action } => crate::account::session(&cli, &out, &store, action).await,
-        Command::Audit { since, limit } => {
-            crate::account::audit(&cli, &out, &store, since.as_deref(), *limit).await
+        Command::Audit {
+            since,
+            limit,
+            app,
+            user,
+        } => {
+            crate::account::audit(
+                &cli,
+                &out,
+                &store,
+                since.as_deref(),
+                *limit,
+                app.as_deref(),
+                user.as_deref(),
+            )
+            .await
         }
         Command::Profiles => profiles(&out, &store),
         Command::Use { name } => use_profile(&out, &store, name),

@@ -4,6 +4,7 @@
 // other changed. Chromium on a desktop and WebKit as an iPhone with touch.
 // No fixed sleeps: every wait is on something the page shows.
 import { chromium, devices, webkit } from "playwright";
+import AxeBuilder from "@axe-core/playwright";
 import { mkdirSync } from "node:fs";
 import { request } from "node:http";
 
@@ -35,6 +36,34 @@ const hit = (host, path) =>
     req.on("error", reject);
     req.end();
   });
+// The API as a script (the CLI's way, with a bearer token): to set things up and to check what
+// the dashboard did from the outside.
+async function apiAs(token, method, path, body) {
+  const r = await fetch(`${BASE}/v1/${path}`, {
+    method,
+    headers: { "content-type": "application/json", "user-agent": "crabploy/e2e", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  let json = {};
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: r.status, json, text };
+}
+const login = async (username, label, password = PASSWORD) =>
+  (await apiAs(null, "POST", "login", { username, password, ...(label ? { label } : {}) })).json.token;
+
+// Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation.
+async function axe(page, screen) {
+  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(
+    bad.length === 0,
+    `${screen}: ${bad.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")}`).join("; ")}`,
+  );
+}
+
 const expect = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -100,6 +129,12 @@ for (const [browserType, opts, label, b] of [
     expect(csp.includes("script-src 'self'") && !csp.includes("unsafe"), `CSP: ${csp}`);
   });
 
+  await check(`${label}: the sign-in screen passes the accessibility scan`, async () => {
+    await page.goto(BASE + "/");
+    await page.getByLabel("Username").waitFor();
+    await axe(page, "sign in");
+  });
+
   await check(`${label}: a Developer signs in, sees the apps and what needs them`, async () => {
     await signIn(page, "dev");
     await row(shop).waitFor();
@@ -131,6 +166,35 @@ for (const [browserType, opts, label, b] of [
     await hit(`${shop}.test`, marker);
     await page.getByText(marker, { exact: false }).first().waitFor({ timeout: 20000 });
     await shot("logs");
+  });
+
+  await check(`${label}: a Developer sees env names, never values, not even in the network answer`, async () => {
+    const answer = page.waitForResponse((r) => r.url().includes(`/v1/apps/${shop}/envs`) && r.request().method() === "GET");
+    await page.goto(`${BASE}/apps/${shop}/env`);
+    const json = await (await answer).json();
+    expect(json.envs.length >= 2, `env names: ${JSON.stringify(json)}`);
+    expect(json.envs.every((e) => !("value" in e)), `values in the answer: ${JSON.stringify(json)}`);
+    expect(!JSON.stringify(json).includes("sk_test_"), "a secret in the answer");
+    await page.getByText("Names only").waitFor();
+    await page.getByText("STRIPE_KEY").waitFor();
+    expect((await page.getByRole("button", { name: /^Reveal / }).count()) === 0, "a Reveal button for a Developer");
+    expect(!(await page.content()).includes("sk_test_"), "a secret on the page");
+    await axe(page, "env (developer)");
+    await shot("env-developer");
+  });
+
+  await check(`${label}: a Developer reads the activity feed, without where people signed in from`, async () => {
+    const answer = page.waitForResponse((r) => r.url().includes("/v1/audit"));
+    await page.goto(`${BASE}/activity`);
+    const json = await (await answer).json();
+    expect(json.entries.length > 0, "an empty feed");
+    expect(json.entries.every((e) => !e.ip && !e.token_id), "IPs or token ids for a Developer");
+    await page.getByText(new RegExp(`carlo deployed ${shop}`)).first().waitFor();
+    await axe(page, "activity (developer)");
+    await page.goto(`${BASE}/people`);
+    await page.getByText("Your sessions only").waitFor();
+    expect((await page.getByRole("button", { name: "Invite someone" }).count()) === 0, "a Developer may invite");
+    await axe(page, "people (developer)");
   });
 
   await check(`${label}: the Owner rolls back from the history, with a confirm sheet`, async () => {
@@ -192,6 +256,130 @@ for (const [browserType, opts, label, b] of [
       await shot("drag-4-dismissed");
     });
   }
+
+  await check(`${label}: the Owner reveals a value, changes it, and applies it with a restart`, async () => {
+    await page.goto(`${BASE}/apps/${shop}/env`);
+    await page.getByRole("button", { name: "Reveal STRIPE_KEY" }).click();
+    await page.getByText(`sk_test_${b}_1`).waitFor();
+    await page.getByRole("button", { name: "Edit STRIPE_KEY" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("New value").fill(`sk_test_${b}_2`);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByText("Restart needed").waitFor();
+    await axe(page, "env (owner, restart needed)");
+    await shot("env-restart-needed");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await dialog.getByRole("button", { name: "Restart and apply" }).click();
+    await dialog.getByText("Done", { exact: true }).waitFor({ timeout: 60000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByText("Restart needed").waitFor({ state: "detached" });
+    // the new value is the one stored
+    const owner = await login("carlo");
+    const v = await apiAs(owner, "GET", `apps/${shop}/envs/STRIPE_KEY?target=production`);
+    expect(v.json.value === `sk_test_${b}_2`, `stored: ${v.text}`);
+  });
+
+  await check(`${label}: a preview is deleted from the Previews tab`, async () => {
+    await page.goto(`${BASE}/apps/${shop}/previews`);
+    await page.getByText(`pr-7.${shop}.test`).waitFor();
+    await axe(page, "previews");
+    await shot("previews");
+    await page.getByRole("button", { name: "Delete preview pr-7" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Delete preview" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("list", { name: "Recently removed previews" }).getByText("pr-7").waitFor();
+    const st = await apiAs(await login("carlo"), "GET", "status");
+    expect(!st.json.apps.some((a) => a.name === `${shop}--pr-7`), "the preview is still there");
+  });
+
+  await check(`${label}: the Owner invites someone and makes them an Admin`, async () => {
+    const sam = `sam-${b}`;
+    await page.goto(`${BASE}/people`);
+    await page.getByRole("button", { name: "Invite someone" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Username or email").fill(sam);
+    const password = await dialog.getByLabel("Password").inputValue();
+    await dialog.getByRole("button", { name: "Invite" }).click();
+    await dialog.getByText(`${sam} can sign in`).waitFor();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    expect(password.length >= 12, `password ${password}`);
+    expect(!!(await login(sam, undefined, password)), "the invited account cannot sign in with the password shown");
+    await page.getByRole("button", { name: `Manage ${sam}, Developer` }).click();
+    await dialog.getByLabel("Role").selectOption("admin");
+    await dialog.getByRole("button", { name: "Save role" }).click();
+    await page.getByRole("button", { name: `Manage ${sam}, Admin` }).waitFor();
+    await axe(page, "people (owner)");
+    await shot("people");
+  });
+
+  await check(`${label}: an API key is made, rolled and deleted; each old secret stops working`, async () => {
+    const keyLabel = `ci-${b}`;
+    await page.goto(`${BASE}/people`);
+    await page.getByRole("button", { name: "New API key" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Label").fill(keyLabel);
+    await dialog.getByRole("button", { name: "Create key" }).click();
+    const first = (await dialog.locator(".secret-value .mono").textContent()).trim();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    expect((await apiAs(first, "GET", "whoami")).status === 200, "the new key does not work");
+    await page.getByRole("button", { name: `Roll ${keyLabel}` }).click();
+    await dialog.getByRole("button", { name: "Roll key" }).click();
+    const second = (await dialog.locator(".secret-value .mono").textContent()).trim();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    expect(second !== first, "rolling gave the same secret");
+    expect((await apiAs(first, "GET", "whoami")).status === 401, "the rolled-away secret still works");
+    expect((await apiAs(second, "GET", "whoami")).status === 200, "the new secret does not work");
+    await page.getByRole("button", { name: `Delete ${keyLabel}` }).click();
+    await dialog.getByText(/Last used|Never used/).waitFor();
+    await dialog.getByRole("button", { name: "Delete key" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: `Delete ${keyLabel}` }).waitFor({ state: "detached" });
+    expect((await apiAs(second, "GET", "whoami")).status === 401, "the deleted key still works");
+  });
+
+  await check(`${label}: a session is signed out from People and its token stops working`, async () => {
+    const token = await login("dev", `ci-runner-${b}`);
+    expect((await apiAs(token, "GET", "whoami")).status === 200, "the CLI session does not work");
+    await page.goto(`${BASE}/people`);
+    const out = page.getByRole("button", { name: `Sign out crabploy CLI · ci-runner-${b} of dev` });
+    await out.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Sign out" }).click();
+    await out.waitFor({ state: "detached" });
+    expect((await apiAs(token, "GET", "whoami")).status === 401, "the signed-out session still works");
+  });
+
+  await check(`${label}: the activity feed says what happened in plain words, and filters`, async () => {
+    await page.goto(`${BASE}/activity`);
+    await page.getByText(new RegExp(`carlo rolled back ${shop}`)).first().waitFor();
+    await page.getByText(new RegExp(`carlo deleted preview pr-7 of ${shop}`)).first().waitFor();
+    await page.getByRole("button", { name: "Access" }).click();
+    await page.getByText(/carlo signed in/).first().waitFor();
+    expect((await page.getByText(new RegExp(`rolled back ${shop}`)).count()) === 0, "Access shows deploys");
+    await page.getByRole("button", { name: "Everything" }).click();
+    await page.getByRole("button", { name: "Filter by app or person" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("App").selectOption(shop);
+    await dialog.getByRole("button", { name: "Show" }).click();
+    await page.getByText(`app ${shop}`).waitFor();
+    await page.getByText(new RegExp(`rolled back ${shop}`)).first().waitFor();
+    await axe(page, "activity (owner)");
+    await shot("activity");
+  });
+
+  await check(`${label}: the apps list, the app page, logs and sign-in pass the accessibility scan`, async () => {
+    await page.goto(`${BASE}/`);
+    await row(shop).waitFor();
+    await axe(page, "apps");
+    await page.goto(`${BASE}/apps/${shop}`);
+    await page.getByRole("heading", { name: "Deploy history" }).waitFor();
+    await axe(page, "app overview");
+    await page.goto(`${BASE}/apps/${shop}/logs`);
+    await page.getByText("Live ·", { exact: false }).waitFor({ timeout: 20000 });
+    await axe(page, "logs");
+  });
 
   await check(`${label}: Destroy needs the app's name typed, Escape closes, focus returns`, async () => {
     await page.goto(`${BASE}/apps/${scratch}`);

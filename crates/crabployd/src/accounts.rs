@@ -1588,14 +1588,32 @@ pub fn revoke_user_sessions(
 pub fn audit(state: &State, who: &Identity, query: Option<&str>) -> Response<ApiBody> {
     // Developers read the activity feed too (ADR 0035), without where people signed in from.
     let full = who.role >= Role::Admin;
-    let num = |name: &str| -> Option<i64> {
-        query?
-            .split('&')
-            .find_map(|kv| kv.strip_prefix(&format!("{name}="))?.parse().ok())
+    // `?since=<secs ago>&limit=&before=<id>&actor=<user>&app=<app>&kind=apps|access`
+    let params: Vec<(String, String)> = url::form_urlencoded::parse(query.unwrap_or("").as_bytes())
+        .into_owned()
+        .collect();
+    let text = |name: &str| -> Option<String> {
+        params
+            .iter()
+            .find(|(k, v)| k == name && !v.is_empty())
+            .map(|(_, v)| v.clone())
     };
-    let since = num("since").map(|ago| state.now() - ago.max(0));
-    let limit = num("limit").unwrap_or(100).clamp(1, 1000) as usize;
-    match state.store.list_audit(since, limit) {
+    let num = |name: &str| -> Option<i64> { text(name)?.parse().ok() };
+    let kind = match text("kind").as_deref() {
+        None | Some("all") => crate::store::AuditKind::All,
+        Some("apps") => crate::store::AuditKind::Apps,
+        Some("access") => crate::store::AuditKind::Access,
+        Some(other) => return bad(format!("unknown kind {other:?}: use all, apps or access")),
+    };
+    let filter = crate::store::AuditFilter {
+        since: num("since").map(|ago| state.now() - ago.max(0)),
+        before: num("before"),
+        actor: text("actor"),
+        app: text("app"),
+        kind,
+        limit: num("limit").unwrap_or(100).clamp(1, 1000) as usize,
+    };
+    match state.store.list_audit(&filter) {
         Ok(rows) => json(
             StatusCode::OK,
             &AuditResponse {

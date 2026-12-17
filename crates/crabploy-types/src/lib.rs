@@ -1218,6 +1218,16 @@ pub struct UserCreated {
     pub password: bool,
 }
 
+/// `GET /v1/auth/methods` (no token): how people can sign in to this server, so the dashboard's
+/// sign-in screen offers only what works (ADR 0035).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthMethods {
+    pub ok: bool,
+    pub password: bool,
+    /// Google sign-in is set up (`crabployd auth google set`).
+    pub google: bool,
+}
+
 /// `POST /v1/login/device`: start a Google sign-in for the CLI (ADR 0032).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct DeviceStart {
