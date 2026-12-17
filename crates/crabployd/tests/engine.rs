@@ -920,3 +920,43 @@ async fn grouped_services_resolve_each_other_by_service_key() {
     cleanup(&d, &web_app).await;
     cleanup(&d, &db_app).await;
 }
+
+// Two daemons on one Docker host (or two test runs at once): at start a daemon removes leftover
+// app containers that no live deploy owns, but only the ones it made itself.
+#[tokio::test]
+async fn at_start_a_daemon_removes_only_its_own_leftover_containers() {
+    need_docker!();
+    let d = start_daemon().await;
+    let run = |name: &str, server: &str| {
+        let ok = std::process::Command::new("docker")
+            .args(["run", "-d", "--name", name])
+            .args(["--label", "crabploy.kind=app"])
+            .args(["--label", &format!("crabploy.app={name}")])
+            .args(["--label", &format!("crabploy.server={server}")])
+            .args([&busybox_image(), "sleep", "300"])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "could not start {name}");
+    };
+    let exists = |name: &str| {
+        std::process::Command::new("docker")
+            .args(["inspect", name])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let (theirs, mine) = (unique("theirs"), unique("mine"));
+    let _l1 = Leftovers(theirs.clone());
+    let _l2 = Leftovers(mine.clone());
+    run(&theirs, "another-daemon");
+    run(&mine, &d.state.cfg.server_id);
+    let notes = crabployd::engine::restore_on_start(&d.state).await;
+    assert!(
+        exists(&theirs),
+        "another daemon's container was removed: {notes:?}"
+    );
+    assert!(!exists(&mine), "its own leftover stays: {notes:?}");
+}

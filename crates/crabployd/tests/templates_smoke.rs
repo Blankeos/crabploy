@@ -287,7 +287,8 @@ async fn native_templates_deploy_and_answer_http() {
             o.name, o.deployed, o.status, o.note
         );
         outcomes.push(o);
-        // reclaim disk between templates
+        // reclaim disk between templates: only untagged images left by this template's builds
+        // and pulls (`prune` without `-a` never removes a tagged image another run uses)
         let _ = docker(&["image", "prune", "-f"]);
     }
 

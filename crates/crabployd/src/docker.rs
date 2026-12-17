@@ -22,6 +22,9 @@ pub const NETWORK: &str = "crabploy";
 pub const LABEL_APP: &str = "crabploy.app";
 pub const LABEL_DEPLOY: &str = "crabploy.deploy";
 pub const LABEL_KIND: &str = "crabploy.kind";
+/// The id of the daemon that made a container (`server_id` in server.toml): a daemon only
+/// sweeps up containers it made itself.
+pub const LABEL_SERVER: &str = "crabploy.server";
 pub const LABEL_GROUP: &str = "crabploy.group";
 /// Marks short-lived helper containers (backups and restores); they are never apps.
 pub const LABEL_HELPER: &str = "crabploy.helper";

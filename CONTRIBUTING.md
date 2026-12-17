@@ -11,7 +11,13 @@
 
 Run the fast tier on every change and the full tier once before you push a piece of work. CI runs the fast tier on every push and pull request, and the full tier on pull requests, every night and by hand (`.github/workflows/ci.yml`).
 
-The full tier builds in a Docker volume (`crabploy-linux-target` by default). Two runs at once share Docker and step on each other; if you must, give each its own volume with `CRABPLOY_LINUX_TARGET_VOLUME=<name>`, and run one suite at a time.
+The full tier builds in the shared Docker volume `crabploy-linux-target`. Do not give runs volumes of their own (`CRABPLOY_LINUX_TARGET_VOLUME`) on a machine short of disk: each is several GB.
+
+**One real-Docker run at a time per Docker host.** Two runs on one Docker engine (two Linux runs, or a Linux run and `cargo test` on the Mac host) start and stop containers next to each other and make each other fail. So:
+
+- run the real-Docker tests only through `just test-full` / `just test-linux`: `scripts/test-in-linux.sh` takes a lock (`/tmp/crabploy-test-docker.lock`) and waits while another run holds it (up to `CRABPLOY_TEST_LOCK_WAIT` minutes, default 60);
+- every daemon a test starts has its own `server_id`, and the daemon labels the containers it makes with it (`crabploy.server`); its start-up sweep of leftover containers only touches its own, so one run's daemon never removes another run's containers;
+- clean up by your own labels and names (`Leftovers`, `cleanup`), never with a global clean-up by name pattern.
 
 The fast tier's list of daemon test files is in `scripts/test-fast.sh`. A new test file that needs no Docker goes on that list; one that needs Docker stays off it (the fast tier points the daemon's Docker client at nothing, so a test that needs Docker fails there instead of quietly getting slow).
 

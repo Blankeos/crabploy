@@ -14,7 +14,9 @@ use crabploy_types::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::docker::{ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND};
+use crate::docker::{
+    ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND, LABEL_SERVER,
+};
 use crate::state::State;
 use crate::store::{AppRow, DeployRow, StoreError};
 use crate::util::new_deploy_id;
@@ -525,6 +527,9 @@ async fn attempt(
     labels.insert(LABEL_APP.to_owned(), spec.name.clone());
     labels.insert(LABEL_DEPLOY.to_owned(), id.to_owned());
     labels.insert(LABEL_KIND.to_owned(), "app".to_owned());
+    if !state.cfg.server_id.is_empty() {
+        labels.insert(LABEL_SERVER.to_owned(), state.cfg.server_id.clone());
+    }
     if !spec.group.is_empty() {
         labels.insert(LABEL_GROUP.to_owned(), spec.group.clone());
     }
@@ -898,8 +903,23 @@ pub async fn restore_on_start(state: &Arc<State>) -> Vec<String> {
         })
         .collect();
 
-    // Orphans: our containers that no live deploy owns (left by an interrupted deploy).
-    if let Ok(all) = state.docker.list_by_label(LABEL_KIND, Some("app")).await {
+    // Orphans: our containers that no live deploy owns (left by an interrupted deploy). With a
+    // server id, "ours" means made by this daemon: another daemon's containers on the same
+    // Docker host are not touched.
+    let ours = if state.cfg.server_id.is_empty() {
+        state.docker.list_by_label(LABEL_KIND, Some("app")).await
+    } else {
+        state
+            .docker
+            .list_by_label(LABEL_SERVER, Some(&state.cfg.server_id))
+            .await
+            .map(|cs| {
+                cs.into_iter()
+                    .filter(|c| c.labels.get(LABEL_KIND).map(String::as_str) == Some("app"))
+                    .collect()
+            })
+    };
+    if let Ok(all) = ours {
         for c in all {
             let is_live = live.iter().any(|(_, name)| *name == c.name);
             if !is_live {

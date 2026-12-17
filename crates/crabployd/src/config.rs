@@ -45,6 +45,13 @@ pub struct Config {
     /// The server's public IPv4 address. Needed only for generated domains (`domain = "auto"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_ip: Option<std::net::IpAddr>,
+    /// This daemon's id, put on every app container it makes (label `crabploy.server`). At start
+    /// the daemon removes leftover app containers that no live deploy owns; with an id it only
+    /// touches containers carrying its own, so two daemons on one Docker host (or two test runs)
+    /// never remove each other's. `crabployd init` writes one. Empty (servers set up before it
+    /// existed): the sweep covers every Crabploy app container on the host, as before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server_id: String,
     /// The most a build context may weigh once compressed, in megabytes (ADR 0028).
     #[serde(default = "d_build_max_mb")]
     pub build_max_context_mb: u64,

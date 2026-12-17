@@ -19,10 +19,12 @@ pub const KEY: &str = "cb_test_key_for_integration_tests";
 
 pub fn test_config(tls_off_http_port: u16) -> Config {
     let hash = crabployd::auth::hash_key(KEY);
+    // a run of its own: this daemon only ever sweeps up containers it made
+    let run = crabployd::util::random_hex(4);
     let dir = std::env::temp_dir().join(format!("crabploy-it-{}", crabployd::util::random_hex(4)));
     std::fs::create_dir_all(&dir).unwrap();
     toml_config(&format!(
-        "host = \"deploy.test\"\nbootstrap_key_hash = \"{hash}\"\ntls = false\n\
+        "host = \"deploy.test\"\nbootstrap_key_hash = \"{hash}\"\nserver_id = \"test-{run}\"\ntls = false\n\
          http_listen = \"127.0.0.1:{tls_off_http_port}\"\napi_listen = \"127.0.0.1:0\"\n\
          data_dir = \"{}\"\ndrain_secs = 3\nhealth_deadline_secs = 20\n",
         dir.display()

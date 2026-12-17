@@ -62,6 +62,7 @@ fn init(args: &[String]) -> Result<(), String> {
     ))
     .map_err(|e| e.to_string())?;
     cfg.acme_email = flag(args, "--email");
+    cfg.server_id = crabployd::util::random_hex(8);
     if let Some(d) = flag(args, "--data-dir") {
         cfg.data_dir = d.into();
     }
