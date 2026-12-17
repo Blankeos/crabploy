@@ -134,6 +134,7 @@ pub async fn dispatch(
         Route::Deploys { app } => deploys(&state, &app),
         Route::Deploy { app } => deploy(state, &app, req).await,
         Route::Rollback { app } => rollback(state, &app, req).await,
+        Route::Restart { app } => restart(state, &app).await,
         Route::Context { app, id } => {
             let q = req.uri().query().map(str::to_owned);
             crate::build::upload_part(&state, &app, &id, q.as_deref(), req).await
@@ -198,6 +199,10 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
         .into_iter()
         .map(|(i, deploy, health)| {
             let app = &apps[i];
+            let needs = deploy
+                .as_ref()
+                .map(|d| crate::envs::needs(state, d).to_owned())
+                .unwrap_or_default();
             AppStatus {
                 name: app.spec.name.clone(),
                 kind: app.kind.clone(),
@@ -215,6 +220,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 preview: app.spec.preview.clone(),
                 expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
                 ports: app.spec.ports.clone(),
+                needs,
                 build: building
                     .get(&app.spec.name)
                     .map(|s| (*s).to_owned())
@@ -349,10 +355,18 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
         .map(|b| b.args.keys().cloned().collect())
         .unwrap_or_default();
     let builds = body.build.is_some();
+    let merged = match engine::merge_envs(&state, &body.app, body.env) {
+        Ok(m) => m,
+        Err(e) => return error_for(e),
+    };
     let input = DeployInput {
         image_ref: image_ref(&body.app.image, &body.tag),
         spec: body.app,
-        env: body.env,
+        env: merged.env,
+        sent_env: merged.sent_env,
+        runtime_rev: merged.runtime_rev,
+        build_rev: merged.build_rev,
+        server_build_env: merged.server_build_env,
         registry: body.registry,
         pull: PullMode::Always,
         build: body.build,
@@ -388,6 +402,20 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
             }
         }
         result
+    })
+}
+
+/// `POST /v1/apps/{app}/restart`: a new version of the same image with the current server envs,
+/// through the usual health-checked swap.
+async fn restart(state: Arc<State>, app: &str) -> Response<ApiBody> {
+    match state.store.get_app(app) {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    }
+    let app = app.to_owned();
+    stream_job(state, move |state, tx| async move {
+        engine::run_restart(&state, &app, &tx).await
     })
 }
 

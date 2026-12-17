@@ -11,6 +11,8 @@ mod ports;
 pub use ports::*;
 mod roles;
 pub use roles::*;
+mod envs;
+pub use envs::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -938,6 +940,9 @@ pub struct AppStatus {
     /// `building` or `queued` while the server builds this service's image (ADR 0028).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub build: String,
+    /// `restart` or `rebuild`: its server envs changed since this version started (ADR 0029).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub needs: String,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.

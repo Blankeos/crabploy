@@ -129,12 +129,22 @@ pub fn write_state_tar(
     db_copy: &Path,
     data_dir: &Path,
     config_text: &str,
+    master_key_text: &str,
 ) -> Result<(), String> {
     let mut b = tar::Builder::new(w);
     b.append_path_with_name(db_copy, "crabploy.db")
         .map_err(|e| format!("{}: {e}", db_copy.display()))?;
     add_dir_if_exists(&mut b, "certs", &data_dir.join("certs"))?;
     add_dir_if_exists(&mut b, "acme", &data_dir.join("acme"))?;
+    // The key that seals environment values (ADR 0029). It travels inside the age-encrypted
+    // archive, so whoever can open the backup can read the values: protect the identity.
+    let mut kh = tar::Header::new_gnu();
+    kh.set_size(master_key_text.len() as u64);
+    kh.set_mode(0o600);
+    kh.set_mtime(now_secs() as u64);
+    kh.set_cksum();
+    b.append_data(&mut kh, "master.key", master_key_text.as_bytes())
+        .map_err(|e| e.to_string())?;
     let mut h = tar::Header::new_gnu();
     h.set_size(config_text.len() as u64);
     h.set_mode(0o600);
@@ -163,10 +173,11 @@ async fn backup_state(
         state.cfg.to_file_text(),
         cfg.recipients.clone(),
     );
+    let key_text = state.store.master_key_text();
     let (dc, e2) = (db_copy.clone(), enc.clone());
     blocking(move || {
         crypto::encrypt_with(&e2, &recipients, |w| {
-            write_state_tar(w, &dc, &data_dir, &text)
+            write_state_tar(w, &dc, &data_dir, &text, &key_text)
         })
     })
     .await?;
@@ -646,7 +657,7 @@ pub async fn probe(cfg: &BackupConfig) -> Result<(), String> {
 
 fn check_state_tar(r: &mut dyn Read) -> Result<String, String> {
     let mut ar = tar::Archive::new(r);
-    let (mut db, mut count) = (false, 0);
+    let (mut db, mut count, mut key) = (false, 0, false);
     for e in ar.entries().map_err(|e| e.to_string())? {
         let mut e = e.map_err(|e| e.to_string())?;
         count += 1;
@@ -663,13 +674,19 @@ fn check_state_tar(r: &mut dyn Read) -> Result<String, String> {
             }
             db = true;
         }
+        if path == "master.key" {
+            key = true;
+        }
         // read the rest so the whole stream is authenticated
         std::io::copy(&mut e, &mut std::io::sink()).map_err(|e| e.to_string())?;
     }
     if !db {
         return Err("the archive has no crabploy.db".into());
     }
-    Ok(format!("{count} entries, database present"))
+    Ok(format!(
+        "{count} entries, database present{}",
+        if key { ", master key present" } else { "" }
+    ))
 }
 
 fn check_data_tar(r: &mut dyn Read, engine: &str) -> Result<String, String> {
@@ -908,6 +925,10 @@ async fn bring_up(state: &Arc<State>, row: &AppRow) -> Result<String, String> {
         spec: dep.spec.clone(),
         image_ref: dep.image.clone(),
         env: dep.env.clone(),
+        sent_env: dep.sent_env.clone(),
+        runtime_rev: dep.runtime_rev,
+        build_rev: dep.build_rev,
+        server_build_env: BTreeMap::new(),
         registry: None,
         pull: PullMode::IfMissing,
         build: None,
@@ -1121,6 +1142,7 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
         "crabploy.db",
         "crabploy.db-wal",
         "crabploy.db-shm",
+        "master.key",
         "certs",
         "acme",
     ] {
@@ -1163,6 +1185,10 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600));
+        let key = data_dir.join("master.key");
+        if key.exists() {
+            let _ = std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600));
+        }
         let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
     }
     // the database must open and pass its own check
@@ -1313,11 +1339,33 @@ mod tests {
         // a real database with one row
         let store = Store::open(&data.join("crabploy.db")).unwrap();
         store.meta_set("marker", "kept").unwrap();
+        // a server env and a deploy environment, sealed with this server's master key
+        store
+            .env_change(
+                "shop",
+                &[(
+                    "API_URL".into(),
+                    "https://api.example.com".into(),
+                    crabploy_types::EnvScope::Runtime,
+                    crabploy_types::EnvTarget::Preview,
+                )],
+                &[],
+                "carlo",
+                1,
+            )
+            .unwrap();
         let snap = dir.join("snap.db");
         store.snapshot_to(&snap).unwrap();
         let plain = dir.join("state.tar");
         let mut f = std::fs::File::create(&plain).unwrap();
-        write_state_tar(&mut f, &snap, &data, "host = \"old.example.com\"\n").unwrap();
+        write_state_tar(
+            &mut f,
+            &snap,
+            &data,
+            "host = \"old.example.com\"\n",
+            &store.master_key_text(),
+        )
+        .unwrap();
         drop(f);
 
         // the target already holds a different state: it is moved aside, not destroyed
@@ -1332,6 +1380,17 @@ mod tests {
         assert_eq!(
             restored.meta_get("marker").unwrap().as_deref(),
             Some("kept")
+        );
+        // the fresh server had made its own master key; the archive's replaced it, so the
+        // restored values still open
+        assert_eq!(
+            restored
+                .env_get("shop", "API_URL", crabploy_types::EnvTarget::Preview)
+                .unwrap()
+                .map(|(_, v)| v)
+                .as_deref(),
+            Some("https://api.example.com"),
+            "server envs survive a restore on a fresh server"
         );
         assert_eq!(
             std::fs::read_to_string(target.join("certs/a.example.com.pem")).unwrap(),

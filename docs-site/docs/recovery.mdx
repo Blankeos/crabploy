@@ -9,7 +9,7 @@ The server is the source of truth for what runs on it. To survive losing it, the
 
 | What | How |
 | --- | --- |
-| **Server state**: accounts, API-key hashes, app definitions with their environment and deploy history, shipped files, audit log, certificates | A consistent copy of the daemon's database, every day |
+| **Server state**: accounts, API-key hashes, app definitions with their environment and deploy history, [server envs](/server-envs) and the `master.key` that opens them, shipped files, audit log, certificates | A consistent copy of the daemon's database, every day |
 | **A service's data**, declared in its `crabploy.toml` | `pg_dump` for Postgres, or a tar of one named volume |
 
 Everything is encrypted with [age](https://age-encryption.org) before it leaves the server. The server holds only the **public** key: it can write backups and cannot read them. Previews are never backed up.

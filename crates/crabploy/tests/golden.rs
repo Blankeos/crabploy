@@ -444,9 +444,15 @@ async fn env_forwarding_sends_only_the_named_variables() {
     .unwrap();
     assert_eq!(r.code, 2);
     assert!(r.stdout.contains("NEEDED"), "{}", r.stdout);
+    // the only thing it may do is ask which names the server holds (a read); no deploy goes out
     assert!(
-        seen2.requests.lock().unwrap().is_empty(),
-        "nothing may be sent when a required variable is missing"
+        seen2
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r.0 == "GET" && r.1.ends_with("/envs")),
+        "nothing may be deployed when a required variable is missing"
     );
 }
 

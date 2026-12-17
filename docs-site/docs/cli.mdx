@@ -123,6 +123,7 @@ Ship an app, look at it, roll it back, and remove it.
 - [`status`](#status): Show what runs on the server.
 - [`rollback`](#rollback): Go back to the previous (or a chosen) version through the same health-checked swap.
 - [`logs`](#logs): Show an app's logs.
+- [`restart`](#restart): Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
 - [`destroy`](#destroy): Remove an app and its containers.
 - [`cleanup`](#cleanup): Remove the previews that have expired.
 
@@ -142,6 +143,7 @@ crabploy deploy [OPTIONS]
 - `--preview <LABEL>`: Deploy a separate, temporary copy of the app under this label (for example pr-42): its own containers, volumes and host (pr-42.&lt;domain&gt;). It is deleted after `--ttl`.
 - `--ttl <DURATION>`: How long a preview lives after its last deploy: 90s, 30m, 12h or 7d (default 7d).
 - `--no-cache`: For a service that builds on the server: build without the layer cache.
+- `--env <KEY=value>`: A value for this deploy only, as KEY=value (repeat for several). It wins over a server env of the same name and is kept only with this deploy: a preview's overrides go away with it.
 
 #### status
 
@@ -190,6 +192,23 @@ crabploy logs [OPTIONS] <APP>
 - `--lines <LINES>`: How many recent lines to show first. Default: `100`.
 - `--build`: Show the log of the app's last build on the server instead of its running logs.
 
+#### restart
+
+Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
+
+```sh
+crabploy restart [OPTIONS] <APP>
+```
+
+**Arguments**
+
+- `<APP>`.
+
+**Options**
+
+- `-s, --service <SERVICE>`: Only this service of a multi-service app.
+- `--preview <LABEL>`: Restart this preview deployment (for example pr-4) instead of production.
+
 #### destroy
 
 Remove an app and its containers. Protected apps refuse without `--force-protected`.
@@ -233,11 +252,11 @@ Prepare the environment a crabploy.toml needs (the `.env` next to it).
 crabploy env [OPTIONS] <COMMAND>
 ```
 
-**Subcommands:** [`init`](#env-init)
+**Subcommands:** [`init`](#env-init), [`ls`](#env-ls), [`get`](#env-get), [`set`](#env-set), [`rm`](#env-rm), [`edit`](#env-edit), [`pull`](#env-pull), [`push`](#env-push)
 
 ##### env init
 
-Write `.env` from `vars.toml`: your inputs as given, secrets generated once and kept.
+Write a local `.env` for a template from its `vars.toml`: your inputs as given, secrets generated once and kept. (The other `env` commands work on the server.).
 
 ```sh
 crabploy env init [OPTIONS]
@@ -247,6 +266,134 @@ crabploy env init [OPTIONS]
 
 - `-f, --file <FILE>`: The app definition file; `vars.toml` and `.env` live next to it. Default: `crabploy.toml`.
 - `--set <NAME=value>`: An input, as NAME=value. Repeat for several (for example `--set` DOMAIN=cms.example.com).
+
+##### env ls
+
+List the server envs of this app: names and scope, never values (`--reveal` shows values if your role may read them).
+
+```sh
+crabploy env ls [OPTIONS]
+```
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--reveal`: Also show the values. Needs the Admin or Owner role.
+
+##### env get
+
+Print one server env's value (Admin or Owner).
+
+```sh
+crabploy env get [OPTIONS] <KEY>
+```
+
+**Arguments**
+
+- `<KEY>`.
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+
+##### env set
+
+Set server envs: `KEY=value` (several allowed), or `KEY -` to read the value from standard input so it stays out of your shell history.
+
+```sh
+crabploy env set [OPTIONS] <PAIRS>...
+```
+
+**Arguments**
+
+- `<PAIRS>`: `KEY=value` pairs, or one `KEY` followed by `-`.
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--build`: Build scope: passed as a build argument and baked into the image. Names starting NEXT_PUBLIC_, VITE_ or PUBLIC_ default to it.
+- `--runtime`: Runtime scope: injected when the container starts (the default for other names).
+- `--apply`: Restart the app at once so it picks up a runtime change.
+
+##### env rm
+
+Remove server envs.
+
+```sh
+crabploy env rm [OPTIONS] <KEYS>...
+```
+
+**Arguments**
+
+- `<KEYS>`.
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--apply`.
+
+##### env edit
+
+Edit the server envs in $EDITOR on a private temporary file, then show what changed (values masked) and apply it.
+
+```sh
+crabploy env edit [OPTIONS]
+```
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--apply`.
+
+##### env pull
+
+Write the server envs as a dotenv file: to standard output, or to `--out` (refuses to overwrite without `--force`).
+
+```sh
+crabploy env pull [OPTIONS]
+```
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--out <FILE>`: A file to write, for example .env.
+- `--force`.
+
+##### env push
+
+Set many server envs from a dotenv file (`--from` FILE, or standard input).
+
+```sh
+crabploy env push [OPTIONS]
+```
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--from <FILE>`.
+- `--prune`: Also remove server envs that are not in the file (asks first).
+- `--apply`.
 
 ### Accounts and keys
 

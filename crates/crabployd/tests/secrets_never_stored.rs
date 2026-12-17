@@ -229,7 +229,14 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
     let snap = dir.join("snapshot.db");
     state.store.snapshot_to(&snap).unwrap();
     let mut tar = Vec::new();
-    crabployd::backup::write_state_tar(&mut tar, &snap, &dir, &cfg.to_file_text()).unwrap();
+    crabployd::backup::write_state_tar(
+        &mut tar,
+        &snap,
+        &dir,
+        &cfg.to_file_text(),
+        &state.store.master_key_text(),
+    )
+    .unwrap();
     let mut files = store_files(&db);
     files.push(("snapshot".into(), std::fs::read(&snap).unwrap()));
     files.push(("state archive (tar)".into(), tar));

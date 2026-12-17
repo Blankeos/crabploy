@@ -9,6 +9,7 @@ pub mod backup_cmd;
 pub mod cfg;
 pub mod cli;
 pub mod context;
+pub mod envs;
 #[cfg(test)]
 mod expansion_tests;
 pub mod http;

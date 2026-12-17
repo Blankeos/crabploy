@@ -36,6 +36,7 @@
         { "label": "Commands", "path": "/commands", "icon": "code" },
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },
         { "label": "Environment variables", "path": "/env", "icon": "settings" },
+        { "label": "Manage envs on the server", "path": "/server-envs", "icon": "terminal" },
         { "label": "Login and API keys", "path": "/access", "icon": "settings" },
         { "label": "Roles and access", "path": "/roles", "icon": "settings" },
         { "label": "One CLI, many servers", "path": "/servers", "icon": "terminal" },

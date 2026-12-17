@@ -306,6 +306,9 @@ pub struct PlannedService {
     pub env: BTreeMap<String, String>,
     /// Names listed in the schema file but not set: skipped.
     pub env_not_set: Vec<String>,
+    /// Names listed in `env = [...]` with no value here. The server may hold a value for them
+    /// (a server env); `crabploy deploy` asks before calling them missing.
+    pub env_names_unset: Vec<String>,
     /// Set when the service builds on the server: what to pack and upload (ADR 0028).
     pub build: Option<BuildPlan>,
 }
@@ -636,7 +639,8 @@ fn plan_service(
             _ => volumes.push(v.clone()),
         }
     }
-    let (values, req, optional) = collect_env(&sf.env, sf.env_names_from.as_deref(), base, lookup)?;
+    let (values, req, optional, named_unset) =
+        collect_env(&sf.env, sf.env_names_from.as_deref(), base, lookup)?;
     merge_missing(&mut miss, req);
     merge_missing(missing, miss);
 
@@ -702,6 +706,7 @@ fn plan_service(
         tag,
         env: values,
         env_not_set: optional,
+        env_names_unset: named_unset,
         build: build_plan,
     })
 }
@@ -874,8 +879,18 @@ pub fn collect_env(
     names_from: Option<&str>,
     base_dir: &Path,
     lookup: &dyn Fn(&str) -> Option<String>,
-) -> Result<(BTreeMap<String, String>, Vec<String>, Vec<String>), String> {
+) -> Result<
+    (
+        BTreeMap<String, String>,
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+    ),
+    String,
+> {
     let mut values = BTreeMap::new();
+    // names listed in `env = [...]` that have no value here: the server may hold one
+    let mut named_unset = Vec::new();
     let mut missing_required = Vec::new();
     let mut missing_optional = Vec::new();
     let mut explicit: Vec<String> = Vec::new();
@@ -887,7 +902,10 @@ pub fn collect_env(
                     Some(v) => {
                         values.insert(name.clone(), v);
                     }
-                    None => missing_required.push(name.clone()),
+                    None => {
+                        missing_required.push(name.clone());
+                        named_unset.push(name.clone());
+                    }
                 }
             }
         }
@@ -916,7 +934,7 @@ pub fn collect_env(
             }
         }
     }
-    Ok((values, missing_required, missing_optional))
+    Ok((values, missing_required, missing_optional, named_unset))
 }
 
 #[cfg(test)]

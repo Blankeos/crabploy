@@ -36,6 +36,10 @@ pub async fn destroy_app(state: &Arc<State>, row: &AppRow) -> Result<(), String>
             let _ = state.docker.remove(&c.id).await;
         }
     }
+    // an app's own server envs go with it; a preview only borrowed its parent's
+    if row.spec.preview.is_empty() {
+        let _ = state.store.env_delete_app(app);
+    }
     // the images the server built for it, and the log of its last build
     crate::build::remove_all(state, app).await;
     // volumes go with the app: this and `cleanup` are the only places that remove them

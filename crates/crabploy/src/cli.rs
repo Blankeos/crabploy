@@ -108,6 +108,16 @@ pub enum Command {
         /// Only this app.
         app: Option<String>,
     },
+    /// Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
+    Restart {
+        app: String,
+        /// Only this service of a multi-service app.
+        #[arg(long, short = 's')]
+        service: Option<String>,
+        /// Restart this preview deployment (for example pr-4) instead of production.
+        #[arg(long, value_name = "LABEL")]
+        preview: Option<String>,
+    },
     /// Go back to the previous (or a chosen) version through the same health-checked swap.
     Rollback {
         /// The app to roll back.
@@ -408,7 +418,7 @@ pub enum ContextAction {
 
 #[derive(Subcommand)]
 pub enum EnvAction {
-    /// Write `.env` from `vars.toml`: your inputs as given, secrets generated once and kept.
+    /// Write a local `.env` for a template from its `vars.toml`: your inputs as given, secrets generated once and kept. (The other `env` commands work on the server.)
     Init {
         /// The app definition file; `vars.toml` and `.env` live next to it.
         #[arg(long, short = 'f', default_value = "crabploy.toml")]
@@ -417,6 +427,94 @@ pub enum EnvAction {
         #[arg(long = "set", value_name = "NAME=value")]
         set: Vec<String>,
     },
+    /// List the server envs of this app: names and scope, never values (--reveal shows values if your role may read them).
+    Ls {
+        #[command(flatten)]
+        target: EnvApp,
+        /// Also show the values. Needs the Admin or Owner role.
+        #[arg(long)]
+        reveal: bool,
+    },
+    /// Print one server env's value (Admin or Owner).
+    Get {
+        key: String,
+        #[command(flatten)]
+        target: EnvApp,
+    },
+    /// Set server envs: `KEY=value` (several allowed), or `KEY -` to read the value from standard input so it stays out of your shell history.
+    Set {
+        /// `KEY=value` pairs, or one `KEY` followed by `-`.
+        #[arg(required = true)]
+        pairs: Vec<String>,
+        #[command(flatten)]
+        target: EnvApp,
+        /// Build scope: passed as a build argument and baked into the image. Names starting NEXT_PUBLIC_, VITE_ or PUBLIC_ default to it.
+        #[arg(long, conflicts_with = "runtime")]
+        build: bool,
+        /// Runtime scope: injected when the container starts (the default for other names).
+        #[arg(long)]
+        runtime: bool,
+        /// Restart the app at once so it picks up a runtime change.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Remove server envs.
+    Rm {
+        #[arg(required = true)]
+        keys: Vec<String>,
+        #[command(flatten)]
+        target: EnvApp,
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Edit the server envs in $EDITOR on a private temporary file, then show what changed (values masked) and apply it.
+    Edit {
+        #[command(flatten)]
+        target: EnvApp,
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Write the server envs as a dotenv file: to standard output, or to --out (refuses to overwrite without --force).
+    Pull {
+        #[command(flatten)]
+        target: EnvApp,
+        /// A file to write, for example .env.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Set many server envs from a dotenv file (--from FILE, or standard input).
+    Push {
+        #[command(flatten)]
+        target: EnvApp,
+        #[arg(long, value_name = "FILE")]
+        from: Option<PathBuf>,
+        /// Also remove server envs that are not in the file (asks first).
+        #[arg(long)]
+        prune: bool,
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+/// Which app the server envs belong to: the one in crabploy.toml, or --app.
+#[derive(Args, Clone)]
+pub struct EnvApp {
+    /// The app definition file (for the app name).
+    #[arg(long, short = 'f', default_value = "crabploy.toml", global = false)]
+    pub file: PathBuf,
+    /// The app, instead of reading crabploy.toml.
+    #[arg(long)]
+    pub app: Option<String>,
+    /// A service of a multi-service app (its envs are kept per service).
+    #[arg(long, short = 's')]
+    pub service: Option<String>,
+    /// Which deployments: production, preview or all (the default for new values). Repeat it to
+    /// name both: `--target production --target preview` is `all`. A name can exist once per
+    /// target; for a deploy the value for its own target wins over the one for `all`.
+    #[arg(long = "target", alias = "for", value_name = "TARGET")]
+    pub targets: Vec<String>,
 }
 
 #[derive(Args)]
@@ -441,6 +539,10 @@ pub struct DeployArgs {
     /// For a service that builds on the server: build without the layer cache.
     #[arg(long)]
     pub no_cache: bool,
+    /// A value for this deploy only, as KEY=value (repeat for several). It wins over a server env
+    /// of the same name and is kept only with this deploy: a preview's overrides go away with it.
+    #[arg(long = "env", value_name = "KEY=value")]
+    pub env_overrides: Vec<String>,
 }
 
 /// Parse `args` (including the program name) and run. Returns the process exit code.
@@ -481,7 +583,9 @@ pub async fn run(args: Vec<String>) -> i32 {
             ContextAction::Ls => profiles(&out, &store),
             ContextAction::Use { name } => use_profile(&out, &store, name),
         },
-        Command::Env { action } => env_cmd(&out, action),
+        Command::Env {
+            action: action @ EnvAction::Init { .. },
+        } => env_cmd(&out, action),
         Command::Backup { action } => crate::backup_cmd::backup(&cli, &out, &store, action).await,
         Command::Restore(a) => crate::backup_cmd::restore(&cli, &out, &store, a).await,
         _ => with_api(&cli, &out, &store).await,
@@ -518,6 +622,12 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
     match &cli.command {
         Command::Deploy(a) => deploy(out, &api, a, app_file.expect("loaded above")).await,
         Command::Status { app } => status(out, &api, &target.name, app.as_deref()).await,
+        Command::Restart {
+            app,
+            service,
+            preview,
+        } => crate::envs::restart(out, &api, app, service.as_deref(), preview.as_deref()).await,
+        Command::Env { action } => crate::envs::run(out, &api, cli, action).await,
         Command::Rollback { app, to } => rollback(out, &api, app, to.clone()).await,
         Command::Logs {
             app,
@@ -549,15 +659,14 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Use { .. }
         | Command::Context { .. }
         | Command::Backup { .. }
-        | Command::Restore(_)
-        | Command::Env { .. } => {
+        | Command::Restore(_) => {
             unreachable!("handled before")
         }
     }
 }
 
 /// Print an API error and return its exit code.
-fn api_failure(out: &Out, e: ApiError) -> i32 {
+pub(crate) fn api_failure(out: &Out, e: ApiError) -> i32 {
     match e {
         ApiError::Unreachable(m) => out.fail(
             "unreachable",
@@ -647,7 +756,7 @@ impl Cli {
 
 /// Run a streaming job (deploy or rollback). Prints as it goes and returns the exit code and,
 /// on success, the daemon's final line.
-async fn run_stream(
+pub(crate) async fn run_stream(
     out: &Out,
     api: &Api,
     path: &str,
@@ -794,10 +903,44 @@ fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<Plan, i32> {
             .into_preview(&label, ttl)
             .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
     }
-    if !plan.missing.is_empty() {
-        return Err(fail_missing(out, &a.file, &plan.missing));
-    }
     Ok(plan)
+}
+
+/// A name in `env = [...]` that has no value on this machine may still have one on the server
+/// (a server env). Ask the server which names it holds for each service, and stop calling those
+/// missing. A value sent with the deploy always wins over the server's; this only keeps the
+/// deploy from refusing to start for a name the server can fill in.
+async fn satisfy_from_server(api: &Api, plan: &mut Plan) {
+    let mut originally: Vec<String> = Vec::new();
+    for svc in &mut plan.services {
+        if svc.env_names_unset.is_empty() {
+            continue;
+        }
+        for n in &svc.env_names_unset {
+            if !originally.contains(n) {
+                originally.push(n.clone());
+            }
+        }
+        let source = crabploy_types::env_source_name(&svc.spec);
+        if let Ok(r) = api
+            .json::<crabploy_types::EnvListResponse>(
+                Method::GET,
+                &format!("/v1/apps/{source}/envs"),
+                None::<&()>,
+            )
+            .await
+        {
+            let have: Vec<String> = r.envs.into_iter().map(|e| e.key).collect();
+            svc.env_names_unset.retain(|n| !have.contains(n));
+        }
+    }
+    let still: Vec<String> = plan
+        .services
+        .iter()
+        .flat_map(|s| s.env_names_unset.clone())
+        .collect();
+    plan.missing
+        .retain(|m| !originally.contains(m) || still.contains(m));
 }
 
 /// Pack a service's build directory and upload it in pieces. Returns the id the deploy refers
@@ -885,10 +1028,36 @@ async fn upload_context(
 }
 
 async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
-    let plan = match plan_for(out, a, &file) {
+    let mut plan = match plan_for(out, a, &file) {
         Ok(p) => p,
         Err(code) => return code,
     };
+    // `--env KEY=value`: values for this deploy only. They are sent like any value from the
+    // environment, so they win over a server env of the same name and are kept only with this
+    // deploy (a preview's overrides go away with the preview).
+    for kv in &a.env_overrides {
+        match kv.split_once('=') {
+            Some((k, v)) if crabploy_types::validate_env_key(k).is_ok() => {
+                for svc in &mut plan.services {
+                    svc.env.insert(k.to_owned(), v.to_owned());
+                }
+                plan.missing.retain(|m| m != k);
+            }
+            _ => {
+                return out.fail(
+                    "usage",
+                    format!("--env expects KEY=value, got {kv:?}"),
+                    None,
+                )
+            }
+        }
+    }
+    if !a.dry_run {
+        satisfy_from_server(api, &mut plan).await;
+    }
+    if !plan.missing.is_empty() {
+        return fail_missing(out, &a.file, &plan.missing);
+    }
     for svc in &plan.services {
         if !svc.env_not_set.is_empty() && !out.json {
             eprintln!(
@@ -1138,6 +1307,17 @@ async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> 
                     "waiting to build"
                 } else {
                     "building"
+                }
+            );
+        }
+        if !a.needs.is_empty() {
+            println!(
+                "{indent}  {} needed: its server envs changed ({})",
+                a.needs,
+                if a.needs == "rebuild" {
+                    "`crabploy deploy` rebuilds it"
+                } else {
+                    "`crabploy restart` applies them"
                 }
             );
         }
@@ -1401,7 +1581,9 @@ fn shell_quote(v: &str) -> String {
 }
 
 fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
-    let EnvAction::Init { file, set } = action;
+    let EnvAction::Init { file, set } = action else {
+        unreachable!("only `env init` is local");
+    };
     let dir = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

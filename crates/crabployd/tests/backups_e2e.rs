@@ -466,6 +466,21 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
         ])
         .0
     );
+    // a server env, sealed with this server's master key: it must open again after the rebuild
+    let (code, out, err) = env
+        .go(
+            None,
+            vec![
+                "env",
+                "set",
+                "--app",
+                &app,
+                "SECRET_SAUCE=hunter2-sealed-value",
+                "--json",
+            ],
+        )
+        .await;
+    assert_eq!(code, 0, "{out}\n{err}");
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let (code, out, err) = env.go(None, vec!["backup", "now", "--json"]).await;
     assert_eq!(code, 0, "{out}\n{err}");
@@ -536,6 +551,19 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
     let (code, out, err) = env.go(Some(&ci_key), vec!["status", "--json"]).await;
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(out.contains(&app), "the app definition came back: {out}");
+    // the master key came back inside the backup, so the sealed value opens on the new server
+    let (code, out, err) = env
+        .go(
+            Some(&ci_key),
+            vec!["env", "get", "--app", &app, "SECRET_SAUCE"],
+        )
+        .await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(
+        out.trim(),
+        "hunter2-sealed-value",
+        "server envs survive the rebuild"
+    );
     assert!(
         container(&app).is_empty(),
         "no container yet: the server is new"
@@ -544,7 +572,9 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
     // the whole server: databases start first, their data goes back, then everything else
     let (code, out, err) = env
         .go(
-            Some(&ci_key),
+            // restoring is Owner-only (ADR 0030): the bootstrap key is the Owner while no account
+            // exists, which is the case here, so no token is passed (the harness supplies it)
+            None,
             vec![
                 "restore",
                 "--all",

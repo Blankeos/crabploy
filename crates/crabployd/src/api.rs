@@ -17,6 +17,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use tokio::net::TcpListener;
 
 use crate::accounts::{self, PeerIp};
+use crate::envs;
 use crate::state::State;
 
 pub type ApiBody = BoxBody<Bytes, Infallible>;
@@ -89,6 +90,10 @@ pub enum Route {
     Deploys { app: String },
     Deploy { app: String },
     Rollback { app: String },
+    Restart { app: String },
+    EnvList { app: String },
+    EnvChange { app: String },
+    EnvOne { app: String, key: String },
     Context { app: String, id: String },
     Logs { app: String },
     Destroy { app: String },
@@ -135,6 +140,19 @@ pub fn route(method: &Method, path: &str) -> Route {
         },
         (["apps", app, "rollback"], &Method::POST) => Route::Rollback {
             app: app.to_string(),
+        },
+        (["apps", app, "restart"], &Method::POST) => Route::Restart {
+            app: app.to_string(),
+        },
+        (["apps", app, "envs"], &Method::GET) => Route::EnvList {
+            app: app.to_string(),
+        },
+        (["apps", app, "envs"], &Method::PUT) => Route::EnvChange {
+            app: app.to_string(),
+        },
+        (["apps", app, "envs", key], &Method::GET) => Route::EnvOne {
+            app: app.to_string(),
+            key: key.to_string(),
         },
         (["apps", app, "context", id], &Method::PUT) => Route::Context {
             app: app.to_string(),
@@ -198,6 +216,8 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["jobs", _], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _, "context", _], _)
+        | (["apps", _, "restart" | "envs"], _)
+        | (["apps", _, "envs", _], _)
         | (["apps", _], _)
         | (
             ["users", _]
@@ -219,6 +239,11 @@ fn action_for(route: &Route) -> Option<Action> {
         Route::Status | Route::Deploys { .. } => Some(Action::Status),
         Route::Deploy { .. } | Route::Context { .. } => Some(Action::Deploy),
         Route::Rollback { .. } => Some(Action::Rollback),
+        Route::Restart { .. } => Some(Action::Deploy),
+        // names and scope for everyone; the handler asks for more when values are requested
+        Route::EnvList { .. } => Some(Action::EnvNames),
+        Route::EnvChange { .. } => Some(Action::EnvEdit),
+        Route::EnvOne { .. } => Some(Action::EnvRead),
         Route::Logs { .. } => Some(Action::Logs),
         Route::Cleanup => Some(Action::Previews),
         Route::Destroy { .. } => Some(Action::DestroyApp),
@@ -252,6 +277,7 @@ fn audit_action(route: &Route) -> Option<(&'static str, String)> {
     match route {
         Route::Deploy { app } => Some(("deploy", app.clone())),
         Route::Rollback { app } => Some(("rollback", app.clone())),
+        Route::Restart { app } => Some(("restart", app.clone())),
         Route::Destroy { app } => Some(("destroy", app.clone())),
         Route::BackupsRun => Some(("backup-run", String::new())),
         Route::BackupsVerify => Some(("backup-verify", String::new())),
@@ -351,6 +377,9 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::UserPassword { name } => {
             accounts::set_password(state.clone(), &who, &ip, name, req).await
         }
+        Route::EnvList { app } => envs::list(&state, &who, &ip, app, query.as_deref()),
+        Route::EnvChange { app } => envs::change(state.clone(), &who, &ip, app, req).await,
+        Route::EnvOne { app, key } => envs::get(&state, &who, &ip, app, key, query.as_deref()),
         Route::UserRole { name } => accounts::set_role(state.clone(), &who, &ip, name, req).await,
         Route::OwnerTransfer => accounts::transfer_owner(state.clone(), &who, &ip, req).await,
         Route::Keys if req.method() == Method::GET => accounts::list_keys(&state, query.as_deref()),

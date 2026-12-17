@@ -38,7 +38,16 @@ pub struct DeployInput {
     pub spec: AppSpec,
     /// Full image reference with tag.
     pub image_ref: String,
+    /// What the container runs with: server envs and what the deployer sent, the deployer's
+    /// values winning (see [`merge_envs`]).
     pub env: BTreeMap<String, String>,
+    /// Only what the deployer sent. A restart starts from it.
+    pub sent_env: BTreeMap<String, String>,
+    /// The revisions of the app's server envs this deploy was made with.
+    pub runtime_rev: i64,
+    pub build_rev: i64,
+    /// The server envs of the build scope: build arguments under the ones the deployer sent.
+    pub server_build_env: BTreeMap<String, String>,
     pub registry: Option<RegistryAuth>,
     pub pull: PullMode,
     /// Build the image on the server instead of pulling it (ADR 0028). `None` for a rollback,
@@ -68,6 +77,44 @@ fn store_err(e: StoreError) -> ErrorBody {
         ),
         other => ErrorBody::new(code::INTERNAL, other.to_string()),
     }
+}
+
+/// The environment of a new deploy, from the server envs and what the deployer sent. A value the
+/// deployer sent wins over a server env of the same name, for this deploy only: the server env
+/// stays as it is. Returns the environment to run with (the server's runtime envs under the
+/// deployer's values), the deployer's part alone, the build-scope envs, and the revisions that
+/// were read.
+pub struct MergedEnv {
+    pub env: BTreeMap<String, String>,
+    pub sent_env: BTreeMap<String, String>,
+    pub server_build_env: BTreeMap<String, String>,
+    pub runtime_rev: i64,
+    pub build_rev: i64,
+}
+
+pub fn merge_envs(
+    state: &State,
+    spec: &AppSpec,
+    sent: BTreeMap<String, String>,
+) -> Result<MergedEnv, ErrorBody> {
+    let source = crabploy_types::env_source_name(spec);
+    // production deploys see the production and all-target values, preview deployments the
+    // preview and all-target ones; the target's own value wins over `all`
+    let snap = state
+        .store
+        .env_snapshot(&source, crabploy_types::EnvTarget::of_spec(spec))
+        .map_err(|e| ErrorBody::new(code::INTERNAL, format!("cannot read the server envs: {e}")))?;
+    let mut env = snap.runtime;
+    for (k, v) in &sent {
+        env.insert(k.clone(), v.clone());
+    }
+    Ok(MergedEnv {
+        env,
+        sent_env: sent,
+        server_build_env: snap.build,
+        runtime_rev: snap.runtime_rev,
+        build_rev: snap.build_rev,
+    })
 }
 
 pub fn image_ref(image: &str, tag: &str) -> String {
@@ -164,7 +211,15 @@ pub async fn run_deploy(
     state.store.upsert_app(spec).map_err(store_err)?;
     state
         .store
-        .create_deploy(&id, spec, &input.image_ref, &input.env)
+        .create_deploy_with(
+            &id,
+            spec,
+            &input.image_ref,
+            &input.env,
+            &input.sent_env,
+            input.runtime_rev,
+            input.build_rev,
+        )
         .map_err(store_err)?;
 
     let mut container: Option<String> = None;
@@ -369,13 +424,19 @@ async fn attempt(
                 (Some(t), r)
             }
         };
+        // server envs of the build scope are build arguments too; what the deployer put in
+        // `build_args` wins for this build
+        let mut merged = req.clone();
+        for (k, v) in &input.server_build_env {
+            merged.args.entry(k.clone()).or_insert_with(|| v.clone());
+        }
         crate::build::run(
             state,
             &crate::build::BuildJob {
                 app: &spec.name,
                 deploy_id: id,
                 dockerfile: &dockerfile,
-                request: req,
+                request: &merged,
             },
             tx,
             cancel,
@@ -745,7 +806,62 @@ pub async fn run_rollback(
             spec,
             image_ref: target.image,
             env: target.env,
+            sent_env: target.sent_env,
+            runtime_rev: target.runtime_rev,
+            build_rev: target.build_rev,
+            server_build_env: BTreeMap::new(),
             registry,
+            pull: PullMode::IfMissing,
+            build: None,
+            cancel: None,
+        },
+        tx,
+    )
+    .await
+}
+
+/// Start the same image again with the current server envs: a new deploy, through the same
+/// health-checked swap, so rollback can still go back. The image is not rebuilt, so the build
+/// revision stays what the running version was built with.
+pub async fn run_restart(
+    state: &Arc<State>,
+    app: &str,
+    tx: &Events,
+) -> Result<DeployOk, ErrorBody> {
+    let row = state
+        .store
+        .get_app(app)
+        .map_err(store_err)?
+        .ok_or_else(|| ErrorBody::new(code::NOT_FOUND, format!("no app named {app}")))?;
+    let live = row
+        .live_deploy
+        .as_ref()
+        .and_then(|id| state.store.get_deploy(id).ok().flatten())
+        .ok_or_else(|| {
+            ErrorBody::new(
+                code::NO_PREVIOUS,
+                format!("{app} has no running version to restart"),
+            )
+            .hint("Deploy it first with `crabploy deploy`.")
+        })?;
+    let merged = merge_envs(state, &live.spec, live.sent_env.clone())?;
+    emit(
+        tx,
+        Event::new("restart", "started").message("the same image, with the current server envs"),
+    );
+    let mut spec = live.spec.clone();
+    spec.protected = row.spec.protected;
+    run_deploy(
+        state,
+        DeployInput {
+            spec,
+            image_ref: live.image.clone(),
+            env: merged.env,
+            sent_env: merged.sent_env,
+            runtime_rev: merged.runtime_rev,
+            build_rev: live.build_rev,
+            server_build_env: BTreeMap::new(),
+            registry: None,
             pull: PullMode::IfMissing,
             build: None,
             cancel: None,

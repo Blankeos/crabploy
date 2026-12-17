@@ -18,7 +18,7 @@ Every command and option is in the **[CLI reference](/cli)**. It is generated fr
 - **`deploy`**: ship the app in `crabploy.toml`. Add `--preview <label>` for a [preview deployment](/previews).
 - **`status`**, **`logs <app>`**: what runs, and its logs. `logs --build` shows the last build on the server.
 - **`rollback <app>`**: back to the previous version through the same health-checked swap.
-- **`env init`**: write a local `.env` from a template's `vars.toml` (see [Environment variables](/env)).
+- **`env init`**: write a local `.env` from a template's `vars.toml`. **`env ls | get | set | rm | edit | pull | push`** and **`restart <app>`** work on the [server envs](/server-envs).
 - **`backup`**, **`restore`**: encrypted backups off the server, and getting data back (see [Backups and recovery](/recovery)).
 - **`user`**, **`key`**, **`session`**: accounts, API keys and login sessions. Roles (Owner, Admin, Developer) are on [Roles and access](/roles): `user add NAME --role developer|admin`, `user set-role`, `user transfer-owner`, `key add --role`.
 

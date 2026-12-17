@@ -8,7 +8,7 @@ The server is the source of truth (0003), so losing the server means losing the 
 
 ## Decision
 **What is backed up**
-- 🧾 **Server state snapshot:** a consistent copy of the daemon's SQLite store (apps, deploy history with specs and environment, shipped files, accounts, password and token hashes, audit log, settings), the ACME account and the issued certificates, and `server.toml`. One archive.
+- 🧾 **Server state snapshot:** a consistent copy of the daemon's SQLite store (apps, deploy history with specs and environment, shipped files, accounts, password and token hashes, audit log, settings), the ACME account and the issued certificates, and `server.toml`. One archive. (ADR 0029 adds `master.key`, the key that seals environment values, to this archive.)
 - 🗄️ **Application data backups:** per service, declared in the app's `crabploy.toml` (`[services.<name>.backup]`). Postgres first (`pg_dump`, custom format). Named volumes can be backed up as a tar of the volume. Other engines add a recipe later.
 
 **How**

@@ -1,6 +1,6 @@
 # 0029. Environment variables: three ways (secrets manager recommended), static vs runtime, server envs
 
-- Status: 🟡 Proposed (2026-12-17). Extends [ADR 0011](0011-env-integration.md); nothing in the "Decision" section is built yet.
+- Status: ✅ Accepted (2026-12-17). Extends [ADR 0011](0011-env-integration.md). Ways 1 and 2 worked before; way 3 (server envs) is built and tested: see "Built" below.
 - Date: 2026-12-17
 
 ## Context
@@ -21,7 +21,7 @@ The first version of this ADR recommended two ways and left the `.env` next to `
 - ❌ **No server-side editing.** There is no `env set`, `env ls` or `env edit`. To change a value you change it where it comes from and deploy again.
 - ❌ **No build/runtime distinction.** Everything is sent as a runtime variable. Build arguments arrive with building on the server (the build-on-the-server ADR).
 
-## Decision (proposed)
+## Decision
 
 ### 1. Three ways, with short names; one is recommended
 | | Name in the docs | What it means | Status |
@@ -75,12 +75,30 @@ crabploy env push < .env             # bulk write
 - ➖ Way 1 (ii) needs the app image to include varlock.
 - ➖ A new `restart` path adds one more kind of deploy (same image, new environment).
 
-## Open questions for Carlo
-1. Is "Server envs" the right short name, or is another word preferred?
-2. Should a name set both in `crabploy.toml` (`[env]` value) and as a server env be an error, or should the file win? Proposed: the file's explicit value wins and `env ls` marks the name as overridden.
-3. Should `build`-scope names that look like secrets be refused (hard error) or only warned about? Proposed: warn only, because name patterns are a guess and a hard error would block legitimate public keys.
-4. Per-service envs in a multi-service app: is a shared project-level set also wanted (variables every service gets)? Proposed: not in the first version.
-5. Where should the master key live for disaster recovery: in the backup archive (proposed above) or only in a secrets manager? This is the question left open in [ADR 0011](0011-env-integration.md).
+## Decisions on the open questions (2026-12-17)
+1. **"Server envs"** is the name. ✅
+2. A **value sent with a deploy wins** over a server env of the same name, **for that deploy only**; the server env is unchanged and `env ls` is not touched. (This replaces the proposal that the file's value wins and the name is marked overridden: the deployer's value, from the shell, a `.env` or `varlock run --`, always wins.) ✅
+3. A **build-scope name that looks like a secret only warns**; it is never refused. ✅
+4. **Per-service** envs only; no shared project-level set in the first version. A multi-service app needs `--service`. ✅
+5. The **decryption key travels inside the encrypted state backup** (`master.key`), so a restore on a fresh server opens the values; the backup guide says that whoever can open the backup can read them. ✅
+6. **Targets: production and preview.** There are two environments, as on Vercel. Every server env has a **target**: `production`, `preview` or `all` (the default). A name can exist once per target. A production deploy uses the `production` and `all` values and a preview deployment the `preview` and `all` values; for a deploy, the value for its own target wins over the one for `all`, and a value sent with the deploy still wins over both. Scope (runtime or build) and target are independent, so a build value can differ between production and preview, and each is rebuilt on its own. Restart-needed and rebuild-needed are tracked per target: a preview-only change never marks production, a production-only change marks only production, and a change for `all` marks both (and every existing preview deployment). Roles are unchanged. ✅
+7. **Developers** see names, scope and targets, not values; **Admins and the Owner** read and edit values; backups and restores are Owner-only ([ADR 0030](0030-roles-owner-admin-developer.md)). ✅
+
+## Built (2026-12-17)
+- **Storage.** Tables `server_envs` (app, name, scope, sealed value, who and when) and `env_revs` (a counter per scope). Values are sealed with XChaCha20-Poly1305, a random 192-bit nonce each, bound to their row (app and name) so a value copied elsewhere does not open. The key is `master.key` next to the database, created owner-only at first start; a damaged key file is an error, never silently replaced. The environment a deploy ran with (`deploys.env_json`, and `env_sent_json` for what the deployer sent) is sealed too; deploys from before are sealed at the next start. Decrypt errors say only that the master key does not match.
+- **Deploy.** For one deploy the container's environment is the app's runtime server envs under the values the deployer sent. Build-scope server envs are build arguments under the deployer's `build_args`, in the server-side build ([ADR 0028](0028-build-on-the-server.md)). Both revisions are recorded with the deploy.
+- **Needs.** `status` and `env ls` show `restart` when the app's runtime revision is newer than the running deploy's, and `rebuild` when the service builds on the server and the build revision is newer. Setting a value to its current text moves nothing. A restart keeps the build revision of the running image.
+- **Restart.** `crabploy restart <app>` (`POST /v1/apps/{app}/restart`) makes a new deploy of the same image with the current server envs and the values the last deploy sent, through the health-checked swap; rollback can still go back.
+- **Names from the server.** A name in `env = [...]` with no local value no longer stops a deploy when the server holds it.
+- **Targets.** `server_envs` is keyed by app, name and target; `env_revs` keeps a runtime and a build counter for production and for preview. A change bumps a target's counter only when what a deploy of that target would SEE changes: a value set to its current text, or a value for `all` that a target-specific row shadows, moves nothing. Each deploy records the counters of its own target. `crabploy env set KEY=value --target production|preview|all` (alias `--for`; both words together mean `all`), `env ls [--target]` with a TARGET column (`prod`, `preview`, `both`; the filter shows the rows that apply to that target), `env get/rm --target` (a name that exists for several targets without `--target` is an error that lists them; `rm` removes exactly the named target's row), `env pull/push --target` (a pulled target file pushes back to the same target and `--prune` only removes within it), and `env edit` shows `# target: all|production|preview` section headers (the file is the diff per target). `crabploy restart <app> --preview pr-N` restarts one preview deployment; `--apply` restarts production and every preview that is behind on a runtime value.
+- **Previews** inherit the envs of the app they copy (the server derives the source from the preview's own names, never from a client field), using the preview and all-target values, and take `crabploy deploy --preview pr-N --env KEY=value`, kept only with that deploy.
+- **API and roles.** `GET/PUT /v1/apps/{app}/envs`, `GET /v1/apps/{app}/envs/{key}`; names need `EnvNames`, values `EnvRead`, changes `EnvEdit` in the one permission table. Reads, sets and removals are audited by name; a value is never in the audit log, logs, errors or `--json` lists.
+- **Backup.** `master.key` is a member of the state archive; restore moves any existing key aside and unpacks the archive's.
+- **Destroy.** Destroying an app deletes its server envs; destroying a preview does not.
+- **CLI.** `env ls | get | set | rm | edit | pull | push`, `restart`, `deploy --env`. `env init` stays local. `env edit` uses a private temporary file (0700 folder, 0600 file), shows a masked diff, and overwrites and removes the file.
+- **Not built:** `env set --preview` (the `--env` flag on `deploy --preview` covers it), key rotation, a shared project-level set, the dashboard screen.
+- **Limits.** 500 names per app, 64 KiB per value, 512 KiB per request.
+- **Tests.** Unit tests for the cipher, the store (sealing on disk, revisions, old rows), the dotenv text and the diff; in-process API tests for roles, audit, limits, scopes, needs, precedence and destroy; an end-to-end test with real Docker (`tests/envs_e2e.rs`).
 
 ## Alternatives considered
 - **Server envs only (Dokploy's model).** Simplest to explain, but it forces secrets onto the server for people who prefer a secrets manager.

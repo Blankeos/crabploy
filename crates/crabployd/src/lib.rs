@@ -11,6 +11,8 @@ pub mod crypto;
 pub mod daemon;
 pub mod docker;
 pub mod engine;
+pub mod envcrypt;
+pub mod envs;
 pub mod previews;
 pub mod routes;
 pub mod s3;

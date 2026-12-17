@@ -6,7 +6,7 @@ The server is the source of truth for what runs on it (ADR 0003). To survive los
 
 | What | How | Object in the bucket |
 | --- | --- | --- |
-| **Server state**: accounts, API-key hashes, app definitions and deploy history (with environment), shipped files, audit log, certificates and the ACME account, `server.toml` | A consistent SQLite copy, packed as a tar | `<prefix>state/<UTC stamp>.tar.age` |
+| **Server state**: accounts, API-key hashes, app definitions and deploy history (with environment), server envs and the `master.key` that seals them, shipped files, audit log, certificates and the ACME account, `server.toml` | A consistent SQLite copy, packed as a tar | `<prefix>state/<UTC stamp>.tar.age` |
 | **A service's data**, declared in its `crabploy.toml` | `pg_dump` (Postgres) or a tar of one named volume | `<prefix>data/<app>/<UTC stamp>.postgres.tar.age` or `.volume.tar.age` |
 
 Everything is encrypted with [age](https://age-encryption.org) before it leaves the server. The server holds only the **public** key, so it can write backups and cannot read them. Previews are never backed up.
@@ -93,3 +93,7 @@ crabploy restore --all -i crabploy-backup-identity.txt --yes
 - **Size:** one object is one signed request, so a single backup is limited to about 5 GB. Multipart upload is not built yet.
 - **Storage keys** are stored in the server's database (inside the encrypted state backups too). A fresh server learns them from the bucket you restore from.
 - **Keys:** keys are classic age x25519 keys, which every age tool can read. Post-quantum age keys are a later option (ADR 0026).
+
+## 🔑 Server envs and the master key
+
+Environment values on the server (server envs, and the environment each deploy ran with) are sealed in the database with a key kept in `master.key` in the data folder. The state backup carries that key **inside the age-encrypted archive**, so `crabployd restore` on a fresh server brings the key back with the database and every value opens. That also means **whoever can open the backup (the age identity) can read the values**: protect the identity like a password. A restore moves any `master.key` the new server had made aside before it unpacks the archive's. A backup made before server envs existed has no key; the new server makes its own.

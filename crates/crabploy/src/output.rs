@@ -89,6 +89,7 @@ impl Out {
             ("health", "ok") => "-> healthy".to_owned(),
             ("swap", "ok") => "-> traffic switched to the new version".to_owned(),
             ("drain", "timeout") => format!("-> old version drained with a warning: {msg}"),
+            ("restart", "started") => format!("-> restarting: {msg}"),
             ("rollback", "started") => format!("-> rolling back {msg}"),
             _ => return,
         };

@@ -89,7 +89,15 @@ pub struct DeployRow {
     /// Full image reference with tag, e.g. `ghcr.io/x/myapp:1.4.2`.
     pub image: String,
     pub spec: AppSpec,
+    /// The environment the container runs with: the server envs of the runtime scope and what the
+    /// deployer sent, the deployer's values winning (ADR 0029).
     pub env: BTreeMap<String, String>,
+    /// Only what the deployer sent with this deploy. A restart starts from it, so values that came
+    /// from `varlock run -- crabploy deploy` are not lost when only the server envs changed.
+    pub sent_env: BTreeMap<String, String>,
+    /// The revisions of the app's server envs this deploy was made with (see `env_revs`).
+    pub runtime_rev: i64,
+    pub build_rev: i64,
     /// `deploying`, `live`, `superseded`, `failed`, `interrupted`.
     pub status: String,
     pub container: Option<String>,
@@ -102,6 +110,48 @@ pub struct DeployRow {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Seals the environment values kept in this database (ADR 0029).
+    cipher: std::sync::Arc<crate::envcrypt::Cipher>,
+}
+
+/// One server env as the store holds it, without its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvRow {
+    pub key: String,
+    pub scope: crabploy_types::EnvScope,
+    pub target: crabploy_types::EnvTarget,
+    pub updated_by: String,
+    pub updated_at: i64,
+}
+
+/// What a change to an app's server envs did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvChanged {
+    /// The rows that were added or given a new value or scope, as `(name, target)`.
+    pub set: Vec<(String, crabploy_types::EnvTarget)>,
+    pub removed: Vec<(String, crabploy_types::EnvTarget)>,
+    /// Whether the environment a deploy of each target sees changed, per scope:
+    /// `(target, runtime_changed, build_changed)` for production and preview.
+    pub effective: Vec<(crabploy_types::EnvTarget, bool, bool)>,
+}
+
+impl EnvChanged {
+    pub fn runtime_changed(&self, t: crabploy_types::EnvTarget) -> bool {
+        self.effective.iter().any(|(x, rt, _)| *x == t && *rt)
+    }
+    pub fn build_changed(&self, t: crabploy_types::EnvTarget) -> bool {
+        self.effective.iter().any(|(x, _, bd)| *x == t && *bd)
+    }
+}
+
+/// The server envs of an app as one deploy sees them, read in one step so the values and the
+/// revisions belong together.
+#[derive(Debug, Clone, Default)]
+pub struct EnvSnapshot {
+    pub runtime: BTreeMap<String, String>,
+    pub build: BTreeMap<String, String>,
+    pub runtime_rev: i64,
+    pub build_rev: i64,
 }
 
 /// Migrations are append-only; `PRAGMA user_version` records how many have run.
@@ -236,6 +286,32 @@ DROP TABLE tokens;
 ALTER TABLE tokens_v2 RENAME TO tokens;
 CREATE INDEX tokens_owner ON tokens(owner);
 ",
+    "
+-- Server envs (ADR 0029): values sealed with the master key (`value_enc` is `enc1:...`), one row
+-- per app, name and target (production, preview or all: the two environments, as on Vercel).
+-- `env_revs` counts the effective changes per target and scope, so a running version knows whether
+-- it is behind: each deploy records the revisions of its own target.
+CREATE TABLE server_envs (
+    app        TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    target     TEXT NOT NULL CHECK (target IN ('production', 'preview', 'all')),
+    scope      TEXT NOT NULL CHECK (scope IN ('runtime', 'build')),
+    value_enc  TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (app, key, target)
+);
+CREATE TABLE env_revs (
+    app                 TEXT PRIMARY KEY,
+    prod_runtime_rev    INTEGER NOT NULL DEFAULT 0,
+    prod_build_rev      INTEGER NOT NULL DEFAULT 0,
+    preview_runtime_rev INTEGER NOT NULL DEFAULT 0,
+    preview_build_rev   INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE deploys ADD COLUMN env_sent_json TEXT NOT NULL DEFAULT '';
+ALTER TABLE deploys ADD COLUMN runtime_rev INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE deploys ADD COLUMN build_rev INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -257,27 +333,56 @@ fn decode_domain(stored: String) -> String {
 }
 
 const DEPLOY_COLS: &str =
-    "id, app, image, spec_json, env_json, status, container, upstream, created_at, live_since, error";
+    "id, app, image, spec_json, env_json, status, container, upstream, created_at, live_since, error, env_sent_json, runtime_rev, build_rev";
 
-fn deploy_from_row(r: &Row) -> rusqlite::Result<DeployRow> {
-    let spec_json: String = r.get(3)?;
-    let env_json: String = r.get(4)?;
-    let bad = |e: serde_json::Error| {
-        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-    };
-    Ok(DeployRow {
-        id: r.get(0)?,
-        app: r.get(1)?,
-        image: r.get(2)?,
-        spec: serde_json::from_str(&spec_json).map_err(bad)?,
-        env: serde_json::from_str(&env_json).map_err(bad)?,
-        status: r.get(5)?,
-        container: r.get(6)?,
-        upstream: r.get(7)?,
-        created_at: r.get(8)?,
-        live_since: r.get(9)?,
-        error: r.get(10)?,
-    })
+/// Maps a `deploys` row. The environment columns hold sealed text (`enc1:...`); rows from before
+/// the server envs existed hold plain JSON until `seal_old_environments` has run.
+fn deploy_mapper(
+    cipher: &crate::envcrypt::Cipher,
+) -> impl Fn(&Row) -> rusqlite::Result<DeployRow> + '_ {
+    move |r: &Row| {
+        let id: String = r.get(0)?;
+        let spec_json: String = r.get(3)?;
+        let env_text: String = r.get(4)?;
+        let sent_text: String = r.get(11)?;
+        let bad = |col: usize, e: String| {
+            rusqlite::Error::FromSqlConversionFailure(
+                col,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::other(e)),
+            )
+        };
+        let open_map = |text: &str, col: usize| -> rusqlite::Result<BTreeMap<String, String>> {
+            let json = match cipher.open_text(&id, text).map_err(|e| bad(col, e))? {
+                Some(plain) => plain,
+                None => text.to_owned(),
+            };
+            serde_json::from_str(&json).map_err(|e| bad(col, e.to_string()))
+        };
+        let env = open_map(&env_text, 4)?;
+        // a deploy from before `sent_env` existed sent everything it ran with
+        let sent_env = if sent_text.is_empty() {
+            env.clone()
+        } else {
+            open_map(&sent_text, 11)?
+        };
+        Ok(DeployRow {
+            id: id.clone(),
+            app: r.get(1)?,
+            image: r.get(2)?,
+            spec: serde_json::from_str(&spec_json).map_err(|e| bad(3, e.to_string()))?,
+            env,
+            sent_env,
+            runtime_rev: r.get(12)?,
+            build_rev: r.get(13)?,
+            status: r.get(5)?,
+            container: r.get(6)?,
+            upstream: r.get(7)?,
+            created_at: r.get(8)?,
+            live_since: r.get(9)?,
+            error: r.get(10)?,
+        })
+    }
 }
 
 fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
@@ -330,14 +435,27 @@ impl Store {
                 let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             }
         }
-        Self::init(conn, true)
+        // The key that seals environment values lives next to the database, owner-only. It is
+        // created the first time the daemon starts, and travels inside the encrypted backup.
+        let cipher = crate::envcrypt::Cipher::load_or_create(&path.with_file_name("master.key"))
+            .map_err(StoreError::Corrupt)?;
+        Self::init(conn, true, cipher)
     }
 
     pub fn open_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?, false)
+        Self::init(
+            Connection::open_in_memory()?,
+            false,
+            crate::envcrypt::Cipher::ephemeral(),
+        )
     }
 
-    fn init(conn: Connection, wal: bool) -> Result<Self> {
+    /// An in-memory store with a chosen key (tests that move data between stores).
+    pub fn open_memory_with(cipher: crate::envcrypt::Cipher) -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, false, cipher)
+    }
+
+    fn init(conn: Connection, wal: bool, cipher: crate::envcrypt::Cipher) -> Result<Self> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         if wal {
@@ -345,8 +463,10 @@ impl Store {
         }
         let store = Self {
             conn: Mutex::new(conn),
+            cipher: std::sync::Arc::new(cipher),
         };
         store.migrate()?;
+        store.seal_old_environments()?;
         Ok(store)
     }
 
@@ -506,16 +626,43 @@ impl Store {
         image_ref: &str,
         env: &BTreeMap<String, String>,
     ) -> Result<()> {
+        self.create_deploy_with(id, spec, image_ref, env, env, 0, 0)
+    }
+
+    /// Record a deploy. `env` is what the container runs with, `sent_env` only what the deployer
+    /// sent (a restart starts from it), and the revisions are those of the app's server envs this
+    /// deploy was made with. Both environments are sealed before they reach the disk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_deploy_with(
+        &self,
+        id: &str,
+        spec: &AppSpec,
+        image_ref: &str,
+        env: &BTreeMap<String, String>,
+        sent_env: &BTreeMap<String, String>,
+        runtime_rev: i64,
+        build_rev: i64,
+    ) -> Result<()> {
+        let corrupt = |e: serde_json::Error| StoreError::Corrupt(e.to_string());
+        let sealed_env = self
+            .cipher
+            .seal_text(id, &serde_json::to_string(env).map_err(corrupt)?);
+        let sealed_sent = self
+            .cipher
+            .seal_text(id, &serde_json::to_string(sent_env).map_err(corrupt)?);
         let conn = self.conn.lock().expect("store lock");
         conn.execute(
-            "INSERT INTO deploys (id, app, image, spec_json, env_json, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'deploying', ?6)",
+            "INSERT INTO deploys (id, app, image, spec_json, env_json, env_sent_json, runtime_rev, build_rev, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'deploying', ?9)",
             params![
                 id,
                 spec.name,
                 image_ref,
-                serde_json::to_string(spec).map_err(|e| StoreError::Corrupt(e.to_string()))?,
-                serde_json::to_string(env).map_err(|e| StoreError::Corrupt(e.to_string()))?,
+                serde_json::to_string(spec).map_err(corrupt)?,
+                sealed_env,
+                sealed_sent,
+                runtime_rev,
+                build_rev,
                 now_secs()
             ],
         )?;
@@ -606,7 +753,7 @@ impl Store {
             .query_row(
                 &format!("SELECT {DEPLOY_COLS} FROM deploys WHERE id = ?1"),
                 [id],
-                deploy_from_row,
+                deploy_mapper(&self.cipher),
             )
             .optional()?)
     }
@@ -618,7 +765,7 @@ impl Store {
             "SELECT {DEPLOY_COLS} FROM deploys WHERE app = ?1 ORDER BY created_at DESC, id DESC"
         ))?;
         let rows = stmt
-            .query_map([app], deploy_from_row)?
+            .query_map([app], deploy_mapper(&self.cipher))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -629,7 +776,7 @@ impl Store {
             "SELECT {DEPLOY_COLS} FROM deploys WHERE status = ?1"
         ))?;
         let rows = stmt
-            .query_map([status], deploy_from_row)?
+            .query_map([status], deploy_mapper(&self.cipher))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -645,7 +792,7 @@ impl Store {
                      ORDER BY live_since DESC, created_at DESC LIMIT 1"
                 ),
                 [app],
-                deploy_from_row,
+                deploy_mapper(&self.cipher),
             )
             .optional()?)
     }
@@ -1177,12 +1324,323 @@ impl Store {
         Ok(rows)
     }
 
+    // ---- server envs (ADR 0029) ---------------------------------------------------------------
+
+    /// Seal the environments of deploys made before the server envs existed. Runs at every start
+    /// and does nothing once every row is sealed.
+    fn seal_old_environments(&self) -> Result<()> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let rows: Vec<(String, String)> = {
+            let mut st =
+                conn.prepare("SELECT id, env_json FROM deploys WHERE env_json NOT LIKE 'enc1:%'")?;
+            let r = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            r
+        };
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let tx = conn.transaction()?;
+        for (id, plain) in rows {
+            tx.execute(
+                "UPDATE deploys SET env_json = ?2 WHERE id = ?1",
+                params![id, self.cipher.seal_text(&id, &plain)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn env_aad(app: &str, key: &str, target: crabploy_types::EnvTarget) -> String {
+        format!("env\0{app}\0{key}\0{}", target.as_str())
+    }
+
+    /// The names of an app's server envs with scope and target, never the values.
+    pub fn env_list(&self, app: &str) -> Result<Vec<EnvRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(
+            "SELECT key, scope, target, updated_by, updated_at FROM server_envs WHERE app = ?1 ORDER BY key, target",
+        )?;
+        let rows = st
+            .query_map([app], |r| {
+                Ok(EnvRow {
+                    key: r.get(0)?,
+                    scope: crabploy_types::EnvScope::parse(&r.get::<_, String>(1)?)
+                        .unwrap_or_default(),
+                    target: crabploy_types::EnvTarget::parse(&r.get::<_, String>(2)?)
+                        .unwrap_or_default(),
+                    updated_by: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn open_env_value(
+        &self,
+        app: &str,
+        key: &str,
+        target: crabploy_types::EnvTarget,
+        text: &str,
+    ) -> Result<String> {
+        self.cipher
+            .open_text(&Self::env_aad(app, key, target), text)
+            .map_err(StoreError::Corrupt)?
+            .ok_or_else(|| StoreError::Corrupt("a stored value is not sealed".into()))
+    }
+
+    /// Every row of one name, opened: `(target, scope, value)`.
+    pub fn env_rows_of(
+        &self,
+        app: &str,
+        key: &str,
+    ) -> Result<Vec<(crabploy_types::EnvTarget, crabploy_types::EnvScope, String)>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(
+            "SELECT target, scope, value_enc FROM server_envs WHERE app = ?1 AND key = ?2 ORDER BY target",
+        )?;
+        let rows = st
+            .query_map(params![app, key], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut out = Vec::new();
+        for (t, sc, enc) in rows {
+            let target = crabploy_types::EnvTarget::parse(&t).unwrap_or_default();
+            out.push((
+                target,
+                crabploy_types::EnvScope::parse(&sc).unwrap_or_default(),
+                self.open_env_value(app, key, target, &enc)?,
+            ));
+        }
+        Ok(out)
+    }
+
+    /// The value of one row of one target, with its scope.
+    pub fn env_get(
+        &self,
+        app: &str,
+        key: &str,
+        target: crabploy_types::EnvTarget,
+    ) -> Result<Option<(crabploy_types::EnvScope, String)>> {
+        Ok(self
+            .env_rows_of(app, key)?
+            .into_iter()
+            .find(|(t, ..)| *t == target)
+            .map(|(_, sc, v)| (sc, v)))
+    }
+
+    /// What a deploy for `deploy` (`Production` or `Preview`) sees: the rows for `all` with the
+    /// rows for that target over them, split by scope.
+    fn effective_in(
+        &self,
+        conn: &Connection,
+        app: &str,
+        deploy: crabploy_types::EnvTarget,
+    ) -> Result<BTreeMap<String, (crabploy_types::EnvScope, String)>> {
+        let mut st = conn.prepare(
+            "SELECT key, target, scope, value_enc FROM server_envs
+             WHERE app = ?1 AND target IN ('all', ?2)
+             ORDER BY CASE target WHEN 'all' THEN 0 ELSE 1 END",
+        )?;
+        let rows = st
+            .query_map(params![app, deploy.as_str()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut out = BTreeMap::new();
+        for (key, t, sc, enc) in rows {
+            let target = crabploy_types::EnvTarget::parse(&t).unwrap_or_default();
+            let value = self.open_env_value(app, &key, target, &enc)?;
+            // the target-specific row comes later in the order and replaces the one for `all`
+            out.insert(
+                key,
+                (
+                    crabploy_types::EnvScope::parse(&sc).unwrap_or_default(),
+                    value,
+                ),
+            );
+        }
+        Ok(out)
+    }
+
+    /// The environment of an app as a deploy for `deploy` sees it, read in one step together with
+    /// the revisions of that target.
+    pub fn env_snapshot(
+        &self,
+        app: &str,
+        deploy: crabploy_types::EnvTarget,
+    ) -> Result<EnvSnapshot> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut snap = EnvSnapshot::default();
+        for (key, (scope, value)) in self.effective_in(&conn, app, deploy)? {
+            match scope {
+                crabploy_types::EnvScope::Build => snap.build.insert(key, value),
+                crabploy_types::EnvScope::Runtime => snap.runtime.insert(key, value),
+            };
+        }
+        (snap.runtime_rev, snap.build_rev) = Self::revs_in(&conn, app, deploy)?;
+        Ok(snap)
+    }
+
+    fn revs_in(
+        conn: &Connection,
+        app: &str,
+        deploy: crabploy_types::EnvTarget,
+    ) -> Result<(i64, i64)> {
+        let (a, b) = if deploy == crabploy_types::EnvTarget::Preview {
+            ("preview_runtime_rev", "preview_build_rev")
+        } else {
+            ("prod_runtime_rev", "prod_build_rev")
+        };
+        Ok(conn
+            .query_row(
+                &format!("SELECT {a}, {b} FROM env_revs WHERE app = ?1"),
+                [app],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or((0, 0)))
+    }
+
+    /// The revisions of an app's server envs for deploys of this target, now.
+    pub fn env_revs(&self, app: &str, deploy: crabploy_types::EnvTarget) -> Result<(i64, i64)> {
+        let conn = self.conn.lock().expect("store lock");
+        Self::revs_in(&conn, app, deploy)
+    }
+
+    /// Apply a set of changes in one transaction. Whether production or preview deploys are
+    /// behind is decided by comparing what each of them would SEE before and after: a value set to
+    /// its current text, or a value for `all` that a preview-only row shadows, moves nothing.
+    #[allow(clippy::type_complexity)]
+    pub fn env_change(
+        &self,
+        app: &str,
+        sets: &[(
+            String,
+            String,
+            crabploy_types::EnvScope,
+            crabploy_types::EnvTarget,
+        )],
+        removes: &[(String, crabploy_types::EnvTarget)],
+        by: &str,
+        now: i64,
+    ) -> Result<EnvChanged> {
+        use crabploy_types::EnvTarget;
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let before: Vec<_> = EnvTarget::EACH
+            .iter()
+            .map(|t| self.effective_in(&tx, app, *t))
+            .collect::<Result<_>>()?;
+        let mut out = EnvChanged::default();
+        for (key, value, scope, target) in sets {
+            let old: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT scope, value_enc FROM server_envs WHERE app = ?1 AND key = ?2 AND target = ?3",
+                    params![app, key, target.as_str()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let same = match &old {
+                Some((old_scope, enc)) => {
+                    old_scope == scope.as_str()
+                        && self
+                            .open_env_value(app, key, *target, enc)
+                            .is_ok_and(|v| &v == value)
+                }
+                None => false,
+            };
+            if same {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO server_envs (app, key, target, scope, value_enc, updated_by, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(app, key, target) DO UPDATE SET scope = excluded.scope,
+                     value_enc = excluded.value_enc, updated_by = excluded.updated_by,
+                     updated_at = excluded.updated_at",
+                params![
+                    app,
+                    key,
+                    target.as_str(),
+                    scope.as_str(),
+                    self.cipher
+                        .seal_text(&Self::env_aad(app, key, *target), value),
+                    by,
+                    now
+                ],
+            )?;
+            out.set.push((key.clone(), *target));
+        }
+        for (key, target) in removes {
+            let n = tx.execute(
+                "DELETE FROM server_envs WHERE app = ?1 AND key = ?2 AND target = ?3",
+                params![app, key, target.as_str()],
+            )?;
+            if n > 0 {
+                out.removed.push((key.clone(), *target));
+            }
+        }
+        for (i, t) in EnvTarget::EACH.iter().enumerate() {
+            let after = self.effective_in(&tx, app, *t)?;
+            let split = |m: &BTreeMap<String, (crabploy_types::EnvScope, String)>,
+                         sc: crabploy_types::EnvScope| {
+                m.iter()
+                    .filter(|(_, (s, _))| *s == sc)
+                    .map(|(k, (_, v))| (k.clone(), v.clone()))
+                    .collect::<BTreeMap<_, _>>()
+            };
+            use crabploy_types::EnvScope::{Build, Runtime};
+            let rt = split(&before[i], Runtime) != split(&after, Runtime);
+            let bd = split(&before[i], Build) != split(&after, Build);
+            out.effective.push((*t, rt, bd));
+            if rt || bd {
+                let (a, b) = if *t == EnvTarget::Preview {
+                    ("preview_runtime_rev", "preview_build_rev")
+                } else {
+                    ("prod_runtime_rev", "prod_build_rev")
+                };
+                tx.execute("INSERT OR IGNORE INTO env_revs (app) VALUES (?1)", [app])?;
+                tx.execute(
+                    &format!("UPDATE env_revs SET {a} = {a} + ?2, {b} = {b} + ?3 WHERE app = ?1"),
+                    params![app, i64::from(rt), i64::from(bd)],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Remove every server env of an app (when the app is destroyed).
+    pub fn env_delete_app(&self, app: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute("DELETE FROM env_revs WHERE app = ?1", [app])?;
+        Ok(conn.execute("DELETE FROM server_envs WHERE app = ?1", [app])?)
+    }
+
     /// A consistent copy of the whole database in a new file (`VACUUM INTO`), safe while the
     /// daemon keeps writing. `dest` must not exist.
     pub fn snapshot_to(&self, dest: &Path) -> Result<()> {
         let conn = self.conn.lock().expect("store lock");
         conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;
         Ok(())
+    }
+
+    /// The text of the master key file, to carry it inside the encrypted backup (ADR 0029).
+    pub fn master_key_text(&self) -> String {
+        self.cipher.to_file_text()
     }
 
     /// `PRAGMA integrity_check`: Ok when SQLite reports no problem.
@@ -1393,6 +1851,292 @@ mod tests {
             1,
             "exactly one Owner after the hand-over"
         );
+    }
+
+    #[test]
+    fn server_envs_are_sealed_on_disk_and_changes_move_the_revisions_per_target() {
+        use crabploy_types::EnvScope::{Build, Runtime};
+        use crabploy_types::EnvTarget::{All, Preview, Production};
+        let dir =
+            std::env::temp_dir().join(format!("crabploy-envs-{}", crate::util::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.db");
+        let s = Store::open(&path).unwrap();
+        assert!(
+            dir.join("master.key").exists(),
+            "the key file is made at first start"
+        );
+        let set = |k: &str, v: &str, sc, t| (k.to_owned(), v.to_owned(), sc, t);
+        let rm = |k: &str, t| (k.to_owned(), t);
+        // two names for all deployments, one in each scope
+        let c = s
+            .env_change(
+                "shop",
+                &[
+                    set("DATABASE_URL", "postgres://u:hunter2-pw@db/x", Runtime, All),
+                    set("NEXT_PUBLIC_API", "https://api", Build, All),
+                ],
+                &[],
+                "carlo",
+                10,
+            )
+            .unwrap();
+        assert!(c.runtime_changed(Production) && c.build_changed(Production));
+        assert!(c.runtime_changed(Preview) && c.build_changed(Preview));
+        assert_eq!(s.env_revs("shop", Production).unwrap(), (1, 1));
+        assert_eq!(s.env_revs("shop", Preview).unwrap(), (1, 1));
+        // the same value again is not a change
+        let c = s
+            .env_change(
+                "shop",
+                &[set(
+                    "DATABASE_URL",
+                    "postgres://u:hunter2-pw@db/x",
+                    Runtime,
+                    All,
+                )],
+                &[],
+                "carlo",
+                11,
+            )
+            .unwrap();
+        assert!(c.set.is_empty() && !c.runtime_changed(Production) && !c.runtime_changed(Preview));
+        // a preview-only value moves only the preview revision
+        let c = s
+            .env_change(
+                "shop",
+                &[set("DATABASE_URL", "postgres://preview", Runtime, Preview)],
+                &[],
+                "ada",
+                12,
+            )
+            .unwrap();
+        assert_eq!(c.set, [("DATABASE_URL".to_owned(), Preview)]);
+        assert!(!c.runtime_changed(Production) && c.runtime_changed(Preview));
+        assert_eq!(
+            s.env_revs("shop", Production).unwrap(),
+            (1, 1),
+            "production is not behind"
+        );
+        assert_eq!(s.env_revs("shop", Preview).unwrap(), (2, 1));
+        // a production-only value moves only production
+        s.env_change(
+            "shop",
+            &[set("DATABASE_URL", "postgres://prod", Runtime, Production)],
+            &[],
+            "ada",
+            13,
+        )
+        .unwrap();
+        assert_eq!(s.env_revs("shop", Production).unwrap(), (2, 1));
+        assert_eq!(s.env_revs("shop", Preview).unwrap(), (2, 1));
+        // a new value for `all` that a target row shadows changes nothing for that target
+        let c = s
+            .env_change(
+                "shop",
+                &[set("DATABASE_URL", "postgres://all-v2", Runtime, All)],
+                &[],
+                "ada",
+                14,
+            )
+            .unwrap();
+        assert!(
+            !c.runtime_changed(Production) && !c.runtime_changed(Preview),
+            "both targets have their own row: {c:?}"
+        );
+        assert_eq!(c.set.len(), 1, "the row itself changed");
+        assert_eq!(s.env_revs("shop", Production).unwrap(), (2, 1));
+        // the same name, three rows: each deploy sees its own
+        let prod = s.env_snapshot("shop", Production).unwrap();
+        let prev = s.env_snapshot("shop", Preview).unwrap();
+        assert_eq!(prod.runtime["DATABASE_URL"], "postgres://prod");
+        assert_eq!(prev.runtime["DATABASE_URL"], "postgres://preview");
+        assert_eq!(prod.build["NEXT_PUBLIC_API"], "https://api");
+        assert_eq!(s.env_rows_of("shop", "DATABASE_URL").unwrap().len(), 3);
+        assert_eq!(
+            s.env_get("shop", "DATABASE_URL", All).unwrap().unwrap().1,
+            "postgres://all-v2"
+        );
+        // removing the production row makes production fall back to `all`
+        let c = s
+            .env_change("shop", &[], &[rm("DATABASE_URL", Production)], "ada", 15)
+            .unwrap();
+        assert_eq!(c.removed, [("DATABASE_URL".to_owned(), Production)]);
+        assert!(c.runtime_changed(Production) && !c.runtime_changed(Preview));
+        assert_eq!(
+            s.env_snapshot("shop", Production).unwrap().runtime["DATABASE_URL"],
+            "postgres://all-v2"
+        );
+        // build scope is independent of target: a preview-only build value rebuilds only previews
+        let c = s
+            .env_change(
+                "shop",
+                &[set(
+                    "NEXT_PUBLIC_API",
+                    "https://api-preview",
+                    Build,
+                    Preview,
+                )],
+                &[],
+                "ada",
+                16,
+            )
+            .unwrap();
+        assert!(c.build_changed(Preview) && !c.build_changed(Production));
+        let (_, build_prod) = s.env_revs("shop", Production).unwrap();
+        let (_, build_prev) = s.env_revs("shop", Preview).unwrap();
+        assert_eq!((build_prod, build_prev), (1, 2));
+        // moving a name between scopes for one target moves that scope's revisions for that target
+        let before = s.env_revs("shop", Production).unwrap();
+        s.env_change(
+            "shop",
+            &[set("NEXT_PUBLIC_API", "https://api", Runtime, All)],
+            &[],
+            "ada",
+            17,
+        )
+        .unwrap();
+        let after = s.env_revs("shop", Production).unwrap();
+        assert_eq!(
+            (after.0, after.1),
+            (before.0 + 1, before.1 + 1),
+            "it left build and joined runtime"
+        );
+        // removing a row that is not there changes nothing
+        let c = s
+            .env_change("shop", &[], &[rm("NOPE", All)], "ada", 18)
+            .unwrap();
+        assert!(c.removed.is_empty());
+        // names and scope without values
+        let names = s.env_list("shop").unwrap();
+        assert!(names
+            .iter()
+            .any(|r| r.key == "DATABASE_URL" && r.target == Preview));
+        // a deploy's environment is sealed too
+        let sp = spec("shop", "shop.test");
+        s.upsert_app(&sp).unwrap();
+        let env: BTreeMap<String, String> =
+            [("TOKEN".to_owned(), "deploy-secret-123".to_owned())].into();
+        s.create_deploy_with("d1", &sp, "img:1", &env, &env, 2, 1)
+            .unwrap();
+        let d = s.get_deploy("d1").unwrap().unwrap();
+        assert_eq!(
+            (d.env["TOKEN"].as_str(), d.runtime_rev, d.build_rev),
+            ("deploy-secret-123", 2, 1)
+        );
+        drop(s);
+        // nothing secret is in the database file, its write-ahead log, or anywhere in the folder
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            if e.file_name() == "master.key" {
+                continue;
+            }
+            let raw = String::from_utf8_lossy(&std::fs::read(e.path()).unwrap()).into_owned();
+            for needle in [
+                "hunter2-pw",
+                "postgres://preview",
+                "postgres://prod",
+                "deploy-secret-123",
+                "https://api",
+            ] {
+                assert!(!raw.contains(needle), "{needle} is in {:?}", e.file_name());
+            }
+        }
+        // reopening with the same key file reads it all back
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            s.env_get("shop", "DATABASE_URL", Preview)
+                .unwrap()
+                .unwrap()
+                .1,
+            "postgres://preview"
+        );
+        assert_eq!(
+            s.get_deploy("d1").unwrap().unwrap().env["TOKEN"],
+            "deploy-secret-123"
+        );
+        drop(s);
+        // a different master key cannot read any of it
+        std::fs::remove_file(dir.join("master.key")).unwrap();
+        let s = Store::open(&path).unwrap();
+        let err = s
+            .env_get("shop", "DATABASE_URL", Preview)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("master key") && !err.contains("postgres"),
+            "{err}"
+        );
+        assert!(s.env_snapshot("shop", Production).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_value_sealed_for_one_target_does_not_open_as_another() {
+        use crabploy_types::EnvScope::Runtime;
+        use crabploy_types::EnvTarget::{Preview, Production};
+        let s = Store::open_memory().unwrap();
+        s.env_change(
+            "a",
+            &[("K".into(), "v".into(), Runtime, Production)],
+            &[],
+            "x",
+            1,
+        )
+        .unwrap();
+        // move the sealed text to another target's row by hand: it must not open
+        {
+            let conn = s.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE server_envs SET target = 'preview' WHERE app = 'a'",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(
+            s.env_get("a", "K", Preview).is_err(),
+            "the target is part of what the value is bound to"
+        );
+        let _ = Production;
+    }
+
+    #[test]
+    fn deploys_from_before_sealing_are_sealed_at_the_next_start_and_still_read() {
+        let dir =
+            std::env::temp_dir().join(format!("crabploy-seal-{}", crate::util::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..6] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 6).unwrap();
+            c.execute(
+                "INSERT INTO apps (name, image, domain, port, health, created_at, spec_json) VALUES ('a','i','a.test',3000,'/up',1,'')",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO deploys (id, app, image, spec_json, env_json, status, created_at)
+                 VALUES ('d0', 'a', 'i:1', ?1, '{\"OLD_SECRET\":\"plain-old-value\"}', 'live', 1)",
+                [serde_json::to_string(&spec("a", "a.test")).unwrap()],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let d = s.get_deploy("d0").unwrap().unwrap();
+        assert_eq!(d.env["OLD_SECRET"], "plain-old-value");
+        assert_eq!(
+            d.sent_env, d.env,
+            "an old deploy sent everything it ran with"
+        );
+        drop(s);
+        let raw = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        assert!(
+            !raw.contains("plain-old-value"),
+            "the old environment is sealed now"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
