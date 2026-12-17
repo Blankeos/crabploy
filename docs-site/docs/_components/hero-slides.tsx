@@ -273,7 +273,6 @@ const SLIDES: Slide[] = [
           {DOMAIN}
           {'" and now current; the token is in the macOS keychain.'}
         </Say>
-        <Out text="You are the first admin. Add teammates with `crabploy user add <name>` and CI keys with `crabploy key add --label <name>`." />
       </Term>
     ),
   },
