@@ -1008,7 +1008,12 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
         ("GET", "/v1/whoami") => (200, WHOAMI.into()),
         ("GET", "/v1/users") => (200, "{\"ok\":true,\"users\":[{\"username\":\"carlo\",\"role\":\"admin\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_login\":\"2026-12-18T02:00:00Z\"},{\"username\":\"dev\",\"role\":\"member\",\"created_at\":\"2026-12-18T01:30:00Z\"}]}".into()),
         ("POST", "/v1/users") => (201, "{\"ok\":true}".into()),
-        ("DELETE", "/v1/users/dev") => (200, "{\"ok\":true}".into()),
+        ("DELETE", "/v1/users/dev") => (200, "{\"ok\":true,\"sessions_ended\":2,\"keys_revoked\":0,\"keys_left\":1}".into()),
+        ("GET", "/v1/sessions") => (200, "{\"ok\":true,\"sessions\":[{\"id\":\"t_ab12\",\"user\":\"carlo\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_used\":\"2026-12-18T02:00:00Z\",\"expires_at\":\"2027-01-17T02:00:00Z\",\"label\":\"laptop\",\"user_agent\":\"crabploy/0.0.1\",\"ip\":\"203.0.113.9\",\"current\":true,\"revoked\":false},{\"id\":\"t_cd34\",\"user\":\"dev\",\"created_at\":\"2026-12-17T01:00:00Z\",\"expires_at\":\"2027-01-16T01:00:00Z\",\"current\":false,\"revoked\":false}]}".into()),
+        ("DELETE", "/v1/sessions/t_cd34") => (200, "{\"ok\":true}".into()),
+        ("DELETE", "/v1/users/dev/sessions") => (200, "{\"ok\":true,\"revoked\":3}".into()),
+        ("POST", "/v1/keys/t_9f8e7d6c5b/roll") => (201, "{\"ok\":true,\"id\":\"t_1a2b3c4d5e\",\"key\":\"cbk_rolled_secret\",\"label\":\"github-ci\",\"role\":\"member\",\"expires_at\":\"2027-03-18T00:00:00Z\",\"rolled_from\":\"t_9f8e7d6c5b\",\"old_revoked\":false,\"old_valid_until\":\"2026-12-18T01:10:00Z\"}".into()),
+        ("POST", "/v1/keys/revoke") => (200, "{\"ok\":true,\"revoked\":2,\"ids\":[\"t_1\",\"t_2\"]}".into()),
         ("POST", "/v1/keys") => (201, "{\"ok\":true,\"id\":\"t_9f8e7d6c5b\",\"key\":\"cbk_new_key_secret\",\"label\":\"github-ci\",\"role\":\"member\",\"expires_at\":\"2027-03-18T00:00:00Z\"}".into()),
         ("GET", "/v1/keys") => (200, "{\"ok\":true,\"keys\":[{\"id\":\"t_9f8e7d6c5b\",\"label\":\"github-ci\",\"role\":\"member\",\"kind\":\"api_key\",\"owner\":\"carlo\",\"created_at\":\"2026-12-18T01:00:00Z\",\"revoked\":false}]}".into()),
         ("DELETE", "/v1/keys/t_9f8e7d6c5b") => (200, "{\"ok\":true}".into()),
@@ -1141,11 +1146,100 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
             .code,
         2
     );
+    let r = run(vec![], vec!["user", "rm", "dev", "--yes", "--json"], "").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("user_rm.json", &r.stdout);
+
+    // sessions and key rolls: stable JSON, and the exact requests that were sent
+    let r = run(vec![], vec!["session", "ls", "--json"], "").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("session_ls.json", &r.stdout);
+    let r = run(vec![], vec!["session", "revoke", "t_cd34", "--json"], "").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("session_revoke.json", &r.stdout);
+    let r = run(
+        vec![],
+        vec!["session", "revoke", "--user", "dev", "--all", "--json"],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("session_revoke_all.json", &r.stdout);
+    // a bare id and --all together, or --user without --all, are usage errors that send nothing
     assert_eq!(
-        run(vec![], vec!["user", "rm", "dev", "--yes", "--json"], "")
+        run(vec![], vec!["session", "revoke", "--json"], "")
             .await
             .code,
-        0
+        2
+    );
+    assert_eq!(
+        run(
+            vec![],
+            vec!["session", "revoke", "--user", "dev", "--json"],
+            ""
+        )
+        .await
+        .code,
+        2
+    );
+    let r = run(
+        vec![],
+        vec![
+            "key",
+            "roll",
+            "t_9f8e7d6c5b",
+            "--grace",
+            "10m",
+            "--expires",
+            "90d",
+            "--json",
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("key_roll.json", &r.stdout);
+    let sent: serde_json::Value = {
+        let reqs = seen.requests.lock().unwrap();
+        let (_, _, _, body) = reqs
+            .iter()
+            .rev()
+            .find(|x| x.1 == "/v1/keys/t_9f8e7d6c5b/roll")
+            .unwrap();
+        serde_json::from_str(body).unwrap()
+    };
+    assert_eq!(
+        sent,
+        serde_json::json!({"grace_secs": 600, "expires_in_days": 90})
+    );
+    let r = run(
+        vec![],
+        vec!["key", "roll", "t_9f8e7d6c5b", "--grace", "31d", "--json"],
+        "",
+    )
+    .await;
+    assert_eq!(
+        r.code, 2,
+        "a grace period over 30 days is refused before anything is sent"
+    );
+    let r = run(
+        vec![],
+        vec!["key", "revoke", "--label", "github-ci", "--yes", "--json"],
+        "",
+    )
+    .await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    golden("key_revoke_many.json", &r.stdout);
+    // bulk revoke without --yes in a script is refused; no filter at all is a usage error
+    assert_eq!(
+        run(vec![], vec!["key", "revoke", "--label", "x", "--json"], "")
+            .await
+            .code,
+        2
+    );
+    assert_eq!(
+        run(vec![], vec!["key", "revoke", "--json"], "").await.code,
+        2
     );
 }
 
