@@ -19,7 +19,7 @@
 
 main() {
   set -eu
-  repo="Blankeos/crabploy"
+  repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
   host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0 public_ip=""
   bin=/usr/local/bin/crabployd
   conf=/etc/crabploy/server.toml

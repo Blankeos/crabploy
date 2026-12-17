@@ -92,7 +92,7 @@ echo "== 3. client installer, private repository (a mock GitHub API stands in fo
 apiport="$(free_port)"; tok="test-token-$$"; : > "$work/api.log"
 python3 -I scripts/test-support/mock_github_api.py "$V1" "$apiport" "$tok" "$work/api.log" & pids="$pids $!"
 sleep 1
-run_priv() { HOME="$home" CRABPLOY_API_URL="http://127.0.0.1:$apiport" "$@"; }
+run_priv() { HOME="$home" CRABPLOY_REPO=o/r CRABPLOY_API_URL="http://127.0.0.1:$apiport" "$@"; }
 out="$(run_priv env CRABPLOY_DOWNLOAD_TOKEN="$tok" sh scripts/install/install-client.sh --prefix "$work/bin-priv" 2>&1)"; rc=$?
 [ $rc = 0 ] && [ -x "$work/bin-priv/crabploy" ] && ok "latest release downloaded through the API with the token" || bad "private latest install (exit $rc)" "$out"
 out="$(run_priv env CRABPLOY_DOWNLOAD_TOKEN="$tok" sh scripts/install/install-client.sh --prefix "$work/bin-priv2" --version v1.2.3 2>&1)"; rc=$?

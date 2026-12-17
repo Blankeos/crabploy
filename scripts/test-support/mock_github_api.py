@@ -16,7 +16,7 @@ dist, port, token, log_file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.ar
 names = sorted(n for n in os.listdir(dist) if os.path.isfile(os.path.join(dist, n)))
 ids = {n: 1000 + i for i, n in enumerate(names)}
 by_id = {v: k for k, v in ids.items()}
-base = f"http://127.0.0.1:{port}"
+base = f"http://127.0.0.1:{port}"  # asset downloads redirect to http://localhost:PORT: a different host, as with GitHub, so curl must drop the token
 
 
 def release_json(tag):
@@ -76,7 +76,7 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(404)
             if self.headers.get("Accept") != "application/octet-stream":
                 return self.reply(200, json.dumps({"name": n}).encode())
-            return self.reply(302, b"", extra={"Location": f"{base}/download/{ids[n]}"})
+            return self.reply(302, b"", extra={"Location": f"http://localhost:{port}/download/{ids[n]}"})
         return self.reply(404)
 
 

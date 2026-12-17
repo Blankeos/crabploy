@@ -14,7 +14,7 @@
 # of a `curl | sh` can never run half a script.
 main() {
   set -eu
-  repo="Blankeos/crabploy"
+  repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
   server="" token="" name="" version="" prefix="${HOME:-}/.local/bin" action="install" purge=0
 
   say() { printf '%s\n' "$*"; }
