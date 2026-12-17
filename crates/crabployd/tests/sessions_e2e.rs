@@ -341,12 +341,16 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
         (0, 0),
         "both work during the grace period"
     );
-    std::thread::sleep(Duration::from_secs(5));
-    assert_eq!(
-        (ci_whoami(&old_key), ci_whoami(&new_key)),
-        (3, 0),
-        "then only the new one"
-    );
+    // the 4 s grace ends: poll until the old key is refused (bounded), not a fixed pause
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    while ci_whoami(&old_key) != 3 {
+        assert!(
+            std::time::Instant::now() < until,
+            "the old key still works after its grace"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(ci_whoami(&new_key), 0, "then only the new one");
     // a roll with no grace ends the old secret at once; the list shows the lineage
     let (code, v) = laptop.json(&["key", "roll", &new_id, "--json"]);
     assert_eq!(code, 0, "{v}");

@@ -258,7 +258,10 @@ async fn swap_over_https_under_load_has_zero_failures() {
             })
         })
         .collect();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_until("the load is running", Duration::from_secs(10), || {
+        ok.load(Ordering::SeqCst) >= 10
+    })
+    .await;
     let report = p
         .router
         .swap(
@@ -271,7 +274,12 @@ async fn swap_over_https_under_load_has_zero_failures() {
         .unwrap();
     // like a real deploy: the old container is stopped right after the drain
     _a.kill();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    wait_until(
+        "the new backend served some of the load",
+        Duration::from_secs(10),
+        || new_backend.hits.load(Ordering::SeqCst) >= 10 && ok.load(Ordering::SeqCst) > 30,
+    )
+    .await;
     stop.store(true, Ordering::SeqCst);
     for w in workers {
         let _ = w.await;

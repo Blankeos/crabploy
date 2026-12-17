@@ -206,7 +206,10 @@ async fn bad_gateway_when_the_app_dies_after_it_was_accepted() {
         .swap("a.test", addr, &fast_health(), DRAIN)
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_until("the app stopped listening", Duration::from_secs(5), || {
+        std::net::TcpStream::connect(addr).is_err()
+    })
+    .await;
     let (status, body) = get(&client(), p.http, "a.test", "/").await.unwrap();
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
 }
@@ -289,14 +292,24 @@ async fn swap_under_continuous_load_has_zero_failed_requests() {
             }
         }));
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_until(
+        "the load is running, slow requests included",
+        Duration::from_secs(10),
+        || ok.load(Ordering::SeqCst) >= 300 && p.router.inflight("app.test") >= Some(2),
+    )
+    .await;
     let report = p
         .router
         .swap("app.test", v2.addr, &fast_health(), DRAIN)
         .await
         .unwrap();
     v1.kill(); // the deploy engine would stop the old container now: that is only safe after the drain
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_until(
+        "v2 served a good share of the load",
+        Duration::from_secs(10),
+        || saw_v2.load(Ordering::SeqCst) >= 300 && ok.load(Ordering::SeqCst) > 1000,
+    )
+    .await;
     stop.store(true, Ordering::SeqCst);
     for w in workers {
         w.await.unwrap();
@@ -345,8 +358,12 @@ async fn drain_lets_an_inflight_request_finish_before_the_swap_returns() {
 
     let addr = p.http;
     let slow = tokio::spawn(async move { get(&client(), addr, "app.test", "/slow").await });
-    tokio::time::sleep(Duration::from_millis(200)).await; // let it get in flight
-    assert_eq!(p.router.inflight("app.test"), Some(1));
+    wait_until(
+        "the slow request is in flight",
+        Duration::from_secs(5),
+        || p.router.inflight("app.test") == Some(1),
+    )
+    .await;
 
     let t0 = Instant::now();
     let report = p
@@ -381,7 +398,12 @@ async fn drain_gives_up_after_the_timeout_and_reports_what_it_abandoned() {
         .unwrap();
     let addr = p.http;
     let slow = tokio::spawn(async move { get(&client(), addr, "app.test", "/slow").await });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_until(
+        "the slow request is in flight",
+        Duration::from_secs(5),
+        || p.router.inflight("app.test") == Some(1),
+    )
+    .await;
 
     let t0 = Instant::now();
     let report = p
@@ -410,8 +432,12 @@ async fn client_cancel_releases_the_inflight_slot() {
         .unwrap();
     let addr = p.http;
     let t = tokio::spawn(async move { get(&client(), addr, "a.test", "/slow").await });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(p.router.inflight("a.test"), Some(1));
+    wait_until(
+        "the slow request is in flight",
+        Duration::from_secs(5),
+        || p.router.inflight("a.test") == Some(1),
+    )
+    .await;
     t.abort(); // client goes away mid-request
     let _ = t.await;
     // The in-flight count must come back down (hyper drops the handler when the client leaves).
@@ -498,6 +524,7 @@ async fn target_that_becomes_healthy_after_a_few_retries_is_swapped_in() {
 
     let flip = v2.healthy.clone();
     tokio::spawn(async move {
+        // part of the scenario: the new version becomes healthy only after 0.6 s
         tokio::time::sleep(Duration::from_millis(600)).await;
         flip.store(true, Ordering::SeqCst);
     });
@@ -505,10 +532,13 @@ async fn target_that_becomes_healthy_after_a_few_retries_is_swapped_in() {
     let router = p.router.clone();
     let (addr2, health) = (v2.addr, fast_health());
     let swap = tokio::spawn(async move { router.swap("app.test", addr2, &health, DRAIN).await });
-    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         get(&client(), p.http, "app.test", "/").await.unwrap().1,
         "v1"
+    );
+    assert!(
+        !swap.is_finished(),
+        "the request above was answered while the swap waited"
     );
     swap.await.unwrap().unwrap();
     assert_eq!(

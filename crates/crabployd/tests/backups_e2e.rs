@@ -481,7 +481,8 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
         )
         .await;
     assert_eq!(code, 0, "{out}\n{err}");
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // backups are named by the second: this one must come out newer than the one before
+    next_second(crabployd::util::now_secs()).await;
     let (code, out, err) = env.go(None, vec!["backup", "now", "--json"]).await;
     assert_eq!(code, 0, "{out}\n{err}");
 

@@ -93,6 +93,7 @@ fn project(root: &Path, app: &str, domain: &str, version: &str, args: &str) -> P
 struct Running {
     child: Child,
     lines: Arc<Mutex<Vec<(Instant, String)>>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Running {
@@ -122,7 +123,10 @@ impl Running {
     }
     fn finish(mut self) -> (i32, String) {
         let code = self.child.wait().unwrap().code().unwrap_or(-1);
-        std::thread::sleep(Duration::from_millis(200));
+        // the readers end when the process's output closes: then every line is in
+        for r in self.readers.drain(..) {
+            let _ = r.join();
+        }
         let text = self
             .lines
             .lock()
@@ -283,6 +287,7 @@ async fn building_on_the_server_works_end_to_end() {
                 .spawn()
                 .unwrap();
             let lines = Arc::new(Mutex::new(Vec::new()));
+            let mut readers = Vec::new();
             for stream in [
                 child
                     .stdout
@@ -297,13 +302,17 @@ async fn building_on_the_server_works_end_to_end() {
             .flatten()
             {
                 let lines = lines.clone();
-                std::thread::spawn(move || {
+                readers.push(std::thread::spawn(move || {
                     for l in BufReader::new(stream).lines().map_while(Result::ok) {
                         lines.lock().unwrap().push((Instant::now(), l));
                     }
-                });
+                }));
             }
-            Running { child, lines }
+            Running {
+                child,
+                lines,
+                readers,
+            }
         }
     };
 
@@ -386,7 +395,7 @@ async fn building_on_the_server_works_end_to_end() {
     let t1 = Instant::now();
     let (c, out2, err) = cli(work.clone(), &["deploy", "--json"]).await;
     let cached = t1.elapsed();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    curl.wait_for_body("v2", 20, Duration::from_secs(10)).await;
     let r = curl.stop().await;
     assert_eq!(c, 0, "{out2}\n{err}");
     eprintln!(

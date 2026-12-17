@@ -251,7 +251,12 @@ async fn a_slow_client_stream_does_not_block_other_streams_on_the_connection() {
     };
     let slow =
         tokio::spawn(async move { slow_sender.send_request(stuck).await.map(|r| r.status()) });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_until(
+        "the slow request is in flight",
+        Duration::from_secs(5),
+        || p.router.inflight("a.test") >= Some(1),
+    )
+    .await;
     // ... while the other connection keeps being answered quickly.
     for _ in 0..20 {
         let (status, body) = tokio::time::timeout(Duration::from_secs(2), h2_get(&mut s, "/"))
@@ -305,7 +310,12 @@ async fn concurrent_http2_streams_survive_a_swap_with_zero_failures() {
             }));
         }
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_until(
+        "the load is running, slow requests included",
+        Duration::from_secs(10),
+        || ok.load(Ordering::SeqCst) >= 50 && p.router.inflight("a.test") >= Some(2),
+    )
+    .await;
     let report = p
         .router
         .swap(
@@ -317,7 +327,12 @@ async fn concurrent_http2_streams_survive_a_swap_with_zero_failures() {
         .await
         .unwrap();
     p.backend.kill(); // like a real deploy: the old container stops right after the drain
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    wait_until(
+        "the new backend served a good share of the load",
+        Duration::from_secs(10),
+        || saw_new.load(Ordering::SeqCst) >= 100 && ok.load(Ordering::SeqCst) > 200,
+    )
+    .await;
     stop.store(true, Ordering::SeqCst);
     for w in workers {
         w.await.unwrap();

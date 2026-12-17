@@ -32,6 +32,7 @@ async fn fake(reply: &'static str, delay: Duration) -> SocketAddr {
             tokio::spawn(async move {
                 let mut buf = [0u8; 2048];
                 let _ = s.read(&mut buf).await;
+                // part of the scenario: a backend that takes `delay` to answer
                 tokio::time::sleep(delay).await;
                 let _ = s.write_all(reply.as_bytes()).await;
             });
@@ -119,6 +120,7 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
                     .await;
                 let _ = s.write_all(b"8\r\ndata: 1\n\r\n").await;
+                // part of the scenario: a stream with a 0.7 s gap between events
                 tokio::time::sleep(Duration::from_millis(700)).await;
                 let _ = s.write_all(b"8\r\ndata: 2\n\r\n0\r\n\r\n").await;
             });

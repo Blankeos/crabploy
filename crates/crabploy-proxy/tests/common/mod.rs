@@ -20,6 +20,19 @@ use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::net::TcpListener;
 
+/// Wait until `cond` holds, checking every 10 ms. Fails after `timeout`, naming what it waited
+/// for. Tests wait on a condition like this instead of sleeping for a guessed time.
+pub async fn wait_until(what: &str, timeout: Duration, mut cond: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    while !cond() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out after {timeout:?} waiting for: {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// A backend app. `/up` follows `healthy`; `/slow` takes 1.5 s; `/echo` returns the
 /// request headers; `/echo-body` returns the number of body bytes received.
 pub struct Backend {
@@ -114,6 +127,7 @@ async fn app(
     }
     match path.as_str() {
         "/slow" => {
+            // part of the scenario, not a wait: an app that takes 1.5 s to answer
             tokio::time::sleep(Duration::from_millis(1500)).await;
             Response::new(Full::new(Bytes::from(name)))
         }

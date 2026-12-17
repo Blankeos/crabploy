@@ -107,6 +107,22 @@ fn docker_cli(args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// The local registry's API answers `GET /v2/` with 200.
+fn registry_answers() -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut s) = std::net::TcpStream::connect("127.0.0.1:5055") else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    if s.write_all(b"GET /v2/ HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 32];
+    matches!(s.read(&mut buf), Ok(n) if String::from_utf8_lossy(&buf[..n]).contains(" 200 "))
+}
+
 pub fn docker_available() -> bool {
     docker_cli(&["version"])
 }
@@ -230,7 +246,14 @@ pub fn ensure_test_images() {
                 "could not start the local test registry: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            // the registry answers its API once it is up
+            let wait = Deadline::new(
+                "the local test registry to answer",
+                std::time::Duration::from_secs(30),
+            );
+            while !registry_answers() {
+                wait.tick_blocking();
+            }
         }
         let serve = r#"["httpd","-f","-p","3000","-h","/www"]"#;
         let variants: [(&str, String); 5] = [
@@ -411,6 +434,58 @@ pub async fn get(proxy: SocketAddr, host: &str, path: &str) -> Result<(u16, Stri
     Ok((status, String::from_utf8_lossy(&body).trim().to_owned()))
 }
 
+/// A bounded wait on a condition: tests poll the real state with this instead of sleeping for
+/// a guessed time.
+///
+/// ```ignore
+/// let wait = Deadline::new("the container to exist", Duration::from_secs(30));
+/// while containers_of(&d, &app).await.is_empty() {
+///     wait.tick().await;
+/// }
+/// ```
+pub struct Deadline {
+    until: std::time::Instant,
+    what: String,
+}
+
+impl Deadline {
+    pub fn new(what: impl Into<String>, timeout: std::time::Duration) -> Deadline {
+        Deadline {
+            until: std::time::Instant::now() + timeout,
+            what: what.into(),
+        }
+    }
+
+    /// Fail if time is up, otherwise pause briefly before the next look.
+    pub async fn tick(&self) {
+        assert!(
+            std::time::Instant::now() < self.until,
+            "timed out waiting for {}",
+            self.what
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    /// The same for code that runs on a plain thread.
+    pub fn tick_blocking(&self) {
+        assert!(
+            std::time::Instant::now() < self.until,
+            "timed out waiting for {}",
+            self.what
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Wait until the wall clock is in a later second than `since` (Unix seconds): for state stamped
+/// with one-second resolution (backup names, expiry times) that must come out later.
+pub async fn next_second(since: i64) {
+    let wait = Deadline::new("the next second", std::time::Duration::from_secs(3));
+    while crabployd::util::now_secs() <= since {
+        wait.tick().await;
+    }
+}
+
 /// A curl loop: `workers` tasks hit `path` as fast as they can until `stop()`.
 pub struct Loop {
     stop: Arc<std::sync::atomic::AtomicBool>,
@@ -461,6 +536,25 @@ impl Loop {
             failed,
             bodies,
             handles,
+        }
+    }
+
+    /// Wait until `n` more requests than now have been answered with 200 (bounded): proof that
+    /// traffic is flowing before or after whatever the test does next.
+    pub async fn wait_for_more(&self, n: usize, timeout: std::time::Duration) {
+        use std::sync::atomic::Ordering;
+        let target = self.ok.load(Ordering::SeqCst) + n;
+        let wait = Deadline::new(format!("{n} more answered requests"), timeout);
+        while self.ok.load(Ordering::SeqCst) < target {
+            wait.tick().await;
+        }
+    }
+
+    /// Wait until the answer `body` has been seen `n` times: proof that traffic reached a version.
+    pub async fn wait_for_body(&self, body: &str, n: usize, timeout: std::time::Duration) {
+        let wait = Deadline::new(format!("{n} answers saying {body:?}"), timeout);
+        while self.bodies.lock().unwrap().get(body).copied().unwrap_or(0) < n {
+            wait.tick().await;
         }
     }
 

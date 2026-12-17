@@ -113,8 +113,7 @@ async fn a_new_push_moves_the_expiry_and_cleanup_removes_only_expired_previews()
     };
     let first = expiry(&one.name);
 
-    // a push to the same preview moves its expiry forward
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // a push to the same preview moves its expiry forward (1 h -> 2 h)
     let again = preview_spec(&app, &domain, "pr-1", 7200);
     assert!(succeeded(&deploy(&d, &again, "v2", &[]).await));
     assert!(expiry(&one.name) > first + 3000, "expiry did not move");

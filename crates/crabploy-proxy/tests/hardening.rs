@@ -89,9 +89,20 @@ async fn connections_over_the_limit_are_refused_and_capacity_comes_back() {
         ..Limits::default()
     };
     let (p, _a) = proxy_for_a(limits, RouterOpts::default()).await;
-    let idle1 = TcpStream::connect(p.http).await.unwrap();
-    let idle2 = TcpStream::connect(p.http).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Two kept-alive connections that have each been answered once: the proxy holds both slots.
+    let mut idle1 = TcpStream::connect(p.http).await.unwrap();
+    let mut idle2 = TcpStream::connect(p.http).await.unwrap();
+    for c in [&mut idle1, &mut idle2] {
+        c.write_all(b"GET / HTTP/1.1\r\nHost: a.test\r\n\r\n")
+            .await
+            .unwrap();
+        let mut buf = [0u8; 512];
+        let n = tokio::time::timeout(Duration::from_secs(2), c.read(&mut buf))
+            .await
+            .expect("an idle connection was answered")
+            .unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).contains(" 200 "));
+    }
 
     // The third connection is accepted by the OS but closed by the proxy straight away.
     let mut third = TcpStream::connect(p.http).await.unwrap();
@@ -106,13 +117,20 @@ async fn connections_over_the_limit_are_refused_and_capacity_comes_back() {
     assert_eq!(n, 0, "an over-limit connection got a response");
 
     drop(idle1);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let r = raw(
-        p.http,
-        b"GET / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
-        Duration::from_secs(2),
-    )
-    .await;
+    // the slot comes back once the proxy notices the close: retry until it does (bounded)
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let r = loop {
+        let r = raw(
+            p.http,
+            b"GET / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+            Duration::from_secs(2),
+        )
+        .await;
+        if status_line(&r).contains("200") || tokio::time::Instant::now() > deadline {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     assert!(
         status_line(&r).contains("200"),
         "capacity did not come back: {r}"
@@ -261,7 +279,13 @@ async fn an_app_that_never_answers_gets_a_504() {
 async fn a_dead_backend_is_a_502_quickly() {
     let (p, a) = proxy_for_a(Limits::default(), RouterOpts::default()).await;
     a.kill();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let dead = a.addr;
+    wait_until(
+        "the backend stopped listening",
+        Duration::from_secs(5),
+        || std::net::TcpStream::connect(dead).is_err(),
+    )
+    .await;
     let (status, _) = get(&client(), p.http, "a.test", "/").await.unwrap();
     assert_eq!(status, hyper::StatusCode::BAD_GATEWAY);
 }

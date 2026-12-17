@@ -92,10 +92,14 @@ async fn deploy_during_a_curl_loop_has_zero_failures() {
     ok(&deploy(&d, &s, "v1", &[]).await);
 
     let curl_loop = Loop::start(d.proxy, &host, "/", 8);
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    curl_loop
+        .wait_for_more(50, std::time::Duration::from_secs(10))
+        .await;
     let lines = deploy(&d, &s, "v2", &[]).await;
     let o = ok(&lines).clone();
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    curl_loop
+        .wait_for_body("v2", 20, std::time::Duration::from_secs(10))
+        .await;
     let result = curl_loop.stop().await;
 
     assert_eq!(
@@ -134,7 +138,9 @@ async fn broken_image_is_rejected_and_the_old_version_keeps_serving() {
     ok(&deploy(&d, &s, "v1", &[]).await);
 
     let curl_loop = Loop::start(d.proxy, &host, "/", 6);
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    curl_loop
+        .wait_for_more(30, std::time::Duration::from_secs(10))
+        .await;
     let lines = deploy(&d, &s, "broken", &[]).await;
     let e = err(&lines);
     assert_eq!(e.code, code::HEALTH_CHECK_FAILED);
@@ -250,7 +256,14 @@ async fn a_second_deploy_of_the_same_app_is_rejected_with_409() {
             .await
         })
     };
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await; // first one is waiting for its slow app
+    // the first deploy holds the app once its container exists (it then waits for the slow app)
+    let wait = Deadline::new(
+        "the first deploy's container",
+        std::time::Duration::from_secs(30),
+    );
+    while containers_of(&d, &app).await.is_empty() {
+        wait.tick().await;
+    }
     let req = crabploy_types::DeployRequest {
         app: s.clone(),
         tag: "v1".into(),
@@ -290,7 +303,9 @@ async fn rollback_under_a_curl_loop_has_zero_failures() {
     assert_eq!(get(d.proxy, &host, "/").await.unwrap().1, "v2");
 
     let curl_loop = Loop::start(d.proxy, &host, "/", 8);
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    curl_loop
+        .wait_for_more(50, std::time::Duration::from_secs(10))
+        .await;
     let r = call(
         d.api,
         Method::POST,
@@ -302,7 +317,9 @@ async fn rollback_under_a_curl_loop_has_zero_failures() {
     let lines = parse_stream(&r.body);
     let o = ok(&lines);
     assert_eq!(o.image, format!("{IMAGE}:v1"));
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    curl_loop
+        .wait_for_body("v1", 20, std::time::Duration::from_secs(10))
+        .await;
     let result = curl_loop.stop().await;
 
     assert_eq!(result.failed, 0, "{:?}", result.bodies);
@@ -814,10 +831,20 @@ async fn path_routes_share_a_host_and_swap_independently_with_zero_failures() {
 
     let web_loop = Loop::start(d.proxy, &host, "/", 4);
     let api_loop = Loop::start(d.proxy, &host, "/api/", 4);
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    web_loop
+        .wait_for_more(20, std::time::Duration::from_secs(10))
+        .await;
+    api_loop
+        .wait_for_more(20, std::time::Duration::from_secs(10))
+        .await;
     let lines = deploy(&d, &api_spec, "v1", &[]).await;
     ok(&lines);
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    web_loop
+        .wait_for_more(20, std::time::Duration::from_secs(10))
+        .await;
+    api_loop
+        .wait_for_more(20, std::time::Duration::from_secs(10))
+        .await;
     let (w, a) = (web_loop.stop().await, api_loop.stop().await);
 
     assert_eq!(

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{backend, client, get, proxy};
+use common::{backend, client, get, proxy, wait_until};
 use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::router::{normalize_path, RouteSpec, SwapError};
 use hyper::StatusCode;
@@ -288,7 +288,10 @@ async fn swapping_a_whole_route_table_under_load_has_zero_failures() {
             }
         }));
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_until("the load is running", Duration::from_secs(10), || {
+        ok.load(Ordering::SeqCst) >= 50
+    })
+    .await;
     for g in 1..4 {
         let report = p
             .router
@@ -306,7 +309,15 @@ async fn swapping_a_whole_route_table_under_load_has_zero_failures() {
         assert_eq!(report.abandoned, 0);
         gen[g - 1].0.kill();
         gen[g - 1].1.kill();
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        wait_until(
+            "both routes of the new generation served traffic",
+            Duration::from_secs(10),
+            || {
+                gen[g].0.hits.load(Ordering::SeqCst) >= 10
+                    && gen[g].1.hits.load(Ordering::SeqCst) >= 10
+            },
+        )
+        .await;
     }
     stop.store(true, Ordering::SeqCst);
     for w in workers {

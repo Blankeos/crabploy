@@ -275,7 +275,14 @@ async fn a_redeploy_replaces_the_service_with_a_short_gap() {
     };
     let lines = deploy(&d, &s, "v2", &[]).await;
     let o = ok(&lines).clone();
-    std::thread::sleep(Duration::from_millis(300));
+    // the probe records a gap only once the port answers again: wait for that, then stop it
+    let wait = Deadline::new(
+        "the raw port to answer after the deploy",
+        Duration::from_secs(10),
+    );
+    while !tcp_open(19151) {
+        wait.tick().await;
+    }
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let gap = probe.join().unwrap();
     eprintln!("redeploy gap of the TCP port: {gap:?}");
