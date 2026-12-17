@@ -25,6 +25,11 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
   const more = useCallback(
     async (reset: boolean) => {
       const g = reset ? ++gen.current : gen.current;
+      // a new filter never shows the old list under it, even for a moment
+      if (reset) {
+        setEntries([]);
+        setDone(false);
+      }
       setBusy(true);
       try {
         const before = reset ? undefined : entries.at(-1)?.id;

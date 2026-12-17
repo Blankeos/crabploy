@@ -1,6 +1,6 @@
 # 📱 Dashboard design
 
-A design for the optional web dashboard in [ADR 0024](../adr/0024-optional-web-dashboard-static-spa.md), with its scope, stack and cost set by [ADR 0035](../adr/0035-web-dashboard-scope-stack-and-cost.md). **Status: v1 is built** (Sign in, Apps, the app page's Overview and Logs) in [`ui/`](../../ui/); Activity, People and Server show "coming in the next update". The driving use case: **you are away from your laptop, with only a phone, and something on the server needs you.** You can see what is running, spot what broke, read its logs, roll back or restart, check env values, clean up previews and manage who has access, without SSH or the CLI.
+A design for the optional web dashboard in [ADR 0024](../adr/0024-optional-web-dashboard-static-spa.md), with its scope, stack and cost set by [ADR 0035](../adr/0035-web-dashboard-scope-stack-and-cost.md). **Status: v1 and v2 are built** (Sign in with a password or Google, Apps, the app page's Overview, Logs, Env and Previews, Activity, People) in [`ui/`](../../ui/); the Server screen is v3. The driving use case: **you are away from your laptop, with only a phone, and something on the server needs you.** You can see what is running, spot what broke, read its logs, roll back or restart, check env values, clean up previews and manage who has access, without SSH or the CLI.
 
 The clickable prototype lives in [`dashboard-prototype/`](dashboard-prototype/). It is plain HTML, CSS and vanilla JS with fake data, no build step: open `index.html` or serve the folder with any static server. A small dark pill in the corner switches the role (Owner, Admin, Developer) and the theme; it is not part of the product.
 
@@ -63,7 +63,7 @@ One 4 px scale, as tokens in `ui/src/styles/tokens.css`: **4, 8, 12, 16, 24, 32,
 | Touch targets | at least 44 | 44 (36 for compact buttons) |
 | Top bar, bottom bar | 64 each | a 248 wide sidebar |
 
-Type scale 12, 13, 15, 17, 22, 28 px; radii 6, 10, 16 and full. Every screen starts with the same stack, so moving between tabs never shifts the content.
+Type scale 12, 13, 15, 17, 22, 28 px; radii 6, 10, 16 and full. The muted grey (`--color-ink-3`) and the warning amber are a shade darker than on the doop canvas (a shade lighter in dark mode), so small text passes WCAG AA (4.5:1) on both surfaces; the axe scan in the browser tests checks every screen. Every screen starts with the same stack, so moving between tabs never shifts the content.
 
 ## ✅ Honest failure messages
 
@@ -84,6 +84,6 @@ ADR 0024 capped the UI at four screens. [ADR 0035](../adr/0035-web-dashboard-sco
 ## 🪜 Build plan
 
 1. ✅ **v1, the rescue kit (built):** sign in (cookie session), Apps, App page with deploy history, Roll back, Restart, Redeploy, Destroy, and live Logs. API: the cookie login and `/v1/me`, NDJSON logs, `actor` and `error` on deploys, static serving.
-2. **v2, everyday:** Env (Production and Preview), Previews with expiry, People (invite, keys, sessions), Activity.
+2. ✅ **v2, everyday (built):** Env (Production and Preview), Previews with expiry, People (invite, keys, sessions), Activity. Not built: extending a preview's expiry (no API for it yet), and a "Missing: VAR (required by .env.schema)" notice, which needs the CLI to send the schema's required names with each deploy.
 3. **v3, the box:** the Server screen (metrics ring buffer, backups, update), only if v1 and v2 stay within the size and RAM budget.
 4. Each step ships behind the daemon's `ui` switch and must not add idle work to the daemon beyond the metrics sampler in v3.
