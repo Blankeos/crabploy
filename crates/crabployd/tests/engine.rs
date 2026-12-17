@@ -773,3 +773,87 @@ async fn domain_auto_without_a_public_ip_is_a_clear_error_and_changes_nothing() 
     .await;
     assert_eq!(r.status, 404, "no app record was created");
 }
+
+// Two services behind one host: the web service owns `/`, the api service owns `/api` (prefix
+// stripped). Redeploying the api swaps only its route: requests to `/` and to `/api/` never fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn path_routes_share_a_host_and_swap_independently_with_zero_failures() {
+    need_docker!();
+    let d = start_daemon().await;
+    let (web, api) = (unique("pweb"), unique("papi"));
+    let host = format!("{web}.test");
+
+    ok(&deploy(&d, &spec(&web, &host), "v1", &[]).await);
+    let mut api_spec = spec(&api, "");
+    api_spec.routes = vec![crabploy_types::AppRoute {
+        host: host.clone(),
+        path: "/api/".into(),
+        port: 0,
+        strip_prefix: true,
+    }];
+    let o = ok(&deploy(&d, &api_spec, "v2", &[]).await).clone();
+    assert_eq!(o.url.as_deref().map(|u| u.contains(&host)), Some(true));
+
+    // longest prefix wins; the web service keeps the rest of the host
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap(), (200, "v1".into()));
+    assert_eq!(
+        get(d.proxy, &host, "/api/").await.unwrap(),
+        (200, "v2".into())
+    );
+    assert_eq!(
+        get(d.proxy, &host, "/api/up").await.unwrap().0,
+        200,
+        "the prefix is stripped before the request reaches the app"
+    );
+
+    let web_loop = Loop::start(d.proxy, &host, "/", 4);
+    let api_loop = Loop::start(d.proxy, &host, "/api/", 4);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let lines = deploy(&d, &api_spec, "v1", &[]).await;
+    ok(&lines);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let (w, a) = (web_loop.stop().await, api_loop.stop().await);
+
+    assert_eq!(
+        w.failed, 0,
+        "the web route failed during the api swap: {:?}",
+        w.bodies
+    );
+    assert_eq!(
+        a.failed, 0,
+        "the api route failed during its swap: {:?}",
+        a.bodies
+    );
+    assert!(
+        w.ok > 20 && a.ok > 20,
+        "loops barely ran: {} {}",
+        w.ok,
+        a.ok
+    );
+    assert_eq!(
+        w.bodies.keys().collect::<Vec<_>>(),
+        vec!["v1"],
+        "the web route never changed"
+    );
+    assert!(
+        a.bodies.contains_key("v2") && a.bodies.contains_key("v1"),
+        "the api route moved from v2 to v1: {:?}",
+        a.bodies
+    );
+    assert!(events(&lines).contains(&"drain:ok".to_string()));
+    assert_eq!(
+        get(d.proxy, &host, "/api/").await.unwrap().1,
+        "v1",
+        "the swap landed"
+    );
+
+    // destroying the api removes only its route
+    cleanup(&d, &api).await;
+    assert_eq!(get(d.proxy, &host, "/").await.unwrap(), (200, "v1".into()));
+    assert_eq!(
+        get(d.proxy, &host, "/api/").await.unwrap().0,
+        404,
+        "the web service now answers /api/ and has no such page"
+    );
+    cleanup(&d, &web).await;
+}
