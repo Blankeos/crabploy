@@ -25,3 +25,22 @@
   --font-sans: "Rethink Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Fragment Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
+
+/* The nav logo: the pixel crab (13 x 8 pixels, drawn at 2 px a pixel) and the pixel wordmark. */
+header a > img[alt="Crabploy"] {
+  width: 26px;
+  height: 16px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+:is(.dark) header a > img[alt="Crabploy"] {
+  content: url("/static/brand/crabploy-mark-red-dark.svg");
+}
+header a > img[alt="Crabploy"] + span {
+  font-family: "Pixelify Sans", var(--font-sans);
+  font-weight: 700;
+  font-size: 1.3rem;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-transform: lowercase;
+}

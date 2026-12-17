@@ -3,8 +3,9 @@
   "site": {
     "name": "Crabploy",
     "description": "Self-hosted deploys, CLI-first. A simple Dokploy-style tool in Rust that agents can drive.",
-    "logo": "/static/logo.svg",
-    "favicon": "/static/logo.svg",
+    "logo": "/static/brand/crabploy-mark-red.svg",
+    "favicon": "/static/brand/favicon.svg",
+    "socialBanner": "https://crabploy-docs.carloantonioct.workers.dev/static/brand/og.png",
     "repo": {
       "owner": "blankeos",
       "name": "crabploy",

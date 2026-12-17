@@ -37,4 +37,5 @@ tag bump="":
 # Needs `wrangler auth create personal` once, in a browser. Always uses the `personal` profile.
 docs-deploy:
     gittydocs build docs-site/docs --out docs-site/dist
+    node docs-site/scripts/brand.mjs inject docs-site/dist
     cd docs-site && WRANGLER_HIDE_BANNER=true bunx wrangler@latest deploy --profile personal

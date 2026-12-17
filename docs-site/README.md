@@ -12,6 +12,17 @@ cd /tmp/crabploy-docs && python3 -m http.server 4173        # then open http://1
 
 `gittydocs dev docs-site/docs` runs the live dev server instead.
 
+## Logo and favicon
+
+The pixel crab is the logo. `node docs-site/scripts/brand.mjs` generates every logo file from its 13 x 8 pixel grid into `docs-site/docs/[static]/brand/` and `assets/brand/` (usage rules: `assets/brand/README.md`). gittydocs only takes one favicon and one share image, so the rest of the head tags (`favicon.ico`, the Apple touch icon, the web manifest, the theme colour) are added after the build:
+
+```sh
+gittydocs build docs-site/docs --out /tmp/crabploy-docs
+node docs-site/scripts/brand.mjs inject /tmp/crabploy-docs     # tags in every page, icons at the site root
+```
+
+`just docs-deploy` does both. The share image address in `gittydocs.jsonc` is absolute (link previews need that); change it when the site gets its own domain.
+
 ## Deploy to Cloudflare
 
 ```sh

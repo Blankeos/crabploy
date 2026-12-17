@@ -110,3 +110,7 @@ Centered. The headline, one supporting line, the install command and the buttons
 - `docs/_components/hero-slides.tsx`: the "How it works" slideshow, its script and its CSS. `docs/_components/copy.tsx`: the copy button. `docs/_components/icons.tsx`: the inlined Lucide icons. (Private components: a folder starting with `_` is not a page.)
 - `docs/theme.css`: font faces and the accent colour for the whole docs site.
 - `docs/[static]/fonts/`: the two variable fonts and their licences.
+
+## Logo
+
+The pixel crab (13 x 8 pixels) is the mark; the wordmark is "crabploy" in Pixelify Sans. Both live in `scripts/brand.mjs` (grid) and `scripts/brand-glyphs.json` (outlines), which generates the favicon, app icons, lockups and the share image. The nav shows the crab at 2 px a pixel (26 x 16) with the pixel wordmark; the dark theme swaps to the lighter red (`#ff7d5b`). Rules: `assets/brand/README.md`.
