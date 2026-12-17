@@ -25,3 +25,15 @@ cd ~/Library/Caches/gittydocs/web/0.0.7 && bun add vike@^0.5
 ## What the pages say
 
 Every page states what was run and what was not. The source of truth is `docs/spec/milestone-1-status.md`; when it changes, update `docs/status.mdx` and the "Tested" notes on the other pages.
+
+## Template data
+
+`docs/templates.tsx` and the landing page's template gallery read generated files in `docs/_data/` and `docs/[static]/templates/`. Regenerate them from the templates repository with:
+
+```sh
+git clone --depth 1 --filter=blob:none --no-checkout https://github.com/Dokploy/templates <a fresh empty directory>/up
+cd <that directory>/up && git sparse-checkout init --no-cone && git sparse-checkout set '/blueprints/*/meta.json' && git checkout
+node docs-site/scripts/gen-templates.mjs --repo <crabploy-templates checkout> --upstream <that directory>/up --logos
+```
+
+See `DESIGN.md` for what the script reads and writes.

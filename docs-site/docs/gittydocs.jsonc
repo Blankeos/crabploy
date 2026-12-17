@@ -29,7 +29,7 @@
       "icon": "book",
       "items": [
         { "label": "Deploy your first app", "path": "/first-app", "icon": "rocket" },
-        { "label": "Deploy a template", "path": "/templates", "icon": "folder" },
+        { "label": "Templates", "path": "/templates", "icon": "folder" },
         { "label": "crabploy.toml reference", "path": "/config", "icon": "file" },
         { "label": "Commands", "path": "/commands", "icon": "code" },
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },

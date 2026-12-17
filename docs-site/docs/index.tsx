@@ -1,6 +1,6 @@
 import { For, onMount } from "solid-js"
 import { withBasePath } from "@/utils/base-path"
-import templates from "./_data/templates"
+import featured from "./_data/featured"
 
 export const sidebar = false
 export const toc = false
@@ -263,7 +263,7 @@ export default function Page() {
           800+ templates
         </h2>
         <ul class="cp-tpl">
-          <For each={templates.templates}>
+          <For each={featured.templates}>
             {(a) => (
               <li class="cp-tpl__item">
                 <span class="cp-tpl__logo" style={`--logo:url(${withBasePath(a.logo)})`} aria-hidden="true" />
