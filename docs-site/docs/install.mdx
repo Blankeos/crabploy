@@ -21,13 +21,23 @@ curl -fsSL <release-url>/install-server.sh | sudo sh
 In a terminal this is a short wizard. Press Enter to accept the answer in [brackets].
 
 1. **Check this machine.** Linux, Docker (it offers to install it), ports 80 and 443.
-2. **Where will your server live?** A free generated address (no domain, no DNS) or your own domain.
+2. **Where will your server live?** A free generated address (no domain, no DNS) or your own domain. With your own domain, [point it at the server first](#point-your-domain-first).
 3. **Your first admin.** Create it on your laptop with a one-time code, or here with a random password shown once.
 4. **Backups.** A pointer to set up encrypted off-server backups after you log in.
 5. **Install.** A summary, then it installs, starts the service and waits for the certificate.
 6. **The last screen** has the exact line to paste on your laptop.
 
 Run it again later and it offers the upgrade instead. Your data and keys are kept.
+
+### Point your domain first
+
+With your own domain, the order matters: **add the DNS record first**. Let's Encrypt can only issue the certificate once the name points at your server. Add an `A` record for the domain, for example `deploy.example.com`, with the server's public IPv4 address. The wizard shows that address and the exact record, then checks DNS after you type the domain:
+
+- ✓ **It points here.** Nothing more to do.
+- ! **It points elsewhere, or nowhere yet.** The wizard shows the record to add. Press Enter to check again, `c` to continue anyway (HTTPS follows by itself once DNS is ready), or `f` to use the free generated address instead.
+- ! **It resolves to Cloudflare.** The orange-cloud proxy is on. Turn it off (grey cloud) until the certificate is issued.
+
+The check never stops an install. Without a terminal it only prints the warning and the record to add. A generated address needs no DNS and is never checked.
 
 **For scripts and agents:** with `--host`, with `--yes`, or when there is no terminal, it never asks anything and works like before:
 
@@ -47,6 +57,7 @@ curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example
 | `--install-docker` | Install Docker if it is missing. Without this flag the installer stops and prints the fix. |
 | `--new-key` | Make a new bootstrap key. |
 | `--no-tls-wait` | Do not wait for the certificate before finishing. |
+| `--skip-dns-check` | Do not check that your domain points at this server (or set `CRABPLOY_SKIP_DNS_CHECK=1`). |
 
 **Upgrade:** run the same command again. Data and keys are kept.
 

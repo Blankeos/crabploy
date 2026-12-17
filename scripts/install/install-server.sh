@@ -24,6 +24,7 @@ Flags:   --host HOST        the server's address. 'auto' makes a free generated 
          --public-ip IP     this server's public IPv4 address, for generated domains
                             (domain = "auto"); detected when possible
          --no-tls-wait      do not wait for the certificate before finishing
+         --skip-dns-check   do not check that your domain points at this server (also CRABPLOY_SKIP_DNS_CHECK=1)
          --yes, -y          answer yes to questions, never ask
          --non-interactive  never ask (this is also the case when there is no terminal)
          --verbose          show the output of the steps (Docker install, systemd)
@@ -31,6 +32,7 @@ Remove:  ... | sudo sh -s -- uninstall            (keeps your data and config)
          ... | sudo sh -s -- uninstall --purge     (deletes data, containers and the network)
 Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
              CRABPLOY_DOWNLOAD_TOKEN (a GitHub token, only while the repository is private)
+             CRABPLOY_SKIP_DNS_CHECK=1 (same as --skip-dns-check)
              NO_COLOR (no colours)
 HELP
 }
@@ -39,7 +41,8 @@ main() {
   set -eu
   repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
   host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0 public_ip=""
-  admin="" never_ask=0 verbose=0 wiz=0 want_backups=0
+  admin="" never_ask=0 verbose=0 wiz=0 want_backups=0 skip_dns=0
+  case "${CRABPLOY_SKIP_DNS_CHECK:-}" in 1|y|yes|true) skip_dns=1 ;; esac
   bin=/usr/local/bin/crabployd
   conf=/etc/crabploy/server.toml
   data=/var/lib/crabploy
@@ -53,6 +56,7 @@ main() {
       --version) version="${2:-}"; shift 2 ;;
       --install-docker) install_docker=1; shift ;;
       --no-tls-wait) tls_wait=0; shift ;;
+      --skip-dns-check) skip_dns=1; shift ;;
       --new-key) new_key=1; shift ;;
       --public-ip) public_ip="${2:-}"; shift 2 ;;
       --yes|-y) yes=1; shift ;;
@@ -175,6 +179,8 @@ main() {
     if [ "$REPLY" = 1 ]; then
       host="auto"
     else
+      say ""
+      say "  Point an A record for your domain at this server (${ip_val:-its IP address}) first, so HTTPS can be issued."
       n=0
       while [ -z "$host" ]; do
         n=$((n+1)); [ "$n" -le 3 ] || fail "no valid domain was given" "Run this again with: ... | sudo sh -s -- --host deploy.example.com"
@@ -190,19 +196,13 @@ main() {
     [ -n "$ip_val" ] || fail "cannot work out this server's public IPv4 address, which --host auto needs" "Add --public-ip <address>, or use a real hostname with --host."
     auto_host=1
   fi
+  if [ "$auto_host" = 0 ] && ! { [ "$wiz" = 1 ] && [ "$fresh" = 0 ]; }; then
+    # your own domain (not an upgrade through the wizard, where the address already works): its DNS
+    # record has to point at this server before a certificate can be issued
+    dns_check
+  fi
   if [ "$auto_host" = 1 ]; then
     ok "generated address: the name is made from $ip_val, so no DNS record is needed"
-  elif [ "$wiz" = 1 ] && [ "$fresh" = 0 ]; then
-    : # an upgrade through the wizard: the address already works, no need to check it again
-  else
-    resolved="$(getent hosts "$host" 2>/dev/null | awk '{print $1}' | head -n1 || true)"
-    if [ -z "$resolved" ]; then
-      warn "$host does not resolve yet. TLS will be issued as soon as it points at this machine; re-run this command then (it is safe)."
-    elif have_local_ip "$resolved"; then
-      ok "$host points at this machine ($resolved)"
-    else
-      warn "$host -> $resolved, which is not an address of this machine. Cloud servers often hide their public address, so this may be fine. If TLS does not become ready, point the DNS record at this server."
-    fi
   fi
 
   # --- 3. the first admin and backups (first install only) ---------------------------------------
@@ -431,8 +431,8 @@ setup_output() {
   else
     c_green="" c_red="" c_yellow="" c_dim="" c_bold="" c_off=""
   fi
-  if [ -t 1 ]; then mark_ok="✓" mark_bad="✗" mark_warn="!" mark_step="▸" mark_dot="·"
-  else mark_ok="ok:" mark_bad="error:" mark_warn="warning:" mark_step="==" mark_dot="-"; fi
+  if [ -t 1 ]; then mark_ok="✓" mark_bad="✗" mark_warn="!" mark_step="▸" mark_dot="·" mark_arrow="→"
+  else mark_ok="ok:" mark_bad="error:" mark_warn="warning:" mark_step="==" mark_dot="-" mark_arrow="->"; fi
 }
 say() { printf '%s\n' "$*"; }
 step() { printf '\n%s%s %s%s\n' "$c_bold" "$mark_step" "$*" "$c_off"; }
@@ -450,6 +450,8 @@ banner() {
 
 # --- questions (read from the terminal: stdin is the script itself when it is piped from curl) ---
 tty_ok() { ( : </dev/tty ) 2>/dev/null && ( : >/dev/tty ) 2>/dev/null; }
+
+tty_print() { printf '%s' "$1" >/dev/tty; }
 
 read_line() { # sets REPLY; Ctrl-D (end of input) cancels
   if ! IFS= read -r REPLY </dev/tty; then
@@ -583,6 +585,106 @@ uninstall_all() {
     say "Your data ($data), config (/etc/crabploy) and app containers are kept."
     say "App containers keep running, but nothing proxies to them until crabployd is installed again."
   fi
+}
+
+# --- the DNS check for your own domain ------------------------------------------------------
+# scripts/test-install-dns.sh extracts this block and tests it on its own. It uses $host, $ip_val, $wiz,
+# $skip_dns and the output and question helpers from main; the resolver commands are looked up on PATH.
+#   A name that does not point at this server yet only makes the certificate wait, so the check
+#   never stops an install: it says what to add, and in the wizard it offers to check again.
+
+# the A or AAAA records of a name, one address per line (nothing when it does not resolve)
+dns_records() { # dns_records NAME A|AAAA
+  d_name="$1" d_type="$2"
+  if command -v dig >/dev/null 2>&1; then
+    dig +short +time=3 +tries=1 "$d_type" "$d_name" 2>/dev/null
+  elif command -v host >/dev/null 2>&1; then
+    host -W 3 -t "$d_type" "$d_name" 2>/dev/null | awk '/has (IPv6 )?address/ { print $NF }'
+  elif command -v getent >/dev/null 2>&1; then
+    if [ "$d_type" = AAAA ]; then d_db=ahostsv6; else d_db=ahostsv4; fi
+    if command -v timeout >/dev/null 2>&1; then timeout 5 getent "$d_db" "$d_name" 2>/dev/null; else getent "$d_db" "$d_name" 2>/dev/null; fi | awk '{ print $1 }'
+  fi | if [ "$d_type" = AAAA ]; then grep -E '^[0-9a-fA-F:]*:[0-9a-fA-F:]*$'; else grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; fi | sort -u || true
+}
+
+# true for an IPv4 address inside one of Cloudflare's published ranges (its proxy, the orange cloud)
+is_cloudflare_ip() {
+  printf '%s' "$1" | awk '
+    function num(ip,  a) { split(ip, a, "."); return ((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4] }
+    function inside(ip, cidr,  p, size) { split(cidr, p, "/"); size = 2 ^ (32 - p[2]); return num(ip) >= num(p[1]) && num(ip) < num(p[1]) + size }
+    BEGIN { n = split("104.16.0.0/13 172.64.0.0/13 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 131.0.72.0/22", r, " ") }
+    { for (i = 1; i <= n; i++) if (inside($1, r[i])) found = 1; exit(found ? 0 : 1) }'
+}
+
+# looks the name up and sets dns_a, dns_aaaa and dns_result: ok | cloudflare | elsewhere | none
+dns_state() {
+  dns_a="$(dns_records "$1" A | tr '\n' ' ' | sed 's/ *$//')"
+  dns_aaaa="$(dns_records "$1" AAAA | tr '\n' ' ' | sed 's/ *$//')"
+  dns_result=none
+  [ -n "$dns_a$dns_aaaa" ] || return 0
+  for dns_x in $dns_a; do
+    if is_cloudflare_ip "$dns_x"; then dns_result=cloudflare; return 0; fi
+  done
+  dns_result=elsewhere
+  for dns_x in $dns_a $dns_aaaa; do
+    if { [ -n "$ip_val" ] && [ "$dns_x" = "$ip_val" ]; } || have_local_ip "$dns_x"; then dns_result=ok; return 0; fi
+  done
+}
+
+# prints what the lookup found
+dns_report() {
+  case "$dns_result" in
+    ok)
+      ok "$host points to this server"
+      if [ -n "$dns_aaaa" ]; then
+        dns_six=0
+        for dns_x in $dns_aaaa; do have_local_ip "$dns_x" && dns_six=1; done
+        [ "$dns_six" = 1 ] || note "$host also has an IPv6 (AAAA) record ($dns_aaaa) that is not this server: remove it, or point it here, or HTTPS can fail for IPv6 visitors"
+      fi
+      ;;
+    none)
+      warn "$host doesn't point to this server yet (it doesn't resolve)"
+      ;;
+    elsewhere)
+      warn "$host doesn't point to this server yet (it resolves to ${dns_a:-$dns_aaaa})"
+      ;;
+    cloudflare)
+      warn "$host resolves to Cloudflare ($dns_a), so its proxy is on. Turn the proxy off (grey cloud) until the certificate is issued, or continue if you know what you are doing."
+      ;;
+  esac
+  case "$dns_result" in none|elsewhere)
+    say "    Add this record at your DNS provider:"
+    say "      A  $host  $mark_arrow  ${ip_val:-the IP address of this server}"
+  esac
+}
+
+# checks that $host points at this server. In the wizard a miss offers to check again; everywhere
+# else (flags, --yes, no terminal: an agent or CI) it only says what to add and goes on.
+# Choosing the free generated address in the wizard sets host=auto and auto_host=1.
+dns_check() {
+  if [ "$skip_dns" = 1 ]; then note "not checking DNS for $host (--skip-dns-check)"; return 0; fi
+  step "Checking DNS for $host"
+  while :; do
+    dns_state "$host"
+    dns_report
+    [ "$dns_result" = ok ] && return 0
+    [ "$wiz" = 1 ] || return 0
+    if [ -n "$ip_val" ]; then
+      say "    Press Enter to check again, c to continue anyway, or f for a free generated address instead."
+    else
+      say "    Press Enter to check again, or c to continue anyway."
+    fi
+    tty_print "  ${c_bold}Check again${c_off} [Enter] "
+    read_line
+    case "$REPLY" in
+      "") say "  Checking again ..." ;;
+      c|C) note "Continuing. HTTPS is issued automatically once DNS is ready: Crabploy keeps trying in the background."; return 0 ;;
+      f|F)
+        if [ -n "$ip_val" ]; then host="auto"; auto_host=1; return 0; fi
+        bad "no free generated address is available here (no public IPv4 address was found)"
+        ;;
+      *) bad "press Enter, c or f" ;;
+    esac
+  done
 }
 
 # --- downloading release assets ----------------------------------------------------------------

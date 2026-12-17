@@ -97,8 +97,9 @@ wiz rerun-no "$IP" n
 echo "== wizard: my own domain, admin made here, backup hint"
 plain purge uninstall --purge --yes
 { [ $rc = 0 ] && vm test ! -d /etc/crabploy; } && ok "purged for the next scenario" || bad "purge (exit $rc)" "$text"
-wiz domain-admin-here "$IP" 2 deploy.example.test me@example.test 2 bob y y
+wiz domain-admin-here "$IP" 2 deploy.example.test me@example.test c 2 bob y y
 { [ $rc = 0 ] && has "$text" "https://deploy.example.test (your domain)" && has "$text" "created the admin bob" && has "$text" "username  bob" && has "$text" "password  "; } && ok "own domain and an admin created here, with a password shown once" || bad "domain + admin here (exit $rc)" "$text"
+has "$text" "Point an A record for your domain at this server (203.0.113.10) first" && has "$text" "doesn't point to this server yet" && ok "the domain step says to point DNS first, and the check says it does not yet (the test domain does not resolve)" || bad "no DNS note or check" "$text"
 has "$text" "crabploy backup init" && ok "the backup hint is on the last screen" || bad "no backup hint" "$text"
 vm grep -q '^host = "deploy.example.test"' /etc/crabploy/server.toml && vm grep -q 'me@example.test' /etc/crabploy/server.toml && ok "the config has the domain and the email" || bad "config is missing the domain or email"
 if [ -n "$client" ]; then
@@ -110,7 +111,7 @@ fi
 
 echo "== wizard: wrong answers are caught and cancelling installs nothing"
 plain purge2 uninstall --purge --yes
-wiz bad-answers "$IP" 9 2 nope deploy.example.test "" 1 n n
+wiz bad-answers "$IP" 9 2 nope deploy.example.test "" c 1 n n
 { [ $rc = 0 ] && has "$text" "type a number from 1 to 2" && has "$text" "'nope' does not look like a domain name"; } && ok "a bad menu number and a bad domain are refused with a plain message, then accepted" || bad "bad answers (exit $rc)" "$text"
 plain purge3 uninstall --purge --yes
 wiz declined-at-the-end "$IP" 1 1 n n

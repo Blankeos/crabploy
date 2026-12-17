@@ -16,7 +16,7 @@ curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install
 In a terminal this is a **wizard**: a few plain questions, each with the answer in `[brackets]` that Enter accepts. The questions go to the terminal (`/dev/tty`), so it works through `curl | sudo sh`.
 
 1. **Check this machine.** Linux, systemd, Docker (if it is missing it offers to install it), ports 80 and 443, the public address.
-2. **Where will your server live?** A free generated address (needs no domain and no DNS, uses the public IP) or your own domain (it asks for the domain, and an optional email for certificate notices, then checks where the name points).
+2. **Where will your server live?** A free generated address (needs no domain and no DNS, uses the public IP) or your own domain (it asks for the domain, and an optional email for certificate notices, then checks where the name points and tells you what to add if it is not this server yet; see [Point your domain first](#-point-your-domain-first)).
 3. **Your first admin.** Create it on your laptop (you choose the name and password there with a one-time setup code, the default), or create it here now (you pick a username and it shows a random password once).
 4. **Backups.** A short explanation and a yes or no to print the `crabploy backup init` pointer on the last screen. Backups need a login, so they are set up from the laptop.
 5. **Install.** A summary of what will happen, a confirmation, then download (checksum checked), install, start and a health check. Output is short; use `--verbose` to see the Docker install.
@@ -42,9 +42,20 @@ curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install
 
 At the end it prints the exact line to paste on your laptop, with a one-time key.
 
+### 🌐 Point your domain first
+
+With your own domain the order matters: **add the DNS record before (or while) you run the installer**, because Let's Encrypt can only issue the certificate once the name points at the server. Add an `A` record for the domain (for example `deploy.example.com`) with the server's public IPv4 address. The wizard prints that address and the exact record, and checks DNS after you type the domain:
+
+- ✓ **It points here:** nothing more to do.
+- ! **It points elsewhere or nowhere yet:** the wizard shows the record to add. Press Enter to check again after adding it, `c` to continue anyway (HTTPS is issued by itself as soon as DNS is ready; Crabploy keeps trying), or `f` to use the free generated address instead.
+- ! **It resolves to Cloudflare:** the orange-cloud proxy is on. Turn the proxy off (grey cloud) until the certificate is issued, then you can turn it back on.
+
+Without a terminal (`--host`, `--yes`, CI, an agent) the check never asks anything: it prints the warning and the record to add, and the install goes on. `--skip-dns-check` (or `CRABPLOY_SKIP_DNS_CHECK=1`) skips the check for scripted installs where DNS is set up later. A generated address (`auto`) needs no DNS, so it is never checked.
+
 | Flag | What it does |
 |---|---|
 | `--host HOST` | The API hostname. Given, the installer asks nothing. Without the wizard it is needed the first time; later runs read it from the config. `auto` generates one from the server IP. |
+| `--skip-dns-check` | Do not check that your domain points at this server (also `CRABPLOY_SKIP_DNS_CHECK=1`). The install never stops on DNS; this only silences the warning. |
 | `--public-ip IP` | The server's public IPv4, if detection fails (private, loopback and carrier-grade-NAT addresses are refused). |
 | `--email EMAIL` | Contact address for Let's Encrypt. |
 | `--admin NAME` | Create the first admin on the server with a random password shown once (the default is a one-time setup code to use on your laptop). Only on a first setup. |
@@ -65,7 +76,7 @@ curl -fsSL .../install-server.sh | sudo sh -s -- uninstall
 
 Add `--purge` to delete data, config, containers and the network as well (it asks first; `--yes` skips the question).
 
-What the installer checks, in order (the wizard shows each as a ✓ or ✗ line): it runs as root on Linux (amd64 or arm64) with systemd, Docker is present and running (or `--install-docker`), ports 80 and 443 are free, then it installs, starts the service, and waits for TLS. A failed check prints the next step and installs nothing. DNS not pointing at the server yet only warns.
+What the installer checks, in order (the wizard shows each as a ✓ or ✗ line): it runs as root on Linux (amd64 or arm64) with systemd, Docker is present and running (or `--install-docker`), ports 80 and 443 are free, then it installs, starts the service, and waits for TLS. A failed check prints the next step and installs nothing. DNS not pointing at the server yet only warns (with the record to add).
 
 ## 💻 Client (laptop or CI)
 

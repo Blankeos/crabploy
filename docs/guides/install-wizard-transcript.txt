@@ -60,3 +60,62 @@ The setup code works once.
 Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>
 
 No domain for an app yet? Put  domain = "auto"  in its crabploy.toml: it gets a generated name for 203.0.113.10 (no DNS needed).
+
+
+# ---------------------------------------------------------------------------------------------------
+# Your own domain: the DNS step. The domain step says to point the record first, then the wizard checks
+# DNS. These excerpts are the installer's real code run on its own with stand-in resolvers
+# (scripts/test-install-dns.sh), in a terminal, not a full install. The address is a documentation IP.
+# ---------------------------------------------------------------------------------------------------
+
+## DNS is not ready yet: the record to add, Enter checks again (here after the record was added)
+
+▸ Where will your server live?
+  This is the address of Crabploy itself. Each app can still get its own domain later.
+
+  1) A free generated address            no domain or DNS needed, good to start and to try it out
+  2) My own domain                       like deploy.example.com, you point it at this server
+
+  Choose [1] 2
+
+  Point an A record for your domain at this server (203.0.113.10) first, so HTTPS can be issued.
+  Your domain [deploy.example.com] deploy.example.com
+  Email for certificate notices (optional) [skip] me@example.com
+
+▸ Checking DNS for deploy.example.com
+  ! deploy.example.com doesn't point to this server yet (it resolves to 198.51.100.7)
+    Add this record at your DNS provider:
+      A  deploy.example.com  →  203.0.113.10
+    Press Enter to check again, c to continue anyway, or f for a free generated address instead.
+  Check again [Enter]
+  Checking again ...
+  ✓ deploy.example.com points to this server
+
+## DNS is ready
+
+▸ Checking DNS for deploy.example.com
+  ✓ deploy.example.com points to this server
+
+## The name does not resolve at all; the answer is c (continue anyway)
+
+▸ Checking DNS for deploy.example.com
+  ! deploy.example.com doesn't point to this server yet (it doesn't resolve)
+    Add this record at your DNS provider:
+      A  deploy.example.com  →  203.0.113.10
+    Press Enter to check again, c to continue anyway, or f for a free generated address instead.
+  Check again [Enter] c
+  · Continuing. HTTPS is issued automatically once DNS is ready: Crabploy keeps trying in the background.
+
+## The name goes through Cloudflare's proxy (orange cloud)
+
+▸ Checking DNS for deploy.example.com
+  ! deploy.example.com resolves to Cloudflare (104.16.5.5), so its proxy is on. Turn the proxy off (grey cloud) until the certificate is issued, or continue if you know what you are doing.
+    Press Enter to check again, c to continue anyway, or f for a free generated address instead.
+  Check again [Enter] c
+  · Continuing. HTTPS is issued automatically once DNS is ready: Crabploy keeps trying in the background.
+
+## Without a terminal (flags, --yes, CI, an agent): nothing is asked, the install goes on
+
+  warning: deploy.example.com doesn't point to this server yet (it resolves to 198.51.100.7)
+    Add this record at your DNS provider:
+      A  deploy.example.com  ->  203.0.113.10
