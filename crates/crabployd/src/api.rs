@@ -765,11 +765,15 @@ mod tests {
                 Route::Redeploy { .. } => 39,
                 Route::SessionLogin => 40,
                 Route::SessionLogout => 41,
-                Route::NotFound => 42,
-                Route::MethodNotAllowed => 43,
+                Route::ServerVersion => 42,
+                Route::ServerUpgrade => 43,
+                Route::ServerUpgradeStatus => 44,
+                Route::GithubToken => 45,
+                Route::NotFound => 46,
+                Route::MethodNotAllowed => 47,
             }
         }
-        const ROUTES: usize = 42; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 46; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -816,6 +820,15 @@ mod tests {
             // the dashboard's cookie sign-in (open, like /v1/login) and sign-out (your own)
             (Method::POST, "/v1/session", None),
             (Method::DELETE, "/v1/session", None),
+            (Method::GET, "/v1/server/version", Some(A::Status)),
+            (Method::POST, "/v1/server/upgrade", Some(A::ServerAdmin)),
+            (Method::GET, "/v1/server/upgrade", Some(A::ServerAdmin)),
+            (Method::PUT, "/v1/server/github-token", Some(A::ServerAdmin)),
+            (
+                Method::DELETE,
+                "/v1/server/github-token",
+                Some(A::ServerAdmin),
+            ),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {
