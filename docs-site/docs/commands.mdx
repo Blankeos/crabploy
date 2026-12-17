@@ -22,7 +22,7 @@ description: Every command of the crabploy CLI.
 | `status [app]` | What runs, its health, and any preview with its expiry. |
 | `rollback <app> [--to <deploy-id>]` | Back to the previous or a chosen version, through the same health-checked swap. |
 | `logs <app> [-s service] [-f] [--lines N]` | An app's logs; a multi-service app shows every service, prefixed. |
-| `env init` | Write `.env` from `vars.toml`: your inputs plus generated secrets. |
+| `env init` | Write a local `.env` from a template's `vars.toml`: your inputs plus generated secrets. (`env set`, `ls`, `edit` for values kept on the server are planned: see [Environment variables](/env).) |
 | `destroy <app> [--preview <label>] [--force-protected]` | Remove an app, its containers and volumes. |
 | `cleanup [--dry-run]` | Remove expired previews now. |
 | `user add \| ls \| rm \| passwd` | Manage accounts (admin). |

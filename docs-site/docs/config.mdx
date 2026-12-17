@@ -40,6 +40,8 @@ DATABASE_URL = "postgres://app:${DB_PASSWORD}@mydb:5432/app"   # a value, with $
 
 Names are listed once. The values come from the process that runs `crabploy deploy`, so `varlock run -- crabploy deploy` delivers them and nothing else. Values are stored with the deploy so a rollback brings the old ones back; they never appear in `--dry-run` output.
 
+Two recommended ways to supply the values, and the difference between static (build) and runtime variables, are on [Environment variables](/env).
+
 ## 💾 Backups
 
 ```toml

@@ -1,0 +1,50 @@
+---
+title: Roles and access
+description: Who can do what on a Crabploy server. Two roles exist today; three (Owner, Admin, Developer) are planned.
+---
+
+**Every account and every API key has one role.** A role decides what a person or a CI job may do.
+
+> [!NOTE]
+> 🟡 **Today the server has two roles: `admin` and `member`.** The three roles below (Owner, Admin, Developer) are **planned**, because environment values need an answer to "who may read them". The mapping from today's roles is at the bottom.
+
+## 👥 The three roles
+
+<span className="fp-chip fp-chip--plan">Planned</span> Not built yet.
+
+- 👑 **Owner.** The first account, made with the setup code. Everything an Admin can do, plus managing admins, server settings, backups and restores. There is always at least one Owner.
+- 🛠️ **Admin.** Runs the projects: deploys, edits and reads envs, manages API keys, invites Developers, reads the audit log.
+- 🚀 **Developer.** Ships code: deploy, redeploy, rollback, logs, previews. Sees env **names**, not values.
+
+## 🧾 What each role can do
+
+<div className="rm-grid" role="table" aria-label="What each role can do">
+<div className="rm-row rm-head" role="row"><span role="columnheader">Action</span><span role="columnheader">Owner</span><span role="columnheader">Admin</span><span role="columnheader">Dev</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Deploy, rollback, logs, status</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">✅</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Create and destroy previews</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">✅</span></div>
+<div className="rm-row" role="row"><span role="rowheader">See env names</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">✅</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Read or edit env values</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Destroy a real app</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
+<div className="rm-row" role="row"><span role="rowheader">API keys and audit log</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Invite Developers</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Admins, roles, backups, server</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">❌</span><span role="cell" aria-label="Developer">❌</span></div>
+</div>
+
+A read-only **Viewer** role may come later.
+
+## ➕ Invite someone and create keys
+
+```bash
+crabploy user add dev --role member        # today: an admin runs this; it asks for a password
+crabploy key add --label github-ci --expires 90d     # a key for CI, shown once
+```
+
+Planned names: `--role developer|admin|owner` (and `--role developer|admin` for keys, default `developer`). `member` keeps working as another name for `developer`. A key can never be an Owner. More on sessions, keys and recovery: [Login and API keys](/access).
+
+## 🔁 From today to three roles
+
+- **First admin** (made with the setup code) → **Owner**
+- **Any other `admin`** → **Admin**
+- **`member`** → **Developer**
+
+Today's rules, built and tested: an `admin` can do everything; a `member` can deploy, roll back, read logs, make previews and destroy previews, but cannot destroy a real app, manage accounts or keys, or read the audit log.

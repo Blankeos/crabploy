@@ -128,3 +128,11 @@ header a > img[alt="Crabploy"] + span {
 .prose .cmp-cell--us { border-left: 3px solid var(--gd-accent); padding-left: 0.6rem; margin-left: -0.1rem; }
 .prose .cmp-cell--us .cmp-who { color: var(--gd-accent); }
 .prose .cmp-cell code { font-size: 0.85em; }
+
+/* Roles matrix: a flat grid that fits a phone (no sideways scroll) */
+.prose .rm-grid { margin: 1rem 0 1.25rem; font-size: 0.95rem; }
+.prose .rm-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 3.1rem); align-items: center; column-gap: 0.25rem; padding: 0.6rem 0; border-top: 1px solid var(--border); }
+.prose .rm-row:last-child { border-bottom: 1px solid var(--border); }
+.prose .rm-row > span:not(:first-child) { text-align: center; }
+.prose .rm-head { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.02em; color: var(--muted-foreground, #666); padding-top: 0.2rem; border-top: 0; }
+@media (min-width: 640px) { .prose .rm-row { grid-template-columns: minmax(0, 1fr) repeat(3, 5rem); } }
