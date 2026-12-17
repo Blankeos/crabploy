@@ -824,7 +824,7 @@ async fn an_api_key_never_has_more_power_than_the_account_that_made_it() {
     );
     // a Developer makes none at all
     assert_eq!(make(r.dev.clone(), "developer").await.status, 403);
-    // and a Developer KEY cannot make keys either, nor can an Admin key make an Owner key
+    // and a Developer KEY cannot make keys either
     let dev_key =
         serde_json::from_str::<NewKeyResponse>(&make(r.admin.clone(), "developer").await.body)
             .unwrap();
@@ -837,7 +837,8 @@ async fn an_api_key_never_has_more_power_than_the_account_that_made_it() {
     );
     let admin_key =
         serde_json::from_str::<NewKeyResponse>(&make(r.admin.clone(), "admin").await.body).unwrap();
-    assert_eq!(make(admin_key.key.clone(), "developer").await.status, 201);
+    // no key makes keys, whatever its role: a new key needs a signed-in session
+    assert_eq!(make(admin_key.key.clone(), "developer").await.status, 403);
     assert_eq!(make(admin_key.key.clone(), "owner").await.status, 403);
     assert_eq!(
         call_as(r.addr, Method::GET, "/v1/backups", &admin_key.key, None)

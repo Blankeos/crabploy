@@ -38,6 +38,10 @@ pub struct State {
     pub job: Mutex<Option<JobState>>,
     /// What the server last heard about the newest release (ADR 0036).
     pub release: Mutex<crate::upgrade::ReleaseCheck>,
+    /// A secret the proxy adds to every request it forwards to the API (new each start, never
+    /// stored). The API takes the client address from `X-Forwarded-For` only on requests that
+    /// carry it, so nothing else on the server can claim an address.
+    pub proxy_token: String,
 }
 
 /// A long operation the client polls (`GET /v1/jobs/{id}`). The identity of a restore never
@@ -90,6 +94,7 @@ impl State {
             build_state: Mutex::new(std::collections::BTreeMap::new()),
             clock_offset: std::sync::atomic::AtomicI64::new(0),
             release: Mutex::new(Default::default()),
+            proxy_token: crate::util::random_hex(32),
         })
     }
 

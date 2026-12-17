@@ -608,12 +608,15 @@ pub async fn device_start(state: Arc<State>, req: Request<Incoming>) -> Response
     }
     state.accounts.fail(&ip_key, WINDOW_SECS, now);
     state.oidc.prune(now);
-    if state.oidc.devices.lock().expect("lock").len() >= MAX_PENDING {
-        return error(
-            StatusCode::TOO_MANY_REQUESTS,
-            ErrorBody::new(code::RATE_LIMITED, "too many sign-ins in progress")
-                .hint("Try again in a few minutes."),
-        );
+    {
+        // Full: the address holding the most pending sign-ins gives up its oldest one, so
+        // whoever is flooding pays for it and someone signing in once always gets a place.
+        let mut devices = state.oidc.devices.lock().expect("lock");
+        if devices.len() >= MAX_PENDING {
+            if let Some(victim) = oldest_of_busiest_address(&devices) {
+                devices.remove(&victim);
+            }
+        }
     }
     let device_code = format!("cbd_{}", random_hex(32));
     let user_code = crate::auth::new_setup_code();
@@ -929,11 +932,14 @@ async fn start_browser(state: &State, req: Request<Incoming>) -> Response<ApiBod
     {
         let mut b = state.oidc.browser.lock().expect("lock");
         if b.len() >= MAX_PENDING {
-            return page(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Busy",
-                "<h1>Too many sign-ins in progress</h1><p>Try again in a few minutes.</p>",
-            );
+            // full: the oldest unfinished browser step gives way
+            if let Some(oldest) = b
+                .iter()
+                .min_by_key(|(_, v)| v.expires_at)
+                .map(|(k, _)| k.clone())
+            {
+                b.remove(&oldest);
+            }
         }
         b.insert(
             st.clone(),
@@ -1259,9 +1265,44 @@ input{{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);
         .expect("response")
 }
 
+/// The pending sign-in to drop when the table is full: the oldest one of the address that has
+/// the most.
+fn oldest_of_busiest_address(devices: &HashMap<String, Device>) -> Option<String> {
+    let mut per_ip: HashMap<&str, usize> = HashMap::new();
+    for d in devices.values() {
+        *per_ip.entry(d.ip.0.as_deref().unwrap_or("?")).or_default() += 1;
+    }
+    let (busiest, _) = per_ip.into_iter().max_by_key(|(_, n)| *n)?;
+    devices
+        .iter()
+        .filter(|(_, d)| d.ip.0.as_deref().unwrap_or("?") == busiest)
+        .min_by_key(|(_, d)| d.expires_at)
+        .map(|(k, _)| k.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// When the pending table is full, the flooding address loses its oldest entry; a lone
+    /// sign-in from elsewhere is never the one dropped.
+    #[test]
+    fn a_full_table_drops_the_oldest_sign_in_of_the_busiest_address() {
+        let device = |ip: &str, expires_at: i64| Device {
+            user_code: String::new(),
+            label: None,
+            ip: PeerIp(Some(ip.into())),
+            user_agent: None,
+            expires_at,
+            status: DeviceStatus::Pending,
+        };
+        let mut m = HashMap::new();
+        m.insert("lone".to_owned(), device("198.51.100.7", 10));
+        for i in 0..5 {
+            m.insert(format!("flood-{i}"), device("203.0.113.9", 100 + i));
+        }
+        assert_eq!(oldest_of_busiest_address(&m).as_deref(), Some("flood-0"));
+    }
 
     #[test]
     fn base64url_round_trips_without_padding() {

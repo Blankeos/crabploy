@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -149,6 +150,104 @@ impl Body for Tracked {
     fn size_hint(&self) -> hyper::body::SizeHint {
         self.inner.size_hint()
     }
+}
+
+/// A request body on its way to a backend, cut off when it arrives too slowly (see
+/// `RouterOpts::body_window`).
+pub struct Paced {
+    inner: Incoming,
+    window: Duration,
+    min_bytes: u64,
+    seen: u64,
+    deadline: Pin<Box<tokio::time::Sleep>>,
+    /// True while we are waiting on the client (the last poll found nothing to send). Time spent
+    /// otherwise is the backend not asking for more (busy, or back-pressure): not the client's
+    /// fault, so the window starts over when the backend comes back.
+    waiting: bool,
+}
+
+impl Paced {
+    fn new(inner: Incoming, window: Duration, min_bytes: u64) -> Self {
+        Self {
+            inner,
+            window,
+            min_bytes,
+            seen: 0,
+            deadline: Box::pin(tokio::time::sleep(window)),
+            waiting: false,
+        }
+    }
+
+    fn restart_window(&mut self, now: tokio::time::Instant) {
+        self.seen = 0;
+        self.deadline.as_mut().reset(now + self.window);
+    }
+}
+
+/// The client sent its request body too slowly.
+#[derive(Debug)]
+pub struct TooSlow;
+impl std::fmt::Display for TooSlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the request body arrived too slowly")
+    }
+}
+impl std::error::Error for TooSlow {}
+
+impl Body for Paced {
+    type Data = Bytes;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = &mut *self;
+        if !this.waiting && this.deadline.is_elapsed() {
+            this.restart_window(tokio::time::Instant::now());
+        }
+        match Pin::new(&mut this.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                this.waiting = false;
+                if let Some(data) = frame.data_ref() {
+                    this.seen += data.len() as u64;
+                }
+                return Poll::Ready(Some(Ok(frame)));
+            }
+            Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e.into()))),
+            Poll::Ready(None) => return Poll::Ready(None),
+            Poll::Pending => this.waiting = true,
+        }
+        // Waiting on the client: each window must have brought enough bytes.
+        loop {
+            match this.deadline.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    if this.seen < this.min_bytes {
+                        return Poll::Ready(Some(Err(Box::new(TooSlow))));
+                    }
+                    this.restart_window(tokio::time::Instant::now());
+                }
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// Is `T` somewhere in this error's chain of causes?
+fn caused_by<T: std::error::Error + 'static>(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = cur {
+        if err.is::<T>() {
+            return true;
+        }
+        cur = err.source();
+    }
+    false
 }
 
 #[derive(Debug)]
@@ -355,6 +454,11 @@ pub struct RouterOpts {
     pub secure_hosts: Vec<String>,
     /// A WebSocket tunnel with no bytes in either direction for this long is closed.
     pub upgrade_idle_timeout: Duration,
+    /// A request body must keep arriving: at least `body_min_bytes` in every
+    /// `body_window` (until it is complete). A client that stalls or trickles slower gets a 408
+    /// and its request is cut off, so it can't hold a connection and a backend slot for ever.
+    pub body_window: Duration,
+    pub body_min_bytes: u64,
 }
 
 impl Default for RouterOpts {
@@ -364,6 +468,8 @@ impl Default for RouterOpts {
             response_header_timeout: Duration::from_secs(60),
             secure_hosts: Vec::new(),
             upgrade_idle_timeout: Duration::from_secs(600),
+            body_window: Duration::from_secs(60),
+            body_min_bytes: 16 * 1024,
         }
     }
 }
@@ -396,9 +502,18 @@ const CLIENT_FORWARDING_HEADERS: [&str; 11] = [
 
 pub struct Router {
     routes: ArcSwap<HashMap<String, Arc<HostRoutes>>>,
-    client: Client<HttpConnector, Incoming>,
+    client: Client<HttpConnector, Paced>,
     opts: RouterOpts,
+    /// The host whose backend is the daemon's own API, and the value of [`INTERNAL_HEADER`] the
+    /// proxy adds to every request it forwards there. The API believes the client address in
+    /// `X-Forwarded-For` only when this header is present and right, so another process on the
+    /// server cannot claim an address by talking to the API port directly.
+    internal: std::sync::OnceLock<(String, HeaderValue)>,
 }
+
+/// The header that marks a request as forwarded by this proxy (see `Router::set_internal`).
+/// Whatever a client sends under this name is always removed.
+pub const INTERNAL_HEADER: &str = "x-crabploy-proxy";
 
 impl Default for Router {
     fn default() -> Self {
@@ -421,6 +536,15 @@ impl Router {
             routes: ArcSwap::from_pointee(HashMap::new()),
             client: Client::builder(TokioExecutor::new()).build(http),
             opts,
+            internal: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Mark requests forwarded to `host` (the daemon's API host) with `value` in
+    /// [`INTERNAL_HEADER`]. Set once, when the daemon starts; later calls are ignored.
+    pub fn set_internal(&self, host: &str, value: &str) {
+        if let Ok(v) = HeaderValue::from_str(value) {
+            let _ = self.internal.set((host.to_ascii_lowercase(), v));
         }
     }
 
@@ -851,6 +975,13 @@ impl Router {
             join_cookies(&mut parts.headers);
         }
         strip_hop_by_hop(&mut parts.headers, wants_upgrade);
+        // Only the proxy says a request came through it.
+        parts.headers.remove(INTERNAL_HEADER);
+        if let Some((internal_host, value)) = self.internal.get() {
+            if *internal_host == host {
+                parts.headers.insert(INTERNAL_HEADER, value.clone());
+            }
+        }
         add_forwarded(
             &mut parts.headers,
             &host,
@@ -872,13 +1003,22 @@ impl Router {
                 parts.headers.insert("x-forwarded-prefix", v);
             }
         }
-        let out = Request::from_parts(parts, body);
+        let out = Request::from_parts(
+            parts,
+            Paced::new(body, self.opts.body_window, self.opts.body_min_bytes),
+        );
 
         let mut resp =
             match tokio::time::timeout(self.opts.response_header_timeout, self.client.request(out))
                 .await
             {
                 Ok(Ok(r)) => r,
+                Ok(Err(e)) if caused_by::<TooSlow>(&e) => {
+                    return Ok(full(
+                        StatusCode::REQUEST_TIMEOUT,
+                        "the request body arrived too slowly\n",
+                    ))
+                }
                 Ok(Err(_)) => return Ok(full(StatusCode::BAD_GATEWAY, "the app did not answer\n")),
                 Err(_) => {
                     return Ok(full(

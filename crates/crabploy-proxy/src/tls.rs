@@ -137,13 +137,7 @@ impl CertStore {
             for (ext, text) in [("crt", chain), ("key", key)] {
                 let path = dir.join(format!("{host_l}.{ext}"));
                 let tmp = dir.join(format!("{host_l}.{ext}.tmp"));
-                if std::fs::write(&tmp, text).is_ok() {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ =
-                            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-                    }
+                if write_private(&tmp, text.as_bytes()).is_ok() {
                     let _ = std::fs::rename(&tmp, &path);
                 }
             }
@@ -194,4 +188,21 @@ impl ResolvesServerCert for CertStore {
         let name = hello.server_name()?;
         self.get(name).map(|e| e.key.clone())
     }
+}
+
+/// Write a new file that only its owner can read, from the moment it exists (a leftover from an
+/// earlier crash is removed first, so its permissions are never reused).
+fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let _ = std::fs::remove_file(path);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path)?;
+    f.write_all(data)?;
+    f.sync_all()
 }

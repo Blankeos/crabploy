@@ -34,7 +34,11 @@ const MAX_FAILS_ACCOUNT_ALL: u32 = 100;
 const MAX_FAILS_IP: u32 = 20;
 const FAIL_WINDOW_SECS: i64 = 15 * 60;
 /// Wrong setup codes allowed per hour, from anywhere.
+/// Wrong setup codes per client address in a window.
 const MAX_CODE_FAILS: u32 = 10;
+/// Wrong setup codes from all addresses together in a window: high enough that one guesser
+/// can't use it up for everyone, low enough that guessing a 49-bit code stays hopeless.
+const MAX_CODE_FAILS_ALL: u32 = 200;
 const CODE_WINDOW_SECS: i64 = 3600;
 /// How many passwords are hashed or checked at once (each uses about 19 MiB while it runs).
 const HASH_PARALLELISM: usize = 2;
@@ -437,9 +441,13 @@ async fn first_admin(
     now: i64,
 ) -> Response<ApiBody> {
     let code_in = auth::normalize_setup_code(body.code.as_deref().unwrap_or(""));
+    let code_key = format!("setup-code@{}", ip.0.as_deref().unwrap_or("?"));
     if state
         .accounts
-        .blocked("setup-code", MAX_CODE_FAILS, CODE_WINDOW_SECS, now)
+        .blocked(&code_key, MAX_CODE_FAILS, CODE_WINDOW_SECS, now)
+        || state
+            .accounts
+            .blocked("setup-code", MAX_CODE_FAILS_ALL, CODE_WINDOW_SECS, now)
     {
         record(&state, None, &ip, "setup", "", "denied", "rate limited");
         return rate_limited("setup code attempts");
@@ -472,6 +480,7 @@ async fn first_admin(
         );
     };
     if !auth::verify(expected, &code_in) {
+        state.accounts.fail(&code_key, CODE_WINDOW_SECS, now);
         state.accounts.fail("setup-code", CODE_WINDOW_SECS, now);
         record(&state, None, &ip, "setup", "", "failed", "wrong setup code");
         return error(
@@ -1110,6 +1119,22 @@ pub async fn add_key(
         Ok(b) => b,
         Err(r) => return r,
     };
+    // Keys are made by people: a key that could make keys would let whoever holds it keep
+    // access after it is revoked.
+    if who.kind == "api_key" {
+        record(
+            &state,
+            Some(who),
+            ip,
+            "key.add",
+            "",
+            "denied",
+            "an API key cannot make API keys",
+        );
+        return forbidden(
+            "an API key cannot make API keys: sign in with `crabploy login` and run `crabploy key add`",
+        );
+    }
     let label = body.label.trim();
     if !valid_label(label) {
         return bad("a key label has 1 to 64 characters, with no control characters");

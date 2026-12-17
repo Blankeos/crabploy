@@ -87,6 +87,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     crate::upgrade::audit_outcome(&state);
     tokio::spawn(crate::api::serve(api, state.clone()));
     router.restore(&cfg.host, api_addr);
+    router.set_internal(&cfg.host, &state.proxy_token);
 
     let challenges = Arc::new(RwLock::new(HashMap::new()));
     let http = TcpListener::bind(cfg.http_listen)

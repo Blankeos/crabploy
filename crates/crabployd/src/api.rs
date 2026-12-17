@@ -635,6 +635,36 @@ pub fn refuse(
     ))
 }
 
+/// Who sent a request. The proxy forwards every outside request from loopback, sets the real
+/// client in `X-Forwarded-For` (replacing whatever the client sent) and marks the request with
+/// the daemon's proxy token. Only a request carrying that token is believed; anything else is
+/// the address it connected from.
+fn client_address(state: &State, peer: std::net::SocketAddr, headers: &hyper::HeaderMap) -> String {
+    let from_proxy = peer.ip().is_loopback()
+        && headers
+            .get(crabploy_proxy::router::INTERNAL_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| same_secret(v, &state.proxy_token));
+    if from_proxy {
+        if let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+        {
+            return ip;
+        }
+    }
+    peer.ip().to_string()
+}
+
+/// Compare two secrets without stopping at the first different byte.
+fn same_secret(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 pub async fn serve(listener: TcpListener, state: Arc<State>) {
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
@@ -644,19 +674,9 @@ pub async fn serve(listener: TcpListener, state: Arc<State>) {
         tokio::spawn(async move {
             let svc = service_fn(move |mut req: Request<Incoming>| {
                 let state = state.clone();
-                // Behind the proxy every peer is loopback; the proxy sets the real client in
-                // X-Forwarded-For (it replaces whatever the client sent).
-                let client = if peer.ip().is_loopback() {
-                    req.headers()
-                        .get("x-forwarded-for")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.split(',').next())
-                        .map(|v| v.trim().to_owned())
-                        .filter(|v| !v.is_empty())
-                        .unwrap_or_else(|| peer.ip().to_string())
-                } else {
-                    peer.ip().to_string()
-                };
+                let client = client_address(&state, peer, req.headers());
+                req.headers_mut()
+                    .remove(crabploy_proxy::router::INTERNAL_HEADER);
                 req.extensions_mut().insert(PeerIp(Some(client)));
                 async move { Ok::<_, Infallible>(handle(state, req).await) }
             });

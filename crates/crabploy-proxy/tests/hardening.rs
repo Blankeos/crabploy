@@ -480,3 +480,69 @@ async fn one_client_address_cannot_hold_more_than_its_share_of_connections() {
     .await;
     assert_eq!(r, "", "a third connection from the same address was served");
 }
+
+fn paced(window: Duration, min_bytes: u64) -> RouterOpts {
+    RouterOpts {
+        body_window: window,
+        body_min_bytes: min_bytes,
+        ..Default::default()
+    }
+}
+
+/// Read one HTTP/1.1 response head from a raw connection and return its status line.
+async fn read_status_line(s: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !buf.ends_with(b"\r\n") {
+        if s.read(&mut byte).await.unwrap() == 0 {
+            break;
+        }
+        buf.push(byte[0]);
+    }
+    String::from_utf8_lossy(&buf).trim().to_owned()
+}
+
+/// A client that starts a request body and then stops sending can't hold the connection and
+/// the app's slot: once a window passes without enough bytes it gets a 408, and the proxy keeps
+/// serving everyone else.
+#[tokio::test]
+async fn a_request_body_that_stalls_is_cut_off_with_a_408() {
+    let (p, _a) = proxy_for_a(Limits::default(), paced(Duration::from_millis(300), 100)).await;
+    let mut s = TcpStream::connect(p.http).await.unwrap();
+    s.write_all(
+        b"POST /echo-body HTTP/1.1\r\nHost: a.test\r\nContent-Length: 1000\r\n\r\n0123456789",
+    )
+    .await
+    .unwrap();
+    // nothing more is sent; the answer must come from the proxy, well before a test timeout
+    let line = tokio::time::timeout(Duration::from_secs(5), read_status_line(&mut s))
+        .await
+        .expect("the proxy answered the stalled request");
+    assert!(line.contains(" 408 "), "{line}");
+
+    let (status, _) = get(&client(), p.http, "a.test", "/echo").await.unwrap();
+    assert_eq!(status, hyper::StatusCode::OK);
+}
+
+/// A slow but steady upload is not mistaken for a stalled one. (The pauses stand for a slow
+/// network: they are the behaviour under test, not a wait for something to happen.)
+#[tokio::test]
+async fn a_slow_but_steady_request_body_gets_through() {
+    let (p, _a) = proxy_for_a(Limits::default(), paced(Duration::from_millis(300), 100)).await;
+    let mut s = TcpStream::connect(p.http).await.unwrap();
+    s.write_all(b"POST /echo-body HTTP/1.1\r\nHost: a.test\r\nContent-Length: 600\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    for _ in 0..12 {
+        // 50 bytes every 100 ms: 150 per 300 ms window, above the 100 asked for
+        s.write_all(&[b'x'; 50]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut out = String::new();
+    tokio::time::timeout(Duration::from_secs(5), s.read_to_string(&mut out))
+        .await
+        .expect("the upload finished")
+        .unwrap();
+    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+    assert!(out.ends_with("600"), "the app got every byte: {out}");
+}

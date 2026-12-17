@@ -84,8 +84,7 @@ async fn echo_headers_with(router_opts: crabploy_proxy::router::RouterOpts) -> S
         .header("x-forwarded-host", "evil.test")
         .header("x-real-ip", "203.0.113.9")
         .header("forwarded", "for=203.0.113.9")
-        // claims about the original request that apps and frameworks believe (
-        // 2026-12, proxy #7)
+        // claims about the original request that apps and frameworks believe
         .header("x-forwarded-port", "8443")
         .header("x-forwarded-ssl", "on")
         .header("x-forwarded-scheme", "https")
@@ -94,6 +93,7 @@ async fn echo_headers_with(router_opts: crabploy_proxy::router::RouterOpts) -> S
         .header("true-client-ip", "203.0.113.9")
         .header("x-client-ip", "203.0.113.9")
         .header("cf-connecting-ip", "203.0.113.9")
+        .header("x-crabploy-proxy", "forged-mark")
         .body(http_body_util::Empty::<bytes::Bytes>::new())
         .unwrap();
     let resp = client().request(req).await.unwrap();
@@ -128,6 +128,7 @@ async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression()
         "x-client-ip",
         "cf-connecting-ip",
         "8443",
+        "forged-mark",
     ] {
         assert!(
             !echoed.contains(forged),
@@ -143,6 +144,45 @@ async fn forwarding_adds_x_forwarded_strips_hop_by_hop_and_adds_no_compression()
         !echoed.contains("accept-encoding"),
         "proxy must not negotiate compression: {echoed}"
     );
+}
+
+/// The daemon's API host gets the proxy's own mark (the API believes `X-Forwarded-For` only
+/// with it); no other host does, and a client can never send its own.
+#[tokio::test]
+async fn only_the_api_host_gets_the_proxy_mark_and_a_client_cannot_forge_it() {
+    let (api, app) = (backend("API").await, backend("APP").await);
+    let p = proxy().await;
+    p.router.set_internal("api.test", "the-real-mark");
+    for (host, b) in [("api.test", &api), ("app.test", &app)] {
+        p.router
+            .swap(host, b.addr, &fast_health(), DRAIN)
+            .await
+            .unwrap();
+    }
+    let echo = |host: &'static str| {
+        let req = hyper::Request::builder()
+            .uri(format!("http://{}/echo", p.http))
+            .header("host", host)
+            .header("x-crabploy-proxy", "forged-mark")
+            .body(http_body_util::Empty::<bytes::Bytes>::new())
+            .unwrap();
+        async move {
+            let resp = client().request(req).await.unwrap();
+            let body = http_body_util::BodyExt::collect(resp.into_body())
+                .await
+                .unwrap()
+                .to_bytes();
+            String::from_utf8_lossy(&body).to_lowercase()
+        }
+    };
+    let to_api = echo("api.test").await;
+    assert!(
+        to_api.contains("x-crabploy-proxy: the-real-mark\n"),
+        "{to_api}"
+    );
+    assert!(!to_api.contains("forged-mark"), "{to_api}");
+    let to_app = echo("app.test").await;
+    assert!(!to_app.contains("x-crabploy-proxy"), "{to_app}");
 }
 
 #[tokio::test]

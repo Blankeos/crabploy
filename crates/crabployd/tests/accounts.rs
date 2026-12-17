@@ -175,6 +175,45 @@ async fn failed_logins_from_one_address_do_not_lock_the_account_out_elsewhere() 
     );
 }
 
+/// Only requests the proxy marked can set the client address: a process on the server that
+/// talks to the API port directly and claims an address is recorded as itself.
+#[tokio::test]
+async fn only_requests_marked_by_the_proxy_can_set_the_client_address() {
+    let (addr, _) = server().await;
+    let owner = first_admin(addr, "carlo").await;
+    let b = json(serde_json::json!({"username": "carlo", "password": "wrong guess"}));
+    let claim = |headers: &'static [(&'static str, &'static str)]| {
+        let b = b.clone();
+        async move { call_with_headers(addr, Method::POST, "/v1/login", headers, Some(&b)).await }
+    };
+    claim(&[("x-forwarded-for", "203.0.113.9")]).await;
+    claim(&[
+        ("x-forwarded-for", "198.51.100.7"),
+        ("x-crabploy-proxy", "a guessed mark"),
+    ])
+    .await;
+    call_from(
+        addr,
+        Some("192.0.2.44"),
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&b),
+    )
+    .await;
+
+    let r = call(addr, Method::GET, "/v1/audit?limit=50", Some(&owner), None).await;
+    let log: AuditResponse = serde_json::from_str(&r.body).unwrap();
+    let mut ips: Vec<String> = log
+        .entries
+        .iter()
+        .filter(|e| e.action == "login" && e.result == "failed")
+        .filter_map(|e| e.ip.clone())
+        .collect();
+    ips.sort();
+    assert_eq!(ips, ["127.0.0.1", "127.0.0.1", "192.0.2.44"], "{}", r.body);
+}
+
 /// a login name that cannot be an account is never written to the
 /// audit log (it could be huge or carry terminal escapes), and refused rate-limited tries add no
 /// rows, so a flood cannot push the real records out.
@@ -229,6 +268,48 @@ async fn setup_code_guessing_is_rate_limited() {
     )
     .await;
     assert_eq!(r.status, 429, "{}", r.body);
+}
+
+/// Someone guessing setup codes from one address doesn't stop the person with the real code,
+/// from elsewhere, creating the first account.
+#[tokio::test]
+async fn setup_code_guessing_from_one_address_does_not_block_another() {
+    let (addr, _) = server().await;
+    let guess =
+        json(serde_json::json!({"code": "AAAAA-AAAAA", "username": "x", "password": PASSWORD}));
+    for _ in 0..10 {
+        let r = call_from(
+            addr,
+            Some("203.0.113.9"),
+            Method::POST,
+            "/v1/login",
+            None,
+            Some(&guess),
+        )
+        .await;
+        assert_eq!(r.status, 401);
+    }
+    let r = call_from(
+        addr,
+        Some("203.0.113.9"),
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&guess),
+    )
+    .await;
+    assert_eq!(r.status, 429, "the guesser is stopped: {}", r.body);
+    let real = json(serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}));
+    let r = call_from(
+        addr,
+        Some("198.51.100.7"),
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&real),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
 }
 
 #[tokio::test]

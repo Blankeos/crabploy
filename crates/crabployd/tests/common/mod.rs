@@ -51,11 +51,29 @@ pub fn test_state(cfg: Config) -> Arc<State> {
     )
 }
 
+/// The proxy token of each API started by `start_api`, so `call_from` can stand in for the
+/// proxy (which is the only caller whose `X-Forwarded-For` the API believes).
+static PROXY_TOKENS: std::sync::Mutex<Vec<(SocketAddr, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
 pub async fn start_api(state: Arc<State>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    PROXY_TOKENS
+        .lock()
+        .unwrap()
+        .push((addr, state.proxy_token.clone()));
     tokio::spawn(crabployd::api::serve(listener, state));
     addr
+}
+
+fn proxy_token_of(addr: SocketAddr) -> Option<String> {
+    PROXY_TOKENS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(a, _)| *a == addr)
+        .map(|(_, t)| t.clone())
 }
 
 pub struct Reply {
@@ -73,7 +91,8 @@ pub async fn call(
     call_from(addr, None, method, path, token, body).await
 }
 
-/// `call` as a client at `ip`: the address the proxy puts in `X-Forwarded-For`.
+/// `call` as a client at `ip`, sent the way the proxy forwards it: the address in
+/// `X-Forwarded-For`, marked with the daemon's proxy token.
 pub async fn call_from(
     addr: SocketAddr,
     ip: Option<&str>,
@@ -89,9 +108,38 @@ pub async fn call_from(
         .uri(format!("http://{addr}{path}"));
     if let Some(ip) = ip {
         req = req.header("x-forwarded-for", ip);
+        if let Some(t) = proxy_token_of(addr) {
+            req = req.header(crabploy_proxy::router::INTERNAL_HEADER, t);
+        }
     }
     if let Some(t) = token {
         req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let req = req
+        .body(Full::new(Bytes::from(body.unwrap_or("").to_owned())))
+        .unwrap();
+    let resp = client.request(req).await.unwrap();
+    let status = resp.status().as_u16();
+    let body =
+        String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned();
+    Reply { status, body }
+}
+
+/// A request with exactly these headers, as any local process could send it to the API port.
+pub async fn call_with_headers(
+    addr: SocketAddr,
+    method: Method,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&str>,
+) -> Reply {
+    let client: Client<HttpConnector, Full<Bytes>> =
+        Client::builder(TokioExecutor::new()).build_http();
+    let mut req = Request::builder()
+        .method(method)
+        .uri(format!("http://{addr}{path}"));
+    for (k, v) in headers {
+        req = req.header(*k, *v);
     }
     let req = req
         .body(Full::new(Bytes::from(body.unwrap_or("").to_owned())))
