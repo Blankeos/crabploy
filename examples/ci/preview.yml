@@ -87,7 +87,7 @@ jobs:
       - name: Post or update the link on the pull request
         run: |
           marker='<!-- crabploy-preview -->'
-          body="$marker"$'\n'"**Preview:** ${{ steps.deploy.outputs.url }}"$'\n\n'"Commit \`${{ github.event.pull_request.head.sha }}\`. It is removed when this pull request closes."
+          body="$marker"$'\n'"**Preview:** $URL"$'\n\n'"Commit \`$SHA\`. It is removed when this pull request closes."
           id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
                 --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")"
           if [ -n "$id" ]; then
@@ -98,6 +98,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUMBER: ${{ github.event.number }}
+          URL: ${{ steps.deploy.outputs.url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
 
   cleanup:
     if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository

@@ -1,0 +1,201 @@
+name: action-e2e
+
+# Proves the GitHub Action and the sample workflows against a real daemon on the runner: builds
+# crabploy and crabployd from source, starts the daemon (Docker is on the runner), makes the
+# first admin and an API key, then runs the composite action and the commands the samples run
+# (push to deploy, a rejected deploy, a PR preview with its comment, and the preview's removal).
+# Domains are checked with a Host header on localhost, because no DNS points at a runner.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - action.yml
+      - examples/ci/**
+      - .github/e2e/**
+      - .github/workflows/action-e2e.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-samples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # actionlint checks the YAML, the expressions and the shell of every workflow, including
+      # the samples users copy
+      - run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/rhysd/actionlint:1.7.12 -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/preview.yml examples/ci/template.yml
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: write # the preview comment is posted on this pull request
+    env:
+      HOST_APP: app.localtest
+      HOST_PREVIEW: pr-7.app.localtest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build crabploy and crabployd
+        run: cargo build --locked --release -p crabploy -p crabployd
+
+      - name: Start a registry and the daemon
+        run: |
+          docker run -d --name e2e-registry -p 127.0.0.1:5000:5000 public.ecr.aws/docker/library/registry:2
+          work="$RUNNER_TEMP/server"; mkdir -p "$work"
+          target/release/crabployd init --host deploy.localtest --no-tls \
+            --config "$work/server.toml" --data-dir "$work/data" \
+            --http-listen 127.0.0.1:8080 --api-listen 127.0.0.1:8787 | tee "$work/init.txt"
+          # a short health deadline, so the broken deploy is rejected quickly
+          printf 'health_deadline_secs = 15\ndrain_secs = 2\n' >> "$work/server.toml"
+          nohup target/release/crabployd run --config "$work/server.toml" > "$work/daemon.log" 2>&1 &
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8787/v1/health > /dev/null && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8787/v1/health
+
+      - name: First admin and an API key
+        id: key
+        run: |
+          work="$RUNNER_TEMP/server"
+          code="$(sed -n 's/^Setup code.*: //p' "$work/init.txt")"
+          pw="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+          echo "::add-mask::$pw"
+          export CRABPLOY_CONFIG_DIR="$RUNNER_TEMP/admin-cfg"
+          printf '%s\n' "$pw" | target/release/crabploy login http://127.0.0.1:8787 \
+            --code "$code" --username ci --password-stdin > /dev/null
+          key="$(target/release/crabploy key add --label e2e --expires 1d --json | jq -r .key)"
+          echo "::add-mask::$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Build the sample app images and push them to the registry
+        run: |
+          for spec in "v1 v1 yes" "v2 v2 yes" "broken broken no" "pr7 preview yes"; do
+            set -- $spec
+            docker build -q -f .github/e2e/Dockerfile --build-arg "VERSION=$2" --build-arg "HEALTHY=$3" \
+              -t "localhost:5000/e2e/app:$1" .github/e2e
+            docker push -q "localhost:5000/e2e/app:$1"
+          done
+          mkdir -p "$RUNNER_TEMP/app"
+          cat > "$RUNNER_TEMP/app/crabploy.toml" <<'TOML'
+          name = "e2eapp"
+          image = "localhost:5000/e2e/app"
+          domain = "app.localtest"
+          port = 80
+          health = "/up"
+          TOML
+
+      # The action under test: the binary comes from this job (no release exists to download yet).
+      - name: Install the client with the action
+        id: crabploy
+        uses: ./
+        with:
+          binary-path: target/release/crabploy
+          server: http://127.0.0.1:8787
+          token: ${{ steps.key.outputs.key }}
+
+      - name: The action installed the client, exported the credentials and masked the key
+        working-directory: ${{ runner.temp }}/app
+        env:
+          INSTALLED: ${{ steps.crabploy.outputs.version }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          echo "installed: $INSTALLED"
+          test -n "$INSTALLED"
+          command -v crabploy
+          test "$CRABPLOY_SERVER" = "http://127.0.0.1:8787"
+          test -n "$CRABPLOY_TOKEN"
+          crabploy whoami --json | jq -e '.role == "admin"'
+          # the key never appears in a command's output
+          ! crabploy whoami --json | grep -F -- "$KEY"
+
+      - name: Push to deploy (the commands of examples/ci/push-to-deploy.yml)
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          get() { curl -s -H "Host: $1" http://127.0.0.1:8080/"$2"; }
+          crabploy deploy --tag v1 --yes
+          test "$(get "$HOST_APP" '')" = v1
+          crabploy deploy --tag v2 --yes
+          test "$(get "$HOST_APP" '')" = v2
+          # a deploy that never becomes healthy is rejected (exit 4) and the old version serves on
+          set +e
+          crabploy deploy --tag broken --yes
+          code=$?
+          set -e
+          test "$code" = 4
+          test "$(get "$HOST_APP" '')" = v2
+          test "$(crabploy status --json | jq -r '.apps[] | select(.name=="e2eapp") | .health')" = healthy
+
+      - name: Preview deploy (the commands of examples/ci/preview.yml)
+        id: preview
+        working-directory: ${{ runner.temp }}/app
+        env:
+          LABEL: pr-7
+        run: |
+          get() { curl -s -H "Host: $1" http://127.0.0.1:8080/"$2"; }
+          if ! out="$(crabploy deploy --preview "$LABEL" --ttl 7d --yes --json --tag pr7 2>&1)"; then
+            printf '%s\n' "$out"; exit 1
+          fi
+          url="$(printf '%s\n' "$out" | tail -n 1 | jq -r '.url // empty')"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "preview url: $url"
+          case "$url" in *"$HOST_PREVIEW"*) ;; *) echo "unexpected preview url"; exit 1 ;; esac
+          test "$(get "$HOST_PREVIEW" '')" = preview
+          # production is untouched
+          test "$(get "$HOST_APP" '')" = v2
+
+      - name: Post the preview link on the pull request (only on a pull request)
+        if: github.event_name == 'pull_request'
+        run: |
+          marker='<!-- crabploy-preview -->'
+          for round in first second; do
+            body="$marker"$'\n'"**Preview:** $URL ($round post)"
+            id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+                  --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")"
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -f body="$body" > /dev/null
+            fi
+          done
+          # one comment, updated in place
+          n="$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+                --jq "[.[] | select(.body | startswith(\"$marker\"))] | length")"
+          test "$n" = 1
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+            --jq "[.[] | select(.body | startswith(\"$marker\"))][0].body" | grep -F "second post"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ github.event.number }}
+          URL: ${{ steps.preview.outputs.url }}
+
+      - name: Remove the preview (the cleanup job of examples/ci/preview.yml)
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          crabploy destroy e2eapp --preview pr-7 --yes
+          code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST_PREVIEW" http://127.0.0.1:8080/)"
+          test "$code" = 404
+          test -z "$(docker ps -q --filter label=crabploy.app=e2eapp--pr-7)"
+          # the production app is still there
+          test "$(curl -s -H "Host: $HOST_APP" http://127.0.0.1:8080/)" = v2
+
+      - name: The action refuses a bad key with a clear message
+        id: badkey
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: target/release/crabploy
+          server: http://127.0.0.1:8787
+          token: cbk_this_is_not_a_real_key
+
+      - name: The bad key was refused
+        run: test "${{ steps.badkey.outcome }}" = failure
+
+      - name: The daemon log, on failure
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/server/daemon.log"
