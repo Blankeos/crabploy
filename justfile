@@ -38,4 +38,5 @@ tag bump="":
 docs-deploy:
     gittydocs build docs-site/docs --out docs-site/dist
     node docs-site/scripts/brand.mjs inject docs-site/dist
+    node docs-site/scripts/open-hash.mjs docs-site/dist
     cd docs-site && WRANGLER_HIDE_BANNER=true bunx wrangler@latest deploy --profile personal

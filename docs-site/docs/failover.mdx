@@ -8,69 +8,69 @@ description: Seven ways to plan for a dead server, and why Crabploy starts with 
 ## 🧭 Seven ways to think about failover
 
 <div className="fp-list">
-
-<div className="fp-card fp-card--start">
-<div className="fp-head"><span className="fp-n">1</span><h3>Recover fast</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--start">Crabploy starts here</span><span className="fp-chip fp-chip--ok">Today</span></div>
+<details className="fp-item fp-item--start" id="recover-fast" open>
+<summary><span className="fp-n">1</span><span className="fp-title">Recover fast</span><span className="fp-chip fp-chip--start">Crabploy starts here</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> A server is easy to replace. Encrypted backups live off the machine, and a dead server is rebuilt onto a fresh VPS. No second machine runs in the meantime.</p>
 <p><b>Who uses it.</b> Teams that keep their infrastructure simple. Kamal is built the same way: plain commands and no cluster manager (see the quotes below).</p>
 <p><b>The cost.</b> Minutes of downtime when a machine dies. Data newer than the last backup is lost. It only works if it is practised.</p>
 <p><b>Crabploy.</b> ✅ Today: backups, <code>restore</code>, <code>backup verify</code>. One local test rebuilt a server with six apps in 56 seconds.</p>
-</div>
-
-<div className="fp-card">
-<div className="fp-head"><span className="fp-n">2</span><h3>Back up and restore by hand</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--ok">Today, part of 1</span></div>
+</div></div>
+</details>
+<details className="fp-item" id="back-up-and-restore">
+<summary><span className="fp-n">2</span><span className="fp-title">Back up and restore by hand</span><span className="fp-chip fp-chip--ok">Today</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> One server, a backup somewhere, and a restore when something breaks. The steps are yours to write down.</p>
 <p><b>Who uses it.</b> Simple single-server setups.</p>
 <p><b>The cost.</b> Slower and less predictable, because nobody has practised the rebuild.</p>
 <p><b>Crabploy.</b> ✅ This is the floor under 1. Number 1 adds the tooling and the rehearsal.</p>
-</div>
-
-<div className="fp-card">
-<div className="fp-head"><span className="fp-n">3</span><h3>Load-balanced stateless replicas</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--plan">Planned</span></div>
+</div></div>
+</details>
+<details className="fp-item" id="replicas">
+<summary><span className="fp-n">3</span><span className="fp-title">Load-balanced stateless replicas</span><span className="fp-chip fp-chip--plan">Planned</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> Several copies of an app, with visitors spread across them. If one copy or one machine fails, the others keep serving.</p>
 <p><b>Who uses it.</b> Most web platforms, behind a load balancer or several DNS addresses.</p>
 <p><b>The cost.</b> Apps must be stateless. Sessions and uploads need a shared place, databases are not copied this way, and certificates across machines need their own design.</p>
 <p><b>Crabploy.</b> 🟡 Planned in stages: <code>replicas = N</code> on one machine first (smoother updates, all your CPU cores, no protection from losing the machine), then across nodes with DNS or an outside load balancer you choose.</p>
-</div>
-
-<div className="fp-card">
-<div className="fp-head"><span className="fp-n">4</span><h3>Warm standby, promoted by hand</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--later">Later, only if needed</span></div>
+</div></div>
+</details>
+<details className="fp-item" id="warm-standby">
+<summary><span className="fp-n">4</span><span className="fp-title">Warm standby, promoted by hand</span><span className="fp-chip fp-chip--later">Later</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> A second machine already holds a copy of the control state (accounts, app definitions). If the first dies, a person runs one command to promote it.</p>
 <p><b>Who uses it.</b> Setups that accept a human in the loop.</p>
 <p><b>The cost.</b> A copy that must be kept up to date, and a second machine that must stay patched. A person decides, so two machines never both lead by accident.</p>
 <p><b>Crabploy.</b> 🕓 Kept open for later, only if real use shows the need.</p>
-</div>
-
-<div className="fp-card">
-<div className="fp-head"><span className="fp-n">5</span><h3>Automatic failover with an election</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--no">Not planned</span></div>
+</div></div>
+</details>
+<details className="fp-item" id="automatic-failover">
+<summary><span className="fp-n">5</span><span className="fp-title">Automatic failover with an election</span><span className="fp-chip fp-chip--no">Not planned</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> The machines vote on who is in charge and promote a new leader on their own. It needs three voters or an outside referee. With two machines, a network split can make both believe they lead.</p>
 <p><b>Who uses it.</b> Cluster software: Kubernetes, Nomad and Docker Swarm each run a group of controllers that agree on a leader.</p>
 <p><b>The cost.</b> Constant heartbeat traffic and memory, and a real risk of harm: a slow network looks like a dead machine.</p>
 <p><b>Crabploy.</b> 🚫 Out of scope.</p>
-</div>
-
-<div className="fp-card">
-<div className="fp-head"><span className="fp-n">6</span><h3>Rescheduling across a cluster</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--no">Not planned</span></div>
+</div></div>
+</details>
+<details className="fp-item" id="rescheduling">
+<summary><span className="fp-n">6</span><span className="fp-title">Rescheduling across a cluster</span><span className="fp-chip fp-chip--no">Not planned</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> A scheduler notices that a machine is gone and starts its apps on other machines.</p>
 <p><b>Who uses it.</b> Kubernetes, Nomad, Docker Swarm.</p>
 <p><b>The cost.</b> A cluster manager to run, images and secrets available everywhere, and for apps with data, replicated or shared storage.</p>
 <p><b>Crabploy.</b> 🚫 Out of scope. You choose where an app runs.</p>
-</div>
-
-<div className="fp-card">
-<div className="fp-head"><span className="fp-n">7</span><h3>Managed platform failover</h3></div>
-<div className="fp-chips"><span className="fp-chip fp-chip--no">Not Crabploy's job</span></div>
+</div></div>
+</details>
+<details className="fp-item" id="managed-platform">
+<summary><span className="fp-n">7</span><span className="fp-title">Managed platform failover</span><span className="fp-chip fp-chip--no">Not Crabploy's job</span><svg className="fp-chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+<div className="fp-panel"><div className="fp-body">
 <p><b>What it is.</b> Someone else runs the machines and the failover: a cloud provider or a hosted platform.</p>
 <p><b>Who uses it.</b> Anyone renting a platform. Kamal's own docs name Heroku, Fly.io and Render as examples.</p>
 <p><b>The cost.</b> You pay a premium and depend on the provider.</p>
 <p><b>Crabploy.</b> ➖ Crabploy runs on your own server and does not provide this.</p>
-</div>
+</div></div>
+</details>
 
 </div>
 
