@@ -1273,7 +1273,9 @@ async fn dashboard_callback(
         state.accounts.fail(ip_key, WINDOW_SECS, now);
         crate::accounts::record(state, None, ip, "login.google", "", "failed", msg);
     };
-    let back = |reason: &str| back_to_dashboard(&format!("/?google={reason}"), &[clear.clone()]);
+    let back = |reason: &str| {
+        back_to_dashboard(&format!("/?google={reason}"), std::slice::from_ref(&clear))
+    };
     // The browser that comes back must be the one that started: otherwise a callback link made
     // with someone else's Google account could sign this browser in as them.
     let came_back_with = cookie_value(headers, BINDING_COOKIE).unwrap_or_default();
