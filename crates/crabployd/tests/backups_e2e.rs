@@ -334,6 +334,11 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
     assert!(out.contains(&format!("\"app\":\"{app}\"")), "{out}");
     let id_text = std::fs::read_to_string(&identity).unwrap();
     assert!(id_text.contains("AGE-SECRET-KEY-1"));
+    // init records the server's signer, so verify and restore below check every signature
+    assert!(
+        id_text.contains("\n# crabploy backup signer: cbsig1"),
+        "{id_text}"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -360,7 +365,19 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
     let s3 = crabployd::s3::S3::new(&cfg).unwrap();
     let objects = s3.list("crabploy/").await.unwrap();
     assert!(objects.len() >= 2, "{objects:?}");
+    let names: Vec<&str> = objects.iter().map(|(k, _)| k.as_str()).collect();
     for (k, _) in &objects {
+        if let Some(signed) = k.strip_suffix(".sig") {
+            assert!(
+                names.contains(&signed),
+                "a signature without its backup: {k}"
+            );
+            continue;
+        }
+        assert!(
+            names.contains(&format!("{k}.sig").as_str()),
+            "{k} has no signature"
+        );
         let bytes = s3.get_bytes(k, 200_000_000).await.unwrap();
         assert!(
             bytes.starts_with(b"age-encryption.org/v1"),
@@ -391,6 +408,7 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
         .await;
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(out.contains("\"ok\":true"), "{out}");
+    assert!(out.contains("signed by this server"), "{out}");
     let other = env.dir.join("other.txt");
     let (_, other_text) = (0, crabployd::crypto::new_identity().0);
     std::fs::write(&other, other_text).unwrap();

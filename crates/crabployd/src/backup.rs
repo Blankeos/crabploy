@@ -144,6 +144,51 @@ fn s3_for(cfg: &BackupConfig) -> Result<S3, String> {
     S3::new(cfg)
 }
 
+/// The name of an object's signature.
+fn sig_key(key: &str) -> String {
+    format!("{key}.sig")
+}
+
+/// The public signer of this server's backups (for the operator's identity file).
+pub fn signer_public(state: &State) -> String {
+    crypto::signer_public(&crypto::backup_signer(&state.store.master_key_text()))
+}
+
+/// Upload an encrypted backup and its signature. Returns its size.
+async fn put_signed(state: &State, s3: &S3, key: &str, enc: &Path) -> Result<u64, String> {
+    let e = enc.to_owned();
+    let (sha, size) = blocking(move || crypto::sha256_file(&e)).await?;
+    let signer = crypto::backup_signer(&state.store.master_key_text());
+    let sig = crypto::sign_object(&signer, key, &sha, size);
+    let n = s3.put_file(key, enc).await?;
+    s3.put_bytes(&sig_key(key), sig.into_bytes()).await?;
+    Ok(n)
+}
+
+/// Whether an object's signature was checked.
+enum Signed {
+    Checked,
+    /// The identity file has no signer line (made before backups were signed).
+    NotChecked,
+}
+
+const SIGNATURE_NOT_CHECKED: &str = "signature not checked: your identity file has no `# crabploy backup signer:` line (run `crabploy backup signer` and add the line it prints)";
+
+/// Check a downloaded object against the signer named in the identity file.
+async fn check_signed(s3: &S3, key: &str, enc: &Path, identity: &str) -> Result<Signed, String> {
+    let Some(signer) = crypto::signer_in_identity(identity) else {
+        return Ok(Signed::NotChecked);
+    };
+    let sig = s3
+        .get_bytes(&sig_key(key), 4096)
+        .await
+        .map_err(|_| format!("{key} has no signature from your server: don't restore it"))?;
+    let e = enc.to_owned();
+    let (sha, size) = blocking(move || crypto::sha256_file(&e)).await?;
+    crypto::check_object(&signer, &String::from_utf8_lossy(&sig), key, &sha, size)?;
+    Ok(Signed::Checked)
+}
+
 /// Run blocking work (tar, age) off the async threads.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -228,7 +273,7 @@ async fn backup_state(
     })
     .await?;
     let key = state_key(&cfg.norm_prefix(), now);
-    let size = s3.put_file(&key, &enc).await?;
+    let size = put_signed(state, s3, &key, &enc).await?;
     Ok(BackupObject {
         key,
         kind: "state".into(),
@@ -459,7 +504,7 @@ async fn backup_service(
         .map(|b| b.extension())
         .unwrap_or("tar");
     let key = data_key(&cfg.norm_prefix(), &row.spec.name, ext, now);
-    let size = s3.put_file(&key, &enc).await?;
+    let size = put_signed(state, s3, &key, &enc).await?;
     Ok(BackupObject {
         key,
         kind: "data".into(),
@@ -520,7 +565,10 @@ async fn prune(cfg: &BackupConfig, s3: &S3, failures: &mut Vec<String>) -> usize
     for (_, g) in groups {
         for o in retention_deletes(&g, cfg.keep_daily, cfg.keep_weekly) {
             match s3.delete(&o.key).await {
-                Ok(()) => deleted += 1,
+                Ok(()) => {
+                    deleted += 1;
+                    let _ = s3.delete(&sig_key(&o.key)).await;
+                }
                 Err(e) => failures.push(format!("retention: {e}")),
             }
         }
@@ -618,6 +666,7 @@ pub async fn list(state: &State) -> BackupList {
             last_ok: None,
             last_error: None,
             next_at: None,
+            signer: None,
         };
     };
     let (objects, listing_error) = match s3_for(&cfg) {
@@ -634,6 +683,7 @@ pub async fn list(state: &State) -> BackupList {
         last_ok: meta_i64(&state.store, META_LAST_OK),
         last_error: listing_error.or(last_error),
         next_at: Some(next_due(&cfg, last_run, now_secs())),
+        signer: Some(signer_public(state)),
     }
 }
 
@@ -763,13 +813,14 @@ async fn verify_object(s3: &S3, tmp: &mut Tmp, o: &BackupObject, identity: &str)
     let enc = tmp.file("verify.age");
     let res = async {
         s3.get_to_file(&o.key, &enc, o.size).await?;
+        let signed = check_signed(s3, &o.key, &enc, identity).await?;
         let (e, id, kind, engine) = (
             enc.clone(),
             identity.to_owned(),
             o.kind.clone(),
             o.engine.clone(),
         );
-        blocking(move || {
+        let detail = blocking(move || {
             let mut r = crypto::open_decrypted(&e, &id)?;
             if kind == "state" {
                 check_state_tar(&mut r)
@@ -777,7 +828,11 @@ async fn verify_object(s3: &S3, tmp: &mut Tmp, o: &BackupObject, identity: &str)
                 check_data_tar(&mut r, &engine)
             }
         })
-        .await
+        .await?;
+        Ok::<_, String>(match signed {
+            Signed::Checked => format!("{detail}, signed by this server"),
+            Signed::NotChecked => format!("{detail} ({SIGNATURE_NOT_CHECKED})"),
+        })
     }
     .await;
     let _ = std::fs::remove_file(&enc);
@@ -849,6 +904,8 @@ async fn download_plain(
     let enc = tmp.file("restore.age");
     let plain = tmp.file("restore.tar");
     s3.get_to_file(key, &enc, size).await?;
+    // nothing is decrypted, let alone restored, unless this server signed it
+    check_signed(s3, key, &enc, identity).await?;
     let (e, p, id) = (enc.clone(), plain.clone(), identity.to_owned());
     blocking(move || crypto::decrypt_file(&e, &p, &id).map(|_| ())).await?;
     let _ = std::fs::remove_file(&enc);
@@ -1387,6 +1444,9 @@ pub async fn restore_fresh(r: FreshRestore) -> Result<Vec<String>, String> {
     let plain = tmp_dir.join(format!("crabploy-bk-{}-fresh.tar", random_hex(4)));
     let result = async {
         s3.get_to_file(&key, &enc, size).await?;
+        if let Signed::NotChecked = check_signed(&s3, &key, &enc, &r.identity_text).await? {
+            notes.push(SIGNATURE_NOT_CHECKED.to_owned());
+        }
         let (e, p, id) = (enc.clone(), plain.clone(), r.identity_text.clone());
         blocking(move || crypto::decrypt_file(&e, &p, &id).map(|_| ())).await?;
         let (p, d) = (plain.clone(), r.data_dir.clone());

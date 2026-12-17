@@ -220,6 +220,11 @@ pub struct BackupList {
     /// Unix seconds when the next scheduled run is due.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_at: Option<i64>,
+    /// The public key that signs this server's backups (`cbsig1...`). It belongs in the
+    /// identity file, on a `# crabploy backup signer:` line, so restores accept only backups
+    /// this server made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
 }
 
 /// `POST /v1/backups/run`.

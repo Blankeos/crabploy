@@ -30,7 +30,17 @@ export CRABPLOY_BACKUP_ACCESS_KEY=...  CRABPLOY_BACKUP_SECRET_KEY=...
 crabploy backup init --endpoint https://<account>.r2.cloudflarestorage.com --bucket my-backups
 ```
 
-This makes a key pair **on your machine**, saves the secret half as `crabploy-backup-identity.txt`, sends only the public half to the server (after proving the storage works), and runs the first backup.
+This makes a key pair **on your machine**, saves the secret half as `crabploy-backup-identity.txt`, sends only the public half to the server (after proving the storage works), and runs the first backup. It also writes the server's **signer** into the identity file, as a comment line.
+
+### ✍️ Signed backups
+
+The server signs every backup it uploads. When the identity file names the signer, `verify` and `restore` only accept backups this server signed, and refuse anything else in the bucket before decrypting it. Set up before signing existed? Add the line once:
+
+```sh
+crabploy backup signer -i crabploy-backup-identity.txt
+```
+
+The signer comes from the server's master key, so a server rebuilt from its backup keeps the same one.
 
 > [!WARNING]
 > Keep three things safe, **away from the server**: the identity file, the storage keys, and the prefix (`crabploy backup ls` shows it). Without them a lost server cannot be rebuilt. The identity file also works with the plain `age` tool.

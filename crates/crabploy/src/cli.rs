@@ -384,6 +384,13 @@ pub enum BackupAction {
         #[arg(long, short = 'i', value_name = "FILE")]
         identity: PathBuf,
     },
+    /// Show the key that signs this server's backups, or add it to your identity file, so
+    /// restores accept only backups this server made.
+    Signer {
+        /// Add the signer line to this identity file (it is kept as a comment; age ignores it).
+        #[arg(long, short = 'i', value_name = "FILE")]
+        identity: Option<PathBuf>,
+    },
 }
 
 #[derive(Args)]

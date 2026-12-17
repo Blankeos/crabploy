@@ -173,6 +173,47 @@ fn public_from_identity(text: &str) -> Result<String, String> {
     Ok(id.to_public().to_string())
 }
 
+/// The identity-file line that names the server's backup signer.
+const SIGNER_LINE_PREFIX: &str = "# crabploy backup signer: ";
+
+/// Add the signer line to an identity file, unless it already names that signer. A file that
+/// names a different signer is left alone and reported.
+fn add_signer_line(path: &Path, signer: &str) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read the identity file {}: {e}", path.display()))?;
+    let existing = text.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix(SIGNER_LINE_PREFIX.trim())
+            .map(str::trim)
+    });
+    match existing {
+        Some(s) if s == signer => return Ok(false),
+        Some(other) => {
+            return Err(format!(
+                "{} already names another backup signer ({other}); this server's is {signer}",
+                path.display()
+            ))
+        }
+        None => {}
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("cannot write the identity file {}: {e}", path.display()))?;
+    use std::io::Write;
+    let sep = if text.ends_with('\n') { "" } else { "\n" };
+    writeln!(f, "{sep}{SIGNER_LINE_PREFIX}{signer}")
+        .map_err(|e| format!("cannot write the identity file {}: {e}", path.display()))?;
+    Ok(true)
+}
+
+async fn fetch_signer(api: &Api) -> Result<String, ApiError> {
+    let l = api
+        .json::<BackupList>(Method::GET, "/v1/backups", None::<&()>)
+        .await?;
+    Ok(l.signer.unwrap_or_default())
+}
+
 pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) -> i32 {
     let (t, api) = match target(cli, out, store) {
         Ok(x) => x,
@@ -259,6 +300,45 @@ pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) 
             }
             Err(e) => api_failure(out, e),
         },
+        BackupAction::Signer { identity } => {
+            let signer = match fetch_signer(&api).await {
+                Ok(s) if !s.is_empty() => s,
+                Ok(_) => {
+                    return out.fail(
+                        "usage",
+                        "backups are not set up yet: run `crabploy backup init`",
+                        None,
+                    )
+                }
+                Err(e) => return api_failure(out, e),
+            };
+            match identity {
+                Some(p) => {
+                    match add_signer_line(p, &signer) {
+                        Ok(added) => {
+                            if out.json {
+                                out.json_value(&serde_json::json!({"ok": true, "signer": signer, "added": added}));
+                            } else if added {
+                                println!("Added the signer to {}. Restores and verify now accept only backups this server signed.", p.display());
+                            } else {
+                                println!("{} already names this server's signer.", p.display());
+                            }
+                            exit::OK
+                        }
+                        Err(m) => out.fail("usage", m, None),
+                    }
+                }
+                None => {
+                    if out.json {
+                        out.json_value(&serde_json::json!({"ok": true, "signer": signer}));
+                    } else {
+                        println!("{SIGNER_LINE_PREFIX}{signer}");
+                        out.info("Add that line to your identity file (or run `crabploy backup signer -i <file>`).");
+                    }
+                    exit::OK
+                }
+            }
+        }
         BackupAction::Verify { identity } => {
             let text = match read_identity(identity) {
                 Ok(t) => t,
@@ -413,6 +493,31 @@ async fn init(out: &Out, api: &Api, t: &cfg::Target, a: &BackupInitArgs) -> i32 
             println!("To rebuild a lost server you need three things: this file, the storage keys, and the prefix {:?}.", cfg.norm_prefix());
         }
     }
+    // Record the server's backup signer with the identity, so restores accept only backups
+    // this server made.
+    match fetch_signer(api).await {
+        Ok(signer) if !signer.is_empty() => {
+            let file = made_identity
+                .clone()
+                .or_else(|| a.reuse_identity.then(|| a.identity_file.clone()));
+            match file {
+                Some(p) => {
+                    if let Err(m) = add_signer_line(&p, &signer) {
+                        out.info(m);
+                    }
+                }
+                None => {
+                    if !out.json {
+                        println!();
+                        println!("Add this line to your identity file, so restores accept only backups this server made:");
+                        println!("{SIGNER_LINE_PREFIX}{signer}");
+                    }
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(e) => out.info(format!("could not read the backup signer: {e}")),
+    }
     if a.no_run {
         if out.json {
             out.json_value(&Done { ok: true });
@@ -505,5 +610,30 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
             }
         }
         Err(e) => api_failure(out, e),
+    }
+}
+
+#[cfg(test)]
+mod signer_line_tests {
+    use super::*;
+
+    #[test]
+    fn the_signer_line_is_added_once_and_a_different_signer_is_refused() {
+        let dir = std::env::temp_dir().join(format!("crabploy-signer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("identity.txt");
+        // an identity file without a final newline
+        std::fs::write(&path, "# public key: age1abc\nAGE-SECRET-KEY-1XYZ").unwrap();
+
+        assert_eq!(add_signer_line(&path, "cbsig1aa"), Ok(true));
+        assert_eq!(add_signer_line(&path, "cbsig1aa"), Ok(false));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# public key: age1abc\nAGE-SECRET-KEY-1XYZ\n# crabploy backup signer: cbsig1aa\n"
+        );
+        let err = add_signer_line(&path, "cbsig1bb").unwrap_err();
+        assert!(err.contains("another backup signer (cbsig1aa)"), "{err}");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("cbsig1bb"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

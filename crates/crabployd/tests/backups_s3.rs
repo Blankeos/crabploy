@@ -224,12 +224,16 @@ async fn a_run_backs_up_the_state_and_retention_deletes_only_old_backups_of_ours
         .collect();
     let ours: Vec<&String> = keys
         .iter()
-        .filter(|k| k.starts_with("crabploy/test/state/"))
+        .filter(|k| k.starts_with("crabploy/test/state/") && !k.ends_with(".sig"))
         .collect();
     assert_eq!(ours.len(), 3, "{keys:?}");
     assert!(
         ours.iter().any(|k| **k == r.made[0].key),
         "the new backup is kept"
+    );
+    assert!(
+        keys.contains(&format!("{}.sig", r.made[0].key)),
+        "the new backup is signed: {keys:?}"
     );
     assert!(
         keys.contains(&"crabploy/test/notes.txt".to_owned()),
@@ -253,8 +257,10 @@ async fn the_timer_runs_a_backup_when_it_is_due_and_not_before() {
     let (state, _) = state_with_backups(&srv, "timer", 7, 4).await;
     let cfg = backup::load_config(&state.store).unwrap();
     let s3 = S3::new(&cfg).unwrap();
+    // backups only, not their signatures
     async fn count(s3: &S3, prefix: &str) -> usize {
-        s3.list(&format!("{prefix}state/")).await.unwrap().len()
+        let objects = s3.list(&format!("{prefix}state/")).await.unwrap();
+        objects.iter().filter(|(k, _)| !k.ends_with(".sig")).count()
     }
     let prefix = cfg.norm_prefix();
 
@@ -330,4 +336,85 @@ async fn a_failed_scheduled_run_is_retried_within_the_hour_not_after_a_whole_int
         "retry within about an hour, got {} s",
         next - now
     );
+}
+
+/// Anyone who can write to the bucket and knows the public recipient can make an archive that
+/// decrypts. With the server's signer in the identity file, such a planted backup (unsigned, or
+/// signed by another key) is refused, and the server's own backups pass.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_planted_backup_is_refused_when_the_identity_names_the_signer() {
+    let Some(srv) = server().await else { return };
+    let (state, identity) = state_with_backups(&srv, "planted", 7, 0).await;
+    let cfg = backup::load_config(&state.store).unwrap();
+    let s3 = S3::new(&cfg).unwrap();
+    let progress = backup::Progress(Box::new(|_| {}));
+    let made = backup::run_backup(&state, "state", None, &progress)
+        .await
+        .unwrap();
+    assert!(made.ok, "{:?}", made.failures);
+    let signed_identity = format!(
+        "{identity}{}{}\n",
+        crabployd::crypto::SIGNER_LINE_PREFIX,
+        backup::signer_public(&state)
+    );
+    let ok = backup::run_verify(&state, &signed_identity, &progress)
+        .await
+        .unwrap();
+    assert!(ok.ok, "{:?}", ok.items);
+    assert!(
+        ok.items[0].detail.contains("signed by this server"),
+        "{:?}",
+        ok.items
+    );
+
+    // a newer state archive made with only the public recipient, and no signature
+    let dir = tmp();
+    let planted = dir.join("planted.age");
+    let db = dir.join("db");
+    state.store.snapshot_to(&db).unwrap();
+    crabployd::crypto::encrypt_with(&planted, &cfg.recipients, |w| {
+        backup::write_state_tar(w, &db, &dir, "host = \"x\"\n", "key")
+    })
+    .unwrap();
+    let key = crabploy_types::state_key(&cfg.norm_prefix(), crabployd::util::now_secs() + 3600);
+    s3.put_file(&key, &planted).await.unwrap();
+    let r = backup::run_verify(&state, &signed_identity, &progress)
+        .await
+        .unwrap();
+    assert!(!r.ok, "the planted backup must fail: {:?}", r.items);
+    assert!(
+        r.items[0].detail.contains("no signature from your server"),
+        "{:?}",
+        r.items
+    );
+
+    // signed, but by someone else's key
+    let other = crabployd::crypto::backup_signer("not this server's key");
+    let (sha, size) = crabployd::crypto::sha256_file(&planted).unwrap();
+    s3.put_bytes(
+        &format!("{key}.sig"),
+        crabployd::crypto::sign_object(&other, &key, &sha, size).into_bytes(),
+    )
+    .await
+    .unwrap();
+    let r = backup::run_verify(&state, &signed_identity, &progress)
+        .await
+        .unwrap();
+    assert!(!r.ok, "{:?}", r.items);
+    assert!(
+        r.items[0].detail.contains("was not signed by your server"),
+        "{:?}",
+        r.items
+    );
+
+    // an identity file without the signer line can't tell: it says so instead of passing quietly
+    let r = backup::run_verify(&state, &identity, &progress)
+        .await
+        .unwrap();
+    assert!(
+        r.items[0].detail.contains("signature not checked"),
+        "{:?}",
+        r.items
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
