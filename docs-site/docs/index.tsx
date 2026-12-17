@@ -36,14 +36,14 @@ const STRIP = [
 ]
 
 const FEATURES = [
-  { icon: "rocket", t: "Rolling deploys", b: "Health-checked rollouts. Zero downtime.", badge: "" },
-  { icon: "shield-check", t: "Bad deploys rejected", b: "A failing version never gets traffic.", badge: "" },
-  { icon: "undo-2", t: "Instant rollback", b: "One command to the last good version.", badge: "" },
-  { icon: "git-pull-request", t: "Preview deployments, like Vercel", b: "Every PR gets its own URL. Cleans itself up.", badge: "" },
-  { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS.", badge: "" },
-  { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ templates.", badge: "" },
-  { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI.", badge: "" },
-  { icon: "server", t: "Multiple machines", b: "One login, many servers.", badge: "Coming soon" },
+  { icon: "shield-check", t: "Ship without downtime", b: "Bad deploys never go live. Like Vercel, on your server.", badge: "" },
+  { icon: "git-pull-request", t: "Push to deploy", b: "Every PR gets its own address. It cleans itself up.", badge: "" },
+  { icon: "file-text", t: "Four lines to go live", b: "One small file. One command.", badge: "" },
+  { icon: "server", t: "Runs on a cheap VPS", b: "Idles at 2 to 4 MB. Your RAM stays for your apps.", badge: "" },
+  { icon: "package", t: "800+ templates", b: "Excalidraw, Directus, Ghost and more, ready to deploy.", badge: "" },
+  { icon: "laptop", t: "One CLI, all your servers", b: "Log in to each. Switch with one flag.", badge: "" },
+  { icon: "database-backup", t: "Back up, rebuild fast", b: "Encrypted backups. A wiped server came back in 56 seconds, in testing.", badge: "" },
+  { icon: "boxes", t: "Nodes", b: "Add machines under one primary.", badge: "Coming soon" },
 ]
 
 const AGENT_JSON = `{"app":{"domain":"hello.example.com","health":"tcp","image":"traefik/whoami","name":"hello","port":80,"protected":false,"strategy":"bluegreen"},"dry_run":true,"env_names":[],"env_not_set":[],"ok":true,"registry_auth":false,"tag":"latest"}`
@@ -209,20 +209,14 @@ export default function Page() {
           <Icon name="circle-check" />
           Why Crabploy
         </h2>
-        <div class="cp-light">
-          <Brand name="rust" />
-          <div>
-            <h3>Tiny Rust binary</h3>
-            <p>About 5 MB. Under 5 MB of RAM at idle.</p>
-            <small>Measured on Debian 12: daemon and proxy.</small>
-          </div>
-        </div>
-        <ul class="cp-list">
+        <ul class="cp-why">
           <For each={FEATURES}>
             {(x) => (
-              <li>
-                <h3>
+              <li class="cp-why__card">
+                <span class="cp-why__ico" aria-hidden="true">
                   <Icon name={x.icon} />
+                </span>
+                <h3>
                   {x.t}
                   {x.badge ? <span class="cp-badge">{x.badge}</span> : null}
                 </h3>
@@ -231,6 +225,10 @@ export default function Page() {
             )}
           </For>
         </ul>
+        <p class="cp-proof">
+          <Brand name="rust" />
+          <span>One Rust binary. Under 5 MB of RAM at idle.</span>
+        </p>
       </section>
 
       <section class="cp-wrap" id="templates" aria-labelledby="tpl-h">
@@ -492,12 +490,18 @@ const css = `
 .cp-file--wrap pre { white-space: pre-wrap; word-break: break-word; }
 
 /* feature list */
-.cp-list { list-style: none; margin: 1.2rem 0 0; padding: 0; display: grid; border-top: 1.5px solid var(--ink); }
-.cp-list li { padding: 1rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.2rem; }
-.cp-list h3 { display: flex; align-items: center; gap: 0.6rem; margin: 0; color: var(--ink); font-size: 1.12rem; font-weight: 700; }
-.cp-list h3 .cp-i { color: var(--accent); }
-.cp-list p { margin: 0; padding-left: 1.75rem; }
-@media (min-width: 820px) { .cp-list li { grid-template-columns: 16rem 1fr; align-items: center; gap: 2rem; } .cp-list p { padding-left: 0; } }
+.cp-why { list-style: none; margin: 1.1rem 0 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: 1fr; }
+@media (min-width: 640px) { .cp-why { grid-template-columns: repeat(2, 1fr); gap: 0.9rem; } }
+@media (min-width: 1100px) { .cp-why { grid-template-columns: repeat(4, 1fr); } }
+.cp-why__card { display: grid; grid-template-columns: auto 1fr; column-gap: 0.85rem; row-gap: 0.15rem; align-items: center; padding: 0.95rem 1.05rem; border-radius: 18px; background: var(--card); border: 1.5px solid var(--line); }
+@media (min-width: 640px) { .cp-why__card { grid-template-columns: 1fr; align-items: start; align-content: start; row-gap: 0.4rem; padding: 1.15rem 1.2rem 1.25rem; } }
+.cp-why__ico { grid-row: 1 / span 2; width: 2.6rem; height: 2.6rem; display: grid; place-items: center; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.cp-why__ico .cp-i { width: 1.35rem; height: 1.35rem; vertical-align: 0; }
+@media (min-width: 640px) { .cp-why__ico { grid-row: auto; margin-bottom: 0.3rem; } }
+.cp-why__card h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 0.15rem 0.5rem; margin: 0; color: var(--ink); font-size: 1.1rem; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
+.cp-why__card p { margin: 0; color: var(--mute); font-size: 0.98rem; line-height: 1.4; }
+.cp-proof { display: flex; align-items: center; gap: 0.6rem; margin: 1rem 0 0; color: var(--mute); font-size: 0.92rem; }
+.cp-proof .cp-brand__svg { width: 1.4rem; height: 1.4rem; flex: none; color: var(--mute); }
 
 /* commands */
 .cp-cmds { margin: 1.2rem 0 0; border-top: 1.5px solid var(--ink); }
@@ -531,13 +535,7 @@ const css = `
 .cp-three__cmd code { font-size: inherit; }
 
 /* light callout and badge */
-.cp-light { display: flex; align-items: center; gap: 1.1rem; margin-top: 1.2rem; padding: 1.1rem 1.3rem; border-radius: 20px; background: var(--accent-soft); color: var(--ink); }
-.cp-light .cp-brand__svg { width: 3rem; height: 3rem; flex: none; color: var(--accent); }
-.cp-light h3 { margin: 0; font-size: 1.25rem; font-weight: 700; }
-.cp-light p { margin: 0.1rem 0 0; font-size: 1.05rem; }
-.cp-light small { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.8rem; }
-.cp-badge { margin-left: 0.4rem; padding: 0.12rem 0.6rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
-:is(.dark) .cp-badge { color: #1a0f0a; }
+.cp-badge { padding: 0.1rem 0.55rem; border-radius: 999px; background: transparent; border: 1.2px solid var(--line); color: var(--mute); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .cp-file--agent .mut { color: var(--term-mute); }
 .cp-file--agent .json { color: var(--term-str); word-break: break-all; }
 
