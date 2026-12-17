@@ -92,7 +92,7 @@ Centered. The headline, one supporting line, the install command and the buttons
 
 **Behaviour.**
 - Each command types in under a second with a block cursor, then the output lines appear about 100 ms apart, and the step settles on its finished state (an idle prompt with a blinking cursor). Result steps (the file, the browser) show their content line by line, fast.
-- Arrow buttons, numbered dots with labels (labels from 760 px up), Left and Right keys, swipe on phones, and a tap on the frame to skip the typing and show the finished step. The last step loops back to the first.
+- Arrow buttons, numbered dots with labels (labels from 760 px up), Left and Right keys, swipe on phones, and a tap on the frame to skip the typing and show the finished step. Pressing next, previous or a dot while a step is still typing skips the typing too: the step you land on shows finished. The last step loops back to the first.
 - Autoplay: it runs only while the slideshow is on screen, about 3.5 s a step, and stops for good on the first touch, click, key or focus. With `prefers-reduced-motion` there is no typing and no autoplay; every step shows finished.
 - Each command has a copy button (the shared one, below), and clicking the command row copies it.
 

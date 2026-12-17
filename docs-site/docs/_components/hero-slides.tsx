@@ -340,9 +340,11 @@ export function Slides() {
     const go = (i: number, user = false) => {
       if (user) stopAuto()
       window.clearTimeout(hold)
+      // Moving on while a step is still typing skips the typing: the next step appears finished.
+      const skip = user && slides[idx].classList.contains("is-playing")
       show(i)
       const s = slides[idx]
-      if (reduced) {
+      if (reduced || skip) {
         finish(s)
         return
       }
