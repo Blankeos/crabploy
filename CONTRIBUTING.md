@@ -23,6 +23,8 @@ The fast tier's list of daemon test files is in `scripts/test-fast.sh`. A new te
 
 Per-test times of the last full run are in `docs/spec/test-timings.md`.
 
+Give each worktree its own Cargo build folder (the default `target/` inside it). Two worktrees of this repository that share one `CARGO_TARGET_DIR` can reuse each other's compiled crates (Cargo sees them as the same crate) and build or test code that is not in your worktree.
+
 ### Where tests live
 
 - `crates/*/src/**` `#[cfg(test)]`: unit tests of one module.
