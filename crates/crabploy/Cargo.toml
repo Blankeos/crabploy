@@ -6,6 +6,11 @@ repository.workspace = true
 publish = false
 description = "The Crabploy client CLI."
 
+[package.metadata.dist]
+dist = true
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
+installers = ["shell"]
+
 [dependencies]
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }

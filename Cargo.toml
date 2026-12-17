@@ -14,3 +14,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The profile cargo-dist builds release archives with: the release profile above, unchanged.
+[profile.dist]
+inherits = "release"

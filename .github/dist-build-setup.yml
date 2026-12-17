@@ -1,0 +1,6 @@
+- name: Install the musl C toolchain
+  if: runner.os == 'Linux'
+  run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+- name: Stamp the git commit into --version
+  run: echo "CRABPLOY_GIT_SHA=${GITHUB_SHA}" >> "$GITHUB_ENV"
+  shell: bash

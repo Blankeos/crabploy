@@ -1,0 +1,26 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist'
+[dist]
+# The preferred dist version to use in CI (Cargo.toml SemVer syntax)
+cargo-dist-version = "0.34.0"
+# CI backends to support
+ci = "github"
+# Install the musl C toolchain on Linux runners and stamp the git commit into `--version`.
+github-build-setup = "../dist-build-setup.yml"
+# The installers to generate for each app. Only the client gets one: the daemon is installed by
+# scripts/install/install-server.sh, which also sets up systemd and the first admin key.
+installers = ["shell"]
+# Same archive format as the other CLIs.
+unix-archive = ".tar.gz"
+windows-archive = ".zip"
+# Target platforms to build apps for (Rust target-triple syntax). Linux builds are static (musl)
+# so they run on any distribution. Each app lists its own targets in its Cargo.toml
+# ([package.metadata.dist]); the daemon is Linux-only.
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
+
+# Runners for the targets GitHub's defaults don't cover, so each build runs on its own CPU.
+[dist.github-custom-runners]
+aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
+x86_64-apple-darwin = "macos-15-intel"

@@ -130,19 +130,25 @@ main() {
   else base="https://github.com/$repo/releases/latest/download"; fi
   tmp="$(mktemp -d /tmp/crabploy-install.XXXXXX)"
   trap 'rm -rf "$tmp"' EXIT INT TERM
-  asset="crabployd-linux-$arch"
+  case "$arch" in amd64) triple=x86_64-unknown-linux-musl ;; arm64) triple=aarch64-unknown-linux-musl ;; esac
+  # cargo-dist names the archive crabployd-<target>.tar.gz and ships a .sha256 file next to it.
+  asset="crabployd-$triple.tar.gz"
   fetch "$asset" "$tmp/$asset" || fail "could not download $asset (from $base)" "Check the version and your connection. If the repository is private, set CRABPLOY_DOWNLOAD_TOKEN to a GitHub token that can read it (see docs/guides/install.md)."
-  fetch checksums.txt "$tmp/checksums.txt" || fail "could not download checksums.txt (from $base)"
-  want="$(grep " $asset\$" "$tmp/checksums.txt" | cut -d' ' -f1 | head -n1)"
-  [ -n "$want" ] || fail "no checksum listed for $asset" "The release may be incomplete."
+  fetch "$asset.sha256" "$tmp/$asset.sha256" || fail "could not download $asset.sha256 (from $base)" "The release may be incomplete."
+  want="$(cut -d' ' -f1 "$tmp/$asset.sha256" | head -n1)"
+  [ -n "$want" ] || fail "no checksum in $asset.sha256" "The release may be incomplete."
   [ "$(sha256sum "$tmp/$asset" | cut -d' ' -f1)" = "$want" ] || fail "checksum mismatch for $asset: not installing" "Try again; if it keeps happening, do not run this binary."
-  chmod +x "$tmp/$asset"
+  mkdir -p "$tmp/unpack"
+  tar -xzf "$tmp/$asset" -C "$tmp/unpack" || fail "could not unpack $asset" "Try again; the download may be damaged."
+  newbin="$(find "$tmp/unpack" -type f -name crabployd | head -n1)"
+  [ -n "$newbin" ] || fail "$asset does not contain crabployd" "The release may be incomplete."
+  chmod +x "$newbin"
   old="$("$bin" --version 2>/dev/null || true)"
-  new="$("$tmp/$asset" --version 2>/dev/null || true)"
+  new="$("$newbin" --version 2>/dev/null || true)"
   [ -n "$new" ] || fail "the downloaded binary does not run on this machine" "Check the CPU architecture ($arch)."
   if [ -n "$old" ] && [ "$old" = "$new" ]; then say "ok: $new is already installed"
   else
-    install -m 0755 "$tmp/$asset" "$bin.new" && mv -f "$bin.new" "$bin"
+    install -m 0755 "$newbin" "$bin.new" && mv -f "$bin.new" "$bin"
     if [ -n "$old" ]; then say "ok: upgraded $old -> $new"; else say "ok: installed $new"; fi
   fi
   if [ "$auto_host" = 1 ]; then
@@ -243,15 +249,17 @@ UNIT
   say "crabployd $("$bin" --version 2>/dev/null | awk '{print $2}') is running at https://$host"
   if [ -n "$key" ]; then
     say ""
+    inst_line="curl --proto '=https' --tlsv1.2 -LsSf $base/crabploy-installer.sh | sh"
+    cli="\"\${CARGO_HOME:-\$HOME/.cargo}/bin/crabploy\""
     if [ -n "$code" ]; then
       say "Paste this on your laptop. It creates the first admin: you choose the username and password."
       say "The setup code works once."
       say ""
-      say "  curl -fsSL $base/install-client.sh | sh -s -- --server https://$host --code $code"
+      say "  $inst_line && $cli login https://$host --code $code"
     else
       say "Paste this on your laptop (the key is shown once):"
       say ""
-      say "  curl -fsSL $base/install-client.sh | sh -s -- --server https://$host --token $key"
+      say "  $inst_line && $cli login https://$host --token $key"
     fi
     say ""
   else
@@ -334,8 +342,7 @@ uninstall_all() {
 }
 
 # --- downloading release assets ----------------------------------------------------------------
-# This block is identical in install-client.sh and install-server.sh; scripts/test-installers.sh
-# checks that. It uses $repo, $version, $base and $tmp from main.
+# scripts/test-installers.sh extracts this block and tests it on its own. It uses $repo, $version, $base and $tmp from main.
 #   Public repository, or CRABPLOY_BASE_URL set: plain download from $base.
 #   Private repository: set CRABPLOY_DOWNLOAD_TOKEN to a GitHub token that can read the
 #   repository contents. Assets are then downloaded through the GitHub API (the token is only

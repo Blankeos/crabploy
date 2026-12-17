@@ -6,6 +6,16 @@ repository.workspace = true
 publish = false
 description = "The Crabploy daemon: API, deploy engine and proxy in one small process."
 
+[package.metadata.dist]
+dist = true
+targets = ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
+installers = []
+
+# Extra release asset: the server installer (it also sets up systemd and the first admin key).
+[[package.metadata.dist.extra-artifacts]]
+artifacts = ["../../scripts/install/install-server.sh"]
+build = ["true"]
+
 [dependencies]
 crabploy-types = { path = "../crabploy-types" }
 crabploy-proxy = { path = "../crabploy-proxy" }
