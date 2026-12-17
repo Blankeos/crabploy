@@ -337,6 +337,8 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         service: String::new(),
         kind: "app".into(),
         files: Vec::new(),
+        preview: String::new(),
+        preview_ttl_secs: 0,
     }
 }
 

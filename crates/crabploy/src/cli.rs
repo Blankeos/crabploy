@@ -84,6 +84,16 @@ pub enum Command {
         app: String,
         #[arg(long)]
         force_protected: bool,
+        /// Destroy the preview of this app with this label (the same as naming `app--label`).
+        #[arg(long, value_name = "LABEL")]
+        preview: Option<String>,
+    },
+    /// Remove the previews that have expired. The server does this by itself when they expire;
+    /// this does it now. Nothing that is not a preview is ever removed.
+    Cleanup {
+        /// Only list what would be removed.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -130,6 +140,13 @@ pub struct DeployArgs {
     /// values), and send nothing.
     #[arg(long)]
     pub dry_run: bool,
+    /// Deploy a separate, temporary copy of the app under this label (for example pr-42): its
+    /// own containers, volumes and host (pr-42.<domain>). It is deleted after --ttl.
+    #[arg(long, value_name = "LABEL")]
+    pub preview: Option<String>,
+    /// How long a preview lives after its last deploy: 90s, 30m, 12h or 7d (default 7d).
+    #[arg(long, value_name = "DURATION", requires = "preview")]
+    pub ttl: Option<String>,
 }
 
 /// Parse `args` (including the program name) and run. Returns the process exit code.
@@ -209,7 +226,15 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         Command::Destroy {
             app,
             force_protected,
-        } => destroy(cli, out, &api, app, *force_protected).await,
+            preview,
+        } => {
+            let name = match preview {
+                Some(label) => crabploy_types::preview_name(app, label),
+                None => app.clone(),
+            };
+            destroy(cli, out, &api, &name, *force_protected).await
+        }
+        Command::Cleanup { dry_run } => cleanup(out, &api, *dry_run).await,
         Command::Login(_) | Command::Context { .. } | Command::Env { .. } => {
             unreachable!("handled before")
         }
@@ -444,9 +469,25 @@ fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<Plan, i32> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     let lookup = env_lookup(&base);
-    let plan = file
+    let mut file = file.clone();
+    let mut preview = None;
+    if let Some(label) = &a.preview {
+        let ttl = match &a.ttl {
+            Some(t) => crabploy_types::parse_ttl(t).map_err(|m| out.fail("usage", m, None))?,
+            None => 0,
+        };
+        crabploy_types::validate_preview_label(label).map_err(|m| out.fail("usage", m, None))?;
+        file.name = crabploy_types::preview_name(&file.name, label);
+        preview = Some((label.clone(), ttl));
+    }
+    let mut plan = file
         .plan(&base, &lookup)
         .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
+    if let Some((label, ttl)) = preview {
+        plan = plan
+            .into_preview(&label, ttl)
+            .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
+    }
     if !plan.missing.is_empty() {
         return Err(fail_missing(out, &a.file, &plan.missing));
     }
@@ -684,6 +725,9 @@ async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> 
             a.image,
             if a.protected { "  (protected)" } else { "" }
         );
+        if !a.preview.is_empty() {
+            println!("{indent}  preview {}, expires {}", a.preview, a.expires_at);
+        }
     };
     let mut printed_groups: Vec<String> = Vec::new();
     for a in &st.apps {
@@ -754,6 +798,37 @@ async fn logs(
             .await;
         if let Err(e) = r {
             return api_failure(out, e);
+        }
+    }
+    exit::OK
+}
+
+async fn cleanup(out: &Out, api: &Api, dry_run: bool) -> i32 {
+    let path = if dry_run {
+        "/v1/cleanup?dry_run=1"
+    } else {
+        "/v1/cleanup"
+    };
+    let r: crabploy_types::CleanupResponse = match api
+        .json(Method::POST, path, Some(&serde_json::json!({})))
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return api_failure(out, e),
+    };
+    if out.json {
+        out.json_value(&r);
+        return exit::OK;
+    }
+    if r.previews.is_empty() {
+        println!("No expired previews.");
+    } else {
+        let verb = if r.dry_run { "Would remove" } else { "Removed" };
+        for p in &r.previews {
+            println!(
+                "{verb} {}  (preview {}, expired {})",
+                p.name, p.preview, p.expired_at
+            );
         }
     }
     exit::OK

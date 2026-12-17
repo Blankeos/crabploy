@@ -335,6 +335,26 @@ impl AppFile {
     }
 }
 
+impl Plan {
+    /// Turn the plan into a preview copy: every service gets the preview label, a lifetime, and
+    /// a host under the label (`pr-42.myapp.example.com`). The names (`myapp--pr-42-...`) were
+    /// already made from the renamed app, so volumes, networks and containers are separate from
+    /// the real app's. A preview is never protected, databases included: previews expire.
+    pub fn into_preview(mut self, label: &str, ttl_secs: u64) -> Result<Plan, String> {
+        crabploy_types::validate_preview_label(label)?;
+        for svc in &mut self.services {
+            svc.spec.preview = label.to_owned();
+            svc.spec.preview_ttl_secs = ttl_secs;
+            svc.spec.protected = false;
+            svc.spec.domain = crabploy_types::preview_domain(&svc.spec.domain, label);
+            svc.spec
+                .validate()
+                .map_err(|m| format!("service {}: {m}", svc.key))?;
+        }
+        Ok(self)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_service(
     app: &str,
@@ -412,6 +432,8 @@ fn plan_service(
         },
         kind,
         files,
+        preview: String::new(),
+        preview_ttl_secs: 0,
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
     if missing.is_empty() {
@@ -1013,5 +1035,71 @@ no_equals_here
         );
         assert_eq!(p.missing, ["REQUIRED_UNSET"]);
         assert_eq!(s.env_not_set, ["OPTIONAL_UNSET"]);
+    }
+
+    /// The file with its name changed the way `deploy --preview` does before planning.
+    fn preview_plan(text: &str, label: &str, ttl: u64) -> Result<Plan, String> {
+        let mut f = parse(text)?;
+        f.name = crabploy_types::preview_name(&f.name, label);
+        f.plan(Path::new("."), &|_| None)?.into_preview(label, ttl)
+    }
+
+    #[test]
+    fn a_single_service_preview_gets_its_own_name_host_label_and_lifetime() {
+        let p = preview_plan(
+            "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nport = 3000\n",
+            "pr-42",
+            3600,
+        )
+        .unwrap();
+        let s = &p.services[0].spec;
+        assert_eq!(s.name, "myapp--pr-42");
+        assert_eq!(s.domain, "pr-42.myapp.example.com");
+        assert_eq!((s.preview.as_str(), s.preview_ttl_secs), ("pr-42", 3600));
+        assert!(!s.protected);
+    }
+
+    #[test]
+    fn a_multi_service_preview_has_its_own_group_volumes_and_unprotected_databases() {
+        let p = preview_plan(
+            r#"
+name = "shop"
+[services.web]
+image = "x/web"
+domain = "shop.example.com"
+depends_on = ["db"]
+[services.db]
+image = "postgres:17"
+kind = "database"
+port = 5432
+health = "tcp"
+volumes = ["data:/var/lib/postgresql/data"]
+"#,
+            "pr-7",
+            0,
+        )
+        .unwrap();
+        let web = p.services.iter().find(|s| s.key == "web").unwrap();
+        let db = p.services.iter().find(|s| s.key == "db").unwrap();
+        // everything lives under the preview's own group, so names, the private network and the
+        // volume names (which come from the app name) cannot collide with the real app
+        assert_eq!(web.spec.group, "shop--pr-7");
+        assert_eq!(db.spec.group, "shop--pr-7");
+        assert!(web.spec.name.starts_with("shop--pr-7") && db.spec.name.starts_with("shop--pr-7"));
+        assert_eq!(web.spec.domain, "pr-7.shop.example.com");
+        assert_eq!(db.spec.domain, "", "an internal service stays internal");
+        assert!(!db.spec.protected, "previews expire, databases included");
+        assert_eq!(db.spec.preview, "pr-7");
+        // the real app's volume would be crabploy_shop-db_data; the preview's differs
+        assert_ne!(
+            crabploy_types::volume_name(&db.spec.name, "data"),
+            crabploy_types::volume_name("shop-db", "data")
+        );
+    }
+
+    #[test]
+    fn a_bad_label_is_rejected_before_anything_is_sent() {
+        assert!(preview_plan("name = \"a\"\nimage = \"i\"\n", "PR_1", 0).is_err());
+        assert!(preview_plan("name = \"a\"\nimage = \"i\"\n", "", 0).is_err());
     }
 }

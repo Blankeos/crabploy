@@ -262,12 +262,10 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
             ));
         }
     }
-    let preview_ttl = (!body.app.preview.is_empty()).then(|| {
-        if body.app.preview_ttl_secs == 0 {
-            crabploy_types::PREVIEW_DEFAULT_TTL_SECS
-        } else {
-            body.app.preview_ttl_secs
-        }
+    let preview_ttl = (!body.app.preview.is_empty()).then_some(if body.app.preview_ttl_secs == 0 {
+        crabploy_types::PREVIEW_DEFAULT_TTL_SECS
+    } else {
+        body.app.preview_ttl_secs
     });
     let name = body.app.name.clone();
     let input = DeployInput {
