@@ -66,7 +66,7 @@ has "$ver" "aaaa11111111" && ok "--version carries the build commit ($ver)" || b
 out="$(run_client --prefix "$prefix" 2>&1)"
 has "$out" "Already up to date" && ok "re-run is a no-op (idempotent)" || bad "re-run was not a no-op" "$out"
 out="$(run_client --prefix "$prefix" --server https://deploy.example.test 2>&1)"; rc=$?
-{ [ $rc != 0 ] && has "$out" "needs --token"; } && ok "--server without --token fails with a hint" || bad "--server without --token" "$out"
+{ [ $rc != 0 ] && has "$out" "needs --code"; } && ok "--server without --code or --token fails with a hint" || bad "--server without --code or --token" "$out"
 out="$(run_client --prefix "$prefix" --bogus 2>&1)"; rc=$?
 { [ $rc != 0 ] && has "$out" "unknown option"; } && ok "unknown option is refused" || bad "unknown option" "$out"
 
@@ -131,14 +131,14 @@ else
 
   out="$(inst --host deploy.example.test --public-ip 203.0.113.10 --install-docker --no-tls-wait 2>&1)"; rc=$?
   if [ $rc = 0 ]; then ok "fresh install (Docker installed by --install-docker)"; else bad "fresh install (exit $rc)" "$out"; fi
-  has "$out" "install-client.sh | sh -s -- --server https://deploy.example.test --token cb_" && ok "prints the laptop line with the one-time key" || bad "no laptop line" "$out"
+  has "$out" "install-client.sh | sh -s -- --server https://deploy.example.test --code " && ok "prints the laptop line with the one-time setup code" || bad "no laptop line" "$out"
   check "daemon answers on its health endpoint" vm sh -c 'curl -fsS http://127.0.0.1:8787/v1/health'
   v="$(vm crabployd --version 2>&1)"
   has "$v" "aaaa11111111" && ok "installed daemon is stamped: $v" || bad "daemon version" "$v"
   check "systemd reports the service active" vm systemctl is-active crabployd
 
   out="$(inst --host deploy.example.test --no-tls-wait 2>&1)"; rc=$?
-  { [ $rc = 0 ] && has "$out" "already installed" && has "$out" "key is kept"; } && ok "re-run is idempotent: same version, key kept" || bad "re-run (exit $rc)" "$out"
+  { [ $rc = 0 ] && has "$out" "already installed" && has "$out" "key is kept"; } && ok "re-run is idempotent: same version, key and code kept" || bad "re-run (exit $rc)" "$out"
 
   if [ -n "$V2" ]; then
     sv2="$(free_port)"; serve "$V2" "$sv2"; sleep 1

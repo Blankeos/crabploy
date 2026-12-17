@@ -160,7 +160,7 @@ main() {
   fi
   install -d -m 0700 -o crabploy -g crabploy "$data"
   install -d -m 0755 /etc/crabploy
-  key=""
+  key="" code=""
   if [ -f "$conf" ] && [ "$new_key" = 0 ]; then
     say "ok: $conf already exists (this server was set up before; the key is kept)"
   else
@@ -171,6 +171,7 @@ main() {
     out="$("$bin" "$@")" || fail "crabployd init failed" "Run it by hand to see why: $bin init --host $host"
     key="$(printf '%s\n' "$out" | sed -n 's/^Bootstrap key.*: \(cb_[0-9a-f]*\)$/\1/p')"
     [ -n "$key" ] || fail "could not read the bootstrap key from crabployd init"
+    code="$(printf '%s\n' "$out" | sed -n 's/^Setup code.*: \([A-Z0-9]*-[A-Z0-9]*\)$/\1/p')"
   fi
   # a re-run can add (or, with --public-ip, change) the public address of an existing config
   if [ -n "$ip_val" ] && [ -z "$key" ]; then
@@ -242,14 +243,23 @@ UNIT
   say "crabployd $("$bin" --version 2>/dev/null | awk '{print $2}') is running at https://$host"
   if [ -n "$key" ]; then
     say ""
-    say "Paste this on your laptop (the key is shown once):"
-    say ""
-    say "  curl -fsSL $base/install-client.sh | sh -s -- --server https://$host --token $key"
+    if [ -n "$code" ]; then
+      say "Paste this on your laptop. It creates the first admin: you choose the username and password."
+      say "The setup code works once."
+      say ""
+      say "  curl -fsSL $base/install-client.sh | sh -s -- --server https://$host --code $code"
+    else
+      say "Paste this on your laptop (the key is shown once):"
+      say ""
+      say "  curl -fsSL $base/install-client.sh | sh -s -- --server https://$host --token $key"
+    fi
     say ""
   else
     say ""
-    say "The key was shown when this server was first set up and is not printed again."
-    say "Lost it? Make a new one (this replaces the old one): re-run this command with --new-key"
+    say "The setup code and key were shown when this server was first set up and are not printed again."
+    say "Already have an admin? Log in with: crabploy login https://$host"
+    say "No admin yet and lost the code? Make a new one: re-run this command with --new-key (the old key and code stop working)."
+    say "Lost the admin password? On this server: crabployd reset-admin --username <name>"
   fi
   if [ -n "$ip_val" ]; then
     say "No domain for an app yet? Put  domain = \"auto\"  in its crabploy.toml: it gets a generated name for $ip_val (no DNS needed)."

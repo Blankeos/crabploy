@@ -5,7 +5,7 @@
 # given, logs in. Re-running upgrades. `uninstall` removes the binary and keeps your config
 # (add --purge to remove that too).
 #
-# Flags: --server URL  --token KEY  --name CONTEXT  --version vX.Y.Z  --prefix DIR  --yes
+# Flags: --server URL  --code SETUP-CODE | --token KEY  --name CONTEXT  --version vX.Y.Z  --prefix DIR  --yes
 #        uninstall  --purge
 # Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
 #              CRABPLOY_DOWNLOAD_TOKEN (a GitHub token, only while the repository is private)
@@ -15,7 +15,7 @@
 main() {
   set -eu
   repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
-  server="" token="" name="" version="" prefix="${HOME:-}/.local/bin" action="install" purge=0
+  server="" token="" code="" name="" version="" prefix="${HOME:-}/.local/bin" action="install" purge=0
 
   say() { printf '%s\n' "$*"; }
   fail() { printf 'error: %s\n' "$1" >&2; [ -n "${2:-}" ] && printf 'hint: %s\n' "$2" >&2; exit 1; }
@@ -24,7 +24,7 @@ main() {
     case "$1" in
       --server) server="${2:-}"; shift 2 ;;
       --token) token="${2:-}"; shift 2 ;;
-      --code) fail "login with a one-time code is not available yet" "Use --token <key>, the key the server installer printed." ;;
+      --code) code="${2:-}"; shift 2 ;;
       --name) name="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
       --prefix) prefix="${2:-}"; shift 2 ;;
@@ -99,13 +99,19 @@ main() {
   esac
 
   if [ -n "$server" ]; then
-    [ -n "$token" ] || fail "--server needs --token <key>" "The server installer printed the exact line to paste."
+    [ -n "$token" ] || [ -n "$code" ] || fail "--server needs --code <setup code> (or --token <key>)" "The server installer printed the exact line to paste."
     say ""
-    set -- login "$server" --token "$token"
+    set -- login "$server"
+    if [ -n "$code" ]; then set -- "$@" --code "$code"; else set -- "$@" --token "$token"; fi
     [ -n "$name" ] && set -- "$@" --name "$name"
-    "$prefix/crabploy" "$@" || fail "installed, but logging in failed" "Check the server URL and key, then run: crabploy login $server --token <key>"
+    # Run through curl | sh, our stdin is the script itself, so a person types into the terminal.
+    if [ -t 0 ] || [ ! -r /dev/tty ]; then
+      "$prefix/crabploy" "$@" || fail "installed, but logging in failed" "Check the server URL, then run: crabploy login $server"
+    else
+      "$prefix/crabploy" "$@" </dev/tty || fail "installed, but logging in failed" "Check the server URL, then run: crabploy login $server"
+    fi
   else
-    say ""; say "Next: crabploy login <server-url> --token <key>"
+    say ""; say "Next: crabploy login <server-url>"
   fi
 }
 
