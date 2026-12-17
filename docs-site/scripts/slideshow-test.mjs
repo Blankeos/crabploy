@@ -7,6 +7,8 @@
 //     (it slides away while scrolling), never leaves the terminal empty (rows showing inside the box, and the picture of the box is not blank)
 //  3. autoplay moves on by itself (step 1 -> 2), also after a TAP on the stage (a touch must not leave autoplay switched off)
 //  4. the meter fills while it waits and the show moves on when it is full
+//  5. after tapping Previous (on step 3, on step 2, and on the final card) autoplay comes back by itself after the idle wait,
+//     with the meter showing the countdown (a hand navigation must never leave the show stopped)
 // --quick: only checks 1, 2 and 3 in WebKit (what the deploy smoke test runs).
 import { createRequire } from "node:module"
 import { existsSync } from "node:fs"
@@ -170,6 +172,37 @@ async function run(kind) {
         if (r.moved < 0) fail(`${label}: the meter ran but the show did not move on`)
         else if (peak < 0.85) fail(`${label}: the meter did not fill (peak ${peak})`)
         else ok(`${label}: the meter filled (peak ${peak}) and the show moved on ${Math.round(r.moved)} ms after it began (hold ${Math.round(r.hold)} ms)`)
+      }
+    }
+
+    // 5. Previous never leaves the show stopped (also from the final card, where autoplay rests)
+    if (!quick) {
+      const tapSel = async (sel) => {
+        const b = await (await page.$(sel)).boundingBox()
+        const x = b.x + b.width / 2, y = b.y + b.height / 2
+        if (kind === "webkit") await page.touchscreen.tap(x, y)
+        else await page.touchscreen.tap(x, y).catch(() => page.mouse.click(x, y))
+      }
+      const dotCount = await page.evaluate(() => document.querySelectorAll("[data-dot]").length)
+      const cases = [
+        { name: "on step 3", from: 2 },
+        { name: "on step 2", from: 1 },
+        { name: "on the final card", from: dotCount - 1 },
+      ]
+      for (const c of cases) {
+        await page.evaluate(() => document.querySelector("#how-it-works .sl-box").scrollIntoView({ block: "center" }))
+        await page.evaluate((j) => document.querySelectorAll("[data-dot]")[j].click(), c.from)
+        await waitFor(async () => (await idx()) === c.from, 5000)
+        // on the final card: wait until its celebration has finished playing (that is where autoplay stops)
+        if (c.from === dotCount - 1) await waitFor(() => page.evaluate(() => !document.querySelector(".sl-slide.is-active")?.classList.contains("is-playing")), 8000)
+        await tapSel("[data-prev]")
+        const landed = await idx()
+        const meter = waitFor(() => page.evaluate(() => !!document.querySelector(".sl-slide.is-counting")), 9000)
+        const moved = await waitFor(async () => (await idx()) !== landed, 4000 + 9000 + 3000)
+        const sawMeter = await meter
+        if (moved < 0) fail(`${label}: after Previous ${c.name} the show stayed on step ${landed + 1} (autoplay did not come back)`)
+        else if (sawMeter < 0) fail(`${label}: after Previous ${c.name} the show moved on, but no meter showed the countdown`)
+        else ok(`${label}: after Previous ${c.name} autoplay came back by itself (moved on after ${(moved / 1000).toFixed(1)} s, meter seen)`)
       }
     }
   } catch (e) {

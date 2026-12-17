@@ -1315,9 +1315,16 @@ export function Slides() {
     }
 
     const go = (i: number, user = false) => {
+      const n0 = slides.length
       if (user) {
         lastUser = Date.now()
         started = true
+        // Any hand navigation (previous, next, a dot, a key) goes through here. It drops the step that was still
+        // typing (its waits are cut and its run is no longer current), and it lifts the 'stopped at the end' state when
+        // the target is not the last card: autoplay comes back after the idle wait, with the meter showing it.
+        run++
+        clearWaits()
+        if (SLIDES[(i + n0) % n0].id !== "done") ended = false
       }
       stopHold()
       // A tap in the middle of a move finishes that move at once (no swallowed taps), then goes on from there.
@@ -1827,6 +1834,17 @@ export const slidesCss = `
 }
 @media (max-width: 520px) { .sl-dot { min-width: 1.45rem; padding: 0; } .sl-dot__n { width: 1.4rem; height: 1.4rem; font-size: 0.72rem; } .sl-dot__nt .cp-i { width: 0.8rem; height: 0.8rem; } }
 @media (max-width: 350px) { .sl-ctrl { gap: 0.1rem; } .sl-nav { width: 2.4rem; } .sl-dot { min-width: 1.3rem; } .sl-dot__n { width: 1.25rem; height: 1.25rem; font-size: 0.68rem; } }
+/* phones and small tablets: the controls are one full-width bar under the window: chevrons pinned to the edges, the
+   nine steps spread evenly between them, each step a full-height (44 px) tap target. Layout only. */
+@media (max-width: 759px) {
+  .sl-ctrl { max-width: 46rem; margin-left: auto; margin-right: auto; gap: 0.4rem; justify-content: space-between; }
+  .sl-steps { flex: 1; justify-content: space-between; }
+  .sl-steps > li { flex: 1 1 0; display: flex; justify-content: center; min-width: 0; }
+  .sl-dot { width: 100%; min-width: 0; min-height: 2.75rem; padding: 0; }
+  .sl-nav { width: 2.75rem; height: 2.75rem; }
+  .sl-dot__n { width: 1.55rem; height: 1.55rem; font-size: 0.76rem; }
+}
+@media (max-width: 350px) { .sl-ctrl { gap: 0.2rem; } .sl-nav { width: 2.6rem; height: 2.75rem; } .sl-dot__n { width: 1.3rem; height: 1.3rem; font-size: 0.68rem; } }
 
 /* the last card: "That's all" (a plain card, the same height as every other step) */
 .sl-frame--done { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.85rem; padding: 1.1rem 1rem; text-align: center; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: none; }
