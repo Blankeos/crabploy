@@ -4,9 +4,9 @@ description: Why Crabploy exists when Dokploy, Haloy and Kamal already do deploy
 ---
 
 > [!NOTE]
-> The Crabploy column describes what is built today; items marked *planned* are not built. The Haloy column uses facts checked in its source code. The Kamal column uses its documentation and GitHub releases, read on 2026-12-17 (see the sources at the end).
+> The Crabploy column describes what is built today; items marked *planned* are not built. The Haloy column uses facts checked in its source code. The Kamal column uses its documentation and GitHub releases, read on 2026-12-17 (see the sources at the end). The Dokploy section below uses its documentation, read the same day.
 
-Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, and saved about 1.2 to 1.5 GB of RAM on a 10 GB VPS with no problems. Crabploy exists to fix the gaps that were left.
+Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, and saved about 1.2 to 1.5 GB of RAM on a 10 GB VPS with no problems. Crabploy exists to fix the gaps that were left. Jump to [Why not Dokploy?](#why-not-dokploy), [Why not Haloy?](#why-not-haloy) or [Why not Kamal?](#why-not-kamal).
 
 ## 🆚 At a glance
 
@@ -172,6 +172,8 @@ Read on **2026-12-17**. Anything not found in these pages is marked "none docume
 - [Registry](https://kamal-deploy.org/docs/configuration/docker-registry/) and the [GitHub releases](https://github.com/basecamp/kamal/releases) (local registry in 2.8.0, version 2.12.0)
 - [kamal audit](https://kamal-deploy.org/docs/commands/audit/), [kamal lock](https://kamal-deploy.org/docs/commands/lock/), [kamal rollback](https://kamal-deploy.org/docs/commands/rollback/), [kamal accessory](https://kamal-deploy.org/docs/commands/accessory/) and [Accessories](https://kamal-deploy.org/docs/configuration/accessories/)
 
+<a id="why-not-haloy"></a>
+
 ## 🤔 Why not just use <i className="cmp-logo cmp-logo--haloy" aria-hidden="true"></i>Haloy?
 
 Haloy is good, and Crabploy is shaped by it. The gaps this project is meant to close:
@@ -182,9 +184,44 @@ Haloy is good, and Crabploy is shaped by it. The gaps this project is meant to c
 4. **No preview deployments that clean themselves up.**
 5. **Env vars listed by hand,** even when a schema file already names them.
 
+<a id="why-not-dokploy"></a>
+
 ## 🤔 Why not just use <i className="cmp-logo cmp-logo--dokploy" aria-hidden="true"></i>Dokploy?
 
-Dokploy is friendly, and Crabploy wants that same feel. The difference is the interface: Crabploy is **CLI-first** with no UI to learn, so it is easy to script and easy for an agent to use. It also skips the extra features that heavy platforms add.
+Dokploy is a great project, and a direct inspiration. Its **one-click templates** are what made the author discover so many apps and start trying things, so Crabploy has a [template gallery](/templates) too. 804 of its templates are converted from [Dokploy's template library](https://github.com/Dokploy/templates) (MIT licence, with attribution in the NOTICE file), and one is written by hand (`noray-go`).
+
+**Pick Dokploy if you want:**
+
+- 🖱️ **A web dashboard** to click around in, with graphs for memory, CPU, disk and network.
+- 🗄️ **Databases from the UI:** Postgres, MySQL, MariaDB, MongoDB and Redis, with backups to S3.
+- 🌍 **Remote servers and Docker Swarm clusters** managed from one place.
+- 🧩 **Docker Compose** projects with the UI around them.
+- 🔎 **More built in today:** preview deployments from GitHub (off by default) and rollbacks. Audit logs and custom roles are in its Enterprise edition.
+
+**Pick Crabploy if you:**
+
+- ⌨️ **Live in the terminal.** Everything is a command with `--json` output, no prompts you can't skip, API keys for CI and roles for people, so an agent can deploy safely. There is no UI to run.
+- 🪶 **Want the lightest server.** The Crabploy server program idled at about 2 to 4 MB in our tests (your apps are extra). Dokploy's own docs say a UI install that only deploys to remote servers uses around 250 MB. That is not a like-for-like benchmark. For a real-world number, the author moved from Dokploy to Haloy and freed about 1.2 to 1.5 GB of RAM on a 10 GB VPS, and Crabploy is built to stay that light.
+- 📄 **Like config in your repo.** A service is four lines in `crabploy.toml`, deployed by `crabploy deploy` or a [GitHub Action](/github-actions), with [preview deployments](/previews) that remove themselves.
+- 🛟 **Want a rehearsed recovery.** Encrypted backups, `restore` on a fresh server, and a [failover philosophy](/failover) built on recovering fast.
+
+**What they share:** templates, building your app on the server (`build = "."` in Crabploy), and generated domains for quick starts. Both can run the same apps from the gallery. Building on the same server has a cost: Dokploy's docs warn that builds can time out or freeze a small server and suggest a separate build server. Crabploy runs one build at a time with a time limit, and you can build in CI and deploy the image instead.
+
+**One difference to know:** Dokploy's docs say that by default a new deployment stops the running container and starts the new one, and zero downtime is something you set up with a health route. In Crabploy a new version must pass its health check before visitors move, always.
+
+**In short:** Dokploy if you want a dashboard. Crabploy if you want the terminal, agents and the smallest footprint.
+
+### 📚 Sources for the Dokploy section
+
+Read on **2026-12-17**. Where the docs didn't say, this page says "not compared" instead of guessing.
+
+- [Welcome to Dokploy](https://docs.dokploy.com/docs/core), [Applications](https://docs.dokploy.com/docs/core/applications) (monitoring graphs, environment, logs) and [Databases](https://docs.dokploy.com/docs/core/databases)
+- [Remote Servers](https://docs.dokploy.com/docs/core/remote-servers) (the 250 MB figure), [Backups](https://docs.dokploy.com/docs/core/backups) and [Docker Compose](https://docs.dokploy.com/docs/core/docker-compose)
+- [Preview Deployments](https://docs.dokploy.com/docs/core/applications/preview-deployments), [Rollbacks](https://docs.dokploy.com/docs/core/applications/rollbacks) and [Zero Downtime](https://docs.dokploy.com/docs/core/applications/zero-downtime)
+- [Going Production](https://docs.dokploy.com/docs/core/applications/going-production) (build resource use), [Audit Logs](https://docs.dokploy.com/docs/core/enterprise/audit-logs) and [Custom Roles](https://docs.dokploy.com/docs/core/enterprise/custom-roles) (Enterprise)
+- [Dokploy templates](https://templates.dokploy.com/) and the [templates repository](https://github.com/Dokploy/templates)
+
+<a id="why-not-kamal"></a>
 
 ## 🤔 Why not just use <i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i>Kamal?
 
