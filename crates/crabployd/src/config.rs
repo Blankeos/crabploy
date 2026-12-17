@@ -75,6 +75,29 @@ pub struct Config {
     /// server has no code to give out (for example after `crabployd reset-admin`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_code_hash: Option<String>,
+    /// GitHub's REST API (ADR 0037). Only tests change it, to point at a fake GitHub.
+    #[serde(
+        default = "d_github_api",
+        skip_serializing_if = "is_default_github_api"
+    )]
+    pub github_api_url: String,
+    /// GitHub's web address: the app registration form, and the base of clone URLs
+    /// (`<github_url>/<owner>/<name>.git`). Only tests change it (a local git server).
+    #[serde(default = "d_github", skip_serializing_if = "is_default_github")]
+    pub github_url: String,
+}
+
+fn d_github_api() -> String {
+    "https://api.github.com".into()
+}
+fn is_default_github_api(s: &str) -> bool {
+    s == d_github_api()
+}
+fn d_github() -> String {
+    "https://github.com".into()
+}
+fn is_default_github(s: &str) -> bool {
+    s == d_github()
 }
 
 fn d_http() -> SocketAddr {

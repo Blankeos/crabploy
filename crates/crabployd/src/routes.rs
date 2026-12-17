@@ -222,6 +222,9 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 .as_ref()
                 .map(|d| d.created_by.clone())
                 .unwrap_or_default();
+            let commit = deploy
+                .as_ref()
+                .and_then(|d| state.store.deploy_commit(&d.id).ok().flatten());
             let mut hosts: Vec<String> = Vec::new();
             for c in app.spec.claims() {
                 if !hosts.contains(&c.host) {
@@ -250,6 +253,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 latest: newest.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
                 latest_at: newest.map(|n| rfc3339(n.1)).unwrap_or_default(),
                 deployed_by,
+                commit,
                 build: building
                     .get(&app.spec.name)
                     .map(|s| (*s).to_owned())
@@ -278,6 +282,7 @@ fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {
                         } else {
                             Vec::new()
                         },
+                        commit: state.store.deploy_commit(&d.id).ok().flatten(),
                         deploy_id: d.id,
                         image: d.image,
                         status: d.status,

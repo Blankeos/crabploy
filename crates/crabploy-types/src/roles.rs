@@ -85,10 +85,13 @@ pub enum Action {
     ManageAdmins,
     /// Backups, restores and server settings.
     ServerAdmin,
+    /// List the repositories the GitHub App can reach, connect an app to one, disconnect it
+    /// (ADR 0037). Setting the GitHub App up is `ServerAdmin`.
+    GitConnect,
 }
 
 impl Action {
-    pub const ALL: [Action; 14] = [
+    pub const ALL: [Action; 15] = [
         Action::Deploy,
         Action::Rollback,
         Action::Logs,
@@ -103,6 +106,7 @@ impl Action {
         Action::ManageDevelopers,
         Action::ManageAdmins,
         Action::ServerAdmin,
+        Action::GitConnect,
     ];
 
     /// The least powerful role that may do this. THE permission table.
@@ -112,7 +116,9 @@ impl Action {
             // ReadAudit: everyone reads the activity feed (ADR 0035); Developers get it without
             // the IP addresses and token ids (see `crabployd::accounts::audit`).
             Deploy | Rollback | Logs | Status | Previews | EnvNames | ReadAudit => Role::Developer,
-            EnvRead | EnvEdit | DestroyApp | ManageKeys | ManageDevelopers => Role::Admin,
+            EnvRead | EnvEdit | DestroyApp | ManageKeys | ManageDevelopers | GitConnect => {
+                Role::Admin
+            }
             ManageAdmins | ServerAdmin => Role::Owner,
         }
     }
@@ -135,6 +141,7 @@ impl Action {
             ManageDevelopers => "invite and manage Developers",
             ManageAdmins => "manage Admins and change roles",
             ServerAdmin => "run backups and restores or change server settings",
+            GitConnect => "connect apps to GitHub repositories",
         }
     }
 }
@@ -192,7 +199,7 @@ mod tests {
     use super::*;
 
     /// The matrix of ADR 0030, cell by cell: (action, owner, admin, developer).
-    const MATRIX: [(Action, bool, bool, bool); 14] = [
+    const MATRIX: [(Action, bool, bool, bool); 15] = [
         (Action::Deploy, true, true, true),
         (Action::Rollback, true, true, true),
         (Action::Logs, true, true, true),
@@ -207,6 +214,7 @@ mod tests {
         (Action::ManageDevelopers, true, true, false),
         (Action::ManageAdmins, true, false, false),
         (Action::ServerAdmin, true, false, false),
+        (Action::GitConnect, true, true, false),
     ];
 
     #[test]

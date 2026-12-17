@@ -1,6 +1,8 @@
 //! Helpers shared by the daemon integration tests.
 #![allow(dead_code)]
 
+pub mod github;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 

@@ -256,7 +256,7 @@ pub fn verify_id_token(
     })
 }
 
-fn constant_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -1442,7 +1442,7 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response<ApiBody> {
 
 /// A page whose forms may also go to `form_origin` (the approval page's form ends at the
 /// provider).
-fn page_for(
+pub(crate) fn page_for(
     status: StatusCode,
     title: &str,
     body: &str,

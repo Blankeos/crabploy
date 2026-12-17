@@ -652,6 +652,7 @@ dependencies = [
  "age",
  "bytes",
  "clap",
+ "crabploy-appfile",
  "crabploy-release",
  "crabploy-types",
  "flate2",
@@ -667,6 +668,18 @@ dependencies = [
  "sha2",
  "tar",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "crabploy-appfile"
+version = "0.0.1"
+dependencies = [
+ "crabploy-types",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tar",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -723,6 +736,7 @@ dependencies = [
  "argon2",
  "bytes",
  "chacha20poly1305",
+ "crabploy-appfile",
  "crabploy-proxy",
  "crabploy-release",
  "crabploy-types",

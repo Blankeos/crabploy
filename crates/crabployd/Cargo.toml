@@ -18,6 +18,7 @@ build = ["true"]
 
 [dependencies]
 crabploy-types = { path = "../crabploy-types" }
+crabploy-appfile = { path = "../crabploy-appfile" }
 crabploy-proxy = { path = "../crabploy-proxy" }
 crabploy-release = { path = "../crabploy-release" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }

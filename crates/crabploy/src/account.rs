@@ -335,7 +335,7 @@ fn machine_label() -> Option<String> {
 }
 
 /// Open a URL in the browser on this machine, quietly; false when there is none (SSH, headless).
-fn open_browser(url: &str) -> bool {
+pub(crate) fn open_browser(url: &str) -> bool {
     if std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some() {
         return false;
     }

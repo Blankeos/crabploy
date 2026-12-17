@@ -121,6 +121,19 @@ impl Api {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<T, ApiError> {
+        self.json_within(Duration::from_secs(30), method, path, body)
+            .await
+    }
+
+    /// [`Api::json`] with another overall limit (a call the server answers only after it has
+    /// fetched a repository, for example).
+    pub async fn json_within<T: serde::de::DeserializeOwned>(
+        &self,
+        limit: Duration,
+        method: Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+    ) -> Result<T, ApiError> {
         let body = body.map(|b| serde_json::to_vec(b).expect("serializable"));
         let fut = async {
             let resp = self.send(method, path, body).await?;
@@ -136,11 +149,12 @@ impl Api {
             serde_json::from_slice(&bytes)
                 .map_err(|e| ApiError::Other(format!("unreadable answer from the server: {e}")))
         };
-        tokio::time::timeout(Duration::from_secs(30), fut)
-            .await
-            .map_err(|_| {
-                ApiError::Unreachable("the server did not answer within 30 seconds".into())
-            })?
+        tokio::time::timeout(limit, fut).await.map_err(|_| {
+            ApiError::Unreachable(format!(
+                "the server did not answer within {} seconds",
+                limit.as_secs()
+            ))
+        })?
     }
 
     /// Send raw bytes (one piece of a build context) and wait for the server to accept them.

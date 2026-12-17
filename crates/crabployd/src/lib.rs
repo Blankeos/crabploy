@@ -13,6 +13,7 @@ pub mod docker;
 pub mod engine;
 pub mod envcrypt;
 pub mod envs;
+pub mod github;
 pub mod oidc;
 pub mod previews;
 pub mod routes;

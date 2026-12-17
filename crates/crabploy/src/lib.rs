@@ -4,14 +4,13 @@
 //! to the daemon's API.
 
 pub mod account;
-pub mod appfile;
+pub use crabploy_appfile::appfile;
 pub mod backup_cmd;
 pub mod cfg;
 pub mod cli;
-pub mod context;
+pub use crabploy_appfile::context;
 pub mod envs;
-#[cfg(test)]
-mod expansion_tests;
+pub mod git;
 pub mod http;
 pub mod localbuild;
 pub mod ls;

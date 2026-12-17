@@ -17,6 +17,7 @@ cargo test -p crabployd \
   --test dashboard \
   --test e2e_accounts \
   --test envs_api \
+  --test github_api \
   --test lifecycle \
   --test oidc \
   --test oidc_cli \

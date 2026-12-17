@@ -159,6 +159,12 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Push to deploy from GitHub: the server's GitHub App deploys every push to a branch and
+    /// makes a preview of every pull request.
+    Git {
+        #[command(subcommand)]
+        action: GitAction,
+    },
     /// Update this crabploy to the newest release: download it, check its checksum and replace
     /// this binary. While the repository is private, set CRABPLOY_DOWNLOAD_TOKEN to a GitHub
     /// token that can read it.
@@ -527,6 +533,53 @@ pub enum TokenAction {
 }
 
 #[derive(Subcommand)]
+pub enum GitAction {
+    /// Register this server's GitHub App (the Owner, once). Opens GitHub with everything filled
+    /// in: press Create, then pick the repositories to deploy.
+    Setup {
+        /// Register it under this GitHub organization instead of your own account.
+        #[arg(long, value_name = "ORG", conflicts_with = "remove")]
+        org: Option<String>,
+        /// Go ahead although the server has no domain of its own with HTTPS.
+        #[arg(long, conflicts_with = "remove")]
+        force: bool,
+        /// Delete the app's credentials from the server (then delete the app on GitHub too).
+        #[arg(long)]
+        remove: bool,
+        /// Print the link instead of opening a browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// The repositories the GitHub App can reach, and which app each is connected to.
+    Repos,
+    /// Deploy an app from a repository: a push to the branch deploys production, a pull request
+    /// gets a preview (pr-<number>), closing it removes the preview.
+    Connect {
+        /// The app (the `name` in the repository's crabploy.toml).
+        app: String,
+        /// The repository, owner/name.
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: String,
+        /// The branch that deploys production (default: the repository's default branch).
+        #[arg(long)]
+        branch: Option<String>,
+        /// The folder of crabploy.toml in the repository, for a monorepo (default: the root).
+        #[arg(long)]
+        path: Option<String>,
+        /// Also preview pull requests from forks. Their code runs with your preview envs.
+        #[arg(long)]
+        allow_forks: bool,
+    },
+    /// The app's repository and the last webhook deliveries from GitHub.
+    Status {
+        /// The app (default: the one in crabploy.toml here).
+        app: Option<String>,
+    },
+    /// Stop deploying an app from GitHub. The app keeps running.
+    Disconnect { app: String },
+}
+
+#[derive(Subcommand)]
 pub enum ConfigAction {
     /// Check the file and print each deprecated key with its replacement. Needs no server.
     Check {
@@ -809,6 +862,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             preview,
         } => crate::envs::restart(out, &api, app, service.as_deref(), preview.as_deref()).await,
         Command::Env { action } => crate::envs::run(out, &api, cli, action).await,
+        Command::Git { action } => crate::git::run(out, &api, action).await,
         Command::Rollback { app, to } => rollback(out, &api, app, to.clone()).await,
         Command::Logs {
             app,

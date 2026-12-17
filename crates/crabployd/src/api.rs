@@ -48,6 +48,7 @@ pub fn status_for(code_str: &str) -> StatusCode {
         code::CONFLICT | code::ALREADY_EXISTS | code::STATE_CONFLICT => StatusCode::CONFLICT,
         code::RATE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
         code::DOCKER_UNAVAILABLE | code::UPGRADING => StatusCode::SERVICE_UNAVAILABLE,
+        code::UPSTREAM => StatusCode::BAD_GATEWAY,
         // A rejected deploy is not a server fault: the request was valid, the new version was bad.
         code::TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
         code::PULL_FAILED | code::HEALTH_CHECK_FAILED | code::START_FAILED | code::BUILD_FAILED => {
@@ -176,6 +177,12 @@ pub enum Route {
     ServerUpgrade,
     ServerUpgradeStatus,
     GithubToken,
+    Github,
+    GithubSetup,
+    GithubRepos,
+    AppGit {
+        app: String,
+    },
     NotFound,
     MethodNotAllowed,
 }
@@ -267,6 +274,12 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["server", "upgrade"], &Method::POST) => Route::ServerUpgrade,
         (["server", "upgrade"], &Method::GET) => Route::ServerUpgradeStatus,
         (["server", "github-token"], &Method::PUT | &Method::DELETE) => Route::GithubToken,
+        (["github"], &Method::GET) => Route::Github,
+        (["github", "setup"], &Method::POST | &Method::DELETE) => Route::GithubSetup,
+        (["github", "repos"], &Method::GET) => Route::GithubRepos,
+        (["apps", app, "git"], &Method::GET | &Method::PUT | &Method::DELETE) => Route::AppGit {
+            app: app.to_string(),
+        },
         (
             ["health"]
             | ["status"]
@@ -290,6 +303,8 @@ pub fn route(method: &Method, path: &str) -> Route {
             _,
         )
         | (["jobs", _], _)
+        | (["github"] | ["github", "setup" | "repos"], _)
+        | (["apps", _, "git"], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _, "context", _], _)
         | (["apps", _, "restart" | "redeploy" | "envs"], _)
@@ -339,7 +354,12 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::BackupsRun
         | Route::BackupsVerify
         | Route::Restore
-        | Route::Job { .. } => Some(Action::ServerAdmin),
+        | Route::Job { .. }
+        | Route::GithubSetup => Some(Action::ServerAdmin),
+        Route::Github => Some(Action::Status),
+        Route::GithubRepos => Some(Action::GitConnect),
+        // reading the link is for everyone; the handler asks for more to change it
+        Route::AppGit { .. } => Some(Action::Status),
         Route::Health
         | Route::Login
         | Route::LoginDevice
@@ -388,6 +408,12 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     // the Google sign-in pages (ADR 0032): HTML for a browser, no token
     if crate::oidc::is_web_path(req.uri().path()) {
         return crate::oidc::web(state, req).await;
+    }
+    // GitHub's webhook and the GitHub App setup pages (ADR 0037): signed by GitHub, or a
+    // browser holding a one-time link. Checked before the dashboard, which serves everything
+    // else outside `/v1/`.
+    if crate::github::is_public_path(req.uri().path()) {
+        return crate::github::public(state, req).await;
     }
     // Everything outside `/v1/` on the API host is the dashboard (ADR 0035), when it is on.
     if let Some(page) = crate::ui::serve(&state, req.method(), req.uri().path(), req.headers()) {
@@ -600,6 +626,23 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
                 Err(e) => error_for(ErrorBody::new(code::INTERNAL, e.to_string())),
             },
         },
+        Route::Github => crate::github::info(&state),
+        Route::GithubSetup if req.method() == Method::DELETE => {
+            crate::github::setup_remove(&state, &who, &ip)
+        }
+        Route::GithubSetup => crate::github::setup_start(state.clone(), &who, req).await,
+        Route::GithubRepos => crate::github::repos(&state).await,
+        Route::AppGit { app } if req.method() == Method::GET => crate::github::status(&state, app),
+        Route::AppGit { app } => {
+            if !crabploy_types::can(who.role, Action::GitConnect) {
+                return refuse(&state, &who, &ip, "git-connect", app, Action::GitConnect);
+            }
+            if req.method() == Method::DELETE {
+                crate::github::disconnect(&state, &who, &ip, app)
+            } else {
+                crate::github::connect(state.clone(), &who, &ip, app, req).await
+            }
+        }
         _ => crate::routes::dispatch(state.clone(), route_.clone(), req).await,
     };
     if let Some((action, target)) = audit_action(&route_) {
@@ -812,11 +855,15 @@ mod tests {
                 Route::ServerUpgradeStatus => 44,
                 Route::GithubToken => 45,
                 Route::AuthMethods => 46,
-                Route::NotFound => 47,
-                Route::MethodNotAllowed => 48,
+                Route::Github => 47,
+                Route::GithubSetup => 48,
+                Route::GithubRepos => 49,
+                Route::AppGit { .. } => 50,
+                Route::NotFound => 51,
+                Route::MethodNotAllowed => 52,
             }
         }
-        const ROUTES: usize = 47; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 51; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -874,6 +921,12 @@ mod tests {
             ),
             // how people can sign in here (the dashboard's sign-in screen asks before anyone is)
             (Method::GET, "/v1/auth/methods", None),
+            // push to deploy from GitHub (ADR 0037): the app's setup is the Owner's; connecting
+            // a repository is GitConnect (checked in the handler for PUT and DELETE)
+            (Method::GET, "/v1/github", Some(A::Status)),
+            (Method::POST, "/v1/github/setup", Some(A::ServerAdmin)),
+            (Method::GET, "/v1/github/repos", Some(A::GitConnect)),
+            (Method::GET, "/v1/apps/a/git", Some(A::Status)),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {

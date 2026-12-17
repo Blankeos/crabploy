@@ -157,6 +157,8 @@ pub struct Row {
     pub deployed_by: String,
     pub image: String,
     pub deploy_id: String,
+    /// The short commit the running version was built from, for a GitHub deploy.
+    pub commit: Option<String>,
     pub kind: String,
     pub last_deploy_failed: bool,
     /// The preview label, for a preview.
@@ -262,6 +264,11 @@ pub fn build_rows(apps: &[AppStatus], server: Option<&str>) -> Vec<Row> {
                 first.image.clone()
             } else {
                 String::new()
+            },
+            commit: if single {
+                first.commit.as_ref().map(|c| c.short_sha().to_owned())
+            } else {
+                None
             },
             deploy_id: if single {
                 first.deploy_id.clone()
@@ -628,7 +635,10 @@ pub fn table_lines(
             tone: Tone::Dim,
         });
         row.push(Cell {
-            text: image_label(&r.image, &r.deploy_id),
+            text: match &r.commit {
+                Some(sha) => format!("git {sha}"),
+                None => image_label(&r.image, &r.deploy_id),
+            },
             tone: Tone::Dim,
         });
         cells.push(row);
@@ -903,6 +913,7 @@ pub async fn all_servers(cli: &Cli, out: &Out, store: &Store, a: &LsArgs) -> i32
                 deployed_by: String::new(),
                 image: String::new(),
                 deploy_id: String::new(),
+                commit: None,
                 kind: String::new(),
                 last_deploy_failed: false,
                 preview: None,

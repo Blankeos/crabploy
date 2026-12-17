@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/crabploy-types", "crates/crabploy-release", "crates/crabploy-proxy", "crates/crabployd", "crates/crabploy"]
+members = ["crates/crabploy-types", "crates/crabploy-release", "crates/crabploy-appfile", "crates/crabploy-proxy", "crates/crabployd", "crates/crabploy"]
 
 [workspace.package]
 version = "0.0.1"

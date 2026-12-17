@@ -19,6 +19,8 @@ pub struct State {
     pub accounts: crate::accounts::Accounts,
     /// Google sign-in in progress and the provider's keys (ADR 0032).
     pub oidc: crate::oidc::Oidc,
+    /// The GitHub App, webhook work and setups in progress (ADR 0037).
+    pub github: crate::github::Github,
     deploying: Mutex<HashSet<String>>,
     /// Woken when a preview is created or its expiry moves, so the scheduler re-arms.
     pub preview_wake: tokio::sync::Notify,
@@ -77,7 +79,9 @@ impl State {
         router: Arc<Router>,
         certs: Arc<CertStore>,
     ) -> Arc<Self> {
+        let github = crate::github::Github::new(&cfg.github_api_url);
         Arc::new(Self {
+            github,
             cfg,
             store,
             docker,

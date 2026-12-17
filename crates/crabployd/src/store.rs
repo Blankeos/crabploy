@@ -331,6 +331,40 @@ CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NUL
 -- dashboard next to Crabploy's reason (ADR 0035).
 ALTER TABLE deploys ADD COLUMN last_logs TEXT NOT NULL DEFAULT '';
 ",
+    "
+-- Push to deploy from GitHub (ADR 0037). The GitHub App itself (with its sealed secrets) is in
+-- `meta`. An app's link to a repository:
+CREATE TABLE github_connections (
+    app             TEXT PRIMARY KEY,
+    repo            TEXT NOT NULL,
+    branch          TEXT NOT NULL,
+    path            TEXT NOT NULL,
+    allow_forks     INTEGER NOT NULL DEFAULT 0,
+    installation_id INTEGER NOT NULL,
+    created_by      TEXT NOT NULL,
+    created_at      INTEGER NOT NULL
+);
+CREATE INDEX github_connections_repo ON github_connections (lower(repo));
+-- Verified webhook deliveries: their ids refuse a replay, and the newest are shown to people.
+CREATE TABLE github_deliveries (
+    id          TEXT PRIMARY KEY,
+    event       TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    repo        TEXT NOT NULL DEFAULT '',
+    outcome     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX github_deliveries_at ON github_deliveries (received_at);
+-- The one Crabploy comment on each pull request with a preview.
+CREATE TABLE github_pr_comments (
+    repo       TEXT NOT NULL,
+    pr         INTEGER NOT NULL,
+    app        TEXT NOT NULL,
+    comment_id INTEGER NOT NULL,
+    PRIMARY KEY (repo, pr, app)
+);
+-- The commit a deploy was built from (JSON CommitInfo), for deploys GitHub started.
+ALTER TABLE deploys ADD COLUMN commit_json TEXT NOT NULL DEFAULT '';
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -873,6 +907,56 @@ impl UserRow {
     pub fn has_password(&self) -> bool {
         !self.password_hash.is_empty()
     }
+}
+
+/// The server's GitHub App (ADR 0037). The client secret, the webhook secret and the private
+/// key are sealed with the master key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GithubAppRow {
+    pub app_id: u64,
+    /// The organization it was registered under; empty for a personal account.
+    pub org: String,
+    pub slug: String,
+    pub name: String,
+    pub owner: String,
+    pub html_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub webhook_secret: String,
+    pub pem: String,
+    pub created_at: i64,
+}
+
+impl std::fmt::Debug for GithubAppRow {
+    /// Never the secrets.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GithubAppRow")
+            .field("app_id", &self.app_id)
+            .field("slug", &self.slug)
+            .field("owner", &self.owner)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitConnectionRow {
+    pub app: String,
+    pub repo: String,
+    pub branch: String,
+    pub path: String,
+    pub allow_forks: bool,
+    pub installation_id: u64,
+    pub created_by: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubDeliveryRow {
+    pub id: String,
+    pub event: String,
+    pub received_at: i64,
+    pub repo: String,
+    pub outcome: String,
 }
 
 /// What `crabployd auth google set` stores. The client secret is sealed with the master key.
@@ -1996,6 +2080,226 @@ impl Store {
         } else {
             Err(r)
         }
+    }
+
+    // ---- GitHub (ADR 0037) ---------------------------------------------------------------------
+
+    const GITHUB_KEY: &'static str = "github_app";
+
+    /// The server's GitHub App, with its secrets unsealed.
+    pub fn github_app_get(&self) -> Result<Option<GithubAppRow>> {
+        let Some(text) = self.meta_get(Self::GITHUB_KEY)? else {
+            return Ok(None);
+        };
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| StoreError::Corrupt(format!("github app: {e}")))?;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+        let open = |k: &str| -> Result<String> {
+            Ok(self
+                .cipher
+                .open_text(&format!("{}:{k}", Self::GITHUB_KEY), &s(k))
+                .map_err(|e| StoreError::Corrupt(format!("github app: {e}")))?
+                .unwrap_or_default())
+        };
+        Ok(Some(GithubAppRow {
+            app_id: v.get("app_id").and_then(|x| x.as_u64()).unwrap_or(0),
+            org: s("org"),
+            slug: s("slug"),
+            name: s("name"),
+            owner: s("owner"),
+            html_url: s("html_url"),
+            client_id: s("client_id"),
+            client_secret: open("client_secret")?,
+            webhook_secret: open("webhook_secret")?,
+            pem: open("pem")?,
+            created_at: v.get("created_at").and_then(|x| x.as_i64()).unwrap_or(0),
+        }))
+    }
+
+    pub fn github_app_set(&self, a: &GithubAppRow) -> Result<()> {
+        let seal = |k: &str, plain: &str| {
+            self.cipher
+                .seal_text(&format!("{}:{k}", Self::GITHUB_KEY), plain)
+        };
+        let v = serde_json::json!({
+            "app_id": a.app_id,
+            "org": a.org,
+            "slug": a.slug,
+            "name": a.name,
+            "owner": a.owner,
+            "html_url": a.html_url,
+            "client_id": a.client_id,
+            "client_secret": seal("client_secret", &a.client_secret),
+            "webhook_secret": seal("webhook_secret", &a.webhook_secret),
+            "pem": seal("pem", &a.pem),
+            "created_at": a.created_at,
+        });
+        self.meta_set(Self::GITHUB_KEY, &v.to_string())
+    }
+
+    /// Forget the GitHub App (its secrets with it). Connections stay, inert, until it is set up
+    /// again or they are removed.
+    pub fn github_app_remove(&self) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute("DELETE FROM meta WHERE key = ?1", [Self::GITHUB_KEY])? > 0)
+    }
+
+    pub fn git_connect(&self, c: &GitConnectionRow) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "INSERT INTO github_connections (app, repo, branch, path, allow_forks, installation_id, created_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(app) DO UPDATE SET repo = excluded.repo, branch = excluded.branch,
+               path = excluded.path, allow_forks = excluded.allow_forks,
+               installation_id = excluded.installation_id, created_by = excluded.created_by,
+               created_at = excluded.created_at",
+            params![
+                c.app,
+                c.repo,
+                c.branch,
+                c.path,
+                c.allow_forks as i64,
+                c.installation_id as i64,
+                c.created_by,
+                c.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn git_disconnect(&self, app: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute("DELETE FROM github_connections WHERE app = ?1", [app])? > 0)
+    }
+
+    pub fn git_connection(&self, app: &str) -> Result<Option<GitConnectionRow>> {
+        Ok(self
+            .git_connections_where("app = ?1", app)?
+            .into_iter()
+            .next())
+    }
+
+    /// The apps connected to a repository (`owner/name`, any case).
+    pub fn git_connections_for(&self, repo: &str) -> Result<Vec<GitConnectionRow>> {
+        self.git_connections_where("lower(repo) = lower(?1)", repo)
+    }
+
+    pub fn git_connections(&self) -> Result<Vec<GitConnectionRow>> {
+        self.git_connections_where("?1 = ?1", "")
+    }
+
+    fn git_connections_where(&self, cond: &str, arg: &str) -> Result<Vec<GitConnectionRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(&format!(
+            "SELECT app, repo, branch, path, allow_forks, installation_id, created_by, created_at
+             FROM github_connections WHERE {cond} ORDER BY app"
+        ))?;
+        let rows = st
+            .query_map([arg], |r| {
+                Ok(GitConnectionRow {
+                    app: r.get(0)?,
+                    repo: r.get(1)?,
+                    branch: r.get(2)?,
+                    path: r.get(3)?,
+                    allow_forks: r.get::<_, i64>(4)? != 0,
+                    installation_id: r.get::<_, i64>(5)? as u64,
+                    created_by: r.get(6)?,
+                    created_at: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Record a verified delivery. `false`: its id was seen before (a replay), nothing written.
+    /// Keeps the newest 1000.
+    pub fn github_delivery_new(&self, id: &str, event: &str, repo: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO github_deliveries (id, event, received_at, repo) VALUES (?1, ?2, ?3, ?4)",
+            params![id, event, now_secs(), repo],
+        )?;
+        conn.execute(
+            "DELETE FROM github_deliveries WHERE id NOT IN
+               (SELECT id FROM github_deliveries ORDER BY received_at DESC LIMIT 1000)",
+            [],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn github_delivery_outcome(&self, id: &str, outcome: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE github_deliveries SET outcome = ?2 WHERE id = ?1",
+            params![id, outcome],
+        )?;
+        Ok(())
+    }
+
+    /// The newest deliveries for a repository (any repository with an empty `repo`).
+    pub fn github_deliveries(&self, repo: &str, limit: usize) -> Result<Vec<GithubDeliveryRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(
+            "SELECT id, event, received_at, repo, outcome FROM github_deliveries
+             WHERE ?1 = '' OR lower(repo) = lower(?1)
+             ORDER BY received_at DESC, rowid DESC LIMIT ?2",
+        )?;
+        let rows = st
+            .query_map(params![repo, limit as i64], |r| {
+                Ok(GithubDeliveryRow {
+                    id: r.get(0)?,
+                    event: r.get(1)?,
+                    received_at: r.get(2)?,
+                    repo: r.get(3)?,
+                    outcome: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn github_pr_comment(&self, repo: &str, pr: u64, app: &str) -> Result<Option<u64>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row(
+                "SELECT comment_id FROM github_pr_comments WHERE repo = ?1 AND pr = ?2 AND app = ?3",
+                params![repo, pr as i64, app],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|v| v as u64))
+    }
+
+    pub fn github_pr_comment_set(&self, repo: &str, pr: u64, app: &str, id: u64) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "INSERT INTO github_pr_comments (repo, pr, app, comment_id) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(repo, pr, app) DO UPDATE SET comment_id = excluded.comment_id",
+            params![repo, pr as i64, app, id as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Record the commit a deploy was built from.
+    pub fn set_deploy_commit(&self, id: &str, c: &crabploy_types::CommitInfo) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE deploys SET commit_json = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(c).unwrap_or_default()],
+        )?;
+        Ok(())
+    }
+
+    pub fn deploy_commit(&self, id: &str) -> Result<Option<crabploy_types::CommitInfo>> {
+        let conn = self.conn.lock().expect("store lock");
+        let text: Option<String> = conn
+            .query_row("SELECT commit_json FROM deploys WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(text
+            .filter(|t| !t.is_empty())
+            .and_then(|t| serde_json::from_str(&t).ok()))
     }
 
     pub fn meta_get(&self, key: &str) -> Result<Option<String>> {

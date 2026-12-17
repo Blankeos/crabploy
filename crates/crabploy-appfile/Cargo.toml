@@ -1,0 +1,17 @@
+[package]
+name = "crabploy-appfile"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+description = "crabploy.toml (the app file) and the build context packer, shared by the crabploy client and the crabployd daemon (which reads the file from a connected GitHub repository, ADR 0037). No network, no Docker."
+
+[dependencies]
+crabploy-types = { path = "../crabploy-types" }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+tar = "0.4"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+serde_json = "1.0.157"

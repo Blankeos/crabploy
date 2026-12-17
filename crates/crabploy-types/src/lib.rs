@@ -56,6 +56,8 @@ pub mod code {
     pub const TOO_LARGE: &str = "too_large";
     /// The server is being upgraded: deploys wait until it is back (HTTP 503).
     pub const UPGRADING: &str = "upgrading";
+    /// GitHub (or another service the server calls) refused or failed (HTTP 502).
+    pub const UPSTREAM: &str = "upstream";
 
     /// Codes that mean "your deploy was rejected, the old version still serves" (exit 4).
     pub fn is_deploy_rejection(c: &str) -> bool {
@@ -1045,6 +1047,10 @@ pub struct AppStatus {
     /// Who made the deploy that is running now (a username, or the label of an API key's owner).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub deployed_by: String,
+    /// The commit the running version was built from, for a deploy made by a GitHub push or
+    /// pull request (ADR 0037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<CommitInfo>,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.
@@ -1092,6 +1098,9 @@ pub struct DeployInfo {
     /// The app's own last output lines when it failed, verbatim (failed deploys only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_logs: Vec<String>,
+    /// The commit this deploy was built from, when GitHub started it (ADR 0037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<CommitInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1846,4 +1855,158 @@ mod preview_tests {
         assert_eq!(build_image_ref("shop", "d1"), "crabploy-build/shop:d1");
         assert!(code::is_deploy_rejection(code::BUILD_FAILED));
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Push to deploy from GitHub (ADR 0037)
+// ---------------------------------------------------------------------------------------------
+
+/// The commit a deploy was built from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct CommitInfo {
+    /// The full SHA.
+    pub sha: String,
+    /// `owner/name`.
+    pub repo: String,
+    /// The first line of the commit message.
+    #[serde(default)]
+    pub message: String,
+    /// The GitHub login of whoever pushed, or opened the pull request.
+    #[serde(default)]
+    pub author: String,
+    /// `push` or `pull_request` (with `pr`).
+    #[serde(default)]
+    pub trigger: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
+}
+
+impl CommitInfo {
+    pub fn short_sha(&self) -> &str {
+        &self.sha[..self.sha.len().min(7)]
+    }
+}
+
+/// `POST /v1/github/setup`: start registering the server's GitHub App.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct GithubSetupRequest {
+    /// Register the app under this organization instead of the person's own account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
+    /// Go ahead on an address GitHub may not reach or accept (an IP, a generated name, no HTTPS).
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// The one-time link to open in a browser: it sends the app's manifest to GitHub.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GithubSetupResponse {
+    pub url: String,
+    /// Seconds the link stays valid.
+    pub expires_in: u64,
+}
+
+/// `GET /v1/github`: the server's GitHub App, if one is set up. Never a secret.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct GithubInfo {
+    pub configured: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slug: String,
+    /// The account or organization that owns the app.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner: String,
+    /// The app's page on GitHub.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub html_url: String,
+    /// Where to install it on more accounts or pick more repositories.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub install_url: String,
+    /// The webhook address GitHub sends events to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub webhook_url: String,
+}
+
+/// A repository the GitHub App is installed on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GithubRepo {
+    /// `owner/name`.
+    pub full_name: String,
+    pub private: bool,
+    pub default_branch: String,
+    pub installation_id: u64,
+    /// The app connected to it on this server, if any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connected_apps: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GithubReposResponse {
+    pub repos: Vec<GithubRepo>,
+    pub install_url: String,
+}
+
+/// `PUT /v1/apps/{app}/git`: connect an app to a repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct GitConnectRequest {
+    /// `owner/name`.
+    pub repo: String,
+    /// The branch whose pushes deploy production. Default: the repository's default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The folder of crabploy.toml in the repository (a monorepo). Default: the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Also make previews of pull requests from forks (their code runs with your preview envs).
+    #[serde(default)]
+    pub allow_forks: bool,
+}
+
+/// An app's link to a repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitConnection {
+    pub app: String,
+    pub repo: String,
+    pub branch: String,
+    /// `.` for the repository root.
+    pub path: String,
+    pub allow_forks: bool,
+    pub installation_id: u64,
+    pub created_by: String,
+    /// RFC 3339 UTC.
+    pub created_at: String,
+}
+
+/// One webhook delivery GitHub sent, as the server handled it. Never the payload.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GithubDelivery {
+    /// GitHub's `X-GitHub-Delivery` id.
+    pub id: String,
+    /// `push`, `pull_request`, `ping`, `installation`, ...
+    pub event: String,
+    /// RFC 3339 UTC.
+    pub received_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo: String,
+    /// What the server did: `deploying abc1234 to production`, `ignored: ...`.
+    pub outcome: String,
+}
+
+/// `GET /v1/apps/{app}/git`: the connection (none when the app is not connected) and the last
+/// deliveries that concerned its repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitStatusResponse {
+    pub connection: Option<GitConnection>,
+    pub deliveries: Vec<GithubDelivery>,
+}
+
+/// `PUT /v1/apps/{app}/git` answers with the connection and what it found at the branch head.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitConnectResponse {
+    pub connection: GitConnection,
+    /// The commit at the head of the branch when it was checked.
+    pub head: String,
+    /// What a push will do, one line per service (`web: build on the server`).
+    pub services: Vec<String>,
 }
