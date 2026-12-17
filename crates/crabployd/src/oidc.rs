@@ -1123,7 +1123,7 @@ fn failure_page(msg: &str) -> Response<ApiBody> {
     )
 }
 
-const CRAB_SVG: &str = "<svg width=\"26\" height=\"16\" viewBox=\"0 0 13 8\" aria-hidden=\"true\" shape-rendering=\"crispEdges\" fill=\"#c2412d\"><rect x=\"0\" y=\"1\" width=\"2\" height=\"2\"/><rect x=\"11\" y=\"1\" width=\"2\" height=\"2\"/><rect x=\"1\" y=\"3\" width=\"11\" height=\"3\"/><rect x=\"3\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"6\" width=\"1\" height=\"2\"/><rect x=\"5\" y=\"6\" width=\"1\" height=\"2\"/><rect x=\"7\" y=\"6\" width=\"1\" height=\"2\"/><rect x=\"10\" y=\"6\" width=\"1\" height=\"2\"/></svg>";
+const CRAB_SVG: &str = "<svg width=\"26\" height=\"16\" viewBox=\"0 0 13 8\" aria-hidden=\"true\" shape-rendering=\"crispEdges\" style=\"color:var(--accent)\"><path fill=\"currentColor\" d=\"M2 0h1v1h-1zM10 0h1v1h-1zM1 1h1v1h-1zM11 1h1v1h-1zM0 2h2v1h-2zM4 2h1v1h-1zM8 2h1v1h-1zM11 2h2v1h-2zM0 3h1v1h-1zM3 3h7v1h-7zM12 3h1v1h-1zM2 4h9v1h-9zM1 5h11v1h-11zM2 6h1v1h-1zM4 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM1 7h1v1h-1zM3 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1z\"/></svg>";
 
 fn page(status: StatusCode, title: &str, body: &str) -> Response<ApiBody> {
     let html = format!(

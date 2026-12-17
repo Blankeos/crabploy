@@ -227,6 +227,9 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
         return Err(usage.into());
     }
     let cfg = Config::load(&config_path(args))?;
+    // works before the daemon's first start too (the data folder may not exist yet)
+    std::fs::create_dir_all(&cfg.data_dir)
+        .map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
     let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
     let redirect = crabployd::oidc::redirect_uri_for(&cfg);
     match args.get(2).map(String::as_str) {
