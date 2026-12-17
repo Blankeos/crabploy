@@ -857,3 +857,32 @@ async fn path_routes_share_a_host_and_swap_independently_with_zero_failures() {
     );
     cleanup(&d, &web).await;
 }
+
+// Services of one grouped app reach each other by the service key from `crabploy.toml`, including
+// keys with underscores (`rybbit_postgres`), not only by the generated app name.
+#[tokio::test(flavor = "multi_thread")]
+async fn grouped_services_resolve_each_other_by_service_key() {
+    need_docker!();
+    let d = start_daemon().await;
+    let group = unique("grp");
+    let (db_app, web_app) = (format!("{group}-my-db"), format!("{group}-web"));
+    let web_host = format!("{web_app}.test");
+
+    let mut db = spec(&db_app, "");
+    db.group = group.clone();
+    db.service = "my_db".into();
+    ok(&deploy(&d, &db, "v1", &[]).await);
+
+    let mut web = spec(&web_app, &web_host);
+    web.group = group.clone();
+    web.service = "web".into();
+    ok(&deploy(&d, &web, "v1", &[("UPSTREAM", "my_db:3000/")]).await);
+    let body = http_get(&d, &web_host, "/cgi-bin/fetch").await;
+    assert_eq!(
+        body.trim(),
+        "v1",
+        "the web service reached `my_db` by its service key: {body:?}"
+    );
+    cleanup(&d, &web_app).await;
+    cleanup(&d, &db_app).await;
+}
