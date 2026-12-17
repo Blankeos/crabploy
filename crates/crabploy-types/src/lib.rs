@@ -203,7 +203,7 @@ pub struct AppSpec {
     /// routes (`claims`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<AppRoute>,
-    /// How this service's data is backed up (`[services.<name>.backup]`), if at all (0025).
+    /// How this service's data is backed up (`[services.<name>.backup]`), if at all (0026).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupSpec>,
 }

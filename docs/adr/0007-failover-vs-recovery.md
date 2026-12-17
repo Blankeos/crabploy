@@ -8,11 +8,11 @@ A past VPS outage lasted about **5 days** with no way to move off it. The lesson
 
 ## Decision
 - 🔁 **Automatic failover:** optional, **not a goal for v1**.
-- 🧱 **Rebuild is required.** You must be able to rebuild a whole server on a **fresh VPS** from **off-server, encrypted backups** (the server state snapshot and the application data backups, 0025).
+- 🧱 **Rebuild is required.** You must be able to rebuild a whole server on a **fresh VPS** from **off-server, encrypted backups** (the server state snapshot and the application data backups, 0026).
 - Recovery may be manual, but it must be **fast and documented**.
 
 ## Consequences
-- ➕ Drives real requirements: backups (0015, 0025) and secrets recoverable through the encrypted state snapshot (0011).
+- ➕ Drives real requirements: backups (0015, 0026) and secrets recoverable through the encrypted state snapshot (0011).
 - ➕ The rebuild is testable: spin up a blank VPS and do it.
 - ➖ Downtime during a disaster is minutes to hours, not zero.
 

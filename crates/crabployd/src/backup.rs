@@ -1,4 +1,4 @@
-//! Encrypted off-server backups (ADR 0025): server state snapshots, application data backups,
+//! Encrypted off-server backups (ADR 0026): server state snapshots, application data backups,
 //! retention, verification, restore and the recovery of a whole server.
 //!
 //! Nothing here runs unless backups are configured. The daemon's own timer starts a run;

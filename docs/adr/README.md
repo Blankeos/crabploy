@@ -43,7 +43,7 @@ What we didn't pick, and why.
 | 0010 | Access and login | ✅ built: login, setup code, roles (admin + member), API keys, audit in the store, reset-admin; 🟡 network exposure, audit export beyond the CLI |
 | 0011 | Env integration: wrap the deploy with varlock | ✅ (🟡 which names `deploy` sends, see spec) |
 | 0012 | Proxy: our own Rust proxy in the daemon, no fallback | ✅ |
-| 0013 | Where the registry lives: dropped; the server is the source of truth (0003), recovery through backups (0025) | ⚪ Dropped |
+| 0013 | Where the registry lives: dropped; the server is the source of truth (0003), recovery through backups (0026) | ⚪ Dropped |
 | 0014 | Monitoring: link to Beszel, no always-on collector | ✅ |
 | 0015 | Database backups: pg_dump to S3-compatible storage (R2), tested restore | ✅ |
 | 0016 | First milestone scope (ambitious: engine, login, previews, in 3 slices) | ✅ |
@@ -55,7 +55,7 @@ What we didn't pick, and why.
 | 0022 | Native templates; no Haloy importer | ✅ |
 | 0023 | Generated domains (wildcard DNS) | ✅ HTTP; 🟡 TLS unverified |
 | 0024 | Optional web dashboard: a static client-side SPA on the existing API (after milestone 1) | ✅ |
-| 0025 | Encrypted off-server backups: server state snapshots and application data (age, S3-compatible storage) | ✅ |
+| 0026 | Encrypted off-server backups: server state snapshots and application data (age, S3-compatible storage) | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

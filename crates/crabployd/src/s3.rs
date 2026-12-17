@@ -1,4 +1,4 @@
-//! A small S3 client for backups (ADR 0025): signed requests built by `rusty-s3`, sent with
+//! A small S3 client for backups (ADR 0026): signed requests built by `rusty-s3`, sent with
 //! the HTTP client the daemon already links (`hyper` with `rustls`). Path-style addressing,
 //! which Cloudflare R2 and MinIO accept. Objects are streamed from and to files.
 

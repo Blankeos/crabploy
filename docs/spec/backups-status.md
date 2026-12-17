@@ -1,6 +1,6 @@
-# 💾 Backups and rebuild: status (ADR 0025)
+# 💾 Backups and rebuild: status (ADR 0026)
 
-Decision: the server is the source of truth, there is no registry file, and recovery is done with encrypted off-server backups ([0003](../adr/0003-source-of-truth.md), [0013](../adr/0013-registry-location.md), [0015](../adr/0015-database-backups.md), [0025](../adr/0025-encrypted-offserver-backups.md)). The operator guide is [guides/backups.md](../guides/backups.md).
+Decision: the server is the source of truth, there is no registry file, and recovery is done with encrypted off-server backups ([0003](../adr/0003-source-of-truth.md), [0013](../adr/0013-registry-location.md), [0015](../adr/0015-database-backups.md), [0026](../adr/0026-encrypted-offserver-backups.md)). The operator guide is [guides/backups.md](../guides/backups.md).
 
 ✅ = run, and how is stated · 🟡 = built, not verified (what is missing) · 🧑 = needs a real server or real storage
 

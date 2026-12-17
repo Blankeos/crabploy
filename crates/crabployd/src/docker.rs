@@ -72,7 +72,7 @@ pub struct ContainerSpec {
     pub network: String,
 }
 
-/// A short-lived helper container (ADR 0025): run once, then removed.
+/// A short-lived helper container (ADR 0026): run once, then removed.
 #[derive(Debug, Clone)]
 pub struct HelperSpec {
     pub name: String,
@@ -440,7 +440,7 @@ impl Docker {
     }
 
     /// Create (do not start) a short-lived helper container: no restart policy, no published
-    /// port. Used for backups and restores (ADR 0025). Remove it with [`Docker::remove`].
+    /// port. Used for backups and restores (ADR 0026). Remove it with [`Docker::remove`].
     pub async fn create_helper(&self, h: &HelperSpec) -> Result<String> {
         let env: Vec<String> = h.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let mut body = json!({

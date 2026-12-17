@@ -1,9 +1,9 @@
-//! Encryption of backups with age (ADR 0025). The server holds public recipients only; the
+//! Encryption of backups with age (ADR 0026). The server holds public recipients only; the
 //! secret identity stays with the operator and is passed in for one request at a time.
 
 // Classic x25519 keys are used on purpose: every age tool, old and new, can decrypt them, which
 // matters most when a server has been lost. The crate marks them deprecated in favour of its
-// post-quantum keys; see ADR 0025 for the plan.
+// post-quantum keys; see ADR 0026 for the plan.
 #![allow(deprecated)]
 
 use std::fs::File;

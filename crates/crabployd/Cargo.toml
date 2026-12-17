@@ -31,7 +31,7 @@ bytes = "1.12.2"
 toml = "1.2.3"
 sha2 = "0.11.3"
 argon2 = "0.6.0"
-# Encrypted off-server backups (ADR 0025). age so the server only holds a public recipient.
+# Encrypted off-server backups (ADR 0026). age so the server only holds a public recipient.
 age = "0.13"
 tar = "0.4"
 url = "2"

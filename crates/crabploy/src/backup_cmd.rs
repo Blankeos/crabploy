@@ -1,4 +1,4 @@
-//! `crabploy backup ...` and `crabploy restore`: off-server encrypted backups (ADR 0025).
+//! `crabploy backup ...` and `crabploy restore`: off-server encrypted backups (ADR 0026).
 //!
 //! The key pair is made here, on your machine: the server only ever gets the public key. The
 //! secret identity file is yours to keep; commands that need it read it from the file you name and

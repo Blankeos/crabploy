@@ -1,4 +1,4 @@
-# 0025. Encrypted off-server backups: server state and application data
+# 0026. Encrypted off-server backups: server state and application data
 
 - Status: ✅ Accepted
 - Date: 2026-12-18

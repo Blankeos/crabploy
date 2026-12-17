@@ -1,4 +1,4 @@
-//! Backup types shared by the CLI and the daemon (ADR 0025): the per-service `backup` setting,
+//! Backup types shared by the CLI and the daemon (ADR 0026): the per-service `backup` setting,
 //! the storage settings, the object naming, and the API request and response shapes.
 
 use serde::{Deserialize, Serialize};

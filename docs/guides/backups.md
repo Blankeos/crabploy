@@ -1,6 +1,6 @@
 # Backups and rebuilding a server
 
-The server is the source of truth for what runs on it (ADR 0003). To survive losing it, the daemon backs up its own state and your databases to a bucket, encrypted, and a fresh server is rebuilt from that bucket (ADR 0025). There is no registry file to keep in sync.
+The server is the source of truth for what runs on it (ADR 0003). To survive losing it, the daemon backs up its own state and your databases to a bucket, encrypted, and a fresh server is rebuilt from that bucket (ADR 0026). There is no registry file to keep in sync.
 
 ## What is backed up
 
@@ -92,4 +92,4 @@ crabploy restore --all -i crabploy-backup-identity.txt --yes
 - **Data in volumes without a `[backup]` section is not backed up.** After a rebuild such a volume is empty.
 - **Size:** one object is one signed request, so a single backup is limited to about 5 GB. Multipart upload is not built yet.
 - **Storage keys** are stored in the server's database (inside the encrypted state backups too). A fresh server learns them from the bucket you restore from.
-- **Keys:** keys are classic age x25519 keys, which every age tool can read. Post-quantum age keys are a later option (ADR 0025).
+- **Keys:** keys are classic age x25519 keys, which every age tool can read. Post-quantum age keys are a later option (ADR 0026).

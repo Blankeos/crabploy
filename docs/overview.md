@@ -9,7 +9,7 @@
 - A small **per-server daemon**, one per VPS, each independent and the source of truth for itself. No clustering and no registry file; the CLI can hold several server contexts, and recovery uses encrypted off-server backups.
 - **Light on RAM**: idle footprint at or below Haloy's ([ADR 0020](adr/0020-resource-footprint.md)).
 - Safe by default: **protected apps** can't be destroyed by accident, and **previews expire** on their own.
-- Built around **recovery**: a whole server can be rebuilt on a fresh VPS from encrypted off-server backups ([ADR 0025](adr/0025-encrypted-offserver-backups.md), [guide](guides/backups.md)).
+- Built around **recovery**: a whole server can be rebuilt on a fresh VPS from encrypted off-server backups ([ADR 0026](adr/0026-encrypted-offserver-backups.md), [guide](guides/backups.md)).
 
 ## 🚫 What it is not
 - Not Kubernetes, Swarm, or any orchestrator.
