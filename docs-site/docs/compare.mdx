@@ -49,7 +49,7 @@ Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, an
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--dokploy" aria-hidden="true"></i><b className="cmp-name">Dokploy</b><span className="cmp-desc">Not compared</span></div>
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--haloy" aria-hidden="true"></i><b className="cmp-name">Haloy</b><span className="cmp-desc">None found</span></div>
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">Servers are listed per app in its config file</span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">Planned, after milestone 1</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">One login per server today (<code>crabploy status</code> shows each server's apps). A list across all your servers, <code>crabploy ls --all-servers</code>, is in progress.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Language</h4>
@@ -96,8 +96,8 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <div className="cmp-row">
 <h4>Building images</h4>
 <div className="cmp-cols cmp-cols--2">
-<div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">✅ Builds your Dockerfile, pushes it, and pulls it onto the servers. <b>Better than Crabploy here.</b></span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">✅ <code>build = "."</code> uploads your folder and builds the Dockerfile <a href="/build-on-the-server">on the server</a>, one build at a time. Or deploy an image you built in CI. No buildpacks yet.</span></div>
+<div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">✅ Builds on your machine (or on a remote builder over SSH), pushes the image to a registry, and the servers pull it. Builds your Dockerfile by default; <a href="https://kamal-deploy.org/docs/configuration/builders/">Cloud Native Buildpacks</a> are supported too.</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">Three ways to get your image onto the server:<span className="cmp-way"><b>1.</b> Build in CI or on your laptop, push to a registry, the server pulls it (<code>image = "…"</code>), the same as Kamal. <span className="fp-chip fp-chip--now">Available</span></span><span className="cmp-way"><b>2.</b> Push the image straight to the server, no registry (<code>crabploy deploy --build local</code>). <span className="fp-chip fp-chip--planned">Planned</span></span><span className="cmp-way"><b>3.</b> Build on the server: <code>build = "."</code> uploads your folder and builds the Dockerfile <a href="/build-on-the-server">there</a>, one build at a time. <span className="fp-chip fp-chip--now">Available</span></span>No buildpacks or remote builders yet. See <a href="/build-on-the-server">Where builds happen</a>.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Registry</h4>
@@ -108,14 +108,14 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <div className="cmp-row">
 <h4>Several servers</h4>
 <div className="cmp-cols cmp-cols--2">
-<div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">✅ Deploys one app to a list of hosts, with a limit and a wait between groups. You put a load balancer in front. <b>Better than Crabploy here.</b></span></div>
+<div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">✅ Deploys one app to a list of hosts, with a limit and a wait between groups. You put a load balancer in front. Ahead of Crabploy here for now.</span></div>
 <div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">One login per server, each independent. Nodes are only proposed.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Logins, roles, audit</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">SSH access; a log of commands per server; a deploy lock. No separate user accounts or roles in the docs we read.</span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">Login for people, API keys, roles (admin, member), audit log.</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">Login for people, API keys, roles (Owner, Admin, Developer), audit log.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Preview deployments</h4>
@@ -133,7 +133,7 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <h4>Templates</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc">None found (<b>unverified</b>).</span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">800+ converted from Dokploy's set.</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">805 today: 804 converted from Dokploy's set, plus hand-written ones such as <code>noray-go</code>.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Web UI</h4>
@@ -169,6 +169,7 @@ Read on **2026-12-17**. Anything not found in these pages is marked "none docume
 
 - [Kamal — Deploy web apps anywhere](https://kamal-deploy.org/) and [Installation](https://kamal-deploy.org/docs/installation/) (SSH, `kamal-proxy`, the `/up` check, building from the Dockerfile, a load balancer for several servers)
 - [Proxy](https://kamal-deploy.org/docs/configuration/proxy/), [kamal proxy](https://kamal-deploy.org/docs/commands/proxy/), [Booting](https://kamal-deploy.org/docs/configuration/booting/), [Roles](https://kamal-deploy.org/docs/configuration/roles/) and [Configuration overview](https://kamal-deploy.org/docs/configuration/overview/) (destinations)
+- [Builders](https://kamal-deploy.org/docs/configuration/builders/) (local build by default, remote builder over SSH, architectures, Cloud Native Buildpacks through `builder.pack`) and [kamal build](https://kamal-deploy.org/docs/commands/build/)
 - [Registry](https://kamal-deploy.org/docs/configuration/docker-registry/) and the [GitHub releases](https://github.com/basecamp/kamal/releases) (local registry in 2.8.0, version 2.12.0)
 - [kamal audit](https://kamal-deploy.org/docs/commands/audit/), [kamal lock](https://kamal-deploy.org/docs/commands/lock/), [kamal rollback](https://kamal-deploy.org/docs/commands/rollback/), [kamal accessory](https://kamal-deploy.org/docs/commands/accessory/) and [Accessories](https://kamal-deploy.org/docs/configuration/accessories/)
 
@@ -231,7 +232,7 @@ Read on **2026-12-17**. Where the docs didn't say, this page says "not compared"
 
 <p className="cmp-sub">Deploys containers over SSH, no daemon</p>
 
-If it fits, do. Kamal is proven, and it builds your images for you. Crabploy is for people who want a daemon on the server with its own logins and roles, previews for every pull request, backups with a restore they can rehearse, and a template gallery, all without a web UI. The two share the same view of failover: keep it simple and recover fast.
+If it fits, do. Kamal is proven, and it builds your images for you, on your machine or a remote builder, with Dockerfiles or buildpacks. Crabploy can build too (on the server today, or in CI with a registry), and a direct push with no registry is planned. Crabploy is for people who want a daemon on the server with its own logins and roles, previews for every pull request, backups with a restore they can rehearse, and a template gallery, all without a web UI. The two share the same view of failover: keep it simple and recover fast.
 
 ## 🦀 Why Rust?
 
