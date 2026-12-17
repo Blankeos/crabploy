@@ -213,12 +213,46 @@ pub fn cross_site(cfg_tls: bool, method: &Method, headers: &HeaderMap) -> Option
     let Some(host) = headers.get(HOST).and_then(|v| v.to_str().ok()) else {
         return Some("a browser request must name the host");
     };
-    let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
-    let expected = format!("{}://{host}", if cfg_tls { "https" } else { "http" });
-    match origin {
-        Some(o) if o.eq_ignore_ascii_case(&expected) => None,
-        Some(_) => Some("this request came from another site"),
-        None => Some("a browser request that changes something must say where it came from"),
+    let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return Some("a browser request that changes something must say where it came from");
+    };
+    let scheme = if cfg_tls { "https" } else { "http" };
+    let default_port = if cfg_tls { 443 } else { 80 };
+    // The page's origin is the scheme, host and port the browser used. Through the proxy, the
+    // Host header arrives without the port and the proxy says it in X-Forwarded-Port (a page on
+    // another site cannot set that header: it would need a CORS preflight, which the API never
+    // grants).
+    let (host_name, host_port) = split_port(host);
+    let port = host_port
+        .or_else(|| {
+            headers
+                .get("x-forwarded-port")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|p| p.trim().parse().ok())
+        })
+        .unwrap_or(default_port);
+    let same = origin
+        .strip_prefix(scheme)
+        .and_then(|rest| rest.strip_prefix("://"))
+        .map(split_port)
+        .is_some_and(|(o_name, o_port)| {
+            o_name.eq_ignore_ascii_case(host_name) && o_port.unwrap_or(default_port) == port
+        });
+    if same {
+        None
+    } else {
+        Some("this request came from another site")
+    }
+}
+
+/// `example.com:8080` -> (`example.com`, Some(8080)); `[::1]:80` -> (`[::1]`, Some(80)).
+fn split_port(authority: &str) -> (&str, Option<u16>) {
+    match authority.rsplit_once(':') {
+        Some((name, port)) if !name.is_empty() && !port.contains(']') => match port.parse() {
+            Ok(p) => (name, Some(p)),
+            Err(_) => (authority, None),
+        },
+        _ => (authority, None),
     }
 }
 
@@ -360,6 +394,40 @@ mod tests {
             ("sec-fetch-site", "cross-site"),
         ]);
         assert!(cross_site(true, &post, &fetch_meta).is_some());
+
+        // Through the proxy the port comes in X-Forwarded-Port, not in Host: a page served on a
+        // port other than 80 or 443 is still this host's own page, and another port is not.
+        let proxied = |origin: &'static str| {
+            headers(&[
+                ("host", "deploy.test"),
+                ("x-forwarded-port", "8080"),
+                ("origin", origin),
+            ])
+        };
+        assert_eq!(
+            cross_site(false, &post, &proxied("http://deploy.test:8080")),
+            None
+        );
+        assert!(cross_site(false, &post, &proxied("http://deploy.test:9999")).is_some());
+        assert!(cross_site(false, &post, &proxied("http://deploy.test")).is_some());
+        // straight to the API port, the port is in Host
+        let direct = headers(&[
+            ("host", "127.0.0.1:18991"),
+            ("origin", "http://127.0.0.1:18991"),
+        ]);
+        assert_eq!(cross_site(false, &post, &direct), None);
+        // a default port may be written or left out on either side
+        let explicit = headers(&[
+            ("host", "deploy.example.com"),
+            ("origin", "https://deploy.example.com:443"),
+        ]);
+        assert_eq!(cross_site(true, &post, &explicit), None);
+        // a look-alike host is not this host
+        let lookalike = headers(&[
+            ("host", "deploy.example.com"),
+            ("origin", "https://deploy.example.com.evil.example"),
+        ]);
+        assert!(cross_site(true, &post, &lookalike).is_some());
     }
 
     #[test]
