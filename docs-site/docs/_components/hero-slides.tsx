@@ -3,7 +3,7 @@ import { CopyButton, useCopy } from "./copy"
 import { DrawnCheck, Icon } from "./icons"
 
 /*
- * The "How it works" slideshow: seven steps from install to a live site, typed into a terminal.
+ * The "How it works" slideshow: eight steps from installing the server to a live site, pasted and typed into a terminal.
  *
  * Markup: every slide is real HTML in its finished state (the server renders it that way, so the first paint
  * is the final layout; the first slide is shown, the rest are stacked in the same grid cell and hidden by CSS, and
@@ -14,7 +14,11 @@ import { DrawnCheck, Icon } from "./icons"
 /** The base URL of the release files. The docs write it as <release-url>. */
 export const RELEASE_URL = "https://github.com/Blankeos/crabploy/releases/latest/download"
 
-const INSTALL = `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh`
+const SERVER_INSTALL = `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh`
+const SETUP_CODE = "9YMJB-859DV"
+const DOMAIN = "deploy.example.com"
+/** The line the server wizard prints for the laptop (the installer, then the login with the one-time code). */
+const LAPTOP_CMD = `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh && "\${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://${DOMAIN} --code ${SETUP_CODE}`
 
 type Slide = {
   id: string
@@ -68,13 +72,14 @@ function ChromeCopy(props: { text: string; label: string }) {
 }
 
 /** A command line, typed. (Copying is done by the button in the window's title bar.) */
-function CmdRow(props: { text: string }) {
+function CmdRow(props: { text: string; paste?: boolean }) {
   return (
     <div class="sl-row sl-cmdrow">
       <span class="sl-p" aria-hidden="true">
         $
       </span>
-      <code class="sl-cmd" data-t={props.text}>
+      {/* data-paste: a long line people copy from the docs is not typed: it appears at once, like a paste */}
+      <code class="sl-cmd" data-t={props.text} data-paste={props.paste ? "" : undefined}>
         {props.text}
       </code>
     </div>
@@ -93,10 +98,35 @@ function Past(props: { text: string }) {
   )
 }
 
-function Out(props: { text: string; kind?: "ok" | "err"; past?: boolean; steps?: string }) {
+function Out(props: { text: string; kind?: "ok" | "err" | "h" | "warn"; past?: boolean; steps?: string }) {
   return (
     <div class={`sl-row sl-out ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o={props.past ? undefined : ""} data-steps={props.steps}>
       <code>{props.text}</code>
+    </div>
+  )
+}
+
+/** A line of the server wizard that asks something: the prompt prints, then the answer is typed after it (no answer: Enter takes the default). */
+function Prompt(props: { prompt: string; answer?: string; linger?: number }) {
+  return (
+    <div class="sl-row sl-out sl-wz sl-prompt" data-o>
+      <code>
+        {props.prompt}
+        {props.answer ? (
+          <span class="sl-ans" data-t={props.answer} data-linger={props.linger}>
+            {props.answer}
+          </span>
+        ) : null}
+      </code>
+    </div>
+  )
+}
+
+/** A line of output with something inside it to highlight (the chosen domain). */
+function Say(props: { kind?: "ok"; children: JSX.Element }) {
+  return (
+    <div class={`sl-row sl-out sl-wz ${props.kind ? `sl-out--${props.kind}` : ""}`} data-o>
+      <code>{props.children}</code>
     </div>
   )
 }
@@ -132,11 +162,12 @@ function Idle() {
   )
 }
 
-function Term(props: { title: string; copy: string; children: JSX.Element }) {
+function Term(props: { title: string; copy: string; follow?: boolean; children: JSX.Element }) {
   return (
     <div class="sl-frame sl-frame--term">
       <Chrome title={props.title} copy={props.copy} label={props.copy.includes("\n") ? "Copy the commands" : "Copy the command"} />
-      <div class="sl-body" data-fit>
+      {/* data-follow: a long session (the wizard) scrolls like a real terminal, newest line in view; the command stays stuck at the top */}
+      <div class="sl-body" data-fit data-follow={props.follow ? "" : undefined}>
         {props.children}
       </div>
     </div>
@@ -166,7 +197,7 @@ const DEPLOY_LINES = (url: string, app: string, past = false, cached = false) =>
  * Steps that continue one terminal session keep what is already on screen. The earlier lines are plain markup (never
  * typed again) and only the new command types. A step that follows another in the same terminal starts with these.
  */
-const CLONE_CMD = "git clone https://github.com/you/my-app"
+const CLONE_CMD = "git clone https://github.com/you/my-app.git"
 const CD_CMD = "cd my-app"
 const DEPLOY_CMD = "crabploy deploy"
 const PREVIEW_CMD = "crabploy deploy --preview pr-42"
@@ -193,14 +224,56 @@ const afterCd = () => (
 )
 const SLIDES: Slide[] = [
   {
-    id: "install",
-    label: "Install",
-    title: "Install",
-    line: "One command on your laptop.",
+    id: "server",
+    label: "Server",
+    title: "On your server",
+    line: "Point your domain at the server first.",
     body: () => (
-      <Term title="Terminal" copy={INSTALL}>
-        <CmdRow text={INSTALL} />
-        <Idle />
+      <Term title="server" copy={SERVER_INSTALL} follow>
+        <CmdRow text={SERVER_INSTALL} paste />
+        <Out kind="h" text="▸ Checking this machine" />
+        <Out kind="ok" text="  ✓ Docker 29.10.2" />
+        <Out kind="ok" text="  ✓ this server's public address is 203.0.113.10" />
+        <Out kind="h" text="▸ Where will your server live?" />
+        <Out text="  1) A free generated address            no domain or DNS needed, good to start and to try it out" />
+        <Out text="  2) My own domain                       like deploy.example.com, you point it at this server" />
+        <Prompt prompt="  Choose [1] " answer="2" />
+        <Out text="  Point an A record for your domain at this server (203.0.113.10) first, so HTTPS can be issued." />
+        <Prompt prompt={`  Your domain [${DOMAIN}] `} answer={DOMAIN} linger={700} />
+        <Prompt prompt="  Email for certificate notices (optional) [skip] " />
+        <Out kind="h" text={`▸ Checking DNS for ${DOMAIN}`} />
+        <Out kind="ok" text={`  ✓ ${DOMAIN} points to this server`} />
+        <Out kind="h" text="▸ Done" />
+        <Say kind="ok">
+          {"  ✓ crabployd 0.0.1 is running at https://"}
+          <b class="sl-hl">{DOMAIN}</b>
+        </Say>
+        <Out text={LAPTOP_CMD} />
+      </Term>
+    ),
+  },
+  {
+    id: "laptop",
+    label: "Laptop",
+    title: "On your laptop",
+    line: "Paste the line it printed.",
+    body: () => (
+      <Term title="laptop" copy={LAPTOP_CMD} follow>
+        <CmdRow text={LAPTOP_CMD} paste />
+        <Out text="downloading crabploy 0.0.1 aarch64-apple-darwin" />
+        <Out text="installing to /Users/you/.cargo/bin" />
+        <Out text="  crabploy" />
+        <Out kind="ok" text="everything's installed!" />
+        <Prompt prompt="Choose an admin username: " answer="carlo" />
+        <Prompt prompt="Choose a password (at least 10 characters): " answer="••••••••••••" />
+        <Say kind="ok">
+          {"Logged in to https://"}
+          <b class="sl-hl">{DOMAIN}</b>
+          {' as carlo (owner). Saved as "'}
+          {DOMAIN}
+          {'" and now current; the token is in the macOS keychain.'}
+        </Say>
+        <Out text="You are the first admin. Add teammates with `crabploy user add <name>` and CI keys with `crabploy key add --label <name>`." />
       </Term>
     ),
   },
@@ -211,7 +284,7 @@ const SLIDES: Slide[] = [
     line: "Start from your own repo.",
     body: () => (
       <Term title="Terminal" copy={CLONE_CMD}>
-        <CmdRow text={CLONE_CMD} />
+        <CmdRow text={CLONE_CMD} paste />
         {CLONE_OUT()}
         <Idle />
       </Term>
@@ -434,7 +507,7 @@ const TREE_FILES: Array<[string, string]> = [
   ["package.json", "braces"],
   ["crabploy.toml", "file-cog"],
 ]
-const TREE_STEP = [0, 1, 2, 3, 0, 0, 0] // by slide: 0 hidden, 1 cloned, 2 inside, 3 new file. Hidden from the deploy step on.
+const TREE_STEP: Record<string, number> = { clone: 1, enter: 2, config: 3 } // by slide: 1 cloned, 2 inside, 3 new file. Hidden on every other slide.
 
 function Tree() {
   return (
@@ -489,11 +562,13 @@ export function Slides() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
     /** How long a finished step rests before the next one (the deploy step is short: the pointer click follows). */
-    const HOLD: Record<string, number> = { install: 1300, clone: 1000, enter: 1100, config: 1400, deploy: 650, live: 1300, preview: 1400 }
+    const HOLD: Record<string, number> = { server: 1900, laptop: 1600, clone: 1000, enter: 1100, config: 1400, deploy: 650, live: 1300, preview: 1400 }
     const holdFor = (s: HTMLElement) => HOLD[s.dataset.slide ?? ""] ?? 1300
     /** After the visitor used a control, autoplay waits this long before it carries on. */
     const IDLE = 4000
 
+    const at = (id: string) => SLIDES.findIndex((x) => x.id === id)
+    const I = { server: at("server"), laptop: at("laptop"), deploy: at("deploy"), live: at("live"), preview: at("preview") }
     let idx = 0
     let visible = false
     let run = 0
@@ -533,12 +608,12 @@ export function Slides() {
     /** The file tree, in its resting state for a slide (no loading animation). */
     const treeFinal = (i: number) => {
       if (!tree) return
-      const step = TREE_STEP[i] ?? 0
+      const step = TREE_STEP[SLIDES[i].id] ?? 0
       tree.dataset.step = String(step)
       tree.dataset.load = step >= 1 ? "settled" : "idle"
       treeRows.forEach((li) => li.classList.add("is-in"))
       // On the config step the Dockerfile row answers the `build` line of the file.
-      tree.classList.toggle("is-ref", i === 3)
+      tree.classList.toggle("is-ref", SLIDES[i].id === "config")
     }
     const treeHide = () => {
       if (!tree) return
@@ -571,6 +646,15 @@ export function Slides() {
         tick = window.setTimeout(r, ms)
       })
 
+    /** A session that grows line by line scrolls like a real terminal: the line that just appeared is kept in view. */
+    const follow = (s: HTMLElement, line: HTMLElement) => {
+      const b = s.querySelector<HTMLElement>("[data-follow]")
+      if (!b) return
+      const bottom = b.getBoundingClientRect().bottom - parseFloat(getComputedStyle(b).paddingBottom)
+      const over = line.getBoundingClientRect().bottom - bottom
+      if (over > 0) b.scrollTop += over
+    }
+
     /**
      * A terminal that has grown past its box shows its newest lines: the older ones scroll off the top.
      * RULE for every terminal slide (clone, cd, nano, deploy, preview, and any slide added later): the slide's OWN command
@@ -582,6 +666,8 @@ export function Slides() {
       const b = s.querySelector<HTMLElement>("[data-fit]")
       if (!b) return
       b.scrollTop = b.scrollHeight
+      // A following session (the wizard) keeps its command stuck at the top by CSS, so nothing to pin; it rests on its end.
+      if (b.hasAttribute("data-follow")) return
       if (b.scrollTop > 0) {
         const cmd = Array.from(b.querySelectorAll<HTMLElement>(".sl-cmdrow")).pop()
         if (cmd) {
@@ -601,9 +687,11 @@ export function Slides() {
           const code = e.querySelector("code")
           if (code) code.textContent = e.dataset.steps.split("|").pop() ?? ""
         }
-        e.classList.remove("is-typing", "is-hid", "is-in")
+        e.classList.remove("is-typing", "is-hid", "is-in", "is-beat", "is-pasted")
       }
       s.classList.remove("is-playing")
+      const fb = s.querySelector<HTMLElement>("[data-follow]")
+      if (fb) fb.scrollTop = fb.scrollHeight
       if (s.dataset.slide === "config") {
         // The config step rests on the finished file: the editor and the terminal are put away.
         const cfg = s.querySelector<HTMLElement>(".sl-cfg")
@@ -724,10 +812,12 @@ export function Slides() {
       window.clearTimeout(tick)
       const list = steps(s)
       for (const e of list) {
-        e.classList.remove("is-in")
+        e.classList.remove("is-in", "is-beat", "is-pasted")
         if (e.dataset.t !== undefined) e.textContent = ""
         else e.classList.add("is-hid")
       }
+      const fb = s.querySelector<HTMLElement>("[data-follow]")
+      if (fb) fb.scrollTop = 0
       s.classList.add("is-playing")
       const rnd = seeded(`${s.dataset.slide}:lines`)
       if (startDelay) await wait(startDelay)
@@ -736,20 +826,40 @@ export function Slides() {
         const text = e.dataset.t
         if (text !== undefined) {
           e.classList.add("is-typing")
+          if (e.hasAttribute("data-paste")) {
+            // A pasted line: a beat with the cursor blinking on the empty prompt, then all of it at once (a quick flash of
+            // the pasted text), then Enter.
+            e.classList.add("is-beat")
+            await wait(300)
+            if (my !== run) return false
+            e.classList.remove("is-beat")
+            e.textContent = text
+            e.classList.add("is-pasted")
+            follow(s, e)
+            await wait(130)
+            if (my !== run) return false
+            e.classList.remove("is-typing")
+            await wait(lineGap(rnd))
+            continue
+          }
           const gaps = typingGaps(text, `${s.dataset.slide}:${text}`)
           // Aim at absolute times, so timer rounding on a busy phone never adds up past the budget.
           const start = performance.now()
           let at = 0
           for (let i = 1; i <= text.length; i++) {
             e.textContent = text.slice(0, i)
+            if (fb) follow(s, e)
             at += gaps[i - 1]
             await wait(Math.max(0, start + at - performance.now()))
             if (my !== run) return false
           }
           e.classList.remove("is-typing")
+          // An answer that is the point of the slide (the domain) rests a beat longer.
+          if (e.dataset.linger) await wait(Number(e.dataset.linger))
           await wait(lineGap(rnd))
         } else {
           e.classList.remove("is-hid")
+          follow(s, e)
           if (e.dataset.steps) {
             // A progress line ticks through a few quick steps.
             const code = e.querySelector("code")
@@ -791,7 +901,7 @@ export function Slides() {
     }
     const mark = (i: number) => {
       dots.forEach((d, j) => (j === i ? d.setAttribute("aria-current", "step") : d.removeAttribute("aria-current")))
-      if (live) live.textContent = `Step ${i + 1} of ${slides.length}: ${SLIDES[i].title}`
+      if (live) live.textContent = `Step ${i + 1} of ${slides.length}: ${SLIDES[i].title}. ${SLIDES[i].line}`
       if (marked !== i) {
         const first = marked < 0
         marked = i
@@ -958,29 +1068,30 @@ export function Slides() {
 
       // Deploy -> Live: the pointer clicks the address, then the browser opens over the terminal. By hand (next) only
       // the window opens, quickly. Going back from Live closes it.
-      if (animated && idx === 4 && target === 5) {
+      if (animated && idx === I.deploy && target === I.live) {
         void (async () => {
           if (!user) {
-            await clickAddress(slides[4], id)
+            await clickAddress(slides[I.deploy], id)
             if (id !== fx) return
             // The pointer fades away while the window opens.
             if (cursor) void anim(cursor, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" })
           }
-          if (!(await openWindow(4, 5, user ? 320 : 420, id, true))) return
-          slides[5].querySelector(".sl-toast")?.classList.add("is-in")
+          if (!(await openWindow(I.deploy, I.live, user ? 320 : 420, id, true))) return
+          slides[I.live].querySelector(".sl-toast")?.classList.add("is-in")
           schedule()
         })()
         return
       }
-      if (animated && idx === 5 && target === 4 && user) {
+      if (animated && idx === I.live && target === I.deploy && user) {
         void (async () => {
-          if (!(await openWindow(5, 4, 300, id, false))) return
+          if (!(await openWindow(I.live, I.deploy, 300, id, false))) return
           schedule()
         })()
         return
       }
-      // Live -> Preview and Preview -> Install (the loop): pan to the right. Preview -> Live by hand: pan back.
-      if (animated && ((idx === 5 && target === 6) || (idx === 6 && target === 0))) {
+      // Server -> Laptop (another machine), Live -> Preview and Preview -> Server (the loop): pan to the right. By hand
+      // the other way (Laptop -> Server, Preview -> Live): pan back.
+      if (animated && ((idx === I.live && target === I.preview) || (idx === I.preview && target === I.server) || (idx === I.server && target === I.laptop))) {
         void (async () => {
           if (await pan(idx, target, 1, 500, id)) {
             /* the next window schedules the next step when it has finished typing */
@@ -988,9 +1099,9 @@ export function Slides() {
         })()
         return
       }
-      if (animated && idx === 6 && target === 5 && user) {
+      if (animated && ((idx === I.preview && target === I.live) || (idx === I.laptop && target === I.server)) && user) {
         void (async () => {
-          if (await pan(6, 5, -1, 440, id, false)) schedule()
+          if (await pan(idx, target, -1, 440, id, false)) schedule()
         })()
         return
       }
@@ -1108,7 +1219,7 @@ export function Slides() {
         <Icon name="rocket" />
         How it works
       </h2>
-      <div class="sl-box" role="group" aria-roledescription="slideshow" aria-label="From install to a live site, in seven steps">
+      <div class="sl-box" role="group" aria-roledescription="slideshow" aria-label="From installing the server to a live site, in eight steps">
         <div class="sl-stage" data-stage>
           <For each={SLIDES}>
             {(s, i) => (
@@ -1222,10 +1333,26 @@ export const slidesCss = `
 .sl-cmd { flex: 1; color: var(--term-ink); }
 .sl-out { padding-left: 1.2rem; color: var(--term-mute); }
 .sl-out--ok { color: var(--term-str); }
+.sl-out--h { color: var(--term-ink); font-weight: 600; margin-top: 0.25rem; }
+.sl-out--warn { color: #e3b04a; }
+.sl-body[data-follow] .sl-out { padding-left: 0; }
+.sl-ans { color: var(--term-ink); }
+.sl-ans.is-typing::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; margin-left: 1px; vertical-align: -0.2em; background: var(--term-ink); }
+.sl-hl { color: var(--accent); font-weight: 700; }
+:is(.dark) .sl-hl { color: #ff8a6a; }
+/* a long wizard: the command stays stuck at the top while the lines scroll beneath it */
+.sl-body[data-follow] { padding-top: 0; scroll-behavior: auto; }
+.sl-body[data-follow] .sl-cmdrow { position: sticky; top: 0; z-index: 2; background: var(--term); padding: 0.85rem 0 0.3rem; }
+.sl-body[data-follow] .sl-cmdrow::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 1rem; background: linear-gradient(var(--term) 40%, transparent); pointer-events: none; }
+.sl-body[data-follow] .sl-out code { padding-left: 2ch; text-indent: -2ch; }
+/* a pasted line: the cursor blinks on the empty prompt, then the text lands all at once with a quick flash */
+.sl-cmd.is-pasted { animation: sl-paste 0.36s ease-out 1 both; border-radius: 4px; }
+@keyframes sl-paste { 0% { background: rgba(224, 103, 75, 0.45); } 100% { background: rgba(224, 103, 75, 0); } }
 .sl-done { align-items: flex-start; gap: 0.45rem; margin-top: 0.2rem; padding-left: 0; }
 .sl-done .cp-i { margin-top: 0.28em; flex: none; }
 .sl-idle { margin-top: 0.25rem; }
 .sl-slot::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; vertical-align: -0.2em; background: var(--term-ink); opacity: 0.85; }
+.sl-cmd.is-beat::after { animation: sl-blink 0.9s steps(2, start) infinite; }
 .sl-cmd.is-typing::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; margin-left: 1px; vertical-align: -0.2em; background: var(--term-ink); }
 .is-hid { visibility: hidden; }
 
@@ -1300,9 +1427,9 @@ export const slidesCss = `
 .sl-nav:hover { border-color: var(--ink); }
 .sl-nav:active { transform: translateY(1px); }
 .sl-nav .cp-i { width: 1.25rem; height: 1.25rem; vertical-align: 0; }
-.sl-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 0.1rem; min-width: 0; }
-.sl-dot { min-width: 2.2rem; min-height: 2.75rem; padding: 0 0.15rem; display: grid; place-items: center; border: 0; background: transparent; color: var(--mute); cursor: pointer; font: 600 0.85rem var(--mono); }
-.sl-dot__n { width: 1.9rem; height: 1.9rem; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line); transition: background-color 0.18s var(--ease), color 0.18s var(--ease), border-color 0.18s var(--ease); }
+.sl-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 0; min-width: 0; }
+.sl-dot { min-width: 1.8rem; min-height: 2.75rem; padding: 0 0.15rem; display: grid; place-items: center; border: 0; background: transparent; color: var(--mute); cursor: pointer; font: 600 0.85rem var(--mono); }
+.sl-dot__n { width: 1.6rem; height: 1.6rem; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line); transition: background-color 0.18s var(--ease), color 0.18s var(--ease), border-color 0.18s var(--ease); }
 .sl-dot:hover .sl-dot__n { border-color: var(--ink); color: var(--ink); }
 .sl-dot[aria-current="step"] .sl-dot__n { background: var(--accent); border-color: var(--accent); color: #fff; }
 :is(.dark) .sl-dot[aria-current="step"] .sl-dot__n { color: #1a0f0a; }
@@ -1313,7 +1440,7 @@ export const slidesCss = `
   .sl-dot__t { display: inline; }
   .sl-dot[aria-current="step"] { color: var(--ink); }
 }
-@media (max-width: 360px) { .sl-dot { min-width: 1.95rem; } .sl-dot__n { width: 1.7rem; height: 1.7rem; } }
+@media (max-width: 380px) { .sl-dot { min-width: 1.55rem; padding: 0; } .sl-dot__n { width: 1.45rem; height: 1.45rem; font-size: 0.74rem; } }
 
 /* the repo, as a small card that floats over the bottom-right corner inside the window (it takes no room of its own) */
 .sl-tree { position: absolute; z-index: 4; right: max(0.9rem, calc((100% - 46rem) / 2 + 0.9rem)); bottom: 0.9rem; width: 16.6rem; padding: 0.45rem 0.6rem 0.5rem; border-radius: 14px; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: 0 14px 30px -14px rgba(36, 26, 19, 0.55); font-family: var(--mono); font-size: 0.68rem; line-height: 1.45; pointer-events: none; opacity: 0; transform: translateY(8px) scale(0.96); }
