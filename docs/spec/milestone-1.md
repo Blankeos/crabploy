@@ -11,7 +11,7 @@ Status: 🟢 Slice 1 is built and tested (see `milestone-1-tasks.md` for what is
 curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh -s -- --host deploy.example.com
 
 # on your laptop: ONE paste (the server prints this exact line at the end)
-curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh | sh -s -- --server https://deploy.example.com --code 7KQ2-M9XD
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh && crabploy login https://deploy.example.com --code 7KQ2-M9XD
 
 # in an app repo, every deploy
 varlock run -- crabploy deploy                     # build is yours, ship + swap is ours
@@ -58,7 +58,7 @@ Optional flags: `--email` (contact for Let's Encrypt), `--version v0.1.0` (pin),
 ✔ crabployd 0.1.0 is running at https://deploy.example.com (TLS ready)
 
   Paste this on your laptop (one-time code, valid 1 hour):
-  curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh | sh -s -- --server https://deploy.example.com --code 7KQ2-M9XD
+  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh && crabploy login https://deploy.example.com --code 7KQ2-M9XD
 ```
 (Slice 1 has no login yet, so the line carries `--token <bootstrap-key>` instead of `--code`.)
 
@@ -67,7 +67,7 @@ Optional flags: `--email` (contact for Let's Encrypt), `--version v0.1.0` (pin),
 
 **Client (any laptop or CI box, no sudo):**
 ```sh
-curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh | sh -s -- --server https://deploy.example.com --code 7KQ2-M9XD
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh && crabploy login https://deploy.example.com --code 7KQ2-M9XD
 ```
 Installs `crabploy` into `~/.local/bin` (macOS and Linux), says how to fix `PATH` if needed, and, because `--server` is present, logs in (the first login lets you choose the admin username and password, then the code is spent). Without flags it only installs. Re-running upgrades; `uninstall` removes the binary and keeps your config and tokens unless `--purge`.
 
@@ -284,7 +284,7 @@ Written 2026-12-18. Everything not listed here was built as described.
 - **A crash during startup counts as a rejection:** the engine treats any container exit or restart before the health check passes as `health_check_failed`, without waiting for the 60 s deadline, and returns the last 20 log lines.
 - **WebSockets during a swap** keep their slot until they close or the drain time ends (kamal-proxy closes them at once).
 - **Certificates:** saved to `/var/lib/crabploy/certs/<host>.crt|.key` (0600) the moment they are issued, and loaded at start, so a restart does not ask Let's Encrypt again. The ACME account key is also 0600. After a failed order the daemon waits 15 minutes before asking for that host again.
-- **Release assets:** `crabployd-linux-<arch>`, `crabploy-linux-<arch>`, `crabploy-darwin-<arch>`, `checksums.txt`, `install-server.sh`, `install-client.sh`. `CRABPLOY_BASE_URL` points the installers at another location (a local folder with `file://` works, which is how they were tested).
+- **Release assets** (built by cargo-dist, see `docs/guides/install.md`): `crabploy-<target>.tar.gz` and `crabployd-<target>.tar.gz` with `.sha256` files, `sha256.sum`, `crabploy-installer.sh` (generated client installer) and `install-server.sh`. `CRABPLOY_BASE_URL` points the server installer at another location, and `CRABPLOY_DOWNLOAD_URL` does the same for the client installer (a local web server works, which is how they were tested).
 - **Not done in slice 1:** HTTP/2 (P2), a real Let's Encrypt order (P1), amd64 and Ubuntu installer runs (N5), refreshing a container's address if Docker changes it (N1).
 
 ### Added after the first build (2026-12-18): apps that run together

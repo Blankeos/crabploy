@@ -1,8 +1,11 @@
 # Installing Crabploy 📦
 
-Two one-paste installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both are small shell scripts that download a release asset, check its SHA-256 checksum and install it. Both are safe to re-run: re-running is the upgrade.
+Two one-paste installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing anything. Both are safe to re-run: re-running is the upgrade.
 
-> **Where the commands come from.** The release URL below is the GitHub release of this repository. If the installers move to a domain later, the only thing that changes is the base URL: it is built in one place in each script (`CRABPLOY_BASE_URL` overrides it, and the default is derived from `repo=` at the top of the script).
+- The **client installer** is the shell installer that [cargo-dist](https://axodotdev.github.io/cargo-dist/) generates for every release, the same as for the other Blankeos CLIs.
+- The **server installer** (`install-server.sh`) is ours, because it also sets up systemd, checks Docker and the ports, waits for TLS and creates the first admin key. It downloads the daemon archive that cargo-dist built.
+
+> **Where the commands come from.** The URLs below are the GitHub release of this repository. If the installers move to a domain later, only the base URL changes: `CRABPLOY_BASE_URL` overrides it for the server installer, and the client installer's address is the first part of the line.
 
 ## 🖥️ Server (a fresh Linux VPS with Docker, as root)
 
@@ -44,31 +47,44 @@ What the installer checks, in order: it runs as root on Linux (amd64 or arm64) w
 
 ## 💻 Client (laptop or CI)
 
+Install `crabploy`, then log in to your server. The server installer prints this as one line with your server address and key filled in:
+
 ```sh
-curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-client.sh \
-  | sh -s -- --server https://deploy.example.com --token <one-time-key>
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh \
+  && "${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://deploy.example.com --token <one-time-key>
 ```
 
-Without `--server` it only installs the binary into `~/.local/bin` (change it with `--prefix DIR`). `--server` needs `--token`; it then runs `crabploy login` and stores the context (name it with `--name`). A login by one-time code is not available yet; use the key the server installer printed. `uninstall` removes the binary and keeps the config; `uninstall --purge` removes the config too.
+The installer puts `crabploy` in `$CARGO_HOME/bin` (`~/.cargo/bin` by default), adds that folder to your shell's `PATH` for new terminals, and verifies the archive's checksum. Pin a version with a versioned URL (`.../releases/download/vX.Y.Z/crabploy-installer.sh`). To install to another folder, set `CRABPLOY_INSTALL_DIR`; to leave your shell profile alone, set `CRABPLOY_NO_MODIFY_PATH=1`. Other settings are listed in the installer's `--help`.
+
+There is no uninstall command: delete the `crabploy` binary and, to remove your saved servers too, the config folder (`~/.config/crabploy`).
 
 ## 🔒 Checking what you run
 
-- Each script is short and readable. Download it first if you want to read it: `curl -fsSL <url> -o install-server.sh`, then `sh install-server.sh ...`.
-- The installers download `checksums.txt` and verify every binary against it before installing anything. A mismatch aborts with nothing installed.
-- Pin a version with `--version vX.Y.Z` so that a later release cannot change what you install.
+- Each installer is a script you can read first: `curl -fsSL <url> -o install-server.sh`, then `sh install-server.sh ...`.
+- Both installers verify the SHA-256 checksum of what they download before installing it. A mismatch aborts with nothing installed.
+- Pin a version so that a later release cannot change what you install (`--version vX.Y.Z` for the server installer, a versioned URL for the client).
 
 ## 🔐 While the repository is private
 
-A private repository does not serve release assets to anonymous downloads, so the one-liners above fail with a 404 until the repository is public (or the assets are hosted elsewhere). Until then, set a GitHub token that can read the repository contents:
+A private repository does not serve release assets to anonymous downloads, so the one-liners above fail with a 404 until the repository is public (or the assets are hosted elsewhere). Until then, give the installers a GitHub token that can read the repository contents:
 
-```sh
-export CRABPLOY_DOWNLOAD_TOKEN=<token>
-```
+- Server installer: `export CRABPLOY_DOWNLOAD_TOKEN=<token>`, and pass it through `sudo`: `... | sudo CRABPLOY_DOWNLOAD_TOKEN=$CRABPLOY_DOWNLOAD_TOKEN sh -s -- ...`. The installer downloads through the GitHub API; the token is sent only to the API host, never to the download location the API redirects to, and never printed.
+- Client installer: `export CRABPLOY_GITHUB_TOKEN=<token>` (the cargo-dist installer's own variable).
 
-With it set, the installer downloads through the GitHub API. The token is sent only to the API host, never to the download location the API redirects to, and never printed. For a `curl | sudo sh` line, pass it through: `... | sudo CRABPLOY_DOWNLOAD_TOKEN=$CRABPLOY_DOWNLOAD_TOKEN sh -s -- ...`.
+Other environment overrides for the server installer: `CRABPLOY_BASE_URL` (download from any host that serves the release files), `CRABPLOY_REPO` (a fork), `CRABPLOY_API_URL` (a GitHub-compatible API).
 
-Other environment overrides: `CRABPLOY_BASE_URL` (download from any host that serves the release files), `CRABPLOY_REPO` (a fork), `CRABPLOY_API_URL` (a GitHub-compatible API).
+## 🏷️ What a release contains
+
+Built by cargo-dist from a `v*` tag (see `docs/guides/releasing.md`):
+
+| Asset | Contents |
+|---|---|
+| `crabploy-<target>.tar.gz` (+ `.sha256`) | The client for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl` |
+| `crabployd-<target>.tar.gz` (+ `.sha256`) | The daemon for the two Linux musl targets (static, runs on any distribution) |
+| `crabploy-installer.sh` | The generated client installer |
+| `install-server.sh` | The server installer |
+| `sha256.sum`, `source.tar.gz` | All checksums in one file; the source |
 
 ## ✅ What is verified
 
-See the status in `docs/spec/milestone-1-tasks.md` (task Z2). In short: the release workflow, both installers, upgrade, uninstall and the checksum and token behaviour are tested by `scripts/test-installers.sh`; the real one-liners against a real release and a public host are not yet.
+See the status in `docs/spec/milestone-1-tasks.md` (task Z2). In short: the release workflow builds every target on GitHub runners, and `scripts/test-installers.sh` tests both installers locally, including a throwaway Debian machine for the server. The real one-liners against a real published release are not yet verified.
