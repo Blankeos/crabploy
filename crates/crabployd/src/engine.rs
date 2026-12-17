@@ -84,10 +84,28 @@ pub async fn run_deploy(
             )
         })?;
     }
+    // Route hosts can ask for the generated domain too.
+    if input
+        .spec
+        .routes
+        .iter()
+        .any(|r| r.host == crabploy_types::AUTO_DOMAIN)
+    {
+        let generated = state.generated_domain(&input.spec.name).map_err(|m| {
+            ErrorBody::new(code::BAD_REQUEST, m).hint(
+                "A generated domain needs the server's public IP; see `public_ip` in server.toml.",
+            )
+        })?;
+        for r in &mut input.spec.routes {
+            if r.host == crabploy_types::AUTO_DOMAIN {
+                r.host = generated.clone();
+            }
+        }
+    }
     let spec = &input.spec;
     spec.validate()
         .map_err(|m| ErrorBody::new(code::BAD_REQUEST, m))?;
-    if spec.domain == state.cfg.host {
+    if spec.claims().iter().any(|c| c.host == state.cfg.host) {
         return Err(ErrorBody::new(
             code::BAD_REQUEST,
             "this domain is reserved for the Crabploy API",
@@ -212,8 +230,8 @@ async fn attempt(
             .and_then(|d| state.store.get_deploy(&d).ok().flatten())
             .and_then(|d| d.container)
         {
-            if !spec.is_internal() {
-                state.router.remove(&spec.domain);
+            for c in spec.claims() {
+                state.router.unset_route(&c.host, &c.prefix);
             }
             emit(
                 tx,
@@ -369,11 +387,22 @@ async fn attempt(
         .map_err(store_err)?;
 
     // 4. the switch: traffic moves in one atomic step, then we record it, then the old drains.
-    let old_target = if spec.is_internal() {
-        None
-    } else {
-        state.router.switch(&spec.domain, addr)
-    };
+    // One atomic step per host: the route of this service changes, the host's other routes
+    // (other services behind the same domain) keep serving. `addr` is the container's IP; a
+    // route that names another port uses it.
+    let mut old_targets = Vec::new();
+    for c in spec.claims() {
+        let route_addr = SocketAddr::new(addr.ip(), c.port);
+        let route = crabploy_proxy::router::RouteSpec {
+            prefix: c.prefix.clone(),
+            strip_prefix: c.strip_prefix,
+            addr: route_addr,
+        };
+        match state.router.set_route(&c.host, &route) {
+            Ok(old) => old_targets.extend(old),
+            Err(m) => return Err(ErrorBody::new(code::BAD_REQUEST, m)),
+        }
+    }
     emit(tx, Event::new("swap", "ok"));
     let previous = state.store.mark_live(id).map_err(store_err)?;
     let old_container = previous
@@ -381,8 +410,11 @@ async fn attempt(
         .and_then(|p| state.store.get_deploy(p).ok().flatten())
         .and_then(|d| d.container);
 
-    if let Some(old) = old_target {
-        let abandoned = old.drain(Duration::from_secs(state.cfg.drain_secs)).await;
+    if !old_targets.is_empty() {
+        let mut abandoned = 0;
+        for old in &old_targets {
+            abandoned += old.drain(Duration::from_secs(state.cfg.drain_secs)).await;
+        }
         if abandoned == 0 {
             emit(tx, Event::new("drain", "ok"));
         } else {
@@ -403,7 +435,7 @@ async fn attempt(
         app: spec.name.clone(),
         deploy_id: id.to_owned(),
         image: input.image_ref.clone(),
-        url: (!spec.is_internal()).then(|| state.url_for(&spec.domain)),
+        url: spec.public_host().map(|h| state.url_for(&h)),
         previous,
     })
 }
@@ -558,8 +590,15 @@ pub async fn restore_on_start(state: &Arc<State>) -> Vec<String> {
                             notes
                                 .push(format!("restored internal app {} at {addr}", app.spec.name));
                         } else {
-                            state.router.restore(&app.spec.domain, addr);
-                            notes.push(format!("restored {} -> {addr}", app.spec.domain));
+                            for c in app.spec.claims() {
+                                let route = crabploy_proxy::router::RouteSpec {
+                                    prefix: c.prefix.clone(),
+                                    strip_prefix: c.strip_prefix,
+                                    addr: SocketAddr::new(addr.ip(), c.port),
+                                };
+                                let _ = state.router.restore_route(&c.host, &route);
+                                notes.push(format!("restored {}{} -> {addr}", c.host, c.prefix));
+                            }
                         }
                     }
                     None => notes.push(format!(

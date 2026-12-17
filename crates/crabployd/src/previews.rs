@@ -19,9 +19,12 @@ use crate::util::{now_secs, rfc3339};
 /// per-app lock and has already decided that removal is allowed.
 pub async fn destroy_app(state: &Arc<State>, row: &AppRow) -> Result<(), String> {
     let app = row.spec.name.as_str();
-    if !row.spec.is_internal() {
-        state.router.remove(&row.spec.domain);
-        state.certs.remove(&row.spec.domain);
+    for c in row.spec.claims() {
+        state.router.unset_route(&c.host, &c.prefix);
+        // The certificate goes with the host, once no other service still answers on it.
+        if !state.router.is_known_host(&c.host) {
+            state.certs.remove(&c.host);
+        }
     }
     if let Ok(list) = state
         .docker

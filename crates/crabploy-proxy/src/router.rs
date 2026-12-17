@@ -170,6 +170,7 @@ impl RouteSpec {
     }
 }
 
+#[derive(Clone)]
 struct RouteEntry {
     prefix: String,
     strip: bool,
@@ -491,6 +492,75 @@ impl Router {
     pub fn switch_routes(&self, host: &str, specs: &[RouteSpec]) -> Result<OldRoutes, String> {
         let new = Arc::new(HostRoutes::new(specs)?);
         Ok(self.install(host, new))
+    }
+
+    /// Put one route of `host` in place, leaving the host's other routes (and their in-flight
+    /// counters) untouched. The target is already known healthy. Returns the target this route
+    /// had before, which the caller drains after it has recorded the new state.
+    pub fn set_route(&self, host: &str, spec: &RouteSpec) -> Result<Option<Arc<Target>>, String> {
+        let prefix = clean_prefix(&spec.prefix)?;
+        let entry = RouteEntry {
+            strip: spec.strip_prefix && prefix != "/",
+            prefix: prefix.clone(),
+            target: Target::new(spec.addr),
+        };
+        let host = host.to_ascii_lowercase();
+        let mut old = None;
+        self.routes.rcu(|current| {
+            let mut next = HashMap::clone(current);
+            let mut entries: Vec<RouteEntry> = match current.get(&host) {
+                Some(hr) => hr
+                    .entries
+                    .iter()
+                    .filter(|e| e.prefix != prefix)
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
+            old = current
+                .get(&host)
+                .and_then(|hr| hr.entries.iter().find(|e| e.prefix == prefix))
+                .map(|e| e.target.clone());
+            entries.push(entry.clone());
+            entries.sort_by_key(|e| std::cmp::Reverse(e.prefix.len()));
+            next.insert(host.clone(), Arc::new(HostRoutes { entries }));
+            next
+        });
+        Ok(old)
+    }
+
+    /// `set_route` without a health check or a drain, for restoring routes at startup.
+    pub fn restore_route(&self, host: &str, spec: &RouteSpec) -> Result<(), String> {
+        self.set_route(host, spec).map(|_| ())
+    }
+
+    /// Take one route away. When it was the host's last route the host goes too. Returns true
+    /// when the host has no routes left.
+    pub fn unset_route(&self, host: &str, prefix: &str) -> bool {
+        let prefix = clean_prefix(prefix).unwrap_or_else(|_| prefix.to_owned());
+        let host = host.to_ascii_lowercase();
+        let mut gone = true;
+        self.routes.rcu(|current| {
+            let mut next = HashMap::clone(current);
+            if let Some(hr) = current.get(&host) {
+                let entries: Vec<RouteEntry> = hr
+                    .entries
+                    .iter()
+                    .filter(|e| e.prefix != prefix)
+                    .cloned()
+                    .collect();
+                gone = entries.is_empty();
+                if gone {
+                    next.remove(&host);
+                } else {
+                    next.insert(host.clone(), Arc::new(HostRoutes { entries }));
+                }
+            } else {
+                gone = true;
+            }
+            next
+        });
+        gone
     }
 
     fn install(&self, host: &str, new: Arc<HostRoutes>) -> OldRoutes {

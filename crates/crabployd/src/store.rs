@@ -246,6 +246,7 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
             files: Vec::new(),
             preview: String::new(),
             preview_ttl_secs: 0,
+            routes: vec![],
         },
     };
     Ok(AppRow {
@@ -331,6 +332,31 @@ impl Store {
                 domain: spec.domain.clone(),
                 app,
             });
+        }
+        // Services may share a host on different paths; the same host and path can belong to
+        // one service only.
+        let mine = spec.claims();
+        if !mine.is_empty() {
+            let mut stmt = conn.prepare("SELECT name, spec_json FROM apps WHERE name != ?1")?;
+            let others = stmt.query_map(params![spec.name], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in others {
+                let (name, json) = row?;
+                let Ok(other) = serde_json::from_str::<AppSpec>(&json) else {
+                    continue;
+                };
+                for theirs in other.claims() {
+                    if mine.iter().any(|m| {
+                        m.host.eq_ignore_ascii_case(&theirs.host) && m.prefix == theirs.prefix
+                    }) {
+                        return Err(StoreError::DomainTaken {
+                            domain: format!("{}{}", theirs.host, theirs.prefix),
+                            app: name,
+                        });
+                    }
+                }
+            }
         }
         let spec_json =
             serde_json::to_string(spec).map_err(|e| StoreError::Corrupt(e.to_string()))?;
@@ -940,6 +966,7 @@ mod tests {
             files: Vec::new(),
             preview: String::new(),
             preview_ttl_secs: 0,
+            routes: vec![],
         }
     }
 

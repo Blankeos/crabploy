@@ -177,7 +177,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 name: app.spec.name.clone(),
                 kind: app.kind.clone(),
                 protected: app.spec.protected,
-                domain: app.spec.domain.clone(),
+                domain: app.spec.public_host().unwrap_or_default(),
                 deploy_id: deploy.as_ref().map(|d| d.id.clone()).unwrap_or_default(),
                 image: deploy.as_ref().map(|d| d.image.clone()).unwrap_or_default(),
                 health,

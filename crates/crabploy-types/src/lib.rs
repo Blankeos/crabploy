@@ -195,6 +195,59 @@ pub struct AppSpec {
     /// How long a preview lives after its last deploy, in seconds. 0 means the default.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub preview_ttl_secs: u64,
+    /// More public routes for this service: another host, a path prefix on a host shared with
+    /// other services, or another port. Together with `domain` these are the service's public
+    /// routes (`claims`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<AppRoute>,
+}
+
+/// One extra public route of a service, as written under `[[services.<name>.routes]]`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppRoute {
+    /// Public hostname (`auto` asks for the generated one).
+    pub host: String,
+    /// Path prefix, matched on segment boundaries. Empty means `/`.
+    #[serde(default)]
+    pub path: String,
+    /// Port inside the container. 0 means the service's `port`.
+    #[serde(default)]
+    pub port: u16,
+    /// Remove the prefix from the path before it reaches the app (`/api/x` becomes `/x`).
+    #[serde(default)]
+    pub strip_prefix: bool,
+}
+
+/// A public route after defaults are applied: what the proxy needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteClaim {
+    pub host: String,
+    pub prefix: String,
+    pub port: u16,
+    pub strip_prefix: bool,
+}
+
+/// Check a route path prefix: absolute, a plain path, no dot segments. Returns it with any
+/// trailing slash removed (`/api/` is `/api`; `/` stays `/`).
+pub fn clean_route_path(path: &str) -> Result<String, String> {
+    let p = if path.is_empty() { "/" } else { path };
+    if !p.starts_with('/') {
+        return Err(format!("route path {p:?} must start with '/'"));
+    }
+    if p.contains(['?', '#']) || p.contains("//") || p.contains(char::is_whitespace) {
+        return Err(format!("route path {p:?} must be a plain path"));
+    }
+    if p.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err(format!(
+            "route path {p:?} must not contain . or .. segments"
+        ));
+    }
+    let t = p.trim_end_matches('/');
+    Ok(if t.is_empty() {
+        "/".into()
+    } else {
+        t.to_owned()
+    })
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -386,14 +439,64 @@ pub fn default_health() -> String {
 }
 
 impl AppSpec {
+    /// An internal app has no public route: only the other apps on the server reach it.
     pub fn is_internal(&self) -> bool {
-        self.domain.is_empty()
+        self.domain.is_empty() && self.routes.is_empty()
+    }
+
+    /// Every public (host, path) this service answers, defaults applied: its `domain` as `/`,
+    /// then each extra route. Paths are cleaned; invalid ones are skipped (`validate` reports
+    /// them).
+    pub fn claims(&self) -> Vec<RouteClaim> {
+        let mut out = Vec::new();
+        if !self.domain.is_empty() {
+            out.push(RouteClaim {
+                host: self.domain.clone(),
+                prefix: "/".into(),
+                port: self.port,
+                strip_prefix: false,
+            });
+        }
+        for r in &self.routes {
+            if let Ok(prefix) = clean_route_path(&r.path) {
+                out.push(RouteClaim {
+                    host: r.host.clone(),
+                    strip_prefix: r.strip_prefix && prefix != "/",
+                    prefix,
+                    port: if r.port == 0 { self.port } else { r.port },
+                });
+            }
+        }
+        out
+    }
+
+    /// The host to show for this service: its domain, else the host of its first route.
+    pub fn public_host(&self) -> Option<String> {
+        self.claims().into_iter().next().map(|c| c.host)
     }
 
     pub fn validate(&self) -> Result<(), String> {
         validate_app_name(&self.name)?;
         if !self.domain.is_empty() && self.domain != AUTO_DOMAIN {
             validate_domain(&self.domain)?;
+        }
+        let mut seen: Vec<(String, String)> = Vec::new();
+        if !self.domain.is_empty() {
+            seen.push((self.domain.to_ascii_lowercase(), "/".into()));
+        }
+        for r in &self.routes {
+            if r.host != AUTO_DOMAIN {
+                validate_domain(&r.host).map_err(|m| format!("route host: {m}"))?;
+            }
+            let prefix = clean_route_path(&r.path)?;
+            let key = (r.host.to_ascii_lowercase(), prefix);
+            if seen.contains(&key) {
+                return Err(format!(
+                    "two routes answer {} {}: each host and path can belong to one route",
+                    key.0, key.1
+                ));
+            }
+            seen.push(key);
         }
         if self.image.trim().is_empty() || self.image.contains(char::is_whitespace) {
             return Err("image must be a non-empty image name".into());

@@ -319,3 +319,56 @@ async fn swapping_a_whole_route_table_under_load_has_zero_failures() {
     );
     assert!(ok.load(Ordering::SeqCst) > 200, "the load actually ran");
 }
+
+#[tokio::test]
+async fn single_routes_can_be_set_and_unset_without_disturbing_the_rest_of_the_host() {
+    let (web, api, api2) = (
+        backend("web").await,
+        backend("api").await,
+        backend("api2").await,
+    );
+    let p = proxy().await;
+    let c = client();
+    assert!(p
+        .router
+        .set_route("app.test", &spec("/", false, web.addr))
+        .unwrap()
+        .is_none());
+    assert!(p
+        .router
+        .set_route("app.test", &spec("/api", false, api.addr))
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        get(&c, p.http, "app.test", "/api/x").await.unwrap().1,
+        "api"
+    );
+    assert_eq!(get(&c, p.http, "app.test", "/").await.unwrap().1, "web");
+
+    // Replacing /api returns the old target and leaves / alone.
+    let old = p
+        .router
+        .set_route("app.test", &spec("/api/", false, api2.addr))
+        .unwrap()
+        .expect("the old /api target");
+    assert_eq!(old.addr, api.addr);
+    assert_eq!(
+        get(&c, p.http, "app.test", "/api/x").await.unwrap().1,
+        "api2"
+    );
+    assert_eq!(get(&c, p.http, "app.test", "/").await.unwrap().1, "web");
+    assert_eq!(p.router.routes_snapshot()[0].1.len(), 2);
+
+    // Removing /api: requests fall back to /; removing the last route removes the host.
+    assert!(!p.router.unset_route("app.test", "/api"));
+    assert_eq!(
+        get(&c, p.http, "app.test", "/api/x").await.unwrap().1,
+        "web"
+    );
+    assert!(p.router.unset_route("app.test", "/"));
+    assert!(!p.router.is_known_host("app.test"));
+    assert_eq!(
+        get(&c, p.http, "app.test", "/").await.unwrap().0,
+        StatusCode::NOT_FOUND
+    );
+}

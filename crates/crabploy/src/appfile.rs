@@ -58,9 +58,27 @@ pub struct ServiceFile {
     /// `app` (default) or `database`.
     #[serde(default)]
     pub kind: Option<String>,
-    /// Several hosts or paths per service: not supported yet (reported as an error).
+    /// More public routes: another host, a path prefix on a host shared with other services
+    /// (`/api` for the API service, `/` for the web service), or another port.
     #[serde(default)]
-    pub routes: Option<toml::Value>,
+    pub routes: Vec<RouteFile>,
+}
+
+/// One `[[services.<name>.routes]]` entry.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RouteFile {
+    /// Public hostname; `auto` is the generated one.
+    pub host: String,
+    /// Path prefix (default `/`).
+    #[serde(default)]
+    pub path: String,
+    /// Port inside the container (default: the service's `port`).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Remove the prefix before the request reaches the app.
+    #[serde(default)]
+    pub strip_prefix: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -254,7 +272,7 @@ impl AppFile {
                     strategy: self.strategy,
                     depends_on: Vec::new(),
                     kind: self.kind.clone(),
-                    routes: None,
+                    routes: Vec::new(),
                 },
             )]),
             (None, false) => Ok(self
@@ -347,6 +365,9 @@ impl Plan {
             svc.spec.preview_ttl_secs = ttl_secs;
             svc.spec.protected = false;
             svc.spec.domain = crabploy_types::preview_domain(&svc.spec.domain, label);
+            for r in &mut svc.spec.routes {
+                r.host = crabploy_types::preview_domain(&r.host, label);
+            }
             svc.spec
                 .validate()
                 .map_err(|m| format!("service {}: {m}", svc.key))?;
@@ -365,14 +386,20 @@ fn plan_service(
     lookup: &dyn Fn(&str) -> Option<String>,
     missing: &mut Vec<String>,
 ) -> Result<PlannedService, String> {
-    if sf.routes.is_some() {
-        return Err("`routes` (several hosts or paths per service) is not supported yet".into());
-    }
     let mut miss = Vec::new();
     let mut ex = |t: &str| interpolate(t, lookup, &mut miss);
     let image_full = ex(&sf.image)?;
     let (image, tag) = split_image_tag(&image_full);
     let domain = ex(&sf.domain)?;
+    let mut routes = Vec::new();
+    for r in &sf.routes {
+        routes.push(crabploy_types::AppRoute {
+            host: ex(&r.host)?,
+            path: ex(&r.path)?,
+            port: r.port.unwrap_or(0),
+            strip_prefix: r.strip_prefix,
+        });
+    }
     let mut command = sf.command.clone();
     let mut entrypoint = sf.entrypoint.clone();
     for argv in [&mut command, &mut entrypoint].into_iter().flatten() {
@@ -434,6 +461,7 @@ fn plan_service(
         files,
         preview: String::new(),
         preview_ttl_secs: 0,
+        routes,
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
     if missing.is_empty() {
@@ -906,11 +934,48 @@ DB_PASSWORD = "password:24"
         )
         .unwrap_err();
         assert!(e.contains("service x") && e.contains("kind"), "{e}");
-        let e = plan_of(
-            "name = \"a\"\n[[services.x.routes]]\nhost = \"h\"\n[services.x]\nimage = \"i\"",
-            &lk,
+        // A route needs a valid host and path; two services cannot claim the same host and path.
+        for bad in [
+            "[[services.x.routes]]\nhost = \"not a host\"\n",
+            "[[services.x.routes]]\nhost = \"h.example.com\"\npath = \"api\"\n",
+            "[[services.x.routes]]\nhost = \"h.example.com\"\npath = \"/a/../b\"\n",
+        ] {
+            let text = format!("name = \"a\"\n[services.x]\nimage = \"i\"\n{bad}");
+            assert!(plan_of(&text, &lk).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn routes_share_a_host_by_path_and_default_to_the_service_port() {
+        let p = plan_of(
+            "name = \"shop\"\n\
+             [services.web]\nimage = \"w\"\ndomain = \"shop.example.com\"\nport = 3002\n\
+             [services.api]\nimage = \"a\"\nport = 3001\n\
+             [[services.api.routes]]\nhost = \"shop.example.com\"\npath = \"/api/\"\nstrip_prefix = true\n\
+             [[services.api.routes]]\nhost = \"metrics.example.com\"\nport = 9100\n",
+            &|_| None,
+        )
+        .unwrap();
+        let api = p.services.iter().find(|s| s.key == "api").unwrap();
+        assert!(!api.spec.is_internal());
+        let claims = api.spec.claims();
+        assert_eq!(claims.len(), 2);
+        assert_eq!(
+            (
+                claims[0].host.as_str(),
+                claims[0].prefix.as_str(),
+                claims[0].port,
+                claims[0].strip_prefix
+            ),
+            ("shop.example.com", "/api", 3001, true)
         );
-        assert!(e.is_err(), "routes are not supported yet");
+        assert_eq!((claims[1].prefix.as_str(), claims[1].port), ("/", 9100));
+        let web = p.services.iter().find(|s| s.key == "web").unwrap();
+        assert_eq!(web.spec.claims()[0].prefix, "/");
+        // A preview moves every route host under the label.
+        let pv = p.into_preview("pr-7", 3600).unwrap();
+        let api = pv.services.iter().find(|s| s.key == "api").unwrap();
+        assert_eq!(api.spec.routes[0].host, "pr-7.shop.example.com");
     }
 
     #[test]
