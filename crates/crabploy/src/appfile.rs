@@ -522,10 +522,12 @@ fn plan_service(
             *a = ex(a)?;
         }
     }
-    // `./path:/target` ships files; anything else is a named volume
+    // `./path:/target` ships files; anything else is a named volume. Variables are expanded
+    // first, so `${DATA_DIR:-data}:/data` works.
+    let vols: Vec<String> = sf.volumes.iter().map(|v| ex(v)).collect::<Result<_, _>>()?;
     let mut volumes = Vec::new();
     let mut files: Vec<FileMount> = Vec::new();
-    for v in &sf.volumes {
+    for v in &vols {
         match v.split_once(':') {
             Some((src, rest)) if src.starts_with("./") || src.starts_with("../") => {
                 let target = rest

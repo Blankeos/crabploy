@@ -125,3 +125,20 @@ fn empty_string_arguments_are_allowed_in_command() {
     let plan = file.plan(Path::new("."), &|_| None).unwrap();
     assert_eq!(plan.services[0].spec.command.as_ref().unwrap()[2], "");
 }
+
+#[test]
+fn variables_in_volume_strings_are_expanded_before_they_are_read() {
+    let file: AppFile = toml::from_str(
+        "name = \"t\"\nimage = \"twenty\"\n\
+         volumes = [\"server-data:/app/${STORAGE_PATH:-.local-storage}\", \"${VOL:-pgdata}:/var/lib/postgresql/data\"]\n",
+    )
+    .unwrap();
+    let plan = file.plan(Path::new("."), &|_| None).unwrap();
+    assert_eq!(
+        plan.services[0].spec.volumes,
+        vec![
+            "server-data:/app/.local-storage".to_string(),
+            "pgdata:/var/lib/postgresql/data".to_string()
+        ]
+    );
+}
