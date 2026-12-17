@@ -108,6 +108,9 @@ Order: (1) slice 1 engine end to end, (2) `crabploy.toml` expressive enough for 
 | **N9** | 🧑 **Real Let's Encrypt certificate for a generated name.** On a public VPS: install with `--host auto`, deploy an app with `domain = "auto"`, and check that `https://deploy.<ip>.sslip.io` and the app's name get valid certificates. Also read sslip.io's own page (the fetch only returned a redirect) and check Let's Encrypt IP-address certificates as an alternative. | ADR 0023: nothing about real issuance for these names is verified yet, and they share one rate limit with all of the provider's users. This is the quickest test on a bare VPS with no domain. |
 | **N8** | 🦀 **CI: also run the Pebble and installer tests.** CI already runs the Docker tests on GitHub's Linux; the Pebble test needs the `ghcr.io/letsencrypt/pebble` image and port 5002. | Keep the TLS path from rotting. |
 
+## 💾 Backups and rebuild (after milestone 1)
+Built: see [backups-status.md](backups-status.md) for what was run and the real-server checklist. Needs from the owner: a bucket on R2 and, for the full test, a second VPS (steps 1 to 4 of that checklist).
+
 ## 🧑 What is needed from the owner, and when
 - **Before P1 (closes F1 proof 1):** a public machine (a cheap VPS is fine) and a DNS name pointing to it.
 - **Before S1.16 / S1.17:** the VPS to install on and the API hostname (the installers and the whole flow already work on a Debian VM here; what is missing is a public machine with real DNS and a real certificate).
