@@ -73,6 +73,9 @@ crabploy login [OPTIONS] <URL>
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
 - `--code <CODE>`: The one-time setup code the server installer printed: creates the first admin. Environment: `CRABPLOY_SETUP_CODE`.
 - `--token <TOKEN>`: An API key (made with `crabploy key add`, for CI) instead of a password. Environment: `CRABPLOY_TOKEN`.
+- `--password`: Use a username and password even when the server has Google sign-in.
+- `--google`: Sign in with Google (the default in a terminal when the server has it): prints a link and a code to open on any device, then waits.
+- `--no-browser`: With Google sign-in: do not try to open a browser, only print the link.
 
 #### logout
 
@@ -416,7 +419,7 @@ Manage accounts (admin only, except changing your own password).
 crabploy user [OPTIONS] <COMMAND>
 ```
 
-**Subcommands:** [`ls`](#user-ls), [`add`](#user-add), [`rm`](#user-rm), [`set-role`](#user-set-role), [`transfer-owner`](#user-transfer-owner), [`passwd`](#user-passwd)
+**Subcommands:** [`ls`](#user-ls), [`add`](#user-add), [`email`](#user-email), [`rm`](#user-rm), [`set-role`](#user-set-role), [`transfer-owner`](#user-transfer-owner), [`passwd`](#user-passwd)
 
 ##### user ls
 
@@ -436,12 +439,28 @@ crabploy user add [OPTIONS] <NAME>
 
 **Arguments**
 
-- `<NAME>`: The new account's username.
+- `<NAME>`: The new account's username, or an email address to invite someone who signs in with Google (no password; the username is made from the part before the @).
 
 **Options**
 
 - `--role <ROLE>`: developer (default) or admin. `member` is the old name of developer. The Owner role is handed over with `user transfer-owner`, never given to a new account. Default: `developer`.
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
+- `--email <EMAIL>`: The email a Google sign-in must match to link this account.
+- `--no-password`: No password: the account signs in with Google only (needs an email).
+
+##### user email
+
+Set the email that links an account to Google sign-in (yours, or one you manage). Without EMAIL it is cleared.
+
+```sh
+crabploy user email [OPTIONS] <NAME> \
+  [EMAIL]
+```
+
+**Arguments**
+
+- `<NAME>`.
+- `[EMAIL]`.
 
 ##### user rm
 
