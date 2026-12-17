@@ -4,6 +4,8 @@ A design for the optional web dashboard in [ADR 0024](../adr/0024-optional-web-d
 
 The clickable prototype lives in [`dashboard-prototype/`](dashboard-prototype/). It is plain HTML, CSS and vanilla JS with fake data, no build step: open `index.html` or serve the folder with any static server. A small dark pill in the corner switches the role (Owner, Admin, Developer) and the theme; it is not part of the product.
 
+🎨 **Design canvas (doop):** https://doop.design/c/xqri8q8WUN. The same screens as design frames on a token-based component system (StatusDot, Chip, Button, Banner, Tab, AppRow, DeployRow, EnvRow, LogLine, ListRow, BottomNav, TopBar, SideItem and more): sign in, apps (light and dark), app detail (light and dark), live logs (dark), env, previews, activity, people and access, server, the destroy confirm sheet, and a 1280px desktop split view. The light and dark themes are the canvas's tokens, so a token change restyles every frame.
+
 ## 🧭 Navigation
 
 - **Phone (first):** a bottom bar with four tabs: Apps, Activity, People, Server. Apps carries a red count when something needs you. Inside an app, tabs: Overview, Logs, Env, Previews. Destructive or disruptive actions open a bottom sheet to confirm.
