@@ -120,22 +120,31 @@ header a > img[alt="Crabploy"] + span {
 .prose .fp-quote blockquote::before, .prose .fp-quote blockquote::after { content: none; }
 .prose .fp-quote figcaption { text-align: left; margin-top: 0.5rem; font-size: 0.86rem; color: var(--muted-foreground, #666); }
 
-/* Comparison page: each row is a small card that stacks on a phone instead of a wide table */
-.prose .cmp-list { display: grid; gap: 0.7rem; margin: 1.1rem 0 1.6rem; }
-.prose .cmp-row { border: 1.5px solid var(--border); border-radius: 14px; padding: 0.7rem 0.9rem 0.8rem; }
-.prose .cmp-row h4 { margin: 0 0 0.45rem; font-size: 1.02rem; }
-.prose .cmp-cols { display: grid; gap: 0.5rem; grid-template-columns: 1fr; }
-@media (min-width: 820px) { .prose .cmp-cols--3 { grid-template-columns: repeat(3, 1fr); } .prose .cmp-cols--2 { grid-template-columns: 1fr 1fr; } .prose .cmp-cols--4 { grid-template-columns: repeat(4, 1fr); } .prose .cmp-cols { gap: 0.8rem; } }
-.prose .cmp-cell { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.93rem; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
-.prose .cmp-who { display: flex; align-items: center; gap: 0.45rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground, #666); }
-/* Tool logos on the compare page: one size, one alignment for every tool. Single-colour marks are masks so they follow the text colour; Kamal keeps its own blue. */
-.prose .cmp-logo { display: inline-block; flex: none; height: 1.15rem; aspect-ratio: var(--ar, 1); vertical-align: -0.2em; margin: 0; background: currentColor; color: var(--foreground, inherit); -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
-.prose h2 .cmp-logo { height: 1.1em; margin-right: 0.4rem; vertical-align: -0.12em; }
+/* Comparison page: flat rows (hairline dividers, no boxes). Every tool uses the same hanging lockup: the logo sits in its own column and the text block (name, then description lines) stays in the second column, so wrapped lines never flow under the logo. */
+.prose .cmp-list { margin: 1rem 0 1.8rem; --cl: 2.6rem; --ch: 2rem; }
+.prose .cmp-row { padding: 1.05rem 0 1.15rem; }
+.prose .cmp-row:first-child { padding-top: 0.4rem; }
+.prose .cmp-row + .cmp-row { border-top: 1px solid var(--border); }
+.prose .cmp-row h4 { margin: 0 0 0.7rem; font-size: 1.1rem; line-height: 1.3; font-weight: 650; letter-spacing: -0.005em; }
+.prose .cmp-cols { display: grid; gap: 0.95rem; grid-template-columns: 1fr; }
+@media (min-width: 820px) { .prose .cmp-cols--3 { grid-template-columns: repeat(3, 1fr); } .prose .cmp-cols--2 { grid-template-columns: 1fr 1fr; } .prose .cmp-cols--4 { grid-template-columns: repeat(4, 1fr); } .prose .cmp-cols { gap: 1.3rem; } .prose .cmp-list:has(.cmp-cols--4) { --cl: 2.1rem; --ch: 1.7rem; } }
+.prose .cmp-cell { display: grid; grid-template-columns: var(--cl) minmax(0, 1fr); column-gap: 0.7rem; align-items: start; font-size: 0.95rem; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+.prose .cmp-name { grid-column: 2; grid-row: 1; font-size: 0.98rem; font-weight: 700; line-height: 1.3; color: var(--foreground, inherit); }
+.prose .cmp-desc { grid-column: 2; grid-row: 2; margin-top: 0.12rem; color: var(--foreground, inherit); }
+.prose .cmp-cell > .cmp-logo { grid-column: 1; grid-row: 1 / span 2; align-self: start; justify-self: center; }
+/* Tool logos on the compare page: one box, one alignment for every tool. Single-colour marks are masks so they follow the text colour; Kamal keeps its own blue. */
+.prose .cmp-logo { display: block; flex: none; width: var(--cl, 2.6rem); height: var(--ch, 2rem); margin: 0; background: currentColor; color: var(--foreground, inherit); -webkit-mask: var(--logo) left top / contain no-repeat; mask: var(--logo) left top / contain no-repeat; }
 .prose .cmp-logo--dokploy { --logo: url("/static/logos/dokploy.svg"); --ar: 1.094; }
 .prose .cmp-logo--haloy { --logo: url("/static/logos/haloy.svg"); --ar: 1.395; }
 .prose .cmp-logo--crabploy { --logo: url("/static/logos/crabploy.svg"); --ar: 1.625; background: var(--gd-accent); }
-.prose .cmp-logo--kamal { background: url("/static/logos/kamal.svg") center / contain no-repeat; -webkit-mask: none; mask: none; --ar: 1; border-radius: 3px; }
-.prose .cmp-cell--us .cmp-who { color: var(--gd-accent); }
+.prose .cmp-logo--kamal { background: url("/static/logos/kamal.svg") left top / contain no-repeat; -webkit-mask: none; mask: none; --ar: 1; border-radius: 6px; }
+.prose .cmp-cell--us .cmp-name { color: var(--gd-accent); }
+:is(.dark, [data-theme="dark"]) .prose .cmp-cell--us .cmp-name { color: #ff8a6c; }
+:is(.dark, [data-theme="dark"]) .prose .cmp-cell--us .cmp-logo--crabploy { background: #ff8a6c; }
+/* Section headings that start with a tool: the logo hangs in the left column beside the title and the one-line subtitle under it (the subtitle is a separate paragraph so the heading text, its anchor and the page outline stay clean). */
+.prose h2:has(> .cmp-logo) { position: relative; padding-left: 3.7rem; margin-bottom: 0.25rem; line-height: 1.2; }
+.prose h2 > .cmp-logo { position: absolute; left: 0; top: 0.2rem; width: 3rem; height: 2.7rem; }
+.prose h2:has(> .cmp-logo) + .cmp-sub { margin: 0 0 1.1rem; padding-left: 3.7rem; font-size: 0.95rem; line-height: 1.4; color: var(--muted-foreground, #666); }
 /* The compare page uses no vertical bars: notes and quotes stay plain. */
 .prose:has(.cmp-list) :is(blockquote, .markdown-alert) { border: 0; border-left: 0; background: none; padding: 0.1rem 0; margin: 1rem 0; border-radius: 0; }
 .prose:has(.cmp-list) .markdown-alert-title { font-size: 0.74rem; letter-spacing: 0.08em; color: var(--muted-foreground, #666); }
@@ -161,7 +170,7 @@ header a > img[alt="Crabploy"] + span {
 .prose .ev-pc li { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr); column-gap: 0.4rem; margin: 0.25rem 0; font-size: 0.95rem; line-height: 1.5; }
 .prose .ev-pc li::before { content: none; }
 .prose .ev-pc li .ev-dim { display: block; opacity: 0.7; font-size: 0.9em; }
-.prose .ev-pc li .cmp-logo { height: 1em; margin: 0 0.25rem 0 0.1rem; vertical-align: -0.12em; }
+.prose .ev-pc li .cmp-logo { display: inline-block; width: auto; height: 1em; aspect-ratio: var(--ar, 1); margin: 0 0.25rem 0 0.1rem; vertical-align: -0.12em; }
 .prose .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 @media (min-width: 820px) {
   .prose .ev-head { grid-template-columns: 1.6rem minmax(0, 1fr) auto; grid-template-areas: "n title chip"; column-gap: 0.8rem; }
