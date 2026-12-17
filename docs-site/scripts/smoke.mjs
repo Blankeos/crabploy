@@ -92,16 +92,26 @@ if (!pw) {
     await page.locator("body").evaluate(() => window.scrollTo(0, 0))
     const stageEl = page.locator(stage).first()
     await stageEl.scrollIntoViewIfNeeded({ timeout: 8000 }).catch(() => {})
-    await page.waitForTimeout(500)
+    await page.waitForFunction(() => document.querySelectorAll("[data-dot]").length >= 3, null, { timeout: 8000 }).catch(() => {})
     const before = await state()
     if (before.n < 3) return fail(`${label}: found only ${before.n} slideshow step buttons`)
     const target = before.active === 2 ? 3 : 2
-    await page.evaluate((i) => {
-      const dots = [...document.querySelectorAll('[data-dot]')]
-      dots[i].click()
-    }, target)
-    await page.waitForTimeout(600)
-    const after = await state()
+    // click, then wait (bounded) for the slideshow to show that step; a page whose script does
+    // not run never gets there, which is what this check is for
+    const deadline = Date.now() + 5000
+    let after = before
+    while (Date.now() < deadline) {
+      await page.evaluate((i) => {
+        const dots = [...document.querySelectorAll('[data-dot]')]
+        dots[i].click()
+      }, target)
+      await page.waitForFunction((t) => {
+        const dots = [...document.querySelectorAll('[data-dot]')]
+        return dots[t] && (dots[t].getAttribute("aria-selected") === "true" || dots[t].getAttribute("aria-current") === "step" || dots[t].classList.contains("is-active") || dots[t].dataset.active === "true")
+      }, target, { timeout: 1000 }).catch(() => {})
+      after = await state()
+      if (after.active === target) break
+    }
     if (after.active !== target) fail(`${label}: clicking step ${target + 1} did not change the slideshow (active ${before.active} -> ${after.active})`)
     else console.log(`${label}: slideshow reacts to a click (step ${before.active + 1} -> ${after.active + 1})`)
   }
@@ -109,14 +119,12 @@ if (!pw) {
     const btn = page.locator("button[aria-label*='Copy' i], button:has-text('Copy')").first()
     await btn.scrollIntoViewIfNeeded({ timeout: 8000 }).catch(() => {})
     await btn.click({ timeout: 8000 }).catch((e) => fail(`${label}: could not click a copy button (${String(e).slice(0, 80)})`))
-    await page.waitForTimeout(250)
-    const text = await page.evaluate(() => document.body.innerText)
-    if (!/Copied/i.test(text)) fail(`${label}: no "Copied" state after clicking a copy button`)
+    const copied = await page.waitForFunction(() => /Copied/i.test(document.body.innerText), null, { timeout: 2000 }).then(() => true, () => false)
+    if (!copied) fail(`${label}: no "Copied" state after clicking a copy button`)
     else console.log(`${label}: copy button shows Copied`)
   }
   try {
-    await page.goto(base + "/", { waitUntil: "load" })
-    await page.waitForTimeout(800)
+    await page.goto(base + "/", { waitUntil: "networkidle" })
     await slideshowReacts("first load")
     await copyWorks("first load")
     // move to other pages with the site's own links (no reload) and back
@@ -133,19 +141,18 @@ if (!pw) {
       }, href)
       if (!ok) return fail(`${label}: no link to ${href} found`)
       await page.waitForURL((u) => u.pathname.replace(/\/$/, "") === href.replace(/\/$/, ""), { timeout: 8000 }).catch(() => fail(`${label}: client-side navigation to ${href} did not happen`))
-      await page.waitForTimeout(900)
+      // a full reload (the bug this guards against) would happen while requests are still going
+      await page.waitForLoadState("networkidle").catch(() => {})
       if (!(await page.evaluate(() => window.__marker === 1))) fail(`${label}: the page reloaded instead of navigating inside the app`)
     }
     await nav("/introduction", "to /introduction")
     await nav("/install", "to /install")
     await nav("/templates", "to /templates")
     await nav("/", "back to /")
-    await page.waitForTimeout(800)
     await slideshowReacts("after navigating away and back")
     await copyWorks("after navigating away and back")
     // a second visit with a warm cache
-    await page.reload({ waitUntil: "load" })
-    await page.waitForTimeout(800)
+    await page.reload({ waitUntil: "networkidle" })
     await slideshowReacts("second visit (warm cache)")
   } catch (e) {
     fail("browser check crashed: " + String(e).slice(0, 200))

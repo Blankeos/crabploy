@@ -81,7 +81,9 @@ async function run(kind) {
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)))
   try {
     await page.goto(base, { waitUntil: "networkidle" })
-    await page.waitForTimeout(900)
+    await page.waitForFunction(() => document.querySelectorAll("[data-dot]").length >= 3, null, { timeout: 8000 })
+    // two animation frames: the page has laid out and painted after a change
+    const settled = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
     // 1. the idle terminal shows its prompt
     {
@@ -89,7 +91,7 @@ async function run(kind) {
       if (s.followed && s.inBox < 1) fail(`${label}: the idle terminal shows nothing (its prompt row is scrolled out of the box)`)
       else ok(`${label}: the idle terminal shows its prompt`)
       await page.setViewportSize({ width: 390, height: 700 })
-      await page.waitForTimeout(250)
+      await settled()
       const s2 = await state(page)
       if (s2.followed && s2.inBox < 1) fail(`${label}: a resize leaves the idle terminal empty`)
       else ok(`${label}: a resize keeps the idle terminal's prompt`)
@@ -98,13 +100,14 @@ async function run(kind) {
 
     // 2. scrolling past the show, with the window resizing like a phone's address bar
     await page.evaluate(() => window.scrollTo(0, document.querySelector("#how-it-works").offsetTop - 500))
-    await page.waitForTimeout(600)
+    await settled()
     let empty = 0, flat = 0, looks = 0, inView = 0
     const steps = quick ? 60 : 90
     for (let i = 0; i < steps; i++) {
       const down = (i % 40) < 20
       await page.evaluate((d) => window.scrollBy(0, d), down ? 34 : -34)
       if (i % 6 === 3) await page.setViewportSize({ width: 390, height: i % 12 === 3 ? 664 : 750 })
+      // the sampling rhythm of a scroll gesture: on purpose, not a wait for something
       await page.waitForTimeout(110)
       const s = await state(page)
       if (!(s.stageTop < s.vh - 80 && s.stageTop + s.stageH > 80)) continue
