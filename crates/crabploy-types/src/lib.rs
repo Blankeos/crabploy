@@ -181,6 +181,10 @@ pub struct AppSpec {
     /// `running`: the container stays up for a few seconds (for a service that only speaks UDP).
     #[serde(default = "default_health")]
     pub health: String,
+    /// How long a new version may take to become healthy, in seconds, when that is longer than
+    /// the server's default (60s). For apps with a slow first start (database migrations).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_timeout: Option<u64>,
     #[serde(default)]
     pub protected: bool,
     /// Replace the image's command (argv, no shell).

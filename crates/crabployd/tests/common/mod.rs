@@ -374,6 +374,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         command: None,
         entrypoint: None,
         user: None,
+        health_timeout: None,
         volumes: Vec::new(),
         strategy: Default::default(),
         group: String::new(),

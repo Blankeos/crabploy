@@ -43,6 +43,7 @@ Details, the exact line each deploy prints and the tags it pushes: [Where builds
 | --- | --- |
 | `[build]` | For the rare cases, instead of `build = "..."`: `context` (folder, default `.`), `dockerfile` (inside it, default `Dockerfile`) and `args` (build arguments, `${VAR}` filled in from the environment). |
 | `health` | A path that returns 2xx (default `/up`), `tcp` (the port accepts connections) or `running` (the container stays up for a few seconds; a service that only speaks UDP). |
+| `health_timeout` | Seconds a new version may take to become healthy, when longer than the server's default (60). For apps with a slow first start, such as database migrations. |
 | `publish` | Raw TCP and UDP ports to open on the server, like `["8890", "8809/udp"]`. For [game servers and relays](/game-servers). The service uses `recreate` and checks `tcp` unless told otherwise. |
 | `env`, `forward` | Values and forwarded names, see [Environment](#-environment) below. |
 | `volumes` | `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship files from next to the file. |
@@ -150,3 +151,4 @@ Old files keep working: each old key prints one warning with the exact replaceme
 
 > [!NOTE]
 > ✅ Tested with real containers: single services, volumes, shipped files, `tcp` health, `${VAR}`, multi-service apps (an app with Postgres and Redis, an app with Postgres and ClickHouse), `build = "Dockerfile.prod"`, and `build` + `image` pushed to a registry and pulled by the server. 🟡 Routes with a different port per route on a real multi-port app are not yet tested.
+| `health_timeout` | Seconds a new version may take to become healthy, when longer than the server's default (60). For apps with a slow first start, such as database migrations. |

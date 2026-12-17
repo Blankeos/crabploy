@@ -97,6 +97,9 @@ pub struct ServiceFile {
     /// Run the container as this user (`uid`, `uid:gid` or a name), like `docker run --user`.
     #[serde(default)]
     pub user: Option<String>,
+    /// Seconds a new version may take to become healthy, when longer than the server's default.
+    #[serde(default)]
+    pub health_timeout: Option<u64>,
     /// `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship a file or a
     /// directory from next to this crabploy.toml into the container.
     #[serde(default)]
@@ -190,6 +193,9 @@ pub struct AppFile {
     /// Run the container as this user (`uid`, `uid:gid` or a name), like `docker run --user`.
     #[serde(default)]
     pub user: Option<String>,
+    /// Seconds a new version may take to become healthy, when longer than the server's default.
+    #[serde(default)]
+    pub health_timeout: Option<u64>,
     /// Named volumes, `name:/path[:ro]` (or `./path:/path` to ship files).
     #[serde(default)]
     pub volumes: Vec<String>,
@@ -598,6 +604,7 @@ impl AppFile {
                     command: self.command.clone(),
                     entrypoint: self.entrypoint.clone(),
                     user: self.user.clone(),
+                    health_timeout: self.health_timeout,
                     volumes: self.volumes.clone(),
                     strategy: self.strategy,
                     publish: self.publish.clone(),
@@ -1107,6 +1114,7 @@ fn plan_service(
         command,
         entrypoint,
         user,
+        health_timeout: sf.health_timeout,
         strategy: sf
             .strategy
             .unwrap_or(if volumes.is_empty() && ports.is_empty() {
@@ -1479,6 +1487,15 @@ mod tests {
             p.services[0].spec.user, None,
             "unset means the image's own user"
         );
+    }
+
+    #[test]
+    fn health_timeout_reaches_the_service() {
+        let p = plan_of("name = \"a\"\nimage = \"x\"\nhealth_timeout = 300", &|_| {
+            None
+        })
+        .unwrap();
+        assert_eq!(p.services[0].spec.health_timeout, Some(300));
     }
 
     #[test]

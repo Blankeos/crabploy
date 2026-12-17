@@ -603,8 +603,8 @@ async fn attempt(
     emit(tx, Event::new("start", "ok"));
 
     // 3. wait until it answers the health check (2 consecutive 2xx), or give up
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_secs(state.cfg.health_deadline_secs);
+    let health_secs = health_deadline(state, spec);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(health_secs);
     let interval = Duration::from_millis(state.cfg.health_interval_ms);
     let mut ok_in_a_row = 0u32;
     // `health = "running"` has nothing to ask the service: it passes when the container has
@@ -676,7 +676,7 @@ async fn attempt(
                 } else {
                     format!("2xx on {}", spec.health)
                 },
-                state.cfg.health_deadline_secs
+                health_secs
             );
             return Err(unhealthy(state, &cid, &why, spec).await);
         }
@@ -1126,6 +1126,15 @@ fn mark_app(state: &State, app: &AppRow, ip: std::net::IpAddr, down: bool) -> us
         .sum()
 }
 
+/// How long a service may take to become healthy: the server's default, or the service's own
+/// `health_timeout` when that is longer.
+fn health_deadline(state: &State, spec: &AppSpec) -> u64 {
+    spec.health_timeout
+        .map_or(state.cfg.health_deadline_secs, |t| {
+            t.max(state.cfg.health_deadline_secs)
+        })
+}
+
 /// In the background: wait until the container answers its health check at `addr`, make sure
 /// it still is the same running container with the same address, then send traffic to it again.
 /// Until then its routes answer "restarting". Gives up (routes stay down) after the health
@@ -1135,7 +1144,7 @@ fn confirm_up(state: &Arc<State>, app: &AppRow, container: &str, addr: SocketAdd
     tokio::spawn(async move {
         let net = network_name(&app.spec.group);
         let deadline =
-            tokio::time::Instant::now() + Duration::from_secs(state.cfg.health_deadline_secs);
+            tokio::time::Instant::now() + Duration::from_secs(health_deadline(&state, &app.spec));
         loop {
             let healthy = match app.spec.health.as_str() {
                 // a service that only says "I am running" (UDP): running is the check
