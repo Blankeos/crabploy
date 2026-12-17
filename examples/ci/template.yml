@@ -1,0 +1,50 @@
+# Deploy a template from a folder in this repository (a folder with a crabploy.toml, and usually a
+# vars.toml and files/), by hand from the Actions tab. Copy to .github/workflows/template.yml.
+#
+# The server is installed once, beforehand; this workflow installs only the `crabploy` client.
+# Repository secrets: CRABPLOY_SERVER and CRABPLOY_TOKEN (an API key from `crabploy key add`).
+#
+# Secrets a template generates (database passwords and so on) are created by `crabploy env init`
+# on the machine where it runs. A fresh runner would make new ones every time, which would change
+# a database password on the second run. So: run `env init` once on your own machine, store each
+# generated value as a repository secret, and pass them in `env:` below. The names a template
+# needs are in its crabploy.toml `[env]` and in `vars.toml`.
+name: deploy-template
+
+on:
+  workflow_dispatch:
+    inputs:
+      template:
+        description: "Template folder, e.g. templates/directus"
+        required: true
+      domain:
+        description: "Domain for the app, e.g. cms.example.com"
+        required: true
+
+concurrency:
+  group: template-${{ inputs.template }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+
+      - name: Check, then deploy
+        working-directory: ${{ inputs.template }}
+        run: |
+          crabploy deploy --dry-run   # prints the variable names it would send, never their values
+          crabploy deploy --yes
+        env:
+          DOMAIN: ${{ inputs.domain }}
+          # DB_PASSWORD: ${{ secrets.DB_PASSWORD }}   # one line per secret the template needs

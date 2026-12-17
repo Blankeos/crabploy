@@ -1,46 +1,129 @@
-# Deploys a preview for every pull request and removes it when the pull request closes.
-# Copy to .github/workflows/preview.yml in the app's repository.
+# A preview for every pull request: its own copy of the app on its own host (pr-<number>.<domain>),
+# with the link posted on the pull request and updated on every push, and removed when the pull
+# request closes. Copy to .github/workflows/preview.yml in the app's repository.
 #
-# Needs two repository secrets: CRABPLOY_SERVER (the server URL, https://deploy.example.com)
-# and CRABPLOY_TOKEN (an API key created on the server). Previews also expire on their own after
-# the lifetime below, so a missed "closed" event only costs RAM until then.
+# Before the first run:
+#   1. The Crabploy server is installed once, beforehand. This workflow installs only the
+#      `crabploy` client on the runner.
+#   2. Make an API key and store repository secrets CRABPLOY_SERVER and CRABPLOY_TOKEN:
+#        crabploy key add --label github-preview --expires 90d
+#   3. crabploy.toml names the image without a tag (image = "ghcr.io/<owner>/<repo>") and a
+#      `domain`; the preview host is the label in front of it: pr-12.<domain>. Point a wildcard
+#      DNS record (*.<domain>) at the server, or use domain = "auto" for a generated name.
+#   4. Set APP below to the `name` in crabploy.toml.
+#
+# Previews also expire on their own (--ttl), so a missed "closed" event costs RAM only until then.
+# Pull requests from forks get no secrets from GitHub, so they are skipped on purpose.
 name: preview
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
 
+# one run per pull request; a newer push replaces a running deploy of the same PR
 concurrency:
   group: preview-${{ github.event.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
-  CRABPLOY_SERVER: ${{ secrets.CRABPLOY_SERVER }}
-  CRABPLOY_TOKEN: ${{ secrets.CRABPLOY_TOKEN }}
+  APP: myapp # the `name` in crabploy.toml
   LABEL: pr-${{ github.event.number }}
+  IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
   deploy:
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push the image
+      pull-requests: write # post and update the comment
     steps:
-      - uses: actions/checkout@v4
-      # Build and push the image for this commit with your usual steps, tagged with the commit.
-      - name: Install the crabploy client
-        run: curl -fsSL "$CRABPLOY_INSTALL_URL/install-client.sh" | sh
-        env:
-          CRABPLOY_INSTALL_URL: ${{ vars.CRABPLOY_INSTALL_URL }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.LABEL }}-${{ github.event.pull_request.head.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Installs the crabploy client (not the server) and checks the key works.
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+
       - name: Deploy the preview
-        run: crabploy deploy --preview "$LABEL" --ttl 7d --tag "${{ github.sha }}" --yes
+        id: deploy
+        run: |
+          if ! out="$(crabploy deploy --preview "$LABEL" --ttl 7d --yes --json \
+                --tag "$LABEL-${{ github.event.pull_request.head.sha }}" 2>&1)"; then
+            printf '%s\n' "$out"
+            exit 1
+          fi
+          # the last line is the result: {"ok":true,"app":...,"url":"https://pr-12.example.com"}
+          url="$(printf '%s\n' "$out" | tail -n 1 | jq -r '.url // empty')"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+        env:
+          CRABPLOY_REGISTRY_USER: ${{ github.actor }}
+          CRABPLOY_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Post or update the link on the pull request
+        run: |
+          marker='<!-- crabploy-preview -->'
+          body="$marker"$'\n'"**Preview:** ${{ steps.deploy.outputs.url }}"$'\n\n'"Commit \`${{ github.event.pull_request.head.sha }}\`. It is removed when this pull request closes."
+          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+                --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -f body="$body" > /dev/null
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ github.event.number }}
 
   cleanup:
-    if: github.event.action == 'closed'
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Install the crabploy client
-        run: curl -fsSL "$CRABPLOY_INSTALL_URL/install-client.sh" | sh
-        env:
-          CRABPLOY_INSTALL_URL: ${{ vars.CRABPLOY_INSTALL_URL }}
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+
       - name: Remove the preview now (it would expire on its own anyway)
-        run: crabploy destroy "$(grep -m1 '^name' crabploy.toml | cut -d'"' -f2)" --preview "$LABEL" --yes
+        run: crabploy destroy "$APP" --preview "$LABEL" --yes
+
+      - name: Mark the comment as removed
+        run: |
+          marker='<!-- crabploy-preview -->'
+          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+                --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" \
+              -f body="$marker"$'\n'"**Preview removed** (this pull request is closed)." > /dev/null
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ github.event.number }}

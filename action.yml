@@ -1,0 +1,175 @@
+name: "Crabploy"
+description: >-
+  Install the crabploy client CLI on the runner and point it at your Crabploy server. The server
+  (crabployd) is installed once beforehand; this action never installs or changes it.
+author: "Blankeos"
+branding:
+  icon: "upload-cloud"
+  color: "orange"
+
+inputs:
+  version:
+    description: >-
+      Which crabploy release to install: "latest", or a tag such as "v0.2.0" (the leading v is
+      optional). Pin it for repeatable builds. Ignored when binary-path is set.
+    required: false
+    default: "latest"
+  binary-path:
+    description: >-
+      Use this already-built crabploy binary instead of downloading a release. For testing a
+      build of crabploy itself; nothing is downloaded or checked.
+    required: false
+    default: ""
+  server:
+    description: >-
+      The Crabploy server, a host such as deploy.example.com or a full URL. Exported to later
+      steps as CRABPLOY_SERVER. Usually secrets.CRABPLOY_SERVER.
+    required: false
+    default: ""
+  token:
+    description: >-
+      An API key made with `crabploy key add` (usually secrets.CRABPLOY_TOKEN). It is masked in
+      the logs and exported to later steps as CRABPLOY_TOKEN. No login step is needed.
+    required: false
+    default: ""
+  verify:
+    description: >-
+      When server and token are set, call the server once (`crabploy whoami`) so a wrong secret
+      fails here with a clear message instead of in the middle of a deploy.
+    required: false
+    default: "true"
+  repository:
+    description: "Where the crabploy releases are downloaded from (owner/name). Change it for a fork."
+    required: false
+    default: "Blankeos/crabploy"
+  github-token:
+    description: >-
+      A token that can read the releases of `repository`. Needed only while that repository is
+      private; leave empty when it is public.
+    required: false
+    default: ""
+  run:
+    description: "Optional shell commands to run once crabploy is ready (bash)."
+    required: false
+    default: ""
+
+outputs:
+  version:
+    description: "The installed crabploy version (the output of `crabploy --version`)."
+    value: ${{ steps.install.outputs.version }}
+  path:
+    description: "The directory that holds the crabploy binary (it is also added to PATH)."
+    value: ${{ steps.install.outputs.path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install crabploy
+      id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BINARY_PATH: ${{ inputs.binary-path }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        bin_dir="${RUNNER_TEMP:-/tmp}/crabploy-bin"
+        mkdir -p "$bin_dir"
+
+        if [ -n "$INPUT_BINARY_PATH" ]; then
+          [ -f "$INPUT_BINARY_PATH" ] || { echo "::error::binary-path $INPUT_BINARY_PATH does not exist"; exit 1; }
+          install -m 0755 "$INPUT_BINARY_PATH" "$bin_dir/crabploy"
+        else
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)          target="x86_64-unknown-linux-musl" ;;
+            Linux-aarch64|Linux-arm64) target="aarch64-unknown-linux-musl" ;;
+            Darwin-arm64)          target="aarch64-apple-darwin" ;;
+            Darwin-x86_64)         target="x86_64-apple-darwin" ;;
+            *) echo "::error::no crabploy release for $(uname -s) $(uname -m)"; exit 1 ;;
+          esac
+          asset="crabploy-$target.tar.gz"
+          version="$INPUT_VERSION"
+          case "$version" in latest|v*) ;; "") version=latest ;; *) version="v$version" ;; esac
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+
+          if [ -n "$INPUT_GITHUB_TOKEN" ] && command -v gh >/dev/null 2>&1; then
+            # the release assets of a private repository need an authenticated download
+            tag_arg=()
+            [ "$version" = latest ] || tag_arg=("$version")
+            GH_TOKEN="$INPUT_GITHUB_TOKEN" gh release download "${tag_arg[@]}" \
+              --repo "$INPUT_REPOSITORY" --pattern "$asset" --pattern "$asset.sha256" --dir "$work"
+          else
+            if [ "$version" = latest ]; then
+              base="https://github.com/$INPUT_REPOSITORY/releases/latest/download"
+            else
+              base="https://github.com/$INPUT_REPOSITORY/releases/download/$version"
+            fi
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/$asset.sha256" "$base/$asset.sha256"
+          fi
+
+          # the checksum file says "<sha256> *<name>"; refuse anything that does not match
+          expected="$(awk '{print $1; exit}' "$work/$asset.sha256")"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$work/$asset" | awk '{print $1}')"
+          else
+            actual="$(shasum -a 256 "$work/$asset" | awk '{print $1}')"
+          fi
+          if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+            echo "::error::checksum mismatch for $asset (expected $expected, got $actual); nothing was installed"
+            exit 1
+          fi
+          tar -xzf "$work/$asset" -C "$work"
+          found="$(find "$work" -type f -name crabploy -perm -u+x | head -n 1)"
+          [ -n "$found" ] || found="$(find "$work" -type f -name crabploy | head -n 1)"
+          [ -n "$found" ] || { echo "::error::the archive has no crabploy binary"; exit 1; }
+          install -m 0755 "$found" "$bin_dir/crabploy"
+        fi
+
+        echo "$bin_dir" >> "$GITHUB_PATH"
+        installed="$("$bin_dir/crabploy" --version)"
+        echo "version=$installed" >> "$GITHUB_OUTPUT"
+        echo "path=$bin_dir" >> "$GITHUB_OUTPUT"
+        echo "Installed $installed"
+
+    - name: Connect to the server
+      id: connect
+      shell: bash
+      env:
+        INPUT_SERVER: ${{ inputs.server }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_VERIFY: ${{ inputs.verify }}
+        BIN_DIR: ${{ steps.install.outputs.path }}
+      run: |
+        set -euo pipefail
+        if [ -z "$INPUT_SERVER" ] && [ -z "$INPUT_TOKEN" ]; then
+          exit 0
+        fi
+        # both go through the environment file, so a value with a line break would inject more
+        # variables: refuse it
+        for v in "$INPUT_SERVER" "$INPUT_TOKEN"; do
+          case "$v" in *$'\n'*|*$'\r'*) echo "::error::server and token must be one line"; exit 1 ;; esac
+        done
+        if [ -n "$INPUT_TOKEN" ]; then
+          echo "::add-mask::$INPUT_TOKEN"
+          echo "CRABPLOY_TOKEN=$INPUT_TOKEN" >> "$GITHUB_ENV"
+        fi
+        if [ -n "$INPUT_SERVER" ]; then
+          echo "CRABPLOY_SERVER=$INPUT_SERVER" >> "$GITHUB_ENV"
+        fi
+        if [ "$INPUT_VERIFY" = "true" ] && [ -n "$INPUT_SERVER" ] && [ -n "$INPUT_TOKEN" ]; then
+          if out="$(CRABPLOY_SERVER="$INPUT_SERVER" CRABPLOY_TOKEN="$INPUT_TOKEN" "$BIN_DIR/crabploy" whoami 2>&1)"; then
+            echo "$out"
+          else
+            echo "$out"
+            echo "::error::crabploy could not log in. Check the CRABPLOY_SERVER and CRABPLOY_TOKEN secrets (the key may be revoked or expired) and that the server is reachable from GitHub."
+            exit 1
+          fi
+        fi
+
+    - name: Run
+      if: ${{ inputs.run != '' }}
+      shell: bash
+      run: ${{ inputs.run }}
