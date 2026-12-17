@@ -1,0 +1,41 @@
+---
+title: Crabploy vs the rest
+description: Why Crabploy exists when Dokploy and Haloy already do deploys.
+---
+
+> [!NOTE]
+> The Crabploy column describes what is built today; items marked *planned* are not built. The Haloy column uses facts checked in its source code.
+
+Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, and saved about 1.2 to 1.5 GB of RAM on a 10 GB VPS with no problems. Crabploy exists to fix the gaps that were left.
+
+## 🆚 At a glance
+
+| | Dokploy | Haloy | Crabploy |
+| --- | --- | --- | --- |
+| Main interface | Web UI | CLI | CLI |
+| Built for agents | Not compared | Not compared | `--json` and no unskippable prompts |
+| Access control | Not compared | One API token per server (no roles, no audit log) | Login for people, API keys for CI |
+| Previews per PR | Not compared | Listed in its README, but no expiry logic found in its source | First-class, with automatic expiry |
+| Overview of apps across servers | Not compared | None found | Planned, after milestone 1 |
+| Language | Not compared | Go | Rust |
+
+> [!TIP]
+> Haloy's column comes from reading its source; "Not compared" means we haven't checked, so we don't claim anything. If you spot something out of date, [open an issue](https://github.com/blankeos/crabploy/issues).
+
+## 🤔 Why not just use Haloy?
+
+Haloy is good, and Crabploy is shaped by it. The gaps this project is meant to close:
+
+1. **All-or-nothing access.** One token per server means no read-only users and no record of who did what.
+2. **Awkward token rotation.** Changing the token is a manual step.
+3. **No cross-server overview.** There is no single answer to "what runs where?"
+4. **No previews that clean themselves up.**
+5. **Env vars listed by hand,** even when a schema file already names them.
+
+## 🤔 Why not just use Dokploy?
+
+Dokploy is friendly, and Crabploy wants that same feel. The difference is the interface: Crabploy is **CLI-first** with no UI to learn, so it is easy to script and easy for an agent to use. It also skips the extra features that heavy platforms add.
+
+## 🦀 Why Rust?
+
+It matches the author's other projects (like crabcode), makes small fast binaries, and keeps the daemon light on a small VPS. Crabploy is a **full replacement**, not a wrapper around another deploy tool.

@@ -1,0 +1,15 @@
+---
+title: Safe by default
+description: What Crabploy refuses to do unless you say so.
+---
+
+- 🔒 **Protected apps.** A database, or anything with `protected = true`, refuses `destroy` unless you pass `--force-protected`. Destroy also removes its volume, so the flag is the point of no return.
+- 🧪 **A failed deploy changes nothing.** The new version must pass its health check twice in a row before traffic moves. If it does not, the old version keeps serving and the command exits with code 4.
+- 💽 **Databases are not swapped.** Two copies cannot share one volume, so a database or any app with a volume stops the old copy first. A database whose definition and environment did not change is left alone on a redeploy.
+- 🎯 **Only what you name.** There is no plan/apply engine and nothing is removed because it is missing from a file. Things go away only with `destroy`.
+- 🔖 **Only previews expire.** Nothing that is not labeled as a preview is ever removed by `cleanup` or the timer, whatever its record says.
+- 🔑 **Secrets stay out of the way.** Values are sent only for the names you listed; `--dry-run` prints names and never values; the audit log holds no secrets; tokens and passwords are stored only as hashes.
+- 🧑‍⚖️ **Roles.** A member cannot destroy a real app, manage users or keys, or read the audit log.
+
+> [!NOTE]
+> ✅ All of the above was run in Linux with real Docker and the real binaries.

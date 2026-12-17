@@ -1,0 +1,55 @@
+---
+title: Login and API keys
+description: How people and CI sign in, and what each role may do.
+---
+
+## 👤 For people
+
+The first admin is created with the one-time setup code the server installer prints:
+
+```bash
+crabploy login https://deploy.example.com --code <setup-code>
+```
+
+After that, anyone you add signs in with a username and password:
+
+```bash
+crabploy user add dev --role member        # an admin runs this; it asks for the password
+crabploy login https://deploy.example.com --username dev
+crabploy whoami
+```
+
+Passwords are hashed with Argon2id. Failed logins are rate limited, and five failures lock an account for a while. Sessions last 30 days and extend whenever they are used. The token is kept in the macOS keychain when there is one, and otherwise in a file only you can read.
+
+A lost admin password is reset on the server itself: `crabployd reset-admin --username <name>`.
+
+## 🤖 For CI
+
+Create a key on the server side with an admin account. It is shown once:
+
+```bash
+crabploy key add --label github-ci --expires 90d
+crabploy key revoke <id>        # its next call fails
+```
+
+CI passes it in the environment, with no login step:
+
+```bash
+CRABPLOY_SERVER=https://deploy.example.com CRABPLOY_TOKEN=<key> crabploy deploy
+```
+
+All of these, passwords, sessions and keys, are the same kind of token on the server, which stores only a hash.
+
+## 🛡️ Roles
+
+| | admin | member |
+| --- | --- | --- |
+| deploy, rollback, status, logs | ✅ | ✅ |
+| destroy a preview | ✅ | ✅ |
+| destroy a real app | ✅ | ❌ |
+| manage users, keys, read the audit log | ✅ | ❌ |
+
+Every write is recorded in an audit log: `crabploy audit --since 1h`. Secrets never appear in it.
+
+> [!NOTE]
+> ✅ Tested through the real binaries, including login from a second machine and a revoked key failing on its next call. 🟡 Not yet tested on a public server. A browser-based login (device code) is not built.

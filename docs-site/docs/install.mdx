@@ -1,0 +1,56 @@
+---
+title: Install
+description: The server installer and the client installer.
+---
+
+There are two one-paste installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing. Both are safe to re-run.
+
+> [!NOTE]
+> `<release-url>` stands for the base URL of the release files. It is defined in one place in the repository, so moving the files to another host later changes one line.
+
+## 🖥️ Server
+
+On a fresh Linux VPS with systemd, as root:
+
+```bash
+curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com
+```
+
+It checks, in order: root and Linux (amd64 or arm64), Docker present and running, ports 80 and 443 free. Then it installs the daemon, starts the service and waits for the certificate. At the end it prints the exact line to paste on your laptop.
+
+| Flag | What it does |
+| --- | --- |
+| `--host HOST` | The API hostname. Needed the first time. `auto` makes a [generated name](/domains) from the server IP. |
+| `--public-ip IP` | The server's public IPv4, if detection fails. |
+| `--email EMAIL` | Contact address for Let's Encrypt. |
+| `--version vX.Y.Z` | Pin a release instead of the latest. |
+| `--install-docker` | Install Docker if it is missing. Without this flag the installer stops and prints the fix. |
+| `--new-key` | Make a new bootstrap key. |
+| `--no-tls-wait` | Do not wait for the certificate before finishing. |
+
+**Upgrade:** run the same command again. Data and keys are kept.
+
+**Uninstall** (keeps data, config and containers):
+
+```bash
+curl -fsSL <release-url>/install-server.sh | sudo sh -s -- uninstall
+```
+
+Add `--purge` to delete everything, including data. It asks first; `--yes` skips the question.
+
+## 💻 Client
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh
+crabploy login https://deploy.example.com --code <setup-code>
+```
+
+The server installer prints this as one line with your address and code filled in. There is no uninstall command: delete the `crabploy` binary and, to forget saved servers, the config folder `~/.config/crabploy`.
+
+> [!WARNING]
+> Piping a script into a shell trusts that script. Each installer is a short readable file, checks its download against a checksum, and accepts `--version` to pin a release. Read it first if you prefer.
+
+## 🧪 Tested and not tested
+
+- ✅ Debian 12 on arm64: install, upgrade by re-run, uninstall and purge, a deploy, restart and `kill -9`.
+- 🟡 Not tested: amd64, Ubuntu, a public VPS with real DNS.

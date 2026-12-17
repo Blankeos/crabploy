@@ -1,0 +1,35 @@
+---
+title: Commands
+description: Every command of the crabploy CLI.
+---
+
+## 🤖 Rules every command follows
+
+- **`--json`** prints one JSON value per line and nothing else on stdout.
+- **`--yes`** answers every confirmation, so nothing blocks a script or an agent.
+- **Exit codes:** 0 ok, 2 usage, 3 not allowed, 4 deploy rejected, 5 server unreachable.
+- **`--context <name>`** picks a saved server for one command.
+
+## 📋 The commands
+
+| Command | What it does |
+| --- | --- |
+| `login <url>` | Log in with a username and password, an API key (`--token`), or a one-time setup code (`--code`) for the first admin. |
+| `logout`, `whoami` | End this session on the server; show who you are and your role. |
+| `context ls`, `context use <name>` | List or switch saved servers. |
+| `deploy` | Ship the app in `crabploy.toml`. `--tag`, `-f <file>`, `--dry-run`, `--preview <label>`, `--ttl <duration>`. |
+| `status [app]` | What runs, its health, and any preview with its expiry. |
+| `rollback <app> [--to <deploy-id>]` | Back to the previous or a chosen version, through the same health-checked swap. |
+| `logs <app> [-s service] [-f] [--lines N]` | An app's logs; a multi-service app shows every service, prefixed. |
+| `env init` | Write `.env` from `vars.toml`: your inputs plus generated secrets. |
+| `destroy <app> [--preview <label>] [--force-protected]` | Remove an app, its containers and volumes. |
+| `cleanup [--dry-run]` | Remove expired previews now. |
+| `user add \| ls \| rm \| passwd` | Manage accounts (admin). |
+| `key add \| ls \| revoke` | Manage API keys for CI (admin). |
+| `audit [--since 1d] [--limit N]` | Who did what (admin). |
+
+On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), and `crabployd reset-admin --username <name>` recovers a lost admin password.
+
+## 🧪 Status of each command
+
+✅ Run and tested in Linux with real Docker: everything above except the items below. 🟡 `login` storing the token in the macOS keychain is built but not covered by tests; elsewhere it uses a file only you can read.

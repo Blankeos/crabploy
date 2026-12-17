@@ -1,0 +1,31 @@
+---
+title: Introduction
+description: What Crabploy is, what it is not, and where it stands today.
+---
+
+**Crabploy** (crab + deploy) puts your apps on your own server. It is a small Rust tool with a command line first, built so that a person and an AI agent can both drive it.
+
+> [!NOTE]
+> **Status:** milestone 1 is built and tested in Linux with real Docker and real containers. It has **not** yet been run on a public server with a real domain and a real Let's Encrypt certificate. [What is tested](/status) lists, item by item, what was run and what was not.
+
+## 🧭 What it does
+
+- 🚀 **Deploys with zero downtime.** The new version starts next to the old one. Traffic moves only when the new one answers its health check. A broken deploy changes nothing.
+- ↩️ **Rolls back** through the same health-checked swap.
+- 🔖 **Previews per pull request** that delete themselves after a set time.
+- 🔑 **Login for people, API keys for CI.** Two roles: admin and member.
+- 🧩 **Multi-service apps:** an app with its database and cache, on a private network per app.
+- 🤖 **Built for agents.** Every command has `--json`, nothing asks a question that a flag cannot answer, and exit codes mean something.
+- 🪶 **Small.** Two static binaries. The server, including its HTTPS proxy, uses a few megabytes of memory when idle.
+
+## 🚫 What it is not
+
+- Not a cluster. Each server runs its own daemon. There is no Swarm-style scheduling and no automatic failover.
+- Not a dashboard. There is no web UI in milestone 1.
+- Not a build system. You (or your CI) build the image and push it to a registry. The server pulls it.
+
+## 📚 Where to go next
+
+- [Quickstart](/quickstart): from a blank server to a deployed app.
+- [Deploy your first app](/first-app) and [Deploy a template](/templates).
+- [The crabploy.toml reference](/config).

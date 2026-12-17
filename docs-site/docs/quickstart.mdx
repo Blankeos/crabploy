@@ -1,0 +1,65 @@
+---
+title: Quickstart
+description: From a blank VPS to a deployed app.
+---
+
+You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at it (or use a [generated one](/domains)), and an app published as a container image in a registry.
+
+> [!NOTE]
+> The commands use `<release-url>` for the place the release files live. It is the same one placeholder everywhere. Until the host is decided, use the GitHub release URL of the repository. See [Install](/install) for the details and the options.
+
+<Steps>
+  <Step title="Install the server">
+
+On the VPS, as root. One command: it checks Docker and the ports, installs the daemon as a service, and prints the line to run on your laptop.
+
+```bash
+curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com --email you@yourdomain.com
+```
+
+  </Step>
+  <Step title="Install the client and create the first admin">
+
+On your laptop, paste the line the server installer printed. It installs `crabploy`, then logs in with a one-time setup code. Choose a username and a password of at least 10 characters. You become the first admin.
+
+```bash
+crabploy whoami
+```
+
+  </Step>
+  <Step title="Describe your app">
+
+A four-line `crabploy.toml` next to your code:
+
+```toml
+name   = "myapp"
+image  = "ghcr.io/you/myapp"
+domain = "myapp.example.com"
+port   = 3000
+```
+
+  </Step>
+  <Step title="Deploy">
+
+```bash
+crabploy deploy --tag v1
+crabploy status
+```
+
+Add `--json` to any command for output that scripts and agents can parse.
+
+  </Step>
+  <Step title="Roll back if it goes wrong">
+
+```bash
+crabploy rollback myapp
+```
+
+A failed deploy never replaces a working one, so rollback is for a version that started fine and turned out bad.
+
+  </Step>
+</Steps>
+
+## ✅ What has been run
+
+The deploy, the broken-deploy rejection, rollback and the installers were run in Linux with real Docker and on a Debian VM with systemd. A first run on a public server with real DNS and a real certificate is still to be done: the checklist is in [What is tested](/status).

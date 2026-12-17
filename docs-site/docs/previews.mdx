@@ -1,0 +1,40 @@
+---
+title: Preview deployments
+description: A temporary copy of an app for each pull request, deleted by the server.
+---
+
+A preview is a separate copy of an app with its own containers, volumes and host. It deletes itself.
+
+```bash
+crabploy deploy --preview pr-42            # lives 7 days after its last deploy
+crabploy deploy --preview pr-42 --ttl 12h  # 90s, 30m, 12h or 7d; from 5 seconds to 30 days
+crabploy status                            # shows each preview and when it expires
+crabploy cleanup --dry-run                 # what the server would delete right now
+crabploy destroy myapp --preview pr-42     # remove one at once
+```
+
+## 🔖 What a preview is
+
+- **Name:** `myapp--pr-42`. A multi-service app becomes its own group with its own network.
+- **Host:** the label as a subdomain, `pr-42.myapp.example.com`.
+- **Data:** volumes are named after the preview, so it never touches the real app. A preview of an app with a database gets its own empty database. To use an existing test database, set it in the environment of the deploy.
+- **Never protected:** previews expire, databases included.
+- **Label rule:** lowercase letters, digits and dashes, 1 to 30 characters.
+
+## ⏳ Expiry
+
+- The **server** owns it, not CI. Each deploy of a preview sets "now plus the lifetime", so a new push moves it forward.
+- The server sleeps until the earliest expiry, deletes what is due (containers, route, volumes, records) and sleeps again. With no previews it does nothing.
+- `cleanup` runs the same code as the timer, so `--dry-run` shows exactly what the timer would delete.
+- Only previews can expire. A name is either a preview or an ordinary app, never both.
+
+## 🐙 From GitHub Actions
+
+The repository has an example workflow, `examples/ci/preview.yml`: it deploys a preview when a pull request opens or changes, and destroys it when the pull request closes. It needs the server URL and an API key as secrets. Closing is optional: the server would delete the preview at its expiry anyway.
+
+## 🔐 Certificates
+
+Each preview host needs its own certificate. Let's Encrypt allows 50 new certificates per registered domain per week, so many open pull requests on one domain can reach that limit. When issuing is blocked the preview keeps working over plain HTTP and the proxy retries; there is no self-signed fallback.
+
+> [!NOTE]
+> ✅ Tested with real Docker and the real binaries: separate copy, expiry moved by a push, the daemon deleting a 6-second preview by itself, dry run equal to the real run, production untouched. 🟡 Not tested: a preview on real Let's Encrypt, and the GitHub Actions workflow on GitHub.

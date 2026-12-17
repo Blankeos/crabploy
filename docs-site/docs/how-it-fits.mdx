@@ -1,0 +1,36 @@
+---
+title: How it fits together
+description: The server, the client, and where the truth lives.
+---
+
+```text
+ your laptop or CI                       your server
+┌──────────────────┐   HTTPS API   ┌──────────────────────────┐
+│  crabploy (CLI)  │ ────────────▶ │  crabployd (daemon)      │
+│  login, deploy   │               │   ├─ proxy  :80 / :443    │
+└──────────────────┘               │   ├─ store  (SQLite)      │
+                                   │   └─ Docker  (your apps)  │
+                                   └──────────────────────────┘
+```
+
+## 🖥️ Server: `crabployd`
+
+One static binary. It is the **daemon** and the **proxy** in one process: it terminates HTTPS, gets certificates from Let's Encrypt, routes by host and path, runs the health-checked swap, and keeps its records in an embedded SQLite file. It talks to Docker on the same machine. Idle, it uses a few megabytes of memory.
+
+## 💻 Client: `crabploy`
+
+One small binary with no server code in it. It reads `crabploy.toml`, talks to the daemon's HTTPS API, and keeps your saved servers (contexts) in `~/.config/crabploy`.
+
+## 🗺️ Where the truth lives
+
+- The **daemon** knows what is **running**.
+- **Git** (your `crabploy.toml` files) says what you **intend**.
+- Nothing reconciles the two for you, and nothing deletes something because it is missing from a file.
+
+## 🧱 Several servers
+
+Each server runs its own independent daemon. The CLI keeps several contexts and `--context` (or `server =` in the file) chooses one. There is no cluster, no shared state and no cross-server overview yet: that is planned for after milestone 1.
+
+## 🔌 Proxy
+
+The proxy is part of the daemon and written for it, not an external program. HTTP/2, WebSockets, several hosts and path prefixes per app, and certificates saved on disk and reused after a crash are tested (against Pebble, Let's Encrypt's test server). A real Let's Encrypt order has not been run yet.
