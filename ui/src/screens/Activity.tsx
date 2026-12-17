@@ -24,6 +24,15 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
   // the filter now on screen: a page asked for under another filter is never shown
   const showing = useRef("");
   const filter = `${kind}|${app}|${actor}`;
+  // the list belongs to one filter: on a change it empties in the same render, so the old list
+  // is never on screen under the new filter
+  const [listFor, setListFor] = useState(filter);
+  if (listFor !== filter) {
+    setListFor(filter);
+    setEntries([]);
+    setDone(false);
+    setBusy(true);
+  }
 
   const more = useCallback(
     async (reset: boolean) => {
