@@ -5,7 +5,8 @@
 
 ## 🧭 In one minute
 
-- **One machine is the default and stays that way.** No new concepts, no config, no extra RAM.
+- **Every server you log in to is a primary**, even a single machine with no nodes. A primary is simply any `crabployd` you log in to. Logging in always targets a primary, and CLI profiles are always primaries. Users never log in to a node directly.
+- **One machine is the default and stays that way.** No new concepts, no config, no extra RAM: a single-machine setup never mentions nodes.
 - The server you log into is a **primary**: it owns accounts, login, app definitions and the audit log (a small PaaS backend).
 - If you have more machines, each is a **node**: it also runs `crabployd`, **joins** the primary once, and then you deploy an app *to* a chosen node from the same login.
 - Each node serves its own apps with its own proxy and its own certificates. The primary never carries app traffic.
@@ -31,9 +32,9 @@ Without a registry, 0002's "lightweight registry" has no home. This ADR defines 
 
 | Term | Meaning |
 |---|---|
-| **Primary** | The `crabployd` you log into. Owns accounts, tokens, app definitions, deploy history and the audit log. Every installation starts as a primary. |
-| **Node** | Another machine running `crabployd` that has **joined** a primary. Runs apps, a proxy and certificates for them. |
-| **Profile** | What the CLI keeps locally for a primary (0018). Nodes never get a profile: you log in once, to the primary. |
+| **Primary** | Any `crabployd` you log in to, including a single machine with no nodes. Owns accounts, tokens, app definitions, deploy history and the audit log. Every installation starts as a primary, and logging in always targets a primary. |
+| **Node** | An optional extra machine running `crabployd` that has **joined** a primary. Runs apps, a proxy and certificates for them. It is reachable only through its primary and is never logged into directly by users. |
+| **Profile** | What the CLI keeps locally for a primary (0018). Every profile is a primary. Nodes never get a profile: you log in once, to the primary. |
 
 Why "node": short, neutral, and not tied to a clustering product. "Worker" implies a scheduler handing out jobs, which this design does not have. "Server" stays reserved for the primary, since that is the word users already use. The terms can change before acceptance; the structure does not depend on them.
 
