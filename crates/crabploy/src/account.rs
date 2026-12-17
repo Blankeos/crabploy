@@ -12,7 +12,7 @@ use crabploy_types::{
 };
 use hyper::Method;
 
-use crate::cfg::{self, Config, Context, Store};
+use crate::cfg::{self, Config, Profile, Store};
 use crate::cli::{Cli, KeyAction, LoginArgs, UserAction};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
@@ -22,7 +22,7 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
         ApiError::Unreachable(m) => out.fail(
             "unreachable",
             format!("cannot reach the server: {m}"),
-            Some("Check the server URL (`crabploy context ls`) and your network."),
+            Some("Check the server URL (`crabploy profiles`) and your network."),
         ),
         ApiError::Server { error, .. } => {
             out.error(&error);
@@ -91,31 +91,52 @@ const NO_PASSWORD_HINT: &str =
     "Pass --password-stdin, or set CRABPLOY_PASSWORD, or run in a terminal.";
 
 fn save_login(
-    cli: &Cli,
     out: &Out,
     store: &Store,
     a: &LoginArgs,
     server: &str,
     token: &str,
     who: Option<&LoginResponse>,
+    ident: Option<(&str, &str)>,
 ) -> i32 {
-    let name = a
-        .name
-        .clone()
-        .unwrap_or_else(|| cfg::default_context_name(server));
     let mut config: Config = match store.load() {
         Ok(c) => c,
         Err(m) => return out.fail("usage", m, None),
     };
-    config.contexts.insert(
+    // The profile is made by logging in. Its name is --name, else the name this server already
+    // has (so logging in again updates it instead of adding a second one), else its host.
+    let existing = config
+        .profiles
+        .iter()
+        .find(|(_, p)| cfg::authority(&p.server) == cfg::authority(server))
+        .map(|(n, _)| n.clone());
+    let name = a
+        .name
+        .clone()
+        .or(existing)
+        .unwrap_or_else(|| cfg::default_profile_name(server));
+    if let Some(other) = config.profiles.get(&name) {
+        if cfg::authority(&other.server) != cfg::authority(server) {
+            return out.fail(
+                "usage",
+                format!(
+                    "the profile {name:?} is already used for {}",
+                    other.server
+                ),
+                Some("Pick another name with --name, or run `crabploy logout <name>` first."),
+            );
+        }
+    }
+    config.profiles.insert(
         name.clone(),
-        Context {
+        Profile {
             server: server.to_owned(),
+            username: ident.map(|(u, _)| u.to_owned()),
+            role: ident.map(|(_, r)| r.to_owned()),
         },
     );
-    if config.current.is_none() || cli.context.is_none() {
-        config.current = Some(name.clone());
-    }
+    // the one you logged in to last is the one commands use until you switch
+    config.current = Some(name.clone());
     let stored = match store
         .save(&config)
         .and_then(|_| store.set_token(&name, token))
@@ -130,7 +151,7 @@ fn save_login(
     if out.json {
         out.json_value(&serde_json::json!({
             "ok": true,
-            "context": name,
+            "profile": name,
             "server": server,
             "username": who.map(|w| w.username.clone()),
             "role": who.map(|w| w.role),
@@ -141,13 +162,13 @@ fn save_login(
     } else {
         match who {
             Some(w) => println!(
-                "Logged in to {server} as {} ({}). Saved as {name:?}; the token is in {}.",
+                "Logged in to {server} as {} ({}). Saved as {name:?} and now current; the token is in {}.",
                 w.username,
                 w.role.as_str(),
                 stored.describe()
             ),
             None => println!(
-                "Logged in. Saved {server} as {name:?}; the token is in {}.",
+                "Logged in. Saved {server} as {name:?} and now current; the token is in {}.",
                 stored.describe()
             ),
         }
@@ -159,7 +180,7 @@ fn save_login(
 }
 
 /// `crabploy login <url>`: with a password (or the first-admin setup code), or with a token.
-pub async fn login(cli: &Cli, out: &Out, store: &Store, a: &LoginArgs) -> i32 {
+pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
     let server = match cfg::normalize_server(&a.url) {
         Ok(s) => s,
         Err(m) => return out.fail("usage", m, None),
@@ -176,7 +197,15 @@ pub async fn login(cli: &Cli, out: &Out, store: &Store, a: &LoginArgs) -> i32 {
                 Ok(w) => w,
                 Err(e) => return api_failure(out, e),
             };
-            let code = save_login(cli, out, store, a, &server, &token, None);
+            let code = save_login(
+                out,
+                store,
+                a,
+                &server,
+                &token,
+                None,
+                Some((who.username.as_str(), who.role.as_str())),
+            );
             if code == exit::OK && !out.json {
                 println!(
                     "It is a {} for {} ({}).",
@@ -259,19 +288,20 @@ pub async fn login(cli: &Cli, out: &Out, store: &Store, a: &LoginArgs) -> i32 {
         Ok(r) => r,
         Err(e) => return api_failure(out, e),
     };
-    save_login(cli, out, store, a, &server, &resp.token, Some(&resp))
+    save_login(
+        out,
+        store,
+        a,
+        &server,
+        &resp.token,
+        Some(&resp),
+        Some((resp.username.as_str(), resp.role.as_str())),
+    )
 }
 
 /// What a command needs to call the server as the saved login.
 fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32> {
-    let env_server = std::env::var("CRABPLOY_SERVER").ok();
-    let env_token = std::env::var("CRABPLOY_TOKEN").ok();
-    match cfg::resolve(
-        store,
-        cli.context.as_deref(),
-        env_server.as_deref(),
-        env_token.as_deref(),
-    ) {
+    match cfg::resolve(store, &cli.selection(None)) {
         Ok(t) => {
             let api = Api::new(&t.server, &t.token);
             Ok((t, api))
@@ -281,28 +311,56 @@ fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32
     }
 }
 
-/// `crabploy logout`: revoke the session on the server and forget the token here.
-pub async fn logout(cli: &Cli, out: &Out, store: &Store) -> i32 {
-    let (t, api) = match target(cli, out, store) {
-        Ok(x) => x,
-        Err(c) => return c,
+/// `crabploy logout [<profile>]`: end the session on the server, forget the saved token and
+/// remove the profile.
+pub async fn logout(cli: &Cli, out: &Out, store: &Store, profile: Option<&str>) -> i32 {
+    // a named profile wins over everything; without one, the way any command picks a server
+    let sel = match profile {
+        Some(p) => cfg::Selection {
+            profile_flag: Some(p.to_owned()),
+            ..Default::default()
+        },
+        None => cli.selection(None),
     };
-    // best effort: if the server is unreachable we still forget the token locally
+    let t = match cfg::resolve(store, &sel) {
+        Ok(t) => t,
+        Err(cfg::ResolveError::Other(m)) => return out.fail("usage", m, None),
+        Err(e) => return out.fail(code::UNAUTHORIZED, e.to_string(), None),
+    };
+    let api = Api::new(&t.server, &t.token);
+    // best effort: if the server is unreachable we still forget the login locally
     let server_side = api
         .json::<Done>(Method::POST, "/v1/logout", None::<&()>)
         .await
         .is_ok();
-    let had = if t.name == "env" {
-        false
+    let (had, new_current) = if t.name == "env" {
+        (false, None)
     } else {
-        match store.clear_token(&t.name) {
+        let had = match store.clear_token(&t.name) {
             Ok(h) => h,
             Err(m) => return out.fail(code::INTERNAL, m, None),
+        };
+        let mut config = match store.load() {
+            Ok(c) => c,
+            Err(m) => return out.fail("usage", m, None),
+        };
+        config.profiles.remove(&t.name);
+        if config.current.as_deref() == Some(t.name.as_str()) {
+            // with exactly one left it is obvious; with several, say so rather than guess
+            config.current = match config.profiles.len() {
+                1 => config.profiles.keys().next().cloned(),
+                _ => None,
+            };
         }
+        if let Err(m) = store.save(&config) {
+            return out.fail(code::INTERNAL, m, None);
+        }
+        (had, config.current.clone())
     };
     if out.json {
         out.json_value(&serde_json::json!({
-            "ok": true, "context": t.name, "revoked_on_server": server_side, "forgot_local_token": had
+            "ok": true, "profile": t.name, "revoked_on_server": server_side,
+            "forgot_local_token": had, "current": new_current
         }));
     } else {
         println!(
@@ -314,6 +372,9 @@ pub async fn logout(cli: &Cli, out: &Out, store: &Store) -> i32 {
                 " (the server could not be told, so the session may stay valid until it expires)"
             }
         );
+        if t.name != "env" && new_current.is_none() {
+            println!("No profile is current now. `crabploy profiles` lists what is left; `crabploy use <name>` picks one.");
+        }
     }
     exit::OK
 }
@@ -330,7 +391,7 @@ pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
         Ok(w) => {
             if out.json {
                 out.json_value(&serde_json::json!({
-                    "ok": true, "server": t.server, "context": t.name, "username": w.username,
+                    "ok": true, "server": t.server, "profile": t.name, "username": w.username,
                     "role": w.role, "kind": w.kind, "token_id": w.token_id, "label": w.label,
                     "expires_at": w.expires_at
                 }));

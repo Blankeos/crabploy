@@ -24,9 +24,21 @@ use crate::output::{exit_code_for, Out};
     about = "Deploy apps to your own server. Built for people and for agents."
 )]
 pub struct Cli {
-    /// Which saved server to use (default: the current one).
-    #[arg(short = 'c', long, global = true, env = "CRABPLOY_CONTEXT")]
-    pub context: Option<String>,
+    /// Use this server (a host like deploy.example.com). You must be logged in to it, or pass
+    /// CRABPLOY_TOKEN. Environment: CRABPLOY_SERVER.
+    #[arg(long, global = true, value_name = "HOST")]
+    pub server: Option<String>,
+    /// Use this saved login (see `crabploy profiles`); the default is the current one.
+    /// Environment: CRABPLOY_PROFILE. `--context` and `-c` still work.
+    #[arg(
+        long,
+        short = 'p',
+        short_alias = 'c',
+        alias = "context",
+        global = true,
+        value_name = "NAME"
+    )]
+    pub profile: Option<String>,
     /// Machine-readable output: one JSON value per line, nothing else on stdout.
     #[arg(long, global = true)]
     pub json: bool,
@@ -44,8 +56,11 @@ pub struct Cli {
 pub enum Command {
     /// Log in to a server with your username and password (or an API key), and save it.
     Login(LoginArgs),
-    /// Log out: revoke this session on the server and forget the saved token.
-    Logout,
+    /// Log out of a server: end the session there and forget the saved login.
+    Logout {
+        /// The saved login to remove (default: the one a command would use now).
+        profile: Option<String>,
+    },
     /// Show who you are logged in as and what you may do.
     Whoami,
     /// Manage accounts (admin only, except changing your own password).
@@ -67,7 +82,16 @@ pub enum Command {
         #[arg(long, default_value_t = 100)]
         limit: usize,
     },
-    /// List or switch saved servers.
+    /// List the servers you are logged in to, and which one is current.
+    #[command(visible_alias = "servers")]
+    Profiles,
+    /// Make a saved login the current one.
+    Use {
+        /// A profile name from `crabploy profiles`.
+        name: String,
+    },
+    /// The old name of `profiles` and `use` (still works).
+    #[command(hide = true)]
     Context {
         #[command(subcommand)]
         action: ContextAction,
@@ -129,9 +153,9 @@ pub enum Command {
 
 #[derive(Args)]
 pub struct LoginArgs {
-    /// The server, e.g. https://deploy.example.com
+    /// The server: a host like deploy.example.com, or a full URL. Logging in saves it as a profile.
     pub url: String,
-    /// Name to save it under (default: the host name).
+    /// Name for the saved profile (default: the host name).
     #[arg(long)]
     pub name: Option<String>,
     /// Your username (asked for when you are in a terminal).
@@ -341,15 +365,22 @@ pub async fn run(args: Vec<String>) -> i32 {
         Err(m) => return out.fail("usage", m, None),
     };
     match &cli.command {
-        Command::Login(a) => crate::account::login(&cli, &out, &store, a).await,
-        Command::Logout => crate::account::logout(&cli, &out, &store).await,
+        Command::Login(a) => crate::account::login(&out, &store, a).await,
+        Command::Logout { profile } => {
+            crate::account::logout(&cli, &out, &store, profile.as_deref()).await
+        }
         Command::Whoami => crate::account::whoami(&cli, &out, &store).await,
         Command::User { action } => crate::account::user(&cli, &out, &store, action).await,
         Command::Key { action } => crate::account::key(&cli, &out, &store, action).await,
         Command::Audit { since, limit } => {
             crate::account::audit(&cli, &out, &store, since.as_deref(), *limit).await
         }
-        Command::Context { action } => context(&out, &store, action),
+        Command::Profiles => profiles(&out, &store),
+        Command::Use { name } => use_profile(&out, &store, name),
+        Command::Context { action } => match action {
+            ContextAction::Ls => profiles(&out, &store),
+            ContextAction::Use { name } => use_profile(&out, &store, name),
+        },
         Command::Env { action } => env_cmd(&out, action),
         Command::Backup { action } => crate::backup_cmd::backup(&cli, &out, &store, action).await,
         Command::Restore(a) => crate::backup_cmd::restore(&cli, &out, &store, a).await,
@@ -358,17 +389,13 @@ pub async fn run(args: Vec<String>) -> i32 {
 }
 
 async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
-    let env_server = std::env::var("CRABPLOY_SERVER").ok();
-    let env_token = std::env::var("CRABPLOY_TOKEN").ok();
-    // `deploy` may name a context in crabploy.toml; the --context flag wins over it.
-    let mut context = cli.context.clone();
+    // `deploy` may name a server in crabploy.toml; flags and the environment win over it.
+    let mut app_server: Option<String> = None;
     let mut app_file: Option<AppFile> = None;
     if let Command::Deploy(a) = &cli.command {
         match AppFile::load(&a.file) {
             Ok(f) => {
-                if context.is_none() {
-                    context = f.server.clone();
-                }
+                app_server = f.server.clone();
                 app_file = Some(f);
             }
             Err(m) => return out.fail("usage", m, None),
@@ -381,12 +408,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             return deploy(out, &api, a, file).await;
         }
     }
-    let target = match cfg::resolve(
-        store,
-        context.as_deref(),
-        env_server.as_deref(),
-        env_token.as_deref(),
-    ) {
+    let target = match cfg::resolve(store, &cli.selection(app_server)) {
         Ok(t) => t,
         Err(ResolveError::Other(m)) => return out.fail("usage", m, None),
         Err(e) => return out.fail(code::UNAUTHORIZED, e.to_string(), None),
@@ -416,11 +438,13 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         }
         Command::Cleanup { dry_run } => cleanup(out, &api, *dry_run).await,
         Command::Login(_)
-        | Command::Logout
+        | Command::Logout { .. }
         | Command::Whoami
         | Command::User { .. }
         | Command::Key { .. }
         | Command::Audit { .. }
+        | Command::Profiles
+        | Command::Use { .. }
         | Command::Context { .. }
         | Command::Backup { .. }
         | Command::Restore(_)
@@ -436,7 +460,7 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
         ApiError::Unreachable(m) => out.fail(
             "unreachable",
             format!("cannot reach the server: {m}"),
-            Some("Check the server URL (`crabploy context ls`) and your network."),
+            Some("Check the server URL (`crabploy profiles`) and your network."),
         ),
         ApiError::Server { error, .. } => {
             out.error(&error);
@@ -446,53 +470,74 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
     }
 }
 
-fn context(out: &Out, store: &Store, action: &ContextAction) -> i32 {
+/// `crabploy profiles`: the servers you are logged in to.
+fn profiles(out: &Out, store: &Store) -> i32 {
+    let config = match store.load() {
+        Ok(c) => c,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    if out.json {
+        let list: Vec<_> = config
+            .profiles
+            .iter()
+            .map(|(n, p)| {
+                serde_json::json!({
+                    "name": n, "server": p.server, "username": p.username, "role": p.role,
+                    "current": config.current.as_deref() == Some(n)
+                })
+            })
+            .collect();
+        out.json_value(&serde_json::json!({"ok": true, "current": config.current, "profiles": list}));
+    } else if config.profiles.is_empty() {
+        println!("Not logged in to any server. Run `crabploy login <host>`.");
+    } else {
+        for (n, p) in &config.profiles {
+            let mark = if config.current.as_deref() == Some(n) {
+                "*"
+            } else {
+                " "
+            };
+            let who = match (&p.username, &p.role) {
+                (Some(u), Some(r)) => format!("{u} ({r})"),
+                (Some(u), None) => u.clone(),
+                _ => "-".to_owned(),
+            };
+            println!("{mark} {n:<28} {:<36} {who}", p.server);
+        }
+        println!("(* is the current one. `crabploy use <name>` switches, `--profile <name>` or `--server <host>` picks one for a single command.)");
+    }
+    exit::OK
+}
+
+/// `crabploy use <name>`: make a saved login the current one.
+fn use_profile(out: &Out, store: &Store, name: &str) -> i32 {
     let mut config = match store.load() {
         Ok(c) => c,
         Err(m) => return out.fail("usage", m, None),
     };
-    match action {
-        ContextAction::Ls => {
-            if out.json {
-                let list: Vec<_> = config
-                    .contexts
-                    .iter()
-                    .map(|(n, c)| serde_json::json!({"name": n, "server": c.server, "current": config.current.as_deref() == Some(n)}))
-                    .collect();
-                out.json_value(&serde_json::json!({"current": config.current, "contexts": list}));
-            } else if config.contexts.is_empty() {
-                println!("No servers yet. Run `crabploy login <server-url> --token <key>`.");
-            } else {
-                for (n, c) in &config.contexts {
-                    let mark = if config.current.as_deref() == Some(n) {
-                        "*"
-                    } else {
-                        " "
-                    };
-                    println!("{mark} {n}  {}", c.server);
-                }
-            }
-            exit::OK
-        }
-        ContextAction::Use { name } => {
-            if !config.contexts.contains_key(name) {
-                return out.fail(
-                    "usage",
-                    format!("no context named {name:?}. `crabploy context ls` lists them"),
-                    None,
-                );
-            }
-            config.current = Some(name.clone());
-            if let Err(m) = store.save(&config) {
-                return out.fail(code::INTERNAL, m, None);
-            }
-            if out.json {
-                out.json_value(&serde_json::json!({"ok": true, "current": name}));
-            } else {
-                println!("Now using {name}.");
-            }
-            exit::OK
-        }
+    if !config.profiles.contains_key(name) {
+        return out.fail(
+            "usage",
+            format!("no profile named {name:?}. `crabploy profiles` lists them"),
+            None,
+        );
+    }
+    config.current = Some(name.to_owned());
+    if let Err(m) = store.save(&config) {
+        return out.fail(code::INTERNAL, m, None);
+    }
+    if out.json {
+        out.json_value(&serde_json::json!({"ok": true, "current": name}));
+    } else {
+        println!("Now using {name}.");
+    }
+    exit::OK
+}
+
+impl Cli {
+    /// What this command line and environment say about which server to use.
+    pub fn selection(&self, app_server: Option<String>) -> cfg::Selection {
+        cfg::Selection::from_env(self.server.clone(), self.profile.clone(), app_server)
     }
 }
 

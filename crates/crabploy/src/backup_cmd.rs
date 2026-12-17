@@ -24,7 +24,7 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
         ApiError::Unreachable(m) => out.fail(
             "unreachable",
             format!("cannot reach the server: {m}"),
-            Some("Check the server URL (`crabploy context ls`) and your network."),
+            Some("Check the server URL (`crabploy profiles`) and your network."),
         ),
         ApiError::Server { error, .. } => {
             out.error(&error);
@@ -35,14 +35,7 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
 }
 
 fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32> {
-    let env_server = std::env::var("CRABPLOY_SERVER").ok();
-    let env_token = std::env::var("CRABPLOY_TOKEN").ok();
-    match cfg::resolve(
-        store,
-        cli.context.as_deref(),
-        env_server.as_deref(),
-        env_token.as_deref(),
-    ) {
+    match cfg::resolve(store, &cli.selection(None)) {
         Ok(t) => {
             let api = Api::new(&t.server, &t.token);
             Ok((t, api))

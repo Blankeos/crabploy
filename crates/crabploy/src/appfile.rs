@@ -99,7 +99,7 @@ pub struct AppFile {
     pub port: u16,
     #[serde(default = "crabploy_types::default_health")]
     pub health: String,
-    /// Client context name to deploy to (default: the current context).
+    /// The server to deploy to: a saved profile name or a host (default: the current profile).
     #[serde(default)]
     pub server: Option<String>,
     #[serde(default)]
