@@ -218,7 +218,7 @@ impl HostRoutes {
             });
         }
         // Longest prefix first; the order among equal lengths cannot matter (no duplicates).
-        entries.sort_by(|a, b| b.prefix.len().cmp(&a.prefix.len()));
+        entries.sort_by_key(|e| std::cmp::Reverse(e.prefix.len()));
         Ok(Self { entries })
     }
 
