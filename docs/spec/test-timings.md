@@ -76,9 +76,9 @@ All of the slowest tests are end-to-end stories with real Docker. Each deploy in
 
 They prove what only a real daemon with real containers can (zero failed requests across a swap, a rollback without a rebuild, data surviving a restore), so they stay in the full tier, which runs once per piece of work, on pull requests and nightly, not on every change.
 
-## Known flaky test
+## The flaky test, fixed
 
-`status_notices_an_app_that_stops_and_one_that_comes_back` (engine.rs) passes alone and sometimes fails in the full run. The cause is in the product, not in the test: `status` (and the proxy route) keep the container address from the deploy, and Docker may give a restarted container a new address, or give a stopped container's address to another container. With many containers starting at once in the full run that happens often. A separate change (de6436a, "engine: follow containers that come back on a new IP") makes the daemon follow address changes and landed just after this run; the full run after it has not been repeated here.
+`status_notices_an_app_that_stops_and_one_that_comes_back` (engine.rs) used to pass alone and sometimes fail in the full run. Two causes, both in the product: `status` and the proxy kept a container's address from its deploy while Docker can give a restarted container a new one (fixed in de6436a, "engine: follow containers that come back on a new IP"), and a daemon's start-up sweep removed leftover containers of any Crabploy daemon on the Docker host, including another test run's (now each daemon only sweeps its own, labelled with its `server_id`). With both, the full run passed: 340 tests, 0 failed, 860 s of tests (1057 s with a cold build).
 
 ## The audit (test-audit skill)
 
