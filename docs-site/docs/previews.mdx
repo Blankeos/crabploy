@@ -3,7 +3,7 @@ title: Preview deployments
 description: A temporary copy of an app for each pull request, deleted by the server.
 ---
 
-A preview is a separate copy of an app with its own containers, volumes and host. It deletes itself.
+A preview is a separate copy of an app with its own containers, volumes and host, like a Vercel preview for each pull request. It deletes itself.
 
 ```bash
 crabploy deploy --preview pr-42            # lives 7 days after its last deploy

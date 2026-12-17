@@ -70,7 +70,8 @@ const STEPS = [
 ]
 
 const STRIP = [
-  { icon: "laptop", t: "Install", cmd: "curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh" },
+  { icon: "server", t: "Server", cmd: "curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com" },
+  { icon: "laptop", t: "Laptop or CI", cmd: "curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh" },
   { icon: "key-round", t: "Log in", cmd: "crabploy login https://deploy.example.com" },
   { icon: "rocket", t: "Deploy", cmd: "crabploy deploy" },
 ]
@@ -79,7 +80,7 @@ const FEATURES = [
   { icon: "rocket", t: "Rolling deploys", b: "Health-checked rollouts. Zero downtime.", badge: "" },
   { icon: "shield-check", t: "Bad deploys rejected", b: "A failing version never gets traffic.", badge: "" },
   { icon: "undo-2", t: "Instant rollback", b: "One command to the last good version.", badge: "" },
-  { icon: "git-pull-request", t: "Preview every PR", b: "Own URL per PR. Cleans itself up.", badge: "" },
+  { icon: "git-pull-request", t: "Preview every PR, like Vercel", b: "Own URL per PR. Cleans itself up.", badge: "" },
   { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS.", badge: "" },
   { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ templates.", badge: "" },
   { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI.", badge: "" },
@@ -106,25 +107,46 @@ export default function Page() {
     const box = root.querySelector<HTMLElement>("[data-cmd]")
     const btn = root.querySelector<HTMLButtonElement>("[data-copy]")
     if (!box || !btn) return
+    const tabs = Array.from(box.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const panels = Array.from(box.querySelectorAll<HTMLElement>('[role="tabpanel"]'))
+    const select = (i: number, focus = false) => {
+      tabs.forEach((t, j) => {
+        t.setAttribute("aria-selected", String(i === j))
+        t.tabIndex = i === j ? 0 : -1
+      })
+      panels.forEach((p, j) => p.classList.toggle("is-active", i === j))
+      if (focus) tabs[i]?.focus()
+    }
+    tabs.forEach((t, i) => {
+      t.addEventListener("click", () => select(i))
+      t.addEventListener("keydown", (e) => {
+        const n = tabs.length
+        const next = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i + n - 1) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1
+        if (next >= 0) {
+          e.preventDefault()
+          select(next, true)
+        }
+      })
+    })
+    select(0)
     const label = btn.querySelector("span")
     let timer: number | undefined
     btn.addEventListener("click", async () => {
-      const id = box.querySelector<HTMLInputElement>("input:checked")?.id
-      const panel = box.querySelector<HTMLElement>(id === "cp-cmd-client" ? ".cp-cmd__panel--client" : ".cp-cmd__panel--server")
-      const text = (panel?.innerText ?? "").trim()
+      const panel = box.querySelector<HTMLElement>('[role="tabpanel"].is-active')
+      const code = panel?.querySelector<HTMLElement>("pre")
+      const text = (code?.innerText ?? "").trim()
       try {
         await navigator.clipboard.writeText(text)
         if (label) label.textContent = "Copied"
       } catch {
         // No clipboard access: select the text so it can be copied by hand.
-        if (panel) {
+        if (code) {
           const r = document.createRange()
-          r.selectNodeContents(panel)
-          const s = window.getSelection()
-          s?.removeAllRanges()
-          s?.addRange(r)
+          r.selectNodeContents(code)
+          const sel = window.getSelection()
+          sel?.removeAllRanges()
+          sel?.addRange(r)
         }
-        // The label stays "Copy"; the text is selected above so it can be copied by hand.
       }
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
@@ -146,31 +168,56 @@ export default function Page() {
           <p class="cp-lede">Zero-downtime deploys, rollbacks and previews from your terminal.</p>
 
           <div class="cp-cmd" data-cmd>
-            <input type="radio" name="cp-cmd" id="cp-cmd-server" class="cp-cmd__radio" checked />
-            <input type="radio" name="cp-cmd" id="cp-cmd-client" class="cp-cmd__radio" />
             <div class="cp-cmd__head">
-              <div class="cp-cmd__tabs">
-                <label for="cp-cmd-server">
+              <div class="cp-cmd__tabs" role="tablist" aria-label="Where to start">
+                <button type="button" role="tab" id="cp-tab-server" aria-controls="cp-panel-server" aria-selected="true" class="cp-tab">
                   <Icon name="server" /> Server
-                </label>
-                <label for="cp-cmd-client">
+                </button>
+                <button type="button" role="tab" id="cp-tab-laptop" aria-controls="cp-panel-laptop" aria-selected="false" tabindex="-1" class="cp-tab">
                   <Icon name="laptop" /> Laptop
-                </label>
+                </button>
+                <button type="button" role="tab" id="cp-tab-ci" aria-controls="cp-panel-ci" aria-selected="false" tabindex="-1" class="cp-tab">
+                  <Icon name="git-pull-request" /> CI
+                </button>
               </div>
               <button type="button" class="cp-copy" data-copy aria-live="polite">
                 <Icon name="copy" />
                 <span>Copy</span>
               </button>
             </div>
-            <pre class="cp-cmd__panel cp-cmd__panel--server" data-text>
-              <code>curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com</code>
-            </pre>
-            <pre class="cp-cmd__panel cp-cmd__panel--client" data-text>
-              <code>
-                curl --proto '=https' --tlsv1.2 -LsSf &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
-                crabploy login https://deploy.example.com --code &lt;setup-code&gt;
-              </code>
-            </pre>
+            <div class="cp-cmd__body">
+              <div role="tabpanel" id="cp-panel-server" aria-labelledby="cp-tab-server" class="cp-cmd__panel is-active">
+                <p class="cp-cmd__label">Server</p>
+                <pre>
+                  <code>
+                    curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com{"\n"}
+                    <span class="mut"># prints your login line:</span>{"\n"}
+                    crabploy login https://deploy.example.com --code &lt;setup-code&gt;
+                  </code>
+                </pre>
+              </div>
+              <div role="tabpanel" id="cp-panel-laptop" aria-labelledby="cp-tab-laptop" class="cp-cmd__panel">
+                <p class="cp-cmd__label">Laptop</p>
+                <pre>
+                  <code>
+                    curl --proto '=https' --tlsv1.2 -LsSf &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
+                    crabploy login https://deploy.example.com{"\n"}
+                    crabploy deploy
+                  </code>
+                </pre>
+              </div>
+              <div role="tabpanel" id="cp-panel-ci" aria-labelledby="cp-tab-ci" class="cp-cmd__panel">
+                <p class="cp-cmd__label">CI</p>
+                <pre>
+                  <code>
+                    <span class="mut"># GitHub Actions: push to deploy, like Vercel</span>{"\n"}
+                    - run: curl -fsSL &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
+                    - run: crabploy deploy --yes{"\n"}
+                    {"  "}env: {"{"} CRABPLOY_TOKEN: ${"{{"} secrets.CRABPLOY_TOKEN {"}}"} {"}"}
+                  </code>
+                </pre>
+              </div>
+            </div>
           </div>
           <p class="cp-small cp-small--c">
             <a href={withBasePath("/install")}>Install guide</a>
@@ -228,10 +275,10 @@ export default function Page() {
         </ol>
       </section>
 
-      <section class="cp-wrap cp-three" aria-labelledby="three-h">
-        <h2 id="three-h" class="cp-h2">
+      <section class="cp-wrap cp-three" aria-labelledby="steps-h">
+        <h2 id="steps-h" class="cp-h2">
           <Icon name="zap" />
-          Three steps
+          Four steps
         </h2>
         <ol class="cp-three__list">
           <For each={STRIP}>
@@ -478,18 +525,24 @@ const css = `
 /* the install command */
 .cp-cmd { width: 100%; max-width: 44rem; margin-top: 1.8rem; border-radius: 18px; background: var(--term); color: var(--term-ink); text-align: left; box-shadow: 0 18px 40px -22px rgba(36, 26, 19, 0.55); overflow: hidden; }
 :is(.dark) .cp-cmd { box-shadow: 0 0 0 1px var(--line); }
-.cp-cmd__radio { position: absolute; opacity: 0; pointer-events: none; }
 .cp-cmd__head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0.55rem 0.45rem 0.45rem; border-bottom: 1px solid rgba(255,255,255,0.09); }
-.cp-cmd__tabs { display: flex; gap: 0.25rem; }
-.cp-cmd__tabs label { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.5rem; padding: 0 0.85rem; border-radius: 11px; font-size: 0.95rem; font-weight: 600; color: var(--term-mute); cursor: pointer; transition: background-color 0.18s var(--ease), color 0.18s var(--ease); }
-.cp-cmd__tabs label:hover { color: var(--term-ink); }
-.cp-cmd__tabs .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
-#cp-cmd-server:checked ~ .cp-cmd__head label[for="cp-cmd-server"],
-#cp-cmd-client:checked ~ .cp-cmd__head label[for="cp-cmd-client"] { background: rgba(255,255,255,0.1); color: var(--term-ink); }
-.cp-cmd__radio:focus-visible ~ .cp-cmd__head .cp-cmd__tabs { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
-.cp-cmd__panel { display: none; margin: 0; padding: 1.1rem 1.1rem 1.25rem; font-family: var(--mono); font-size: clamp(0.84rem, 2.5vw, 0.98rem); line-height: 1.7; white-space: pre-wrap; word-break: break-word; user-select: all; -webkit-user-select: all; }
+.cp-cmd__tabs { display: none; gap: 0.2rem; }
+.cp--js .cp-cmd__tabs { display: flex; }
+.cp-tab { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.5rem; padding: 0 0.8rem; border: 0; border-radius: 11px; background: transparent; font: 600 0.95rem var(--sans); color: var(--term-mute); cursor: pointer; transition: background-color 0.18s var(--ease), color 0.18s var(--ease); }
+.cp-tab:hover { color: var(--term-ink); }
+.cp-tab[aria-selected="true"] { background: rgba(255,255,255,0.1); color: var(--term-ink); }
+.cp-tab .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
+@media (max-width: 460px) { .cp-tab { padding: 0 0.6rem; gap: 0.3rem; font-size: 0.9rem; } .cp-tab .cp-i { display: none; } .cp-copy { padding: 0 0.8rem; } }
+.cp-cmd__body { display: grid; }
+.cp-cmd__panel { padding: 0.4rem 1.1rem 1.15rem; }
+.cp--js .cp-cmd__panel { grid-area: 1 / 1; }
+.cp-cmd__label { margin: 0.7rem 0 0.2rem; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--term-mute); }
+.cp--js .cp-cmd__label { display: none; }
+.cp--js .cp-cmd__panel { visibility: hidden; }
+.cp--js .cp-cmd__panel.is-active { visibility: visible; }
+.cp-cmd__panel pre { margin: 0; font-family: var(--mono); font-size: clamp(0.8rem, 2.4vw, 0.94rem); line-height: 1.7; white-space: pre-wrap; word-break: break-word; user-select: all; -webkit-user-select: all; }
 .cp-cmd__panel code { font-size: inherit; }
-#cp-cmd-server:checked ~ .cp-cmd__panel--server, #cp-cmd-client:checked ~ .cp-cmd__panel--client { display: block; }
+.cp-cmd__panel .mut { color: var(--term-mute); }
 .cp-copy { display: none; align-items: center; gap: 0.45rem; min-height: 2.5rem; padding: 0 0.95rem; border: 0; border-radius: 11px; background: var(--accent); color: #fff; font: 600 0.95rem var(--sans); cursor: pointer; transition: transform 0.18s var(--ease), filter 0.18s var(--ease); }
 :is(.dark) .cp-copy { color: #1a0f0a; }
 .cp-copy:hover { filter: brightness(1.08); }
@@ -566,7 +619,8 @@ const css = `
 
 /* three steps */
 .cp-three__list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.9rem; counter-reset: s; }
-@media (min-width: 820px) { .cp-three__list { grid-template-columns: repeat(3, 1fr); gap: 1.1rem; } }
+@media (min-width: 640px) { .cp-three__list { grid-template-columns: repeat(2, 1fr); gap: 1.1rem; } }
+@media (min-width: 1000px) { .cp-three__list { grid-template-columns: repeat(4, 1fr); } }
 .cp-three__item { display: flex; flex-direction: column; gap: 0.6rem; }
 .cp-three__head { display: flex; align-items: center; gap: 0.6rem; color: var(--ink); }
 .cp-three__head h3 { margin: 0; font-size: 1.2rem; font-weight: 700; }
