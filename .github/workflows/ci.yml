@@ -19,6 +19,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: The CLI reference page is up to date
+        run: |
+          cargo run --locked -q -p crabploy --example gen_cli_docs > "$RUNNER_TEMP/cli.mdx"
+          diff -u docs-site/docs/cli.mdx "$RUNNER_TEMP/cli.mdx" || {
+            echo "::error file=docs-site/docs/cli.mdx::The CLI reference is out of date. Run 'just cli-docs' and commit the result."
+            exit 1
+          }
       - run: cargo test --locked --workspace
         env:
           CRABPLOY_REQUIRE_DOCKER: "1"

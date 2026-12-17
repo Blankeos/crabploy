@@ -23,6 +23,16 @@ node docs-site/scripts/brand.mjs inject /tmp/crabploy-docs     # tags in every p
 
 `just docs-deploy` does both. The share image address in `gittydocs.jsonc` is absolute (link previews need that); change it when the site gets its own domain.
 
+## The CLI reference is generated
+
+`docs-site/docs/cli.mdx` is written by `crates/crabploy/examples/gen_cli_docs.rs`, which walks the clap definition in `crates/crabploy/src/cli.rs`. Never edit the page by hand. To change it, change the CLI: add a command or a flag in clap **with a doc comment** (`///`) and it shows up in the reference, grouped by the table in the generator (a new top-level command lands under "Other" until you add it to a group).
+
+```sh
+just cli-docs        # regenerate docs-site/docs/cli.mdx
+```
+
+`just docs-deploy` runs it first. CI (`.github/workflows/ci.yml`) regenerates the page and fails with "run just cli-docs" when the committed page is stale. The page has no timestamp and no commit hash, so it only changes when the CLI does.
+
 ## Deploy to Cloudflare
 
 ```sh

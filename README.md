@@ -37,3 +37,7 @@ crabploy deploy                             # health-checked, no downtime
 Crabploy is two programs: `crabployd`, the daemon and proxy on your server, and `crabploy`, the command line on your laptop or in CI. What is built, and what has and has not been tested, is listed in [docs/spec/verified.md](docs/spec/verified.md).
 
 The logo files and their rules are in [assets/brand](assets/brand).
+
+## Contributing: the CLI reference
+
+The CLI reference page (`docs-site/docs/cli.mdx`) is generated from the clap definition in `crates/crabploy/src/cli.rs`. Add a command or a flag there with a doc comment and run `just cli-docs`; CI fails if the committed page is stale.

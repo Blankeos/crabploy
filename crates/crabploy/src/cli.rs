@@ -110,6 +110,7 @@ pub enum Command {
     },
     /// Go back to the previous (or a chosen) version through the same health-checked swap.
     Rollback {
+        /// The app to roll back.
         app: String,
         /// A deploy id to go back to.
         #[arg(long)]
@@ -117,12 +118,15 @@ pub enum Command {
     },
     /// Show an app's logs. A multi-service app shows every service, prefixed with its name.
     Logs {
+        /// The app whose logs to show.
         app: String,
         /// Only this service of a multi-service app.
         #[arg(long, short = 's')]
         service: Option<String>,
+        /// Keep streaming new lines as they arrive.
         #[arg(long, short = 'f')]
         follow: bool,
+        /// How many recent lines to show first.
         #[arg(long, default_value_t = 100)]
         lines: usize,
         /// Show the log of the app's last build on the server instead of its running logs.
@@ -136,7 +140,9 @@ pub enum Command {
     },
     /// Remove an app and its containers. Protected apps refuse without --force-protected.
     Destroy {
+        /// The app to remove.
         app: String,
+        /// Allow removing a protected app (a database, or anything marked protected).
         #[arg(long)]
         force_protected: bool,
         /// Destroy the preview of this app with this label (the same as naming `app--label`).
@@ -175,7 +181,7 @@ pub struct LoginArgs {
     /// The one-time setup code the server installer printed: creates the first admin.
     #[arg(long, env = "CRABPLOY_SETUP_CODE", hide_env_values = true)]
     pub code: Option<String>,
-    /// An API key (or the key a slice 1 server printed) instead of a password.
+    /// An API key (made with `crabploy key add`, for CI) instead of a password.
     #[arg(long, env = "CRABPLOY_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
 }
@@ -186,15 +192,18 @@ pub enum UserAction {
     Ls,
     /// Add an account. The password comes from a prompt, --password-stdin or CRABPLOY_NEW_PASSWORD.
     Add {
+        /// The new account's username.
         name: String,
         /// admin or member.
         #[arg(long, default_value = "member")]
         role: String,
+        /// Read the password from one line of standard input (for scripts and agents).
         #[arg(long)]
         password_stdin: bool,
     },
     /// Remove an account and end its sessions (its next request fails).
     Rm {
+        /// The account to remove.
         name: String,
         /// Also revoke the API keys this user created. Without it they keep working: they belong
         /// to CI, not to a login.
@@ -203,7 +212,9 @@ pub enum UserAction {
     },
     /// Change a password (yours, if no name is given). Ends that account's sessions.
     Passwd {
+        /// The account (default: yours).
         name: Option<String>,
+        /// Read the new password from one line of standard input (for scripts and agents).
         #[arg(long)]
         password_stdin: bool,
     },
@@ -313,15 +324,19 @@ pub struct BackupInitArgs {
     /// S3 endpoint, e.g. https://<account>.r2.cloudflarestorage.com
     #[arg(long)]
     pub endpoint: String,
+    /// The bucket to write backups to.
     #[arg(long)]
     pub bucket: String,
+    /// Storage region (R2 uses "auto").
     #[arg(long, default_value = "auto")]
     pub region: String,
     /// Key prefix in the bucket (default crabploy/<server host>).
     #[arg(long)]
     pub prefix: Option<String>,
+    /// The storage access key ID. Read from the environment so it stays out of your shell history.
     #[arg(long, env = "CRABPLOY_BACKUP_ACCESS_KEY", hide_env_values = true)]
     pub access_key: Option<String>,
+    /// The storage secret access key. Read from the environment so it stays out of your shell history.
     #[arg(long, env = "CRABPLOY_BACKUP_SECRET_KEY", hide_env_values = true)]
     pub secret_key: Option<String>,
     /// Where to write the new identity file.
@@ -340,8 +355,10 @@ pub struct BackupInitArgs {
     /// Hours between backups.
     #[arg(long, default_value_t = 24)]
     pub interval_hours: u64,
+    /// How many daily backups to keep.
     #[arg(long, default_value_t = 7)]
     pub keep_daily: u32,
+    /// How many weekly backups to keep.
     #[arg(long, default_value_t = 4)]
     pub keep_weekly: u32,
     /// Address the bucket as bucket.endpoint instead of endpoint/bucket.

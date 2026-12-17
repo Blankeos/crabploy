@@ -33,9 +33,15 @@ dpreview *args:
 tag bump="":
     sh scripts/tag_and_release.sh {{ bump }}
 
+# Regenerate the CLI reference page (docs-site/docs/cli.mdx) from the clap definition in crates/crabploy.
+# Add a command or flag in clap with a doc comment and it shows up. CI fails if the page is stale.
+cli-docs:
+    cargo run -q -p crabploy --example gen_cli_docs > docs-site/docs/cli.mdx.tmp
+    mv docs-site/docs/cli.mdx.tmp docs-site/docs/cli.mdx
+
 # Build the docs site and publish it to Cloudflare (Workers static assets, personal account).
 # Needs `wrangler auth create personal` once, in a browser. Always uses the `personal` profile.
-docs-deploy:
+docs-deploy: cli-docs
     gittydocs build docs-site/docs --out docs-site/dist
     node docs-site/scripts/brand.mjs inject docs-site/dist
     node docs-site/scripts/open-hash.mjs docs-site/dist
