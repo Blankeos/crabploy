@@ -565,11 +565,13 @@ crabploy key ls [OPTIONS]
 
 ##### key revoke
 
-Revoke a key: its next call fails. Name one key by id, or several with `--user` and/or `--label`.
+Revoke (delete) a key: its next call fails. Name one key by id, or several with `--user` and/or `--label`.
 
 ```sh
 crabploy key revoke [OPTIONS] [ID]
 ```
+
+Also called `rm`, `delete`.
 
 **Arguments**
 
@@ -650,6 +652,8 @@ crabploy audit [OPTIONS]
 
 - `--since <SINCE>`: Only the last while, like 30m, 12h, 1d or 2w.
 - `--limit <LIMIT>`: Most entries to show. Default: `100`.
+- `--app <APP>`: Only what happened to this app and its previews.
+- `--user <USER>`: Only what this person (or key's maker) did.
 
 ### Backups and recovery
 
