@@ -102,9 +102,10 @@ function Overview({ app, me, refresh, showLogs }: { app: AppStatus; me: Me; refr
       </div>
 
       {failed && (
-        <Banner tone="bad" title={`${shortId(failed.deploy_id)} didn't go live`}>
+        <Banner tone="bad" title={`${imageTag(failed.image)} didn't go live`}>
           {failed.error || "The deploy failed."}
-          {live && " The previous version kept serving."}
+          {/* the daemon's reason usually says so already; never say it twice */}
+          {live && !/still serving|kept serving/i.test(failed.error ?? "") && " The previous version kept serving."}
           {failed.last_logs && failed.last_logs.length > 0 && (
             <pre className="quote">
               <span className="quote-label">Your app said (its own output, last lines):</span>

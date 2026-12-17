@@ -58,7 +58,7 @@ async function session(browserType, opts, label) {
     // WebKit logs that as a bare "Refused to apply a stylesheet". Violations from the dashboard's
     // own code are still caught by the "CSP ... from <file>" line the init script logs.
     if (m.text().startsWith("Refused to apply a stylesheet because")) return;
-    if (m.text().startsWith("CSP ") && m.text().includes("web-inspector://")) return;
+    if (m.location().url.startsWith("web-inspector://")) return;
     problems.push(`console: ${m.text()} (${m.location().url})`);
   });
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
@@ -114,7 +114,7 @@ for (const [browserType, opts, label, b] of [
   await check(`${label}: the failed deploy says what Crabploy knows and quotes the app verbatim`, async () => {
     await row(shop).click();
     await page.getByText(/didn't go live/).waitFor();
-    await page.getByText("The previous version kept serving.", { exact: false }).waitFor();
+    await page.getByText(/previous version (kept|is still) serving/).first().waitFor();
     await page.getByText("Your app said", { exact: false }).waitFor();
     await page.getByText("Error: missing STRIPE_KEY", { exact: false }).first().waitFor();
     expect((await page.getByRole("button", { name: /^Add / }).count()) === 0, "no guessed 'Add <VAR>' action");
