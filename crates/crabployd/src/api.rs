@@ -44,7 +44,8 @@ pub fn status_for(code_str: &str) -> StatusCode {
         code::FORBIDDEN | code::PROTECTED => StatusCode::FORBIDDEN,
         code::NOT_FOUND | code::NO_PREVIOUS => StatusCode::NOT_FOUND,
         code::BAD_REQUEST => StatusCode::BAD_REQUEST,
-        code::CONFLICT => StatusCode::CONFLICT,
+        code::CONFLICT | code::ALREADY_EXISTS | code::STATE_CONFLICT => StatusCode::CONFLICT,
+        code::RATE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
         code::DOCKER_UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
         // A rejected deploy is not a server fault: the request was valid, the new version was bad.
         code::PULL_FAILED | code::HEALTH_CHECK_FAILED | code::START_FAILED => {

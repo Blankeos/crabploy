@@ -543,7 +543,7 @@ pub fn remove_user(
     if user.role == Role::Admin && state.store.count_admins().unwrap_or(0) <= 1 {
         return error(
             StatusCode::CONFLICT,
-            ErrorBody::new(code::CONFLICT, "that is the last admin; add another admin first"),
+            ErrorBody::new(code::STATE_CONFLICT, "that is the last admin; add another admin first"),
         );
     }
     match state.store.delete_user(name) {

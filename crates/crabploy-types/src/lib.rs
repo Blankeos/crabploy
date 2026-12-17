@@ -36,6 +36,8 @@ pub mod code {
     pub const RATE_LIMITED: &str = "rate_limited";
     /// The username is taken, the setup code was already spent, etc. (HTTP 409).
     pub const ALREADY_EXISTS: &str = "already_exists";
+    /// The request is fine but not possible in the current state, e.g. removing the last admin (409).
+    pub const STATE_CONFLICT: &str = "conflict";
 
     /// Codes that mean "your deploy was rejected, the old version still serves" (exit 4).
     pub fn is_deploy_rejection(c: &str) -> bool {
