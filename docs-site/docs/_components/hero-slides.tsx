@@ -27,11 +27,18 @@ type Slide = {
 
 const TOML: Array<[string, string, "s" | "n"]> = [
   ["name", '"my-app"', "s"],
-  ["image", '"ghcr.io/you/my-app"', "s"],
+  ["build", '"."', "s"],
   ["domain", '"my-app.example.com"', "s"],
   ["port", "3000", "n"],
 ]
 const TOML_TEXT = TOML.map(([k, v]) => `${k}${" ".repeat(7 - k.length)}= ${v}`).join("\n")
+/** The pieces of one line of the file, so a typed line can be coloured while it is being typed. */
+const tomlSegs = (k: string, v: string, c: "s" | "n"): Array<[string, string]> => [
+  [k, "k"],
+  [`${" ".repeat(7 - k.length)}= `, ""],
+  [v, c],
+]
+const NANO_CMD = "nano crabploy.toml"
 
 /**
  * The window's title bar: the three dots on the left, the title in the middle, and on the right a slot that is always
@@ -137,11 +144,19 @@ function Term(props: { title: string; copy: string; children: JSX.Element }) {
   )
 }
 
-const DEPLOY_LINES = (url: string, app: string, image: string, past = false) => (
+/**
+ * What `crabploy deploy` prints for a service that builds on the server: the upload, the build log as BuildKit prints it
+ * (a few representative steps, the rest is left out), then the same health check and swap as any deploy. A second
+ * deploy of the same app (the preview) finds its layers cached.
+ */
+const DEPLOY_LINES = (url: string, app: string, past = false, cached = false) => (
   <>
-    <Out past={past} text={`-> pulling ${image}`} />
+    <Out past={past} text={`-> uploading the build context for ${app} (${cached ? "26" : "24"} KB, 11 files)`} />
+    <Out past={past} text="-> building the image on the server" />
+    <Out past={past} text="   | #4 [1/4] FROM docker.io/library/node:22-alpine" />
+    <Out past={past} text={cached ? "   | #6 [3/4] RUN npm ci  CACHED" : "   | #6 [3/4] RUN npm ci"} />
+    <Out past={past} text="-> built the image" />
     <Out past={past} text="-> started the new version" />
-    <Out past={past} text="-> waiting for the health check (try 1)" />
     <Out past={past} text="-> healthy" />
     <Out past={past} text="-> traffic switched to the new version" />
     <Done past={past} text={`done: ${app} is live at ${url} (deploy ${DEPLOY_ID})`} />
@@ -182,7 +197,7 @@ const afterDeploy = () => (
   <>
     {afterCd()}
     <Past text={DEPLOY_CMD} />
-    {DEPLOY_LINES("https://my-app.example.com", "my-app", "ghcr.io/you/my-app:latest", true)}
+    {DEPLOY_LINES("https://my-app.example.com", "my-app", true)}
   </>
 )
 
@@ -231,22 +246,65 @@ const SLIDES: Slide[] = [
     title: "Add one file",
     line: "Four lines describe the app.",
     body: () => (
-      <div class="sl-frame sl-frame--file">
-        <Chrome title="my-app / crabploy.toml" copy={TOML_TEXT} label="Copy the file" />
-        <div class="sl-body sl-code">
-          <For each={TOML}>
-            {([k, v, c], i) => (
-              <div class="sl-line" data-o>
-                <span class="sl-ln" aria-hidden="true">
-                  {i() + 1}
-                </span>
-                <code>
-                  <span class="k">{k}</span>
-                  {" ".repeat(7 - k.length)}= <span class={c}>{v}</span>
-                </code>
-              </div>
-            )}
-          </For>
+      <div class="sl-cfg" data-cfg="card">
+        {/* 1. the terminal types the command that opens the file */}
+        <div class="sl-frame sl-frame--term sl-cfg__term">
+          <Chrome title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${NANO_CMD}`} label="Copy the commands" />
+          <div class="sl-body" data-fit>
+            {afterCd()}
+            <CmdRow text={NANO_CMD} />
+          </div>
+        </div>
+        {/* 2. the editor: the file is typed into it, then it is saved and closed */}
+        <div class="sl-frame sl-frame--nano sl-cfg__nano" aria-hidden="true">
+          <Chrome title="GNU nano  crabploy.toml" />
+          <div class="sl-nano">
+            <div class="sl-nano__text">
+              <For each={TOML}>
+                {([k, v, c]) => (
+                  <div class="sl-nl">
+                    <code>
+                      <For each={tomlSegs(k, v, c)}>{([t, cls]) => <span class={cls} data-full={t}>{t}</span>}</For>
+                    </code>
+                    <i class="sl-ncur" />
+                  </div>
+                )}
+              </For>
+            </div>
+            <div class="sl-nano__status">[ New File ]</div>
+            <div class="sl-nbar">
+              <span data-k="o">
+                <b>^O</b> Write Out
+              </span>
+              <span data-k="x">
+                <b>^X</b> Exit
+              </span>
+            </div>
+          </div>
+        </div>
+        {/* 3. the finished file */}
+        <div class="sl-frame sl-frame--file sl-cfg__card">
+          <Chrome title="my-app / crabploy.toml" copy={TOML_TEXT} label="Copy the file" />
+          <div class="sl-body sl-code">
+            <For each={TOML}>
+              {([k, v, c], i) => (
+                <div class={`sl-line ${k === "build" ? "sl-line--ref" : ""}`}>
+                  <span class="sl-ln" aria-hidden="true">
+                    {i() + 1}
+                  </span>
+                  <code>
+                    <span class="k">{k}</span>
+                    {" ".repeat(7 - k.length)}= <span class={c}>{v}</span>
+                  </code>
+                  {k === "build" ? (
+                    <span class="sl-linkchip" aria-hidden="true">
+                      <Icon name="chevron-right" /> Dockerfile
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </For>
+          </div>
         </div>
       </div>
     ),
@@ -260,7 +318,7 @@ const SLIDES: Slide[] = [
       <Term title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${DEPLOY_CMD}`}>
         {afterCd()}
         <CmdRow text={DEPLOY_CMD} />
-        {DEPLOY_LINES("https://my-app.example.com", "my-app", "ghcr.io/you/my-app:latest")}
+        {DEPLOY_LINES("https://my-app.example.com", "my-app")}
         <Idle />
       </Term>
     ),
@@ -304,7 +362,7 @@ const SLIDES: Slide[] = [
       <Term title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${DEPLOY_CMD}\n${PREVIEW_CMD}`}>
         {afterDeploy()}
         <CmdRow text={PREVIEW_CMD} />
-        {DEPLOY_LINES("https://pr-42.my-app.example.com", "my-app--pr-42", "ghcr.io/you/my-app:latest")}
+        {DEPLOY_LINES("https://pr-42.my-app.example.com", "my-app--pr-42", false, true)}
         <Idle />
       </Term>
     ),
@@ -360,6 +418,23 @@ export function typingGaps(text: string, seed = text): number[] {
   const sum = gaps.reduce((x, y) => x + y, 0)
   const k = sum > TYPE_BUDGET ? TYPE_BUDGET / sum : 1
   return gaps.map((g) => Math.min(TYPE_CAP, Math.max(8, g * k)))
+}
+
+/**
+ * The pacing of the config file: a little slower than the commands (so a viewer can follow it) and still uneven, like a
+ * person typing: characters 35 to 70 ms apart, a rare hesitation, a longer pause at the end of each line. The characters
+ * are scaled to fit about 2.5 s, no gap is ever above 180 ms, so the whole file takes about 3.4 s with the line pauses.
+ */
+export function fileGaps(lens: number[], seed = "config:file", budget = 2500) {
+  const rnd = seeded(seed)
+  const raw = lens.map((n) =>
+    Array.from({ length: n }, () => (rnd() < 0.06 ? 110 + rnd() * 60 : 35 + rnd() * 35)),
+  )
+  const sum = raw.flat().reduce((x, y) => x + y, 0)
+  const k = sum > 0 ? Math.min(1.15, budget / sum) : 1
+  const gaps = raw.map((l) => l.map((g) => Math.min(180, Math.max(12, g * k))))
+  const pauses = lens.map(() => 250 + rnd() * 150)
+  return { gaps, pauses }
 }
 
 /** The pause between output lines: quick, a little uneven. */
@@ -427,7 +502,7 @@ export function Slides() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
     /** How long a finished step rests before the next one (the deploy step is short: the pointer click follows). */
-    const HOLD: Record<string, number> = { install: 1300, clone: 1000, enter: 1100, config: 1300, deploy: 650, live: 1300, preview: 1400 }
+    const HOLD: Record<string, number> = { install: 1300, clone: 1000, enter: 1100, config: 1400, deploy: 650, live: 1300, preview: 1400 }
     const holdFor = (s: HTMLElement) => HOLD[s.dataset.slide ?? ""] ?? 1300
     /** After the visitor used a control, autoplay waits this long before it carries on. */
     const IDLE = 4000
@@ -475,6 +550,8 @@ export function Slides() {
       tree.dataset.step = String(step)
       tree.dataset.load = step >= 1 ? "settled" : "idle"
       treeRows.forEach((li) => li.classList.add("is-in"))
+      // On the config step the Dockerfile row answers the `build` line of the file.
+      tree.classList.toggle("is-ref", i === 3)
     }
     const treeHide = () => {
       if (!tree) return
@@ -527,6 +604,17 @@ export function Slides() {
         e.classList.remove("is-typing", "is-hid", "is-in")
       }
       s.classList.remove("is-playing")
+      if (s.dataset.slide === "config") {
+        // The config step rests on the finished file: the editor and the terminal are put away.
+        const cfg = s.querySelector<HTMLElement>(".sl-cfg")
+        if (cfg) cfg.dataset.cfg = "card"
+        s.querySelectorAll<HTMLElement>("[data-full]").forEach((n) => (n.textContent = n.dataset.full ?? ""))
+        s.querySelectorAll(".sl-nl").forEach((n) => n.classList.remove("is-cur"))
+        s.querySelector<HTMLElement>(".sl-nbar")?.removeAttribute("data-hl")
+        s.classList.remove("is-cfg-run")
+        s.classList.add("is-linked")
+        tree?.classList.remove("is-away")
+      }
     }
 
     /** Autoplay: when the current step is finished and nobody is holding it, move to the next after a short rest. */
@@ -539,7 +627,99 @@ export function Slides() {
       hold = window.setTimeout(() => go(idx + 1), delay)
     }
 
+    /**
+     * The config step. The terminal types `nano crabploy.toml`, the window turns into the editor, the file is typed into
+     * it a little slower than the rest of the show (so it can be read), ^O and ^X light up, and the editor closes on the
+     * finished file. Everything lives in one box of one size, so nothing moves.
+     */
+    const playConfig = async (s: HTMLElement) => {
+      const my = ++run
+      window.clearTimeout(tick)
+      const cfg = s.querySelector<HTMLElement>(".sl-cfg")!
+      const cmd = s.querySelector<HTMLElement>(".sl-cfg__term [data-t]")!
+      const bar = s.querySelector<HTMLElement>(".sl-nbar")!
+      const lines = Array.from(s.querySelectorAll<HTMLElement>(".sl-nl"))
+      const lineSegs = lines.map((l) => Array.from(l.querySelectorAll<HTMLElement>("[data-full]")))
+      s.classList.remove("is-linked")
+      s.classList.add("is-playing", "is-cfg-run")
+      tree?.classList.remove("is-ref")
+      if (tree) tree.dataset.step = "2"
+      cmd.textContent = ""
+      lineSegs.flat().forEach((n) => (n.textContent = ""))
+      lines.forEach((l) => l.classList.remove("is-cur"))
+      bar.removeAttribute("data-hl")
+      cfg.dataset.cfg = "term"
+      await wait(260)
+      if (my !== run) return false
+
+      // 1. the command
+      cmd.classList.add("is-typing")
+      {
+        const gaps = typingGaps(NANO_CMD, "config:nano")
+        const start = performance.now()
+        let at = 0
+        for (let i = 1; i <= NANO_CMD.length; i++) {
+          cmd.textContent = NANO_CMD.slice(0, i)
+          at += gaps[i - 1]
+          await wait(Math.max(0, start + at - performance.now()))
+          if (my !== run) return false
+        }
+        cmd.classList.remove("is-typing")
+      }
+      await wait(300) // Enter
+      if (my !== run) return false
+
+      // 2. the editor opens (quickly) and the file is typed into it
+      cfg.dataset.cfg = "nano"
+      tree?.classList.add("is-away") // on a phone the editor's shortcut bar would sit under the file card
+      await wait(300)
+      if (my !== run) return false
+      const full = lineSegs.map((segs) => segs.map((n) => n.dataset.full ?? ""))
+      const { gaps, pauses } = fileGaps(full.map((l) => l.join("").length))
+      const start = performance.now()
+      let at = 0
+      for (let li = 0; li < lines.length; li++) {
+        lines.forEach((l, j) => l.classList.toggle("is-cur", j === li))
+        const total = full[li].join("").length
+        for (let n = 1; n <= total; n++) {
+          let left = n
+          full[li].forEach((t, k) => {
+            lineSegs[li][k].textContent = t.slice(0, Math.max(0, left))
+            left -= t.length
+          })
+          at += gaps[li][n - 1]
+          await wait(Math.max(0, start + at - performance.now()))
+          if (my !== run) return false
+        }
+        at += pauses[li]
+        await wait(Math.max(0, start + at - performance.now()))
+        if (my !== run) return false
+      }
+
+      // 3. save and exit: ^O, then ^X
+      bar.dataset.hl = "o"
+      await wait(300)
+      if (my !== run) return false
+      bar.dataset.hl = "x"
+      await wait(300)
+      if (my !== run) return false
+
+      // 4. the editor closes on the finished file
+      cfg.dataset.cfg = "card"
+      tree?.classList.remove("is-away")
+      await wait(260)
+      if (my !== run) return false
+      if (tree) {
+        tree.dataset.step = "3"
+        tree.classList.add("is-ref")
+      }
+      s.classList.add("is-linked")
+      s.classList.remove("is-playing")
+      return true
+    }
+
     const play = async (s: HTMLElement, startDelay = 0) => {
+      if (s.dataset.slide === "config" && !reduced) return playConfig(s)
       const my = ++run
       window.clearTimeout(tick)
       const list = steps(s)
@@ -1018,6 +1198,34 @@ export const slidesCss = `
 .sl-cmd.is-typing::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; margin-left: 1px; vertical-align: -0.2em; background: var(--term-ink); }
 .is-hid { visibility: hidden; }
 
+/* the config step: a terminal, an editor and the finished file share one box, so nothing moves between them */
+.sl-cfg { display: grid; }
+.sl-cfg > .sl-frame { grid-area: 1 / 1; width: 100%; }
+.sl-cfg[data-cfg="card"] > :not(.sl-cfg__card), .sl-cfg[data-cfg="term"] > :not(.sl-cfg__term), .sl-cfg[data-cfg="nano"] > :not(.sl-cfg__nano) { visibility: hidden; }
+.sl-frame--nano { display: flex; flex-direction: column; }
+.sl-nano { flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--mono); font-size: clamp(0.8rem, 3.1vw, 0.94rem); line-height: 1.65; }
+.sl-nano__text { flex: 1; min-height: 0; padding: 0.95rem 1.05rem 0; overflow: hidden; }
+.sl-nl { display: flex; align-items: center; min-height: 1.65em; }
+.sl-nl code { font-size: inherit; white-space: pre; }
+.sl-nl .k { color: var(--term-key); } .sl-nl .s { color: var(--term-str); } .sl-nl .n { color: var(--term-num); }
+.sl-ncur { display: none; width: 0.6em; height: 1.1em; background: var(--term-ink); opacity: 0.85; }
+.sl-nl.is-cur .sl-ncur { display: inline-block; }
+.sl-nano__status { text-align: center; color: var(--term-mute); font-size: 0.78em; padding: 0.25rem 0; }
+.sl-nbar { display: flex; gap: 1.5rem; padding: 0.6rem 1.05rem 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.09); color: var(--term-mute); font-size: 0.76rem; }
+.sl-nbar span { transition: color 0.12s; }
+.sl-nbar b { margin-right: 0.35em; padding: 0 0.32em; border-radius: 3px; background: var(--term-ink); color: var(--term); font-weight: 700; transition: background-color 0.12s, color 0.12s; }
+.sl-nbar[data-hl="o"] [data-k="o"], .sl-nbar[data-hl="x"] [data-k="x"] { color: var(--term-ink); }
+.sl-nbar[data-hl="o"] [data-k="o"] b, .sl-nbar[data-hl="x"] [data-k="x"] b { background: var(--accent); color: #fff; }
+/* The build line points at the Dockerfile in the file tree (the tree is outside this box: it only gets the matching highlight) */
+.sl-line--ref { margin: 0 -0.4rem; padding: 0 0.4rem; border-radius: 7px; transition: background-color 0.25s; }
+.sl-linkchip { margin-left: 0.9rem; display: inline-flex; align-items: center; gap: 0.1rem; align-self: center; padding: 0 0.55rem 0 0.2rem; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: var(--term-key); font-size: 0.78em; line-height: 1.5; opacity: 0; transition: opacity 0.25s; white-space: nowrap; }
+.sl-linkchip .cp-i { width: 0.85rem; height: 0.85rem; vertical-align: 0; }
+.sl-slide.is-linked .sl-line--ref { background: rgba(255, 255, 255, 0.06); }
+.sl-slide.is-linked .sl-linkchip { opacity: 1; }
+@media (max-width: 639px) { .sl-tree { transition: opacity 0.18s; } .sl-tree.is-away { opacity: 0 !important; } }
+.sl-tree.is-ref li:first-child { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.sl-tree.is-ref li:first-child .cp-i { color: var(--accent); }
+
 /* the file */
 .sl-code { padding-top: 1.1rem; }
 .sl-line { display: flex; gap: 1rem; }
@@ -1121,11 +1329,16 @@ export const slidesCss = `
   .sl-slot::after { animation: sl-blink 1.1s steps(2, start) infinite; }
   .sl-toast.is-in { animation: sl-pop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.35) both; }
   .sl-toast.is-in .cp-check path { animation: sl-draw 0.28s ease-out 0.1s both; }
+  .sl-slide.is-cfg-run .sl-cfg[data-cfg="nano"] .sl-cfg__nano { animation: sl-open 0.28s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+  .sl-slide.is-cfg-run .sl-cfg[data-cfg="card"] .sl-cfg__card { animation: sl-open 0.26s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+  .sl-tree.is-ref li:first-child { animation: sl-ref 0.9s ease-out 1; }
   .sl-result { transform-origin: left center; }
   .sl-result.is-in { animation: sl-result-in 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.35) both, sl-ring 0.9s ease-out 0.2s 1; }
   .sl-result.is-in .sl-result__ck { animation: sl-ck-pop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.5) 0.06s both; }
   .sl-result.is-in .cp-check path { animation: sl-draw 0.28s ease-out 0.14s both; }
 }
+@keyframes sl-open { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes sl-ref { 0% { box-shadow: 0 0 0 0 rgba(224, 103, 75, 0.55); } 100% { box-shadow: 0 0 0 9px rgba(224, 103, 75, 0); } }
 @keyframes sl-turn { to { transform: rotate(360deg); } }
 @keyframes sl-shimmer { from { opacity: 0.55; } to { opacity: 1; } }
 @keyframes sl-blink { to { visibility: hidden; } }
