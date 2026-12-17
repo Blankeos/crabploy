@@ -35,6 +35,7 @@ The CLI reads these when the matching option is not given.
 - `CRABPLOY_BACKUP_ACCESS_KEY`: used by `crabploy backup init`.
 - `CRABPLOY_BACKUP_SECRET_KEY`: used by `crabploy backup init`.
 - `CRABPLOY_NEW_PASSWORD`: used by `crabploy user add`.
+- `CRABPLOY_PASSWORD`: used by `crabploy user transfer-owner`.
 - `CRABPLOY_PROFILE`: used by every command.
 - `CRABPLOY_SERVER`: used by every command.
 - `CRABPLOY_SETUP_CODE`: used by `crabploy login`.
@@ -264,7 +265,7 @@ Manage accounts (admin only, except changing your own password).
 crabploy user [OPTIONS] <COMMAND>
 ```
 
-**Subcommands:** [`ls`](#user-ls), [`add`](#user-add), [`rm`](#user-rm), [`passwd`](#user-passwd)
+**Subcommands:** [`ls`](#user-ls), [`add`](#user-add), [`rm`](#user-rm), [`set-role`](#user-set-role), [`transfer-owner`](#user-transfer-owner), [`passwd`](#user-passwd)
 
 ##### user ls
 
@@ -288,7 +289,7 @@ crabploy user add [OPTIONS] <NAME>
 
 **Options**
 
-- `--role <ROLE>`: admin or member. Default: `member`.
+- `--role <ROLE>`: developer (default) or admin. `member` is the old name of developer. The Owner role is handed over with `user transfer-owner`, never given to a new account. Default: `developer`.
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
 
 ##### user rm
@@ -306,6 +307,37 @@ crabploy user rm [OPTIONS] <NAME>
 **Options**
 
 - `--revoke-keys`: Also revoke the API keys this user created. Without it they keep working: they belong to CI, not to a login.
+
+##### user set-role
+
+Change an account's role: developer or admin (Owner only). Takes effect at once; a demoted account's API keys are lowered to match.
+
+```sh
+crabploy user set-role [OPTIONS] <NAME> \
+  <ROLE>
+```
+
+**Arguments**
+
+- `<NAME>`.
+- `<ROLE>`: developer or admin.
+
+##### user transfer-owner
+
+Hand the Owner role to another account and become an Admin (Owner only). Asks for your password again: from a prompt, `--password-stdin` or `CRABPLOY_PASSWORD`.
+
+```sh
+crabploy user transfer-owner [OPTIONS] \
+  <NAME>
+```
+
+**Arguments**
+
+- `<NAME>`.
+
+**Options**
+
+- `--password-stdin`.
 
 ##### user passwd
 
@@ -345,7 +377,7 @@ crabploy key add [OPTIONS] \
 **Options**
 
 - `--label <LABEL>`. Required.
-- `--role <ROLE>`: admin or member. Default: `member`.
+- `--role <ROLE>`: developer (default) or admin. A key never has more power than you, and is never an Owner. Default: `developer`.
 - `--expires <EXPIRES>`: Lifetime in days or weeks, like 90d or 12w (default: no expiry).
 
 ##### key ls
