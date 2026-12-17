@@ -11,7 +11,7 @@ You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at
 <Steps>
   <Step title="Install the server">
 
-On the VPS, as root. One command. In a terminal it asks a few questions (press Enter to accept the answer in brackets), then installs the daemon as a service and prints the line to run on your laptop.
+On the VPS, as root. One command. In a terminal it asks a few questions (press Enter to accept the answer in brackets), creates your admin account (a username and a password you choose), installs the daemon as a service and prints the two laptop steps.
 
 ```bash
 curl -fsSL <release-url>/install-server.sh | sudo sh
@@ -20,11 +20,18 @@ curl -fsSL <release-url>/install-server.sh | sudo sh
 For a script or an agent, give the answers as flags and it asks nothing: `... | sudo sh -s -- --host deploy.example.com --email you@yourdomain.com`.
 
   </Step>
-  <Step title="Install the client and create the first admin">
+  <Step title="Install the client and log in">
 
-On your laptop, paste the line the server installer printed. It installs `crabploy`, then logs in with a one-time setup code. Choose a username and a password of at least 10 characters. You become the first admin.
+On your laptop:
 
 ```bash
+curl -fsSL <release-url>/crabploy-installer.sh | sh
+```
+
+Then, in a new terminal (it picks up the new `PATH`), log in with the username and password you chose on the server:
+
+```bash
+crabploy login https://deploy.example.com
 crabploy whoami
 ```
 

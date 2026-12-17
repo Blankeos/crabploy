@@ -17,10 +17,10 @@ import { DrawnCheck, Icon } from "./icons"
 export const RELEASE_URL = "https://github.com/Blankeos/crabploy/releases/latest/download"
 
 const SERVER_INSTALL = `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh`
-const SETUP_CODE = "9YMJB-859DV"
 const DOMAIN = "deploy.example.com"
-/** The line the server wizard prints for the laptop (the installer, then the login with the one-time code). */
-const LAPTOP_CMD = `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh && "\${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://${DOMAIN} --code ${SETUP_CODE}`
+/** The two laptop steps the server wizard prints: install the CLI, then (in a new terminal) log in. */
+const LAPTOP_INSTALL = `curl -fsSL ${RELEASE_URL}/crabploy-installer.sh | sh`
+const LOGIN_CMD = `crabploy login https://${DOMAIN}`
 
 type Slide = {
   id: string
@@ -246,12 +246,20 @@ const SLIDES: Slide[] = [
         <Prompt prompt="  Email for certificate notices (optional) [skip] " hold={700} />
         <Out kind="h" text={`▸ Checking DNS for ${DOMAIN}`} />
         <Out kind="ok" text={`  ✓ ${DOMAIN} points to this server`} hold={900} />
+        <Out kind="h" text="▸ Create your admin account" />
+        <Prompt prompt="  Username [carlo] " answer="carlo" />
+        {/* the real prompt echoes nothing; the dots only show that something was typed */}
+        <Prompt prompt="  Password (10+ characters, or Enter to generate one): " answer="••••••••••••" />
+        <Prompt prompt="  Type it again: " answer="••••••••••••" />
+        <Out kind="ok" text="  ✓ password set" hold={900} />
         <Out kind="h" text="▸ Done" />
         <Say kind="ok">
           {"  ✓ crabployd 0.0.1 is running at https://"}
           <b class="sl-hl">{DOMAIN}</b>
         </Say>
-        <Out text={LAPTOP_CMD} />
+        <Out text="On your laptop:" />
+        <Out text={`  1. Install the CLI:     ${LAPTOP_INSTALL}`} />
+        <Out text={`  2. In a new terminal:   ${LOGIN_CMD}`} />
       </Term>
     ),
   },
@@ -259,16 +267,22 @@ const SLIDES: Slide[] = [
     id: "laptop",
     label: "Laptop",
     title: "Install on your laptop",
-    line: "Paste the line it printed.",
+    line: "Install the CLI, then log in from a new terminal.",
     body: () => (
-      <Term title="laptop" copy={LAPTOP_CMD} follow>
-        <CmdRow text={LAPTOP_CMD} paste hold={450} />
+      <Term title="laptop" copy={`${LAPTOP_INSTALL}\n${LOGIN_CMD}`} follow>
+        <CmdRow text={LAPTOP_INSTALL} paste hold={450} />
         <Out text="downloading crabploy 0.0.1 aarch64-apple-darwin" />
         <Out text="installing to /Users/you/.cargo/bin" />
         <Out text="  crabploy" />
-        <Out kind="ok" text="everything's installed!" hold={850} />
-        <Prompt prompt="Choose an admin username: " answer="carlo" />
-        <Prompt prompt="Choose a password (at least 10 characters): " answer="••••••••••••" hold={600} />
+        <Out kind="ok" text="everything's installed!" />
+        {/* the installer's own words: the new folder is on PATH in new terminals only */}
+        <Out text="To add $HOME/.cargo/bin to your PATH, either restart your shell or run:" />
+        <Out text="    source $HOME/.cargo/env (sh, bash, zsh)" hold={850} />
+        {/* a new terminal picks up the new PATH; the cue is brief */}
+        <Out kind="h" text="── new terminal ──" hold={500} />
+        <CmdRow text={LOGIN_CMD} />
+        <Prompt prompt="Username: " answer="carlo" />
+        <Prompt prompt="Password: " answer="••••••••••••" hold={600} />
         <Say kind="ok" hold={900}>
           {"Logged in to https://"}
           <b class="sl-hl">{DOMAIN}</b>

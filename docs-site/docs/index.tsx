@@ -31,7 +31,7 @@ function Brand(props: { name: string }) {
 /** "Get started": what to run, and where. `where` is the block's header label (not copied); `copy` is what the button copies. */
 const STRIP = [
   { icon: "server", t: "Install on server", where: "Server", whereIcon: "server", cmd: `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh` },
-  { icon: "laptop", t: "Install on laptop", where: "Laptop", whereIcon: "laptop", cmd: `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh` },
+  { icon: "laptop", t: "Install on laptop", where: "Laptop", whereIcon: "laptop", cmd: `curl -fsSL ${RELEASE_URL}/crabploy-installer.sh | sh` },
   { icon: "key-round", t: "Login", where: "Laptop", whereIcon: "laptop", cmd: "crabploy login https://deploy.example.com" },
   { icon: "rocket", t: "Deploy", where: "~/my-app", whereIcon: "folder", cmd: "crabploy deploy" },
 ]
@@ -135,8 +135,7 @@ export default function Page() {
                 <pre onClick={() => void heroCopy.run()}>
                   <code>
                     curl -fsSL {RELEASE_URL}/install-server.sh | sudo sh{"\n"}
-                    <span class="mut"># asks a few questions, then prints your login line:</span>{"\n"}
-                    crabploy login https://deploy.example.com --code &lt;setup-code&gt;
+                    <span class="mut"># asks a few questions and creates your account</span>
                   </code>
                 </pre>
               </div>
@@ -144,7 +143,8 @@ export default function Page() {
                 <p class="cp-cmd__label">Laptop</p>
                 <pre onClick={() => void heroCopy.run()}>
                   <code>
-                    curl --proto '=https' --tlsv1.2 -LsSf {RELEASE_URL}/crabploy-installer.sh | sh{"\n"}
+                    curl -fsSL {RELEASE_URL}/crabploy-installer.sh | sh{"\n"}
+                    <span class="mut"># then, in a new terminal:</span>{"\n"}
                     crabploy login https://deploy.example.com{"\n"}
                     crabploy deploy
                   </code>

@@ -5,11 +5,13 @@ description: How people and CI sign in, and what each role may do.
 
 ## 👤 For people
 
-The first account, the **Owner**, is created with the one-time setup code the server installer prints:
+The first account, the **Owner**, is created on the server by the install wizard: you choose its username and password there. Then log in from your laptop:
 
 ```bash
-crabploy login https://deploy.example.com --code <setup-code>
+crabploy login https://deploy.example.com
 ```
+
+An automated install without `--admin` prints a one-time setup code instead; the first `crabploy login https://deploy.example.com --code <setup-code>` creates the Owner (you choose the username and password then).
 
 After that, anyone you add signs in with a username and password. Each login is a *session*; you can see them and end them:
 

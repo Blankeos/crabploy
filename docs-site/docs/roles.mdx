@@ -10,7 +10,7 @@ description: "Who can do what on a Crabploy server: Owner, Admin and Developer."
 
 ## 👥 The three roles
 
-- 👑 **Owner.** The first account, made with the setup code. Everything an Admin can do, plus managing Admins, changing roles, backups and restores. There is always exactly one Owner, and the role moves only by a hand-over.
+- 👑 **Owner.** The first account, made on the server by the install wizard (or, for automated installs, with the one-time setup code). Everything an Admin can do, plus managing Admins, changing roles, backups and restores. There is always exactly one Owner, and the role moves only by a hand-over.
 - 🛠️ **Admin.** Runs the projects: deploys, edits and reads envs, manages API keys, invites Developers, reads the audit log.
 - 🚀 **Developer.** Ships code: deploy, redeploy, rollback, logs, previews. Sees env **names**, not values.
 
@@ -67,7 +67,7 @@ The exit code is 3, like every "not allowed", and `--json` carries the same mess
 
 A server made before roles existed is migrated the first time the new version starts:
 
-- the **first account that was made** (the one the setup code created) → **Owner**
+- the **first account that was made** (the one the installer or the setup code created) → **Owner**
 - **any other `admin`** → **Admin**
 - **`member`** → **Developer**
 - **API keys** keep their power: an admin key stays an Admin key (a key is never an Owner), a member key becomes a Developer key.
