@@ -1,0 +1,79 @@
+---
+title: crabploy.toml reference
+description: Every key of the app file, from one service to a multi-service app.
+---
+
+`crabploy.toml` describes one app. It lives in your app's repository.
+
+## 1️⃣ One service
+
+```toml
+name   = "myapp"                  # lowercase letters, digits, dashes
+image  = "ghcr.io/you/myapp"      # the tag comes from --tag, or write it here (image:tag)
+domain = "myapp.example.com"      # leave out for an internal app; "auto" for a generated name
+port   = 3000                     # the port inside the container (default 3000)
+health = "/up"                    # a path that returns 2xx, or "tcp" (default /up)
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | App name, unique on the server. |
+| `image` | Image name, with a tag if you want to pin one. |
+| `domain` | Public hostname. Empty means internal: no route, no certificate, reachable by other apps as `<name>:<port>`. `auto` asks the server for a [generated name](/domains). |
+| `port`, `health` | Container port and health check. `tcp` only checks that the port accepts connections. |
+| `protected` | Refuses `destroy` without `--force-protected`. Databases are protected by default. |
+| `volumes` | `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship files from next to the file. |
+| `strategy` | `bluegreen` (default) or `recreate`. An app with volumes uses `recreate`, because two copies cannot share one volume. |
+| `command`, `entrypoint` | Replace the image's, as a list of arguments (no shell). |
+| `server` | Which saved server to deploy to (default: the current one). |
+
+## 🌱 Environment
+
+```toml
+env = ["DATABASE_URL", "SECRET_KEY"]   # names only: values come from the environment of the deploy
+env_names_from = ".env.schema"         # or read the names from a varlock schema
+
+[env]
+DATABASE_URL = "postgres://app:${DB_PASSWORD}@mydb:5432/app"   # a value, with ${VAR} filled in
+```
+
+Names are listed once. The values come from the process that runs `crabploy deploy`, so `varlock run -- crabploy deploy` delivers them and nothing else. Values are stored with the deploy so a rollback brings the old ones back; they never appear in `--dry-run` output.
+
+## 🧩 Several services
+
+Use one table per service. Each app gets its own private network, and services reach each other by the name of the table.
+
+```toml
+name = "shop"
+
+[services.web]
+image = "ghcr.io/you/web"
+domain = "shop.example.com"
+depends_on = ["db"]
+
+[services.db]
+image = "postgres:17-alpine"
+kind = "database"             # protected by default, restarted in place, never swapped
+port = 5432
+health = "tcp"
+volumes = ["data:/var/lib/postgresql/data"]
+
+[services.db.env]
+POSTGRES_PASSWORD = "${DB_PASSWORD}"
+```
+
+- `depends_on` starts services in dependency order and waits for each to be healthy.
+- A service with volumes, and any `kind = "database"`, uses `recreate`: the old copy stops first, so there is a short gap by nature.
+- `routes` lets one service answer several hosts, paths or ports:
+
+```toml
+[[services.api.routes]]
+host = "shop.example.com"
+path = "/api"
+strip_prefix = true
+```
+
+Check a file without sending anything: `crabploy deploy --dry-run`. It prints what would be sent, with variable **names** only.
+
+> [!NOTE]
+> ✅ Tested with real containers: single services, volumes, shipped files, `tcp` health, `${VAR}`, multi-service apps (an app with Postgres and Redis, an app with Postgres and ClickHouse). 🟡 Routes with a different port per route on a real multi-port app are not yet tested.

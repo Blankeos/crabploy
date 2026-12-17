@@ -1,29 +1,19 @@
 ---
 title: Recovery
-description: Rebuild a whole server on a fresh VPS from git plus backups.
+description: What survives a restart, and what is planned for rebuilding a server.
 ---
 
-> [!NOTE]
-> 🚧 **Planned.** The requirement is decided. The backup and restore flow is still being designed.
+## ✅ What exists
 
-A VPS can disappear for days. The author once lost about **5 days** to an outage with no way to move off the machine. Crabploy is built so that never happens again.
+- **Restart safety.** After a daemon restart (tested with a real `kill -9`, including in the middle of a deploy) the old version serves again, a half-deployed container is removed and the deploy is marked interrupted. Apps that were live are put back behind the proxy.
+- **Rollback.** The last five deploys of each app are kept, with their environment. `crabploy rollback` returns to one through the normal health-checked swap.
+- **Upgrade and reinstall.** Re-running the server installer upgrades in place and keeps data. `uninstall` keeps data and containers; `--purge` removes them.
+- **Keep the intent in git.** Your `crabploy.toml` files live in your repositories, so the definition of every app can be redeployed to a new server.
 
-## 🧱 The promise
+## 🚧 Planned, not built
 
-You can rebuild a whole server on a **fresh VPS** from:
+- **Database backups** to object storage on a schedule, and a `restore` command that is tested.
+- **Rebuilding a whole server** onto a fresh VPS from git plus off-server backups. This is a goal for the next milestone. Until then, data in volumes is **not** backed up by Crabploy.
 
-1. **Git**: your repo says what apps should exist.
-2. **Off-server backups**: your data (databases, volumes) comes back from a place that isn't the dead server.
-
-Recovery may be **manual**, but it must be **fast and written down**.
-
-## 🔁 Why not automatic failover?
-
-Failover (a second server taking over by itself) is optional and **not a goal for v1**. It adds a lot of moving parts. Being able to rebuild quickly is simpler, and it covers the case that actually hurt.
-
-## 💾 Backups
-
-Stateless apps are the easy case: redeploy and you're done. **Data is the hard part**, so it needs explicit backup and restore. The planned pattern is a scheduled database dump copied off the server. A restore flow that is actually tested is part of the plan.
-
-> [!TIP]
-> The real test for the first milestone is: spin up a blank VPS and rebuild.
+> [!WARNING]
+> Do not rely on Crabploy for database backups yet. Back up your volumes yourself.

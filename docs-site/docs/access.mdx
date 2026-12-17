@@ -1,36 +1,55 @@
 ---
 title: Login and API keys
-description: How people and CI get access to a Crabploy server.
+description: How people and CI sign in, and what each role may do.
 ---
 
+## 👤 For people
+
+The first admin is created with the one-time setup code the server installer prints:
+
+```bash
+crabploy login https://deploy.example.com --code <setup-code>
+```
+
+After that, anyone you add signs in with a username and password:
+
+```bash
+crabploy user add dev --role member        # an admin runs this; it asks for the password
+crabploy login https://deploy.example.com --username dev
+crabploy whoami
+```
+
+Passwords are hashed with Argon2id. Failed logins are rate limited, and five failures lock an account for a while. Sessions last 30 days and extend whenever they are used. The token is kept in the macOS keychain when there is one, and otherwise in a file only you can read.
+
+A lost admin password is reset on the server itself: `crabployd reset-admin --username <name>`.
+
+## 🤖 For CI
+
+Create a key on the server side with an admin account. It is shown once:
+
+```bash
+crabploy key add --label github-ci --expires 90d
+crabploy key revoke <id>        # its next call fails
+```
+
+CI passes it in the environment, with no login step:
+
+```bash
+CRABPLOY_SERVER=https://deploy.example.com CRABPLOY_TOKEN=<key> crabploy deploy
+```
+
+All of these, passwords, sessions and keys, are the same kind of token on the server, which stores only a hash.
+
+## 🛡️ Roles
+
+| | admin | member |
+| --- | --- | --- |
+| deploy, rollback, status, logs | ✅ | ✅ |
+| destroy a preview | ✅ | ✅ |
+| destroy a real app | ✅ | ❌ |
+| manage users, keys, read the audit log | ✅ | ❌ |
+
+Every write is recorded in an audit log: `crabploy audit --since 1h`. Secrets never appear in it.
+
 > [!NOTE]
-> 🚧 **Planned.** Direction agreed. Details like roles and token rotation are still open (see [What is decided](/status)).
-
-Haloy gives each server a single token that does everything. Crabploy starts somewhere simpler and safer.
-
-## 🙋 For people: `crabploy login`
-
-You sign in once from the CLI. The login is meant to be simple but secure. Your session is stored on your machine, so you don't paste a secret into every command.
-
-```bash
-crabploy login
-```
-
-## 🤖 For CI: API keys
-
-Pipelines can't sign in interactively, so they use **API keys**. You create them **on the server**, give one to your CI, and revoke it later if needed.
-
-```bash
-# sketch, run on the server
-crabploy keys create --name github-actions
-crabploy keys revoke github-actions
-```
-
-> [!TIP]
-> An API key is **one option** for CI, not the main way in. People use login. Machines use keys.
-
-## 🔒 Good to know
-
-- Keys belong to the server, so one server's key never opens another.
-- A shared "do everything" token is not the default path.
-- Who can do what (for example, read-only users) and an audit log are still being designed.
+> ✅ Tested through the real binaries, including login from a second machine and a revoked key failing on its next call. 🟡 Not yet tested on a public server. A browser-based login (device code) is not built.

@@ -1,70 +1,65 @@
 ---
 title: Quickstart
-description: The planned path from a blank VPS to a deployed app.
+description: From a blank VPS to a deployed app.
 ---
 
-> [!NOTE]
-> 🚧 **Planned.** This is the flow we are designing for. The commands below are a sketch: names and flags may change before release.
+You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at it (or use a [generated one](/domains)), and an app published as a container image in a registry.
 
-You will need a VPS you can SSH into, and a container-based app.
+> [!NOTE]
+> The commands use `<release-url>` for the place the release files live. It is the same one placeholder everywhere. Until the host is decided, use the GitHub release URL of the repository. See [Install](/install) for the details and the options.
 
 <Steps>
-  <Step title="Install the daemon on your server">
+  <Step title="Install the server">
 
-One command on a fresh VPS sets up the daemon, HTTPS and a first admin login.
+On the VPS, as root. One command: it checks Docker and the ports, installs the daemon as a service, and prints the line to run on your laptop.
 
 ```bash
-# sketch: the real install command doesn't exist yet
-crabploy server install
+curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com --email you@yourdomain.com
 ```
 
   </Step>
-  <Step title="Install the CLI on your machine">
+  <Step title="Install the client and create the first admin">
+
+On your laptop, paste the line the server installer printed. It installs `crabploy`, then logs in with a one-time setup code. Choose a username and a password of at least 10 characters. You become the first admin.
 
 ```bash
-# sketch: install method (cargo, a release binary, ...) is not decided
-cargo install crabploy
+crabploy whoami
 ```
 
   </Step>
-  <Step title="Log in">
+  <Step title="Describe your app">
 
-Point the CLI at your server and sign in. This is the only setup a person needs.
+A four-line `crabploy.toml` next to your code:
 
-```bash
-crabploy login
+```toml
+name   = "myapp"
+image  = "ghcr.io/you/myapp"
+domain = "myapp.example.com"
+port   = 3000
 ```
 
   </Step>
   <Step title="Deploy">
 
-From your project folder:
-
 ```bash
-crabploy deploy
+crabploy deploy --tag v1
+crabploy status
 ```
 
-Add `--json` and the result is easy for scripts and agents to read.
-
-```bash
-crabploy deploy --json
-```
+Add `--json` to any command for output that scripts and agents can parse.
 
   </Step>
   <Step title="Roll back if it goes wrong">
 
-A failed deploy never replaces a working one. If a good deploy turns out bad, go back:
-
 ```bash
-crabploy rollback   # sketch
+crabploy rollback myapp
 ```
+
+A failed deploy never replaces a working one, so rollback is for a version that started fine and turned out bad.
 
   </Step>
 </Steps>
 
-## 🎯 What "done" looks like for v1
+## ✅ What has been run
 
-The first milestone is proven on a real VPS with **TLS**, a **curl loop running during a deploy** (no dropped requests), a **deliberately broken deploy** that leaves the old version running, and a **rollback**.
-
-> [!TIP]
-> Want the exact scope? See [What is decided](/status).
+The deploy, the broken-deploy rejection, rollback and the installers were run in Linux with real Docker and on a Debian VM with systemd. A first run on a public server with real DNS and a real certificate is still to be done: the checklist is in [What is tested](/status).

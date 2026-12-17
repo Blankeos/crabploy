@@ -1,60 +1,36 @@
 ---
 title: How it fits together
-description: What lives on the server, what lives on your laptop, and how git fits in.
+description: The server, the client, and where the truth lives.
 ---
 
-Crabploy has two sides. Learning which side does what makes everything else easy.
-
-> [!NOTE]
-> 🚧 **Planned.** This is the agreed design, not shipped software.
-
-## 🖥️ On the server: the daemon
-
-Each server runs its **own** small daemon. It:
-
-- runs your apps and gives them HTTPS,
-- remembers what is running (it is the source of truth for *running*),
-- deletes expired previews on a timer,
-- refuses to destroy protected apps without an explicit flag.
-
-Servers do **not** form a cluster. Each one works alone, even if the others are down.
-
-## 💻 On your machine: the CLI
-
-The CLI (`crabploy`) is a client. Install it on your laptop, in CI, or anywhere an agent works. You point it at a server, log in, and give commands:
-
-```bash
-crabploy login
-crabploy deploy
-```
-
-Anything you can do by hand, an agent can do the same way, with `--json` output.
-
-## 📚 In git: what you want
-
-Your repo describes what you **intend** to run. The daemon knows what is **actually** running. When you want to see the gap:
-
-```bash
-crabploy status   # sketch: shows intended vs running
-```
-
-Crabploy only *shows* the gap. It never closes it for you. You decide, then deploy or `destroy`.
-
-## 🗺️ Many servers
-
-A light **registry** ties servers together so you can see which app runs where. Where that registry lives (a git file, the daemon, or both) is still being decided. See [What is decided](/status).
-
-## 🔁 Picture it
-
 ```text
- your laptop / CI / agent            your server(s)
- ┌──────────────────────┐   login    ┌────────────────────────┐
- │  crabploy (CLI)      │ ─────────▶ │  crabployd (daemon)    │
- │  + your git repo     │  commands  │  runs apps, HTTPS,     │
- │  (what you intend)   │ ◀───────── │  previews, backups     │
- └──────────────────────┘   --json   │  (what is running)     │
-                                     └────────────────────────┘
+ your laptop or CI                       your server
+┌──────────────────┐   HTTPS API   ┌──────────────────────────┐
+│  crabploy (CLI)  │ ────────────▶ │  crabployd (daemon)      │
+│  login, deploy   │               │   ├─ proxy  :80 / :443    │
+└──────────────────┘               │   ├─ store  (SQLite)      │
+                                   │   └─ Docker  (your apps)  │
+                                   └──────────────────────────┘
 ```
 
-> [!NOTE]
-> `crabployd` and `crabploy status` are working names for this design sketch.
+## 🖥️ Server: `crabployd`
+
+One static binary. It is the **daemon** and the **proxy** in one process: it terminates HTTPS, gets certificates from Let's Encrypt, routes by host and path, runs the health-checked swap, and keeps its records in an embedded SQLite file. It talks to Docker on the same machine. Idle, it uses a few megabytes of memory.
+
+## 💻 Client: `crabploy`
+
+One small binary with no server code in it. It reads `crabploy.toml`, talks to the daemon's HTTPS API, and keeps your saved servers (contexts) in `~/.config/crabploy`.
+
+## 🗺️ Where the truth lives
+
+- The **daemon** knows what is **running**.
+- **Git** (your `crabploy.toml` files) says what you **intend**.
+- Nothing reconciles the two for you, and nothing deletes something because it is missing from a file.
+
+## 🧱 Several servers
+
+Each server runs its own independent daemon. The CLI keeps several contexts and `--context` (or `server =` in the file) chooses one. There is no cluster, no shared state and no cross-server overview yet: that is planned for after milestone 1.
+
+## 🔌 Proxy
+
+The proxy is part of the daemon and written for it, not an external program. HTTP/2, WebSockets, several hosts and path prefixes per app, and certificates saved on disk and reused after a crash are tested (against Pebble, Let's Encrypt's test server). A real Let's Encrypt order has not been run yet.

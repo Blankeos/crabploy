@@ -19,6 +19,7 @@
       "items": [
         { "label": "Introduction", "path": "/introduction", "icon": "book" },
         { "label": "Quickstart", "path": "/quickstart", "icon": "terminal" },
+        { "label": "Install", "path": "/install", "icon": "package" },
         { "label": "How it fits together", "path": "/how-it-fits", "icon": "folder" },
         { "label": "Crabploy vs the rest", "path": "/compare", "icon": "file" }
       ]
@@ -27,7 +28,11 @@
       "label": "Guides",
       "icon": "book",
       "items": [
+        { "label": "Deploy your first app", "path": "/first-app", "icon": "rocket" },
+        { "label": "Deploy a template", "path": "/templates", "icon": "folder" },
+        { "label": "crabploy.toml reference", "path": "/config", "icon": "file" },
         { "label": "Commands", "path": "/commands", "icon": "code" },
+        { "label": "Generated domains", "path": "/domains", "icon": "hash" },
         { "label": "Login and API keys", "path": "/access", "icon": "settings" },
         { "label": "Preview deployments", "path": "/previews", "icon": "rocket" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },
@@ -37,7 +42,7 @@
     {
       "label": "Status",
       "icon": "file",
-      "items": [{ "label": "What is decided", "path": "/status", "icon": "hash" }]
+      "items": [{ "label": "What is tested", "path": "/status", "icon": "hash" }]
     }
   ],
   "navFooter": [

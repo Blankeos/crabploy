@@ -1,0 +1,25 @@
+---
+title: Generated domains
+description: Use an app on a server without owning a domain.
+---
+
+Set `domain = "auto"` and the server gives the app a name made from its own public IP, using a wildcard DNS service:
+
+```text
+myapp.203-0-113-10.sslip.io
+```
+
+The name resolves to the IP inside it, so there is no DNS to set up. For the server itself, install with `--host auto`.
+
+```toml
+name   = "myapp"
+image  = "ghcr.io/you/myapp"
+domain = "auto"
+```
+
+## ⚠️ Read this first
+
+- ✅ **HTTP routing works** and was tested with real containers and on a Debian VM.
+- 🟡 **HTTPS is not verified.** All users of the provider share one Let's Encrypt limit (50 new certificates per registered domain per week). If issuing fails, the app keeps serving over plain HTTP and the server retries later. There is no self-signed fallback.
+- 🔒 Generated names contain your IP and the app name, and certificates are published in public logs. Use a real domain for anything private.
+- The server needs its public IPv4 (`public_ip` in `server.toml`). The installer detects it and refuses private and carrier-grade-NAT addresses.

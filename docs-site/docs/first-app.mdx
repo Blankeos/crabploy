@@ -1,0 +1,72 @@
+---
+title: Deploy your first app
+description: A small app, step by step, with what you should see.
+---
+
+This guide deploys a public test image, so you need no registry. It assumes you finished the [Quickstart](/quickstart) up to the login.
+
+<Steps>
+  <Step title="Write the file">
+
+```toml
+name   = "hello"
+image  = "traefik/whoami"
+domain = "hello.example.com"
+port   = 80
+health = "tcp"
+```
+
+  </Step>
+  <Step title="Check it first">
+
+```bash
+crabploy deploy --dry-run
+```
+
+It validates the file and prints what would be sent. Nothing is sent.
+
+  </Step>
+  <Step title="Deploy">
+
+```bash
+crabploy deploy
+```
+
+You see the steps as they happen: pull, start, health, swap, drain. The last line says where the app is served.
+
+  </Step>
+  <Step title="Look at it">
+
+```bash
+crabploy status
+crabploy logs hello
+```
+
+  </Step>
+  <Step title="Change something and deploy again">
+
+Deploy a new tag while you request the app in a loop. Not one request should fail:
+
+```bash
+while true; do curl -s -o /dev/null -w "%{http_code}\n" https://hello.example.com/; sleep 0.2; done
+```
+
+A deploy that cannot start, or never becomes healthy, is refused with exit code 4 and the old version keeps serving.
+
+  </Step>
+  <Step title="Go back, then clean up">
+
+```bash
+crabploy rollback hello
+crabploy destroy hello --yes
+```
+
+  </Step>
+</Steps>
+
+> [!TIP]
+> No domain yet? Set `domain = "auto"` and see [Generated domains](/domains).
+
+## 🤖 For an agent
+
+Every step above works with `--json` and `--yes`. The output is one JSON value per line, and the exit code says what happened: 0 ok, 2 usage, 3 not allowed, 4 deploy rejected, 5 server unreachable.

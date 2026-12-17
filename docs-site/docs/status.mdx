@@ -1,32 +1,61 @@
 ---
-title: What is decided
-description: A plain list of what is settled and what is still open.
+title: What is tested
+description: What was run, what was not, and what is left for a real server.
 ---
 
-This page is the honest status. The full reasoning lives in the [ADRs](https://github.com/blankeos/crabploy/tree/main/docs/adr) in the repo.
+Crabploy is built and tested in Linux with real Docker, with a local image registry and the real binaries. **190 tests passed** on a quiet machine from a clean checkout. It has not been run on a public server.
 
-## ✅ Decided
+✅ = run, and how is stated · 🟡 = built, not verified · 🧑 = needs a real server
 
-- 🦀 **Rust, CLI first**, with agent-friendly output (`--json`, no unskippable prompts).
-- 🧱 **A full Rust replacement.** Crabploy does not wrap or reuse another deploy tool.
-- 🖥️ **One independent daemon per server**, tied together by a light registry. No clustering.
-- 📍 **The daemon is the source of truth for what is running.** Git records what you intend.
-- 🚫 **No reconcile engine.** No `plan`/`apply`. Things are removed only by `destroy`.
-- 🔖 **Previews are first-class** and expire on a daemon-owned timer.
-- 🛡️ **Protected apps** refuse `destroy` without an explicit flag.
-- 🛟 **Rebuild over failover.** You can rebuild a server from git plus off-server backups.
-- 🔑 **Login for people (`crabploy login`), API keys for CI** that you create on the server.
-- 🎯 **Simple on the server and simple on the client.** Convenient wherever you run it.
+## 🚀 Deploying
 
-## ❓ Still open
+| | |
+| --- | --- |
+| Zero-downtime deploy, a broken image refused, old version keeps serving | ✅ curl loop with 0 failed requests, real containers |
+| Rollback | ✅ 0 failed requests, old environment restored |
+| `status`, `logs`, `destroy`, protected apps | ✅ |
+| Restart safety after `kill -9` | ✅ |
+| Multi-service apps, shipped files, generated secrets | ✅ directus, plausible deployed and answering |
+| Templates deployed | ✅ adminer, nginx, directus, plausible. Others: not deployed |
+| Rollback of a whole multi-service app | 🟡 no dedicated test |
 
-- 👥 Roles, token rotation and where audit logs go.
-- 🔐 How environment variables work with varlock and secretspec.
-- 🌐 Which proxy sits in front of apps.
-- 🗂️ Where the registry lives (git, the daemon, or both).
-- 📈 How much monitoring is built in.
-- 💾 The exact database backup and restore flow.
-- 🎯 The smallest first milestone.
+## 🔐 Access
 
-> [!TIP]
-> Have an opinion on something open? [Open an issue](https://github.com/blankeos/crabploy/issues).
+| | |
+| --- | --- |
+| Accounts, roles, sessions, API keys, revoke, audit log | ✅ API tests and real binaries, login from a second config |
+| macOS keychain storage | 🟡 built, not covered by tests |
+
+## 🔖 Previews
+
+| | |
+| --- | --- |
+| Separate copy, its own host and volumes | ✅ |
+| Expiry moved by a push; deleted by the daemon on its own | ✅ |
+| `cleanup --dry-run` equals the real run; only previews can expire | ✅ |
+| GitHub Actions example | 🟡 never run on GitHub |
+| HTTPS on preview hosts | 🟡 not tested on real Let's Encrypt |
+
+## 🌐 Proxy and TLS
+
+| | |
+| --- | --- |
+| Host and path routing, WebSockets, HTTP/2, limits and timeouts | ✅ |
+| Certificates issued, renewed, reused after a crash | ✅ against Pebble |
+| A real Let's Encrypt certificate | 🧑 needs a public host and DNS |
+| HTTPS on generated domains | 🟡 shared rate limit, unverified |
+
+## 📦 Installers
+
+| | |
+| --- | --- |
+| Server and client installers, upgrade, uninstall | ✅ Debian 12 arm64 VM with systemd |
+| amd64, Ubuntu, a public VPS | 🟡 / 🧑 not tested |
+
+## 🪶 Memory
+
+The daemon with its proxy used about 2 MB resident when idle after one deploy, and about 3.6 MB after 2,000 requests (Debian arm64, release build). There is **no comparison with Haloy yet**: that needs one idle reading from a Haloy install.
+
+## ⏭️ After milestone 1
+
+Backups and restore, an overview across servers, a read-only role, a browser login, and an optional small web dashboard.

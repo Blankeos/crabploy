@@ -4,19 +4,19 @@ description: Why Crabploy exists when Dokploy and Haloy already do deploys.
 ---
 
 > [!NOTE]
-> 🚧 **Planned.** This page compares what Crabploy is **designed** to do with what other tools do today. Crabploy itself isn't released yet.
+> The Crabploy column describes what is built today; items marked *planned* are not built. The Haloy column uses facts checked in its source code.
 
 Crabploy comes from real use. Its author ran **Dokploy**, moved to **Haloy**, and saved about 1.2 to 1.5 GB of RAM on a 10 GB VPS with no problems. Crabploy exists to fix the gaps that were left.
 
 ## 🆚 At a glance
 
-| | Dokploy | Haloy | Crabploy (planned) |
+| | Dokploy | Haloy | Crabploy |
 | --- | --- | --- | --- |
 | Main interface | Web UI | CLI | CLI |
-| Built for agents | Not compared | Not compared | `--json` and no unskippable prompts, by design |
+| Built for agents | Not compared | Not compared | `--json` and no unskippable prompts |
 | Access control | Not compared | One API token per server (no roles, no audit log) | Login for people, API keys for CI |
 | Previews per PR | Not compared | Listed in its README, but no expiry logic found in its source | First-class, with automatic expiry |
-| Overview of apps across servers | Not compared | None found | A light registry |
+| Overview of apps across servers | Not compared | None found | Planned, after milestone 1 |
 | Language | Not compared | Go | Rust |
 
 > [!TIP]

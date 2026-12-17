@@ -64,7 +64,7 @@ export default function Page() {
           <div class="cp-hero__text">
           <p class="cp-tag" data-reveal style="--i:0">
             <span class="cp-tag__dot" aria-hidden="true" />
-            Design stage. Not released yet.
+            Built and tested in Linux. Not yet run on a public server.
           </p>
 
           <h1 class="cp-h1" data-reveal style="--i:1">
@@ -101,17 +101,18 @@ export default function Page() {
               <i />
               <i />
               <i />
-              <span>sketch of a future session</span>
+              <span>a session, shortened</span>
             </div>
             <pre class="cp-term__body">
               <code>
-                <span class="c-dim">$ </span>crabploy login{"\n"}
-                <span class="c-ok">ok</span> signed in to <span class="c-hi">vps-1</span>
+                <span class="c-dim">$ </span>crabploy deploy --tag v2{"\n"}
+                pull <span class="c-ok">ok</span> · start <span class="c-ok">ok</span> · health{" "}
+                <span class="c-ok">ok</span> · swap <span class="c-ok">ok</span> · drain{" "}
+                <span class="c-ok">ok</span>
                 {"\n\n"}
-                <span class="c-dim">$ </span>crabploy deploy --json{"\n"}
-                {"{"} <span class="c-key">"app"</span>: <span class="c-str">"web"</span>,{" "}
-                <span class="c-key">"status"</span>: <span class="c-str">"live"</span>,{" "}
-                <span class="c-key">"downtime_ms"</span>: 0 {"}"}
+                <span class="c-dim">$ </span>crabploy deploy --preview pr-42{"\n"}
+                <span class="c-ok">ok</span> <span class="c-hi">pr-42.myapp.example.com</span>{" "}
+                (expires in 7 days)
               </code>
             </pre>
           </figure>
@@ -149,9 +150,9 @@ export default function Page() {
             <p class="cp-kicker">Recovery</p>
             <h2 class="cp-h2">Lose a server. Keep your apps.</h2>
             <p class="cp-sub cp-sub--left">
-              A VPS can vanish for days. Crabploy is designed so a whole server can be rebuilt on a
-              fresh machine from your git repo and off-server backups. No clusters, no failover
-              puzzle.
+              A VPS can vanish for days. Crabploy keeps what you intend in git and restores running apps after a
+              restart. Rebuilding a whole server from off-server backups is the next milestone:
+              backups are not built yet. No clusters, no failover puzzle.
             </p>
             <a class="cp-link" href={withBasePath("/recovery")}>
               How recovery works
@@ -179,18 +180,18 @@ export default function Page() {
       <section class="cp-sec cp-cta">
         <div class="cp-wrap" data-reveal>
           <CrabMark class="cp-cta__crab" />
-          <h2 class="cp-h2">See what is decided so far.</h2>
+          <h2 class="cp-h2">See what has been tested.</h2>
           <p class="cp-sub">
-            Crabploy is being designed in the open. The docs list what is settled and what is still
-            a question.
+            The docs list, item by item, what was run with real containers and what still needs a real
+            server.
           </p>
           <div class="cp-actions cp-actions--center">
             <a class="cp-btn cp-btn--solid" href={withBasePath("/status")}>
-              What is decided
+              What is tested
               <IconArrow />
             </a>
             <a class="cp-btn cp-btn--line" href={withBasePath("/quickstart")}>
-              Planned quickstart
+              Quickstart
             </a>
           </div>
         </div>
