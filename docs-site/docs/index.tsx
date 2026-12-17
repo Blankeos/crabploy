@@ -28,11 +28,12 @@ function Brand(props: { name: string }) {
   )
 }
 
+/** "Get started": what to run, and where. `where` is the block's header label (not copied); `copy` is what the button copies. */
 const STRIP = [
-  { icon: "server", t: "Server", cmd: `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh` },
-  { icon: "laptop", t: "Laptop or CI", cmd: `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh` },
-  { icon: "key-round", t: "Log in", cmd: "crabploy login https://deploy.example.com" },
-  { icon: "rocket", t: "Deploy", cmd: "crabploy deploy" },
+  { icon: "server", t: "Install on server", where: "Server", whereIcon: "server", cmd: `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh` },
+  { icon: "laptop", t: "Install on laptop", where: "Laptop", whereIcon: "laptop", cmd: `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh` },
+  { icon: "key-round", t: "Login", where: "Laptop", whereIcon: "laptop", cmd: "crabploy login https://deploy.example.com" },
+  { icon: "rocket", t: "Deploy", where: "~/my-app", whereIcon: "folder", cmd: "crabploy deploy" },
 ]
 
 const FEATURES = [
@@ -183,10 +184,10 @@ export default function Page() {
 
       <Slides />
 
-      <section class="cp-wrap cp-three" aria-labelledby="steps-h">
+      <section class="cp-wrap cp-three" id="get-started" aria-labelledby="steps-h">
         <h2 id="steps-h" class="cp-h2">
           <Icon name="zap" />
-          Four steps
+          Get started
         </h2>
         <ol class="cp-three__list">
           <For each={STRIP}>
@@ -197,7 +198,7 @@ export default function Page() {
                   <Icon name={s.icon} />
                   <h3>{s.t}</h3>
                 </div>
-                <StripCmd cmd={s.cmd} />
+                <StripCmd cmd={s.cmd} where={s.where} icon={s.whereIcon} />
               </li>
             )}
           </For>
@@ -327,14 +328,22 @@ export default function Page() {
   )
 }
 
-function StripCmd(props: { cmd: string }) {
-  const copy = useCopy(() => props.cmd)
+function StripCmd(props: { cmd: string; where: string; icon: string; copyText?: string }) {
+  const copy = useCopy(() => props.copyText ?? props.cmd)
   return (
-    <div class="cp-three__box" onClick={() => void copy.run()}>
-      <pre class="cp-three__cmd">
+    <div class="cp-three__box">
+      <div class="cp-three__bar">
+        <span class="cp-three__where">
+          <Icon name={props.icon} />
+          <span>{props.where}</span>
+        </span>
+        <span class="cp-three__slot">
+          <CopyButton copy={copy} variant="ghost" label={`Copy the command: ${props.cmd}`} />
+        </span>
+      </div>
+      <pre class="cp-three__cmd" onClick={() => void copy.run()}>
         <code>{props.cmd}</code>
       </pre>
-      <CopyButton copy={copy} variant="ghost" label={`Copy: ${props.cmd}`} />
     </div>
   )
 }
@@ -530,9 +539,17 @@ const css = `
 .cp-three__head .cp-i { color: var(--accent); }
 .cp-three__n { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; font-family: var(--mono); font-size: 0.85rem; font-weight: 600; }
 :is(.dark) .cp-three__n { color: #1a0f0a; }
-.cp-three__box { position: relative; flex: 1; display: flex; flex-direction: column; border-radius: 14px; background: var(--term); cursor: pointer; }
-.cp-three__cmd { flex: 1; margin: 0; padding: 0.95rem 1rem 0.2rem; color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
-.cp-three__box .cp-copy { align-self: flex-end; margin: 0 0.35rem 0.35rem; }
+.cp-three__box { position: relative; flex: 1; display: flex; flex-direction: column; border-radius: 14px; background: var(--term); overflow: hidden; }
+/* header row, like the hero windows: where to run it on the left, copy on the right in a slot that never changes size */
+.cp-three__bar { --slot: 5.4rem; display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; height: 2.5rem; padding: 0 0.55rem 0 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.09); flex: none; }
+@media (max-width: 560px) { .cp-three__bar { --slot: 2rem; } }
+.cp-three__where { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; color: var(--term-mute); font-family: var(--mono); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-three__where .cp-i { width: 0.95rem; height: 0.95rem; flex: none; vertical-align: 0; color: var(--term-key); }
+.cp-three__slot { flex: none; width: var(--slot); height: 1.85rem; display: flex; justify-content: flex-end; align-items: center; }
+.cp-three__bar .cp-copy { position: relative; width: 100%; min-width: 0; min-height: 0; height: 1.85rem; padding: 0 0.5rem; gap: 0.35rem; font-size: 0.82rem; border-radius: 9px; }
+.cp-three__bar .cp-copy::after { content: ""; position: absolute; inset: -0.55rem; } /* a 44 px tap target without a taller bar */
+@media (max-width: 560px) { .cp-three__bar .cp-copy { padding: 0; } }
+.cp-three__cmd { flex: 1; margin: 0; padding: 0.8rem 1rem 1rem; color: var(--term-ink); font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 .cp-three__cmd code { font-size: inherit; }
 
 /* light callout and badge */
