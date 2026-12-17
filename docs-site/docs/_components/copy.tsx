@@ -9,6 +9,10 @@ import { DrawnCheck, Icon } from "./icons"
  *   `execCommand("copy")`, done the iOS-safe way (editable, 16px so the page does not zoom, selection range set).
  *   The selection is removed afterwards, so no highlight or selection handles are left on the visible text.
  * - It never leaves the visible command selected. If both methods fail, the button says so instead.
+ *
+ * This is the only copy button implementation on the site (hero install box, the four-step commands, the slideshow
+ * windows). The two copy buttons the docs framework draws (code blocks and "Copy page") are restyled in theme.css so
+ * they play the same morph: the clipboard shrinks out, the check grows in and draws itself, then it goes back.
  */
 
 export async function copyText(text: string): Promise<boolean> {

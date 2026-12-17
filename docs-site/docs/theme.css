@@ -44,3 +44,21 @@ header a > img[alt="Crabploy"] + span {
   line-height: 1;
   text-transform: lowercase;
 }
+
+/* Docs code blocks and the "Copy page" button are made by the docs framework. They get the same morph as every
+   other copy button on the site: the clipboard shrinks out, the check grows in and draws itself, then it goes back. */
+.prose .code-block-copy { overflow: visible; }
+.prose .code-block-copy > svg { position: absolute; inset: 0; margin: auto; width: 1rem; height: 1rem; }
+.prose .code-block-copy::before { content: ""; position: absolute; inset: 0; margin: auto; width: 1rem; height: 1rem; background: currentColor; opacity: 0; pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect width=%2214%22 height=%2214%22 x=%228%22 y=%228%22 rx=%222%22 ry=%222%22/%3E%3Cpath d=%22M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2%22/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect width=%2214%22 height=%2214%22 x=%228%22 y=%228%22 rx=%222%22 ry=%222%22/%3E%3Cpath d=%22M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2%22/%3E%3C/svg%3E") center / contain no-repeat; }
+.prose .code-block-copy::after { content: ""; position: absolute; inset: -0.55rem; } /* a 44 px tap target on a small button */
+@media (prefers-reduced-motion: no-preference) {
+  .prose .code-block-copy > svg { animation: cp-icon-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
+  .prose .code-block-copy[data-copied="true"] > svg path { animation: cp-draw 0.24s ease-out 0.06s backwards; }
+  .prose .code-block-copy[data-copied="true"]::before { animation: cp-ghost-out 0.2s ease-out both; }
+  button:has(> span.w-\[70px\]) > svg { animation: cp-icon-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
+  button:has(> span.w-\[70px\]) > svg path { animation: cp-draw 0.24s ease-out 0.06s backwards; }
+}
+@keyframes cp-icon-in { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
+@keyframes cp-ghost-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.5); } }
+@keyframes cp-draw { from { stroke-dasharray: 60; stroke-dashoffset: 60; } to { stroke-dasharray: 60; stroke-dashoffset: 0; } }

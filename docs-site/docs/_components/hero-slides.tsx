@@ -26,39 +26,51 @@ type Slide = {
 }
 
 const TOML: Array<[string, string, "s" | "n"]> = [
-  ["name", '"hello"', "s"],
-  ["image", '"ghcr.io/you/hello"', "s"],
-  ["domain", '"hello.example.com"', "s"],
+  ["name", '"my-app"', "s"],
+  ["image", '"ghcr.io/you/my-app"', "s"],
+  ["domain", '"my-app.example.com"', "s"],
   ["port", "3000", "n"],
 ]
+const TOML_TEXT = TOML.map(([k, v]) => `${k}${" ".repeat(7 - k.length)}= ${v}`).join("\n")
 
-function Chrome(props: { title: string }) {
+/**
+ * The window's title bar: the three dots on the left, the title in the middle, and on the right a slot that is always
+ * the same size. When the window has something to copy, the Copy button lives in that slot, so nothing moves when it
+ * changes to "Copied". The dots and the title are decoration; the button is not.
+ */
+function Chrome(props: { title: string; copy?: string; label?: string; children?: JSX.Element; class?: string }) {
   return (
-    <div class="sl-chrome" aria-hidden="true">
-      <span class="sl-dots3">
+    <div class={`sl-chrome ${props.class ?? ""}`}>
+      <span class="sl-dots3" aria-hidden="true">
         <i />
         <i />
         <i />
       </span>
-      <span class="sl-chrome__t">{props.title}</span>
+      {props.children ?? (
+        <span class="sl-chrome__t" aria-hidden="true">
+          {props.title}
+        </span>
+      )}
+      <span class="sl-chrome__slot">{props.copy ? <ChromeCopy text={props.copy} label={props.label ?? "Copy"} /> : null}</span>
     </div>
   )
 }
 
-/** A command line: typed, with a copy button at the right end. Clicking the line copies it. */
-function CmdRow(props: { text: string }) {
+function ChromeCopy(props: { text: string; label: string }) {
   const copy = useCopy(() => props.text)
+  return <CopyButton copy={copy} variant="ghost" label={props.label} />
+}
+
+/** A command line, typed. (Copying is done by the button in the window's title bar.) */
+function CmdRow(props: { text: string }) {
   return (
-    <div class="sl-row sl-cmdrow" onClick={() => void copy.run()}>
+    <div class="sl-row sl-cmdrow">
       <span class="sl-p" aria-hidden="true">
         $
       </span>
       <code class="sl-cmd" data-t={props.text}>
         {props.text}
       </code>
-      <span class="sl-copy" data-o>
-        <CopyButton copy={copy} variant="ghost" label={`Copy: ${props.text}`} />
-      </span>
     </div>
   )
 }
@@ -114,10 +126,10 @@ function Idle() {
   )
 }
 
-function Term(props: { title: string; children: JSX.Element }) {
+function Term(props: { title: string; copy: string; children: JSX.Element }) {
   return (
     <div class="sl-frame sl-frame--term">
-      <Chrome title={props.title} />
+      <Chrome title={props.title} copy={props.copy} label={props.copy.includes("\n") ? "Copy the commands" : "Copy the command"} />
       <div class="sl-body" data-fit>
         {props.children}
       </div>
@@ -142,6 +154,9 @@ const DEPLOY_LINES = (url: string, app: string, image: string, past = false) => 
  * typed again) and only the new command types. A step that follows another in the same terminal starts with these.
  */
 const CLONE_CMD = "git clone https://github.com/you/my-app"
+const CD_CMD = "cd my-app"
+const DEPLOY_CMD = "crabploy deploy"
+const PREVIEW_CMD = "crabploy deploy --preview pr-42"
 const afterClone = () => (
   <>
     <Past text={CLONE_CMD} />
@@ -151,14 +166,14 @@ const afterClone = () => (
 const afterCd = () => (
   <>
     {afterClone()}
-    <Past text="cd my-app" />
+    <Past text={CD_CMD} />
   </>
 )
 const afterDeploy = () => (
   <>
     {afterCd()}
-    <Past text="crabploy deploy" />
-    {DEPLOY_LINES("https://hello.example.com", "hello", "ghcr.io/you/hello:latest", true)}
+    <Past text={DEPLOY_CMD} />
+    {DEPLOY_LINES("https://my-app.example.com", "my-app", "ghcr.io/you/my-app:latest", true)}
   </>
 )
 
@@ -169,7 +184,7 @@ const SLIDES: Slide[] = [
     title: "Install",
     line: "One command on your laptop.",
     body: () => (
-      <Term title="Terminal">
+      <Term title="Terminal" copy={INSTALL}>
         <CmdRow text={INSTALL} />
         <Idle />
       </Term>
@@ -181,7 +196,7 @@ const SLIDES: Slide[] = [
     title: "Clone",
     line: "Start from your own repo.",
     body: () => (
-      <Term title="Terminal">
+      <Term title="Terminal" copy={CLONE_CMD}>
         <CmdRow text={CLONE_CMD} />
         <Out text="Cloning into 'my-app'..." />
         <Idle />
@@ -194,9 +209,9 @@ const SLIDES: Slide[] = [
     title: "Go to the app",
     line: "Step into the folder.",
     body: () => (
-      <Term title="Terminal">
+      <Term title="Terminal" copy={`${CLONE_CMD}\n${CD_CMD}`}>
         {afterClone()}
-        <CmdRow text="cd my-app" />
+        <CmdRow text={CD_CMD} />
         <Idle />
       </Term>
     ),
@@ -208,7 +223,7 @@ const SLIDES: Slide[] = [
     line: "Four lines describe the app.",
     body: () => (
       <div class="sl-frame sl-frame--file">
-        <Chrome title="my-app / crabploy.toml" />
+        <Chrome title="my-app / crabploy.toml" copy={TOML_TEXT} label="Copy the file" />
         <div class="sl-body sl-code">
           <For each={TOML}>
             {([k, v, c], i) => (
@@ -231,12 +246,12 @@ const SLIDES: Slide[] = [
     id: "deploy",
     label: "Deploy",
     title: "Deploy",
-    line: "One command. Health-checked, no downtime.",
+    line: "One command. No downtime.",
     body: () => (
-      <Term title="my-app">
+      <Term title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${DEPLOY_CMD}`}>
         {afterCd()}
-        <CmdRow text="crabploy deploy" />
-        {DEPLOY_LINES("https://hello.example.com", "hello", "ghcr.io/you/hello:latest")}
+        <CmdRow text={DEPLOY_CMD} />
+        {DEPLOY_LINES("https://my-app.example.com", "my-app", "ghcr.io/you/my-app:latest")}
         <Idle />
       </Term>
     ),
@@ -248,21 +263,16 @@ const SLIDES: Slide[] = [
     line: "Open the address. There it is.",
     body: () => (
       <div class="sl-frame sl-frame--browser">
-        <div class="sl-chrome sl-chrome--b" aria-hidden="true">
-          <span class="sl-dots3">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span class="sl-url">
+        <Chrome title="" class="sl-chrome--b">
+          <span class="sl-url" aria-hidden="true">
             <Icon name="lock" />
-            <span data-t="hello.example.com">hello.example.com</span>
+            <span data-t="my-app.example.com">my-app.example.com</span>
           </span>
-        </div>
-        <div class="sl-site" role="img" aria-label="The deployed site: Hello from Crabploy, live">
+        </Chrome>
+        <div class="sl-site" role="img" aria-label="The deployed site, my-app: Hello from Crabploy, live">
           <div class="sl-site__nav" data-o>
             <PixelCrab class="sl-site__crab" />
-            <b>hello</b>
+            <b>my-app</b>
           </div>
           <h4 data-o>Hello from Crabploy</h4>
           <p data-o>Your app is up on your own server.</p>
@@ -282,10 +292,10 @@ const SLIDES: Slide[] = [
     title: "A preview for every PR",
     line: "Its own address. It cleans itself up.",
     body: () => (
-      <Term title="my-app">
+      <Term title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${DEPLOY_CMD}\n${PREVIEW_CMD}`}>
         {afterDeploy()}
-        <CmdRow text="crabploy deploy --preview pr-42" />
-        {DEPLOY_LINES("https://pr-42.hello.example.com", "hello--pr-42", "ghcr.io/you/hello:latest")}
+        <CmdRow text={PREVIEW_CMD} />
+        {DEPLOY_LINES("https://pr-42.my-app.example.com", "my-app--pr-42", "ghcr.io/you/my-app:latest")}
         <Idle />
       </Term>
     ),
@@ -346,6 +356,51 @@ export function typingGaps(text: string, seed = text): number[] {
 /** The pause between output lines: quick, a little uneven. */
 const lineGap = (rnd: () => number) => 80 + rnd() * 60
 
+/** The repo, as a small floating card: it grows with the story (decoration only; the commands say the same). */
+const TREE_FILES: Array<[string, string]> = [
+  ["Dockerfile", "container"],
+  ["server.js", "file-code"],
+  ["package.json", "braces"],
+  ["crabploy.toml", "file-cog"],
+]
+const TREE_STEP = [0, 1, 2, 3, 4, 4, 4] // by slide: 0 hidden, 1 cloned, 2 inside, 3 new file, 4 quiet
+
+function Tree() {
+  return (
+    <div class="sl-tree" data-tree data-step="0" aria-hidden="true">
+      <div class="sl-tree__head">
+        <Icon name="folder-open" />
+        <span>my-app/</span>
+      </div>
+      <ul>
+        <For each={TREE_FILES}>
+          {([name, icon]) => (
+            <li class={name === "crabploy.toml" ? "is-new" : ""}>
+              <Icon name={icon} />
+              <span>{name}</span>
+              {name === "crabploy.toml" ? <b class="sl-tree__plus">+</b> : null}
+            </li>
+          )}
+        </For>
+      </ul>
+    </div>
+  )
+}
+
+/** The mouse pointer that clicks the address in the deploy result (decoration: no pointer events, hidden from readers). */
+function Cursor() {
+  return (
+    <>
+      <span class="sl-ripple" data-ripple aria-hidden="true" />
+      <span class="sl-cursor" data-cursor aria-hidden="true">
+        <svg viewBox="0 0 22 26" width="22" height="26">
+          <path d="M3 2v18l4.6-4.2 3.1 7.2 3.3-1.4-3.1-7.1 6.1-.3z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round" />
+        </svg>
+      </span>
+    </>
+  )
+}
+
 export function Slides() {
   let root: HTMLElement | undefined
 
@@ -359,7 +414,8 @@ export function Slides() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
     /** How long a finished step rests before the next one: brisk, a little longer for longer output. */
-    const holdFor = (s: HTMLElement) => 1250 + 25 * s.querySelectorAll("[data-o]").length
+    const holdFor = (s: HTMLElement) =>
+      s.dataset.slide === "deploy" ? 650 : 1250 + 25 * s.querySelectorAll("[data-o]").length
     /** After the visitor used a control, autoplay waits this long before it carries on. */
     const IDLE = 4000
 
@@ -371,6 +427,27 @@ export function Slides() {
     let touching = false
     let hovering = false
     let lastUser = 0
+
+    const tree = el.querySelector<HTMLElement>("[data-tree]")
+    const cursor = el.querySelector<HTMLElement>("[data-cursor]")
+    const ripple = el.querySelector<HTMLElement>("[data-ripple]")
+    const setTree = (i: number) => tree?.setAttribute("data-step", String(TREE_STEP[i] ?? 4))
+
+    // Effects (the mouse pointer and the window morph) can be cut short by any control; this tidies up after them.
+    let fx = 0
+    const fxAnims: Animation[] = []
+    const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
+    const cancelFx = () => {
+      fx++
+      for (const a of fxAnims.splice(0)) a.cancel()
+      for (const s of slides) s.classList.remove("is-leaving", "is-arriving", "is-arriving-go")
+      el.querySelectorAll(".is-hover").forEach((n) => n.classList.remove("is-hover"))
+    }
+    const anim = (node: Element, frames: Keyframe[], opts: KeyframeAnimationOptions) => {
+      const a = node.animate(frames, opts)
+      fxAnims.push(a)
+      return a.finished.catch(() => undefined)
+    }
 
     const steps = (s: HTMLElement) => Array.from(s.querySelectorAll<HTMLElement>("[data-t],[data-o]"))
     const wait = (ms: number) =>
@@ -460,18 +537,106 @@ export function Slides() {
         else d.removeAttribute("aria-current")
       })
       if (live) live.textContent = `Step ${idx + 1} of ${n}: ${SLIDES[idx].title}`
+      setTree(idx)
       fit(slides[idx])
+    }
+
+    /** The mouse pointer glides to the address in the deploy result, hovers it and clicks. Resolves when it has clicked. */
+    const clickAddress = async (s: HTMLElement, id: number) => {
+      const chip = s.querySelector<HTMLElement>(".sl-result__url")
+      if (!chip || !cursor || !ripple) return
+      const st = stage.getBoundingClientRect()
+      const c = chip.getBoundingClientRect()
+      const x1 = c.left - st.left + c.width * 0.45
+      const y1 = c.top - st.top + c.height * 0.5
+      const x0 = Math.min(st.width - 34, x1 + 150)
+      const y0 = Math.min(st.height - 34, y1 + 120)
+      const xm = x0 + (x1 - x0) * 0.55 + 26 // a gentle bend: it swings out, then settles on the target
+      const ym = y0 + (y1 - y0) * 0.55 - 20
+      const at = (x: number, y: number, extra = "") => `translate(${x - 3}px, ${y - 2}px)${extra}`
+      await anim(
+        cursor,
+        [
+          { transform: at(x0, y0), opacity: 0 },
+          { transform: at(xm, ym), opacity: 1, offset: 0.5 },
+          { transform: at(x1, y1), opacity: 1 },
+        ],
+        { duration: 560, easing: "cubic-bezier(0.22, 0.7, 0.2, 1)", fill: "forwards" },
+      )
+      if (id !== fx) return
+      chip.classList.add("is-hover")
+      await sleep(110)
+      if (id !== fx) return
+      const svg = cursor.firstElementChild!
+      void anim(svg, [{ transform: "scale(1)" }, { transform: "scale(0.9)" }, { transform: "scale(1)" }], { duration: 180, easing: "ease-out" })
+      ripple.style.transform = `translate(${x1}px, ${y1}px)`
+      void anim(ripple, [{ opacity: 0.8, scale: "0.3" }, { opacity: 0, scale: "1.5" }], { duration: 420, easing: "ease-out" })
+      void anim(chip, [{ transform: "scale(1)" }, { transform: "scale(0.96)" }, { transform: "scale(1.02)" }, { transform: "scale(1)" }], { duration: 220, easing: "ease-out" })
+      await sleep(120)
+    }
+
+    /** One window turns into the other: the first fades its text out while the second fades in (its address slides in). */
+    const morph = async (from: number, to: number, ms: number, id: number) => {
+      const a = slides[from]
+      const b = slides[to]
+      finish(b)
+      dots.forEach((d, j) => (j === to ? d.setAttribute("aria-current", "step") : d.removeAttribute("aria-current")))
+      if (live) live.textContent = `Step ${to + 1} of ${slides.length}: ${SLIDES[to].title}`
+      setTree(to)
+      b.classList.add("is-arriving")
+      void b.offsetWidth
+      a.classList.add("is-leaving")
+      b.classList.add("is-arriving-go")
+      fit(b)
+      await sleep(ms)
+      if (id !== fx) return false
+      a.classList.remove("is-active", "is-leaving")
+      a.setAttribute("aria-hidden", "true")
+      b.classList.remove("is-arriving", "is-arriving-go")
+      b.classList.add("is-active")
+      b.setAttribute("aria-hidden", "false")
+      idx = to
+      return true
     }
 
     const go = (i: number, user = false) => {
       if (user) lastUser = Date.now()
       window.clearTimeout(hold)
+      cancelFx()
+      const id = fx
       // Moving on while a step is still typing skips the typing: the next step appears finished. Going back
       // takes the newest lines away, so the earlier step is shown finished as well.
       const n = slides.length
       const target = (i + n) % n
       const back = user && (target < idx || (idx === 0 && target === n - 1))
       const skip = user && slides[idx].classList.contains("is-playing")
+
+      // Deploy -> Live: the mouse pointer clicks the address and the terminal window turns into the browser. By hand
+      // (next) only the window change plays, quickly; going back from Live reverses it. Not in reduced motion.
+      const toLive = idx === 4 && target === 5
+      const fromLive = idx === 5 && target === 4 && user
+      if (!reduced && (toLive || fromLive)) {
+        if (toLive) {
+          if (skip) finish(slides[4])
+          void (async () => {
+            if (!user) {
+              await clickAddress(slides[4], id)
+              if (id !== fx) return
+              // The pointer fades away while the window changes.
+              if (cursor) void anim(cursor, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" })
+            }
+            if (!(await morph(4, 5, user ? 260 : 400, id))) return
+            slides[5].querySelector(".sl-toast")?.classList.add("is-in")
+            schedule()
+          })()
+        } else {
+          void (async () => {
+            if (!(await morph(5, 4, 240, id))) return
+            schedule()
+          })()
+        }
+        return
+      }
       show(i)
       const s = slides[idx]
       if (reduced || skip || back) {
@@ -524,7 +689,7 @@ export function Slides() {
     // Using the copy button counts as using a control; tapping the stage while it types shows the finished state.
     el.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
-      if (t.closest(".sl-cmdrow, .sl-copy")) {
+      if (t.closest(".sl-chrome__slot")) {
         lastUser = Date.now()
         schedule()
       }
@@ -532,6 +697,8 @@ export function Slides() {
     stage.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
       if (t.closest("button, .sl-cmdrow")) return
+      cancelFx()
+      show(idx)
       lastUser = Date.now()
       finish(slides[idx])
       schedule()
@@ -560,6 +727,7 @@ export function Slides() {
         if (!reduced) go(idx)
       } else {
         window.clearTimeout(hold)
+        cancelFx()
         finish(slides[idx])
       }
     }
@@ -592,6 +760,8 @@ export function Slides() {
               </div>
             )}
           </For>
+          <Tree />
+          <Cursor />
         </div>
         <div class="sl-ctrl">
           <button type="button" class="sl-nav" data-prev aria-label="Previous step">
@@ -622,7 +792,7 @@ export function Slides() {
         <p class="cp-sr" aria-live="polite" data-live />
       </div>
       <noscript>
-        <style>{`.sl-slide{grid-area:auto!important;visibility:visible!important;margin-bottom:1.6rem}.sl-ctrl,.cp-copy,.sl-copy{display:none!important}.sl-stage{display:block!important}.sl-frame--term{height:auto!important}.sl-frame--term .sl-body{overflow:visible!important}`}</style>
+        <style>{`.sl-slide{grid-area:auto!important;visibility:visible!important;margin-bottom:1.6rem}.sl-ctrl,.cp-copy,.sl-tree,.sl-cursor,.sl-ripple{display:none!important}.sl-stage{display:block!important}.sl-frame--term{height:auto!important}.sl-frame--term .sl-body{overflow:visible!important}`}</style>
       </noscript>
     </section>
   )
@@ -667,17 +837,22 @@ export const slidesCss = `
 .sl-frame--term .sl-body { flex: 1; min-height: 0; overflow: hidden; }
 .sl-body.is-scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem); mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem); }
 :is(.dark) .sl-frame { box-shadow: 0 0 0 1px var(--line); }
-.sl-chrome { display: flex; align-items: center; gap: 0.7rem; padding: 0.6rem 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.09); }
+.sl-chrome { --slot: 5.9rem; display: grid; grid-template-columns: var(--slot) 1fr var(--slot); align-items: center; height: 2.9rem; padding: 0 0.7rem 0 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.09); flex: none; }
+@media (max-width: 560px) { .sl-chrome { --slot: 2rem; grid-template-columns: 4rem 1fr var(--slot); } }
 .sl-dots3 { display: inline-flex; gap: 0.38rem; }
 .sl-dots3 i { width: 0.68rem; height: 0.68rem; border-radius: 50%; background: #5a4a3f; }
 .sl-dots3 i:nth-child(1) { background: #e0674b; } .sl-dots3 i:nth-child(2) { background: #e3b04a; } .sl-dots3 i:nth-child(3) { background: #6dbb82; }
-.sl-chrome__t { flex: 1; text-align: center; margin-right: 2.6rem; font-family: var(--mono); font-size: 0.78rem; color: var(--term-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-chrome__t { text-align: center; font-family: var(--mono); font-size: 0.78rem; color: var(--term-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The right slot is always the same size, with or without a button, so nothing moves when "Copy" becomes "Copied". */
+.sl-chrome__slot { width: var(--slot); height: 1.85rem; display: flex; justify-content: flex-end; align-items: center; }
+.sl-chrome .cp-copy { position: relative; width: 100%; min-width: 0; min-height: 0; height: 1.85rem; padding: 0 0.5rem; gap: 0.35rem; font-size: 0.82rem; border-radius: 9px; }
+.sl-chrome .cp-copy::after { content: ""; position: absolute; inset: -0.55rem; } /* a 44 px target without a taller bar */
+@media (max-width: 560px) { .sl-chrome .cp-copy { padding: 0; } }
 .sl-body { padding: 0.95rem 1.05rem 1.1rem; font-family: var(--mono); font-size: clamp(0.8rem, 3.1vw, 0.94rem); line-height: 1.65; }
 .sl-row { display: flex; align-items: flex-start; gap: 0.6rem; min-height: 1.65em; }
 .sl-row code { font-size: inherit; white-space: pre-wrap; word-break: break-word; min-width: 0; }
 .sl-p { color: var(--term-key); flex: none; user-select: none; -webkit-user-select: none; }
 .sl-cmd { flex: 1; color: var(--term-ink); }
-.sl-cmdrow { cursor: pointer; border-radius: 8px; }
 .sl-out { padding-left: 1.2rem; color: var(--term-mute); }
 .sl-out--ok { color: var(--term-str); }
 .sl-done { align-items: flex-start; gap: 0.45rem; margin-top: 0.2rem; padding-left: 0; }
@@ -685,7 +860,6 @@ export const slidesCss = `
 .sl-idle { margin-top: 0.25rem; }
 .sl-slot::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; vertical-align: -0.2em; background: var(--term-ink); opacity: 0.85; }
 .sl-cmd.is-typing::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; margin-left: 1px; vertical-align: -0.2em; background: var(--term-ink); }
-.sl-copy { flex: none; margin: -0.35rem -0.4rem -0.35rem 0; }
 .is-hid { visibility: hidden; }
 
 /* the file */
@@ -700,7 +874,7 @@ export const slidesCss = `
 .sl-frame--browser .sl-site { flex: 1; }
 .sl-chrome--b { background: #efe4d3; border-bottom: 1px solid #dccdb7; }
 :is(.dark) .sl-chrome--b { background: #2a2018; border-bottom-color: #3a2d24; }
-.sl-url { flex: 1; display: flex; align-items: center; justify-content: center; gap: 0.4rem; margin-right: 2.6rem; padding: 0.3rem 0.7rem; border-radius: 999px; background: #fffaf2; color: #4a3b30; font-family: var(--mono); font-size: 0.78rem; min-width: 0; }
+.sl-url { display: flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.3rem 0.7rem; border-radius: 999px; background: #fffaf2; color: #4a3b30; font-family: var(--mono); font-size: 0.78rem; min-width: 0; }
 :is(.dark) .sl-url { background: #17110d; color: #d8ccbe; }
 .sl-url .cp-i { width: 0.85rem; height: 0.85rem; color: #2b7a49; vertical-align: 0; }
 :is(.dark) .sl-url .cp-i { color: #7fd49a; }
@@ -745,6 +919,49 @@ export const slidesCss = `
   .sl-dot[aria-current="step"] { color: var(--ink); }
 }
 @media (max-width: 360px) { .sl-dot { min-width: 1.95rem; } .sl-dot__n { width: 1.7rem; height: 1.7rem; } }
+
+/* the repo, as a small card that floats over the bottom-right corner of the window */
+.sl-stage { position: relative; padding-bottom: var(--tree-pad); --tree-pad: 3.1rem; }
+@media (min-width: 640px) { .sl-stage { --tree-pad: 4rem; } }
+.sl-tree { position: absolute; z-index: 4; right: max(0.7rem, calc((100% - 46rem) / 2 + 0.8rem)); bottom: 0; width: 16.6rem; padding: 0.45rem 0.6rem 0.5rem; border-radius: 14px; background: var(--card); color: var(--ink); border: 1.5px solid var(--line); box-shadow: 0 14px 30px -14px rgba(36, 26, 19, 0.55); font-family: var(--mono); font-size: 0.68rem; line-height: 1.45; pointer-events: none; opacity: 0; transform: translateY(8px) scale(0.96); }
+@media (min-width: 640px) { .sl-tree { width: 11.2rem; font-size: 0.8rem; padding: 0.5rem 0.65rem 0.55rem; } }
+.sl-tree__head { display: flex; align-items: center; gap: 0.4rem; padding-bottom: 0.3rem; margin-bottom: 0.15rem; border-bottom: 1px solid var(--line); font-weight: 600; }
+.sl-tree__head .cp-i, .sl-tree li .cp-i { width: 0.9rem; height: 0.9rem; flex: none; vertical-align: 0; color: var(--accent); }
+.sl-tree ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.3rem; }
+@media (min-width: 640px) { .sl-tree ul { grid-template-columns: 1fr; } }
+.sl-tree li { display: flex; align-items: center; gap: 0.3rem; padding: 0.08rem 0.25rem; border-radius: 7px; min-width: 0; white-space: nowrap; }
+.sl-tree li .cp-i { color: var(--mute); }
+.sl-tree li.is-new { opacity: 0; transform: translateX(-4px); }
+.sl-tree__plus { margin-left: auto; color: var(--accent); font-weight: 700; opacity: 0; }
+.sl-tree[data-step]:not([data-step="0"]) { opacity: 1; transform: none; }
+.sl-tree[data-step="2"] .sl-tree__head { color: var(--accent); }
+.sl-tree[data-step="3"] li.is-new, .sl-tree[data-step="4"] li.is-new { opacity: 1; transform: none; }
+.sl-tree[data-step="3"] li.is-new { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.sl-tree[data-step="3"] li.is-new .cp-i { color: var(--accent); }
+.sl-tree[data-step="3"] .sl-tree__plus { opacity: 1; }
+
+/* the mouse pointer and its click */
+.sl-cursor { position: absolute; left: 0; top: 0; z-index: 6; width: 22px; height: 26px; pointer-events: none; opacity: 0; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45)); will-change: transform; }
+.sl-cursor svg { display: block; transform-origin: 3px 2px; }
+.sl-ripple { position: absolute; left: 0; top: 0; z-index: 5; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; border: 2px solid rgba(127, 212, 154, 0.9); pointer-events: none; opacity: 0; }
+.sl-result__url.is-hover { background: rgba(255, 255, 255, 0.2); text-decoration-color: var(--term-str); }
+
+/* one window turns into the other */
+.sl-slide.is-arriving { visibility: visible; opacity: 0; }
+.sl-slide.is-arriving-go { opacity: 1; transition: opacity 0.3s ease 0.08s; }
+.sl-slide.is-leaving { opacity: 0; transition: opacity 0.26s ease; }
+.sl-slide.is-leaving .sl-body, .sl-slide.is-leaving .sl-chrome__t { opacity: 0; transition: opacity 0.14s ease; }
+@media (prefers-reduced-motion: no-preference) {
+  .sl-slide.is-arriving-go .sl-frame { animation: sl-frame-in 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .sl-slide.is-arriving-go .sl-url { animation: sl-url-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both; }
+  .sl-slide.is-arriving-go .sl-site { animation: sl-site-in 0.34s ease 0.16s both; }
+  .sl-tree { transition: opacity 0.26s ease, transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+  .sl-tree li.is-new { transition: opacity 0.24s ease 0.1s, transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.1s, background-color 0.3s ease 0.2s; }
+  .sl-tree__plus { transition: opacity 0.2s ease 0.2s; }
+}
+@keyframes sl-frame-in { from { transform: scale(0.985); } to { transform: none; } }
+@keyframes sl-url-in { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+@keyframes sl-site-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
 
 /* motion */
 @media (prefers-reduced-motion: no-preference) {
