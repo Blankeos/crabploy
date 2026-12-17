@@ -35,6 +35,7 @@ The CLI reads these when the matching option is not given.
 - `CRABPLOY_BACKUP_ACCESS_KEY`: used by `crabploy backup init`.
 - `CRABPLOY_BACKUP_SECRET_KEY`: used by `crabploy backup init`.
 - `CRABPLOY_BUILD`: used by `crabploy deploy`.
+- `CRABPLOY_DOWNLOAD_TOKEN`: used by `crabploy upgrade`.
 - `CRABPLOY_NEW_PASSWORD`: used by `crabploy user add`.
 - `CRABPLOY_PASSWORD`: used by `crabploy user transfer-owner`.
 - `CRABPLOY_PROFILE`: used by every command.
@@ -754,6 +755,9 @@ More commands.
 
 - [`ls`](#ls): List your apps, one line each: state, URL, last deploy, who deployed.
 - [`config`](#config): Check a crabploy.toml: that it parses, what each service does (pull, build on the server, build here), and keys that are deprecated, with what to write instead.
+- [`upgrade`](#upgrade): Update this crabploy to the newest release: download it, check its checksum and replace this binary.
+- [`version`](#version): This client's version and the server's, whether they work together (the same minor version), and whether either has an update.
+- [`server`](#server): The server itself: its version, and upgrading it (Owner).
 
 #### ls
 
@@ -798,4 +802,90 @@ crabploy config check [OPTIONS]
 **Options**
 
 - `-f, --file <FILE>`: The app definition file. Default: `crabploy.toml`.
+
+#### upgrade
+
+Update this crabploy to the newest release: download it, check its checksum and replace this binary. While the repository is private, set `CRABPLOY_DOWNLOAD_TOKEN` to a GitHub token that can read it.
+
+```sh
+crabploy upgrade [OPTIONS]
+```
+
+**Options**
+
+- `--check`: Only say whether there is a newer release.
+- `--force`: Install it even when it is not newer.
+
+#### version
+
+This client's version and the server's, whether they work together (the same minor version), and whether either has an update.
+
+```sh
+crabploy version [OPTIONS]
+```
+
+#### server
+
+The server itself: its version, and upgrading it (Owner).
+
+```sh
+crabploy server [OPTIONS] <COMMAND>
+```
+
+**Subcommands:** [`version`](#server-version), [`upgrade`](#server-upgrade), [`github-token`](#server-github-token)
+
+##### server version
+
+The server's version, its store schema, and whether a newer release is available.
+
+```sh
+crabploy server version [OPTIONS]
+```
+
+**Options**
+
+- `--check`: Ask GitHub now instead of using the server's last check (it checks every 6 hours).
+
+##### server upgrade
+
+Upgrade the server to the newest release (Owner). The server downloads it, checks its checksum, backs up its store and key, swaps the binary, migrates and restarts; if the new version fails, the previous one is put back by itself. Apps keep running throughout.
+
+```sh
+crabploy server upgrade [OPTIONS]
+```
+
+**Options**
+
+- `--force`: Install it even when it is not newer (to repair, or to go back to an older release).
+- `--no-wait`: Ask for it and return at once, without following it.
+- `--status`: Show the last or current upgrade instead of starting one.
+
+##### server github-token
+
+The GitHub token the server uses to find and download releases while the repository is private (Owner). Not needed once it is public.
+
+```sh
+crabploy server github-token [OPTIONS] \
+  <COMMAND>
+```
+
+**Subcommands:** [`set`](#server-github-token-set), [`remove`](#server-github-token-remove)
+
+###### server github-token set
+
+Store it (read from standard input, or asked for without echo). Kept sealed on the server.
+
+```sh
+crabploy server github-token set \
+  [OPTIONS]
+```
+
+###### server github-token remove
+
+Remove it.
+
+```sh
+crabploy server github-token remove \
+  [OPTIONS]
+```
 

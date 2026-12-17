@@ -18,7 +18,9 @@ export CRABPLOY_GIT_SHA
 
 if command -v sha256sum >/dev/null 2>&1; then sumcmd="sha256sum"; else sumcmd="shasum -a 256"; fi
 
-arch="$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)"
+# CRABPLOY_RELEASE_ARCH=amd64|arm64 builds for another architecture than Docker's own (under
+# emulation: slower), e.g. an amd64 VPS from an Apple-silicon Mac.
+arch="${CRABPLOY_RELEASE_ARCH:-$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)}"
 case "$arch" in
   amd64|x86_64) triple=x86_64-unknown-linux-musl ;;
   arm64|aarch64) triple=aarch64-unknown-linux-musl ;;
@@ -27,7 +29,8 @@ esac
 echo "Building static $triple binaries in a container ..."
 stage="$(mktemp -d "${TMPDIR:-/tmp}/crabploy-release-stage.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT INT TERM
-docker run --rm -v "$PWD":/work -v "$stage":/out -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-release-target:/target \
+case "$triple" in x86_64*) platform=linux/amd64 ;; *) platform=linux/arm64 ;; esac
+docker run --rm --platform "$platform" -v "$PWD":/work -v "$stage":/out -v crabploy-cargo-registry:/usr/local/cargo/registry -v "crabploy-release-target${CRABPLOY_RELEASE_ARCH:+-$CRABPLOY_RELEASE_ARCH}":/target \
   -e CARGO_TARGET_DIR=/target -e "TRIPLE=$triple" -e CRABPLOY_GIT_SHA -w /work rust:1-bookworm sh -c '
     set -e
     apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null

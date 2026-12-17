@@ -1,0 +1,103 @@
+---
+title: Upgrading
+description: Update the client and the server, what is backed up first, and how a failed upgrade puts the previous version back by itself.
+---
+
+Two things get updated: **the client** (`crabploy`, on your laptop or in CI) and **the server** (`crabployd`). They work together when their minor versions match (0.3.x with 0.3.y). `crabploy version` shows both and warns when they don't.
+
+```sh
+crabploy version
+# client  crabploy 0.3.1  ·  up to date
+# server  crabployd 0.3.1  ·  0.4.0 available: crabploy server upgrade  (prod, https://deploy.example.com)
+```
+
+## 💻 The client
+
+```sh
+crabploy upgrade            # the newest release
+crabploy upgrade --check    # only say whether there is one
+```
+
+It downloads the release for your machine, checks its SHA-256 checksum, checks that the new binary runs, and replaces itself. A failed download or a wrong checksum changes nothing. If root installed crabploy, run it with `sudo`. In CI, the [GitHub Action](/github-actions) installs the version you pin.
+
+## 🖥️ The server
+
+Any of these three runs the same upgrade:
+
+```sh
+crabploy server upgrade         # from your laptop (Owner only): no SSH needed
+sudo crabployd upgrade          # on the server
+# or the server installer again: it hands over to `crabployd upgrade`
+```
+
+The dashboard's **Update available** button on the Server screen uses the same API (Owner only).
+
+What happens, step by step:
+
+1. **Find and check.** The newest release is downloaded, its SHA-256 checksum checked, and the new binary run once to see it works here. Any problem stops here, with nothing changed.
+2. **Back up.** A copy of the store (apps, deploy history, accounts, keys, server envs), the master key, `server.toml` and the current binary goes to `/var/lib/crabploy/upgrade/backups/<time>-<version>/`. Only root and the daemon's user can read it. The three newest copies are kept.
+3. **Pause deploys.** New deploys, rollbacks and restarts get `503 upgrading` ("try again in a minute"). Deploys already running finish first.
+4. **Swap.** The daemon stops, the new binary replaces the old one in a single rename, and the store is migrated by the new version before it starts.
+5. **Start and check.** The new daemon starts and must answer as the new version within 90 seconds.
+
+```text
+$ crabploy server upgrade
+asked prod to upgrade 0.3.1 -> 0.4.0
+-> upgrading 0.3.1 -> 0.4.0 (v0.4.0)
+-> downloaded and checked crabployd 0.4.0 (checksum matches)
+-> backed up the store, master key, config and binary to /var/lib/crabploy/upgrade/backups/20261218T093000Z-0.3.1
+-> new deploys are refused; stopping crabployd (deploys in progress finish first)
+   (the server is restarting)
+-> installed 0.4.0 at /usr/local/bin/crabployd
+-> migrated the store: schema 14 -> 15
+-> crabployd 0.4.0 is answering (2.1 s after it stopped)
+upgraded 0.3.1 -> 0.4.0
+```
+
+**Your apps keep running.** They are separate containers; the upgrade never stops them. What pauses is the proxy, which lives in the daemon: between stop and start, new connections to your sites are refused, then each app answers `503` "restarting" until the new daemon has checked it again. In the test (Linux, one app, a request every few milliseconds) the daemon answered again 0.4 s after it stopped, and the app went unanswered for about 0.1 s. With many apps, or deploys still finishing, it is longer. Plan upgrades for a quiet moment.
+
+## ↩️ When an upgrade fails
+
+If the migration fails, or the new version does not start and answer, the upgrade **puts the previous version back by itself**: the previous binary, the store as it was before the upgrade, and the key. Then it starts it again and says why:
+
+```text
+-> the store migration failed: ...
+-> rolling back to 0.3.1
+-> restored crabployd 0.3.1 and the store from before the upgrade
+-> crabployd 0.3.1 is answering again
+error: the upgrade to 0.4.0 failed and 0.3.1 is running again, with the store as it was: ...
+```
+
+`crabploy server upgrade` then exits with code 4, like a rejected deploy. `crabploy server upgrade --status` shows the last upgrade's steps, and the audit log has an `upgrade` entry with the outcome.
+
+If even the rollback cannot start the previous version (rare: a broken disk, say), the message names the backup folder and the three commands to put it back by hand.
+
+**Going back on purpose** to an older release: `crabploy server upgrade --version v0.3.1 --force`. A store that a newer version already migrated cannot be opened by an older one, so do this soon after an upgrade. Otherwise restore the store from that upgrade's backup folder.
+
+## 🔑 While the repository is private
+
+Releases can only be found and downloaded with a GitHub token that can read the repository. Once the repository is public, none of this is needed.
+
+- **Client:** `export CRABPLOY_DOWNLOAD_TOKEN=<token>` before `crabploy upgrade` (the same variable the installers use).
+- **Server:** store the token once, sealed with the server's master key like server envs:
+
+```sh
+crabploy server github-token set        # asked without echo, or piped on standard input (Owner)
+# or on the server: printf '%s' "$TOKEN" | sudo crabployd upgrade token set
+```
+
+The server checks for a new release 20 seconds after it starts and then every 6 hours. `crabploy server version --check` asks now.
+
+## 🧩 For the dashboard: the API
+
+| Call | Who | What |
+| --- | --- | --- |
+| `GET /v1/server/version` (`?refresh=1` to check GitHub now) | any account | `version`, `schema`, `latest`, `update_available`, `checked_at`, `check_error`, `github_token`, `upgrade_service`, `upgrade` (the last upgrade) |
+| `POST /v1/server/upgrade` with `{"version": "v0.4.0" (optional), "force": false}` | Owner, audited | `202 {"id", "from", "to"}`; `409` with a hint when it cannot start (already up to date, one already running, no upgrade service yet, no token) |
+| `GET /v1/server/upgrade` | Owner | the upgrade's `state` (`requested`, `running`, `succeeded`, `up_to_date`, `rolled_back`, `failed`), `steps`, `message`, `backup_dir` |
+| `PUT /v1/server/github-token` with `{"token"}`, `DELETE` | Owner, audited | stores or removes the token; never returns it |
+
+While the server restarts, the API does not answer for a few seconds: keep polling `GET /v1/server/upgrade` until its `id` matches and `state` is final.
+
+> [!NOTE]
+> ✅ Tested in Linux with real Docker, an app serving throughout, and a stand-in release server: the upgrade (backup, swap, migration, restart), the rollback when the migration fails and when the new version does not start, and an upgrade asked for through the API. A store written by an earlier build (27eb2d3) is opened and migrated with everything in it intact. The client: `crabploy upgrade`, `version` and `server upgrade`. 🧑 Not yet on a real VPS with real systemd: `docs/spec/real-vps-runbook.md` does that.

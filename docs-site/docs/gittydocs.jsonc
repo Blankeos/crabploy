@@ -21,6 +21,7 @@
         { "label": "Introduction", "path": "/introduction", "icon": "book" },
         { "label": "Quickstart", "path": "/quickstart", "icon": "terminal" },
         { "label": "Install", "path": "/install", "icon": "package" },
+        { "label": "Upgrading", "path": "/upgrading", "icon": "package" },
         { "label": "How it fits together", "path": "/how-it-fits", "icon": "folder" },
         { "label": "Failover philosophy", "path": "/failover", "icon": "hash" },
         { "label": "Crabploy vs the rest", "path": "/compare", "icon": "file" }
