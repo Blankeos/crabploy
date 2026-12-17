@@ -1,0 +1,46 @@
+# Deploys a preview for every pull request and removes it when the pull request closes.
+# Copy to .github/workflows/preview.yml in the app's repository.
+#
+# Needs two repository secrets: CRABPLOY_SERVER (the server URL, https://deploy.example.com)
+# and CRABPLOY_TOKEN (an API key created on the server). Previews also expire on their own after
+# the lifetime below, so a missed "closed" event only costs RAM until then.
+name: preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+concurrency:
+  group: preview-${{ github.event.number }}
+  cancel-in-progress: true
+
+env:
+  CRABPLOY_SERVER: ${{ secrets.CRABPLOY_SERVER }}
+  CRABPLOY_TOKEN: ${{ secrets.CRABPLOY_TOKEN }}
+  LABEL: pr-${{ github.event.number }}
+
+jobs:
+  deploy:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Build and push the image for this commit with your usual steps, tagged with the commit.
+      - name: Install the crabploy client
+        run: curl -fsSL "$CRABPLOY_INSTALL_URL/install-client.sh" | sh
+        env:
+          CRABPLOY_INSTALL_URL: ${{ vars.CRABPLOY_INSTALL_URL }}
+      - name: Deploy the preview
+        run: crabploy deploy --preview "$LABEL" --ttl 7d --tag "${{ github.sha }}" --yes
+
+  cleanup:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the crabploy client
+        run: curl -fsSL "$CRABPLOY_INSTALL_URL/install-client.sh" | sh
+        env:
+          CRABPLOY_INSTALL_URL: ${{ vars.CRABPLOY_INSTALL_URL }}
+      - name: Remove the preview now (it would expire on its own anyway)
+        run: crabploy destroy "$(grep -m1 '^name' crabploy.toml | cut -d'"' -f2)" --preview "$LABEL" --yes
