@@ -57,7 +57,7 @@ The concrete spec is [`../spec/milestone-1.md`](../spec/milestone-1.md) and the 
 - 🖥️ Any UI or dashboard (0017).
 - 📈 Monitoring beyond a link to Beszel, plus at most on-demand numbers in `status` (0014).
 - 💾 Database backups and restore (0015): they come right after, since rebuild-from-scratch (0007) needs them.
-- 🌐 Multi-server registry join (0013): the CLI can hold several server contexts (0018), but the cross-server overview comes later.
+- 🌐 Multi-server overview: the CLI can hold several server contexts (0018); a read-only cross-server view may come later (0013 was dropped).
 - 🛡️ Read-only role, fine-grained roles, token rotation tooling, device-code login (0010).
 - 🔁 Failover (0007).
 - 🧬 Env integration beyond "deploy receives env vars" (0011).

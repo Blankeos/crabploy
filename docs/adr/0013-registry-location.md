@@ -1,25 +1,25 @@
 # 0013. Where the registry lives
 
-- Status: ✅ Accepted (2026-12-17); built **after** milestone 1
-- Date: 2026-12-17
+- Status: ⚪ Dropped for now (superseded 2026-12-18 by the server being the source of truth, 0003, and by encrypted state backups, 0025)
+- Date: 2026-12-17 (accepted), 2026-12-18 (dropped)
 
 ## Context
-The makeshift registry today is a GitHub repo that an agent keeps up to date. By 0003: daemons know what *runs*, git knows what's *intended*. The registry answers "which app is on which server, in which project?"
+A registry was proposed for two reasons: to rebuild servers after a disaster (0007), and to see which app runs on which server across several servers (an overview).
+
+For one server the daemon already knows exactly what runs and what each app's definition is. The disaster-recovery reason is met better by backing up the daemon's own state off the server (0025): a git file would have to be kept in sync by hand or by an agent and would drift from what the server actually holds.
 
 ## Decision
-🅒 **Both, joined by the CLI.**
-- 📄 **Git file = intent.** One **registry repo** holds the file (for example `registry.toml`). Apps are grouped by **project** as a field in that file, so projects never mix.
-- 🖥️ **Daemon = reality.** Each daemon already knows exactly what runs on its server.
-- 🔀 **The CLI joins them** (`crabploy status` across contexts shows: matches, missing, extra). It only **reads and reports**; it never edits either side (0004).
-- ⏭️ **Timing:** after milestone 1 (0016). In milestone 1 the CLI holds several server contexts (0018) and each daemon answers for itself, with no cross-server overview.
+- 🟢 **No separately maintained registry.** The server is the source of truth (0003).
+- 💾 Disaster recovery uses the server state snapshot and data backups (0025).
+- 🔭 A multi-server overview, if it is wanted later, is a **read-only CLI view**: `crabploy status --all-contexts` asks each configured server (contexts, 0018) and prints one table. It stores nothing and nobody edits it.
+- 🔁 This ADR is revisited only if a real need appears that a read-only view cannot meet.
 
 ## Consequences
-- ➕ Rebuild after disaster: the git file says what to put back (0007).
-- ➕ Drift is visible.
-- ➖ Two places to keep in sync by hand or by an agent.
-- ➖ The file format is not designed yet. It gets its own short spec after milestone 1.
+- ➕ Nothing extra to maintain, and nothing that can go stale.
+- ➕ The registry file format never has to be designed.
+- ➖ The overview exists only while the servers are reachable.
 
-## Alternatives considered
+## Alternatives considered (the original options)
 - 🅐 Git file only: goes stale when someone deploys by hand.
-- 🅑 Daemon database only: lost with the server, and no cross-server view without asking every daemon.
-- Registry inside each app's repo: spreads the overview over many repos, so no single list of what runs where.
+- 🅑 Daemon database only: this is what we now do, with off-server backups (0025) covering the loss of the server.
+- 🅒 Git file for intent plus the daemon for reality, joined by the CLI (the earlier decision): two places to keep in sync for little gain on one server.

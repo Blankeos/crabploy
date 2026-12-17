@@ -8,7 +8,7 @@ The current setup is one VPS, and several should become manageable without clust
 
 ## Decision
 - 🖧 **Every server runs its own independent daemon.**
-- 🗂️ A **lightweight registry** ties servers together (where it lives is open: see 0013).
+- 🗂️ No registry file. The CLI holds several **server contexts** and can ask each one (a read-only overview, see 0013, which was dropped).
 - 🚫 **No clustering:** no Swarm-style setup, no Raft, no leader election.
 
 ## Consequences

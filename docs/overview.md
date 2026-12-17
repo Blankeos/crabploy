@@ -6,7 +6,7 @@
 - A **CLI-first** tool to put containerized apps on your own VPS, with zero-downtime deploys, HTTPS, and rollbacks.
 - Built to be **driven by agents**: `--json` output and non-interactive flags. It should feel like Dokploy, but CLI-first ([ADR 0017](adr/0017-product-principle.md)).
 - Easy on **both sides**: two binaries, `crabployd` (server) and `crabploy` (client), each with its own **one-paste installer**. The server installer is seamless and hands you the line to paste on your laptop ([ADR 0018](adr/0018-two-sided-ergonomics.md), [0010](adr/0010-access-and-login.md)).
-- A small **per-server daemon**, one per VPS, tied together by a light registry. No clustering.
+- A small **per-server daemon**, one per VPS, each independent and the source of truth for itself. No clustering and no registry file; the CLI can hold several server contexts, and recovery uses encrypted off-server backups.
 - **Light on RAM**: idle footprint at or below Haloy's ([ADR 0020](adr/0020-resource-footprint.md)).
 - Safe by default: **protected apps** can't be destroyed by accident, and **previews expire** on their own.
 - Built around **recovery**: a whole server can be rebuilt on a fresh VPS from git + off-server backups.
@@ -21,7 +21,7 @@
 You run it in your app's repo (usually as `varlock run -- crabploy deploy`, so your env vars come along). The server pulls your image, starts it **next to** the running version, and waits until the new one passes its health check. Only then does it move traffic over, let old requests finish, and stop the old version. If the new version never gets healthy, nothing changes and you get a clear error. `crabploy rollback` is the same swap with an older version.
 
 ## 🔗 Relation to Haloy
-**Haloy** (MIT, Go) is the tool in use today and it works well. Crabploy exists because of gaps: one all-or-nothing API token, no audit log, no cross-server registry, no previews that expire, no env-schema integration.
+**Haloy** (MIT, Go) is the tool in use today and it works well. Crabploy exists because of gaps: one all-or-nothing API token, no audit log, no cross-server overview, no previews that expire, no env-schema integration.
 
 Crabploy is a **full Rust replacement**, not a layer on top of Haloy ([ADR 0009](adr/0009-replace-haloy-or-build-on-it.md)). Haloy's source is only a reference design. Until Crabploy passes its first milestone, Haloy stays in production.
 
