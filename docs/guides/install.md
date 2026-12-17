@@ -58,6 +58,10 @@ The installer puts `crabploy` in `$CARGO_HOME/bin` (`~/.cargo/bin` by default), 
 
 There is no uninstall command: delete the `crabploy` binary and, to remove your saved servers too, the config folder (`~/.config/crabploy`).
 
+## ⚙️ GitHub Actions: the third way
+
+In CI, the composite action in this repository (`action.yml`, used as `uses: Blankeos/crabploy@<ref>`) installs the **client** on the runner from the same release assets, with the same SHA-256 check, and exports the server and an API key to later steps. The order does not change: the server is installed once beforehand, then the client, then the login (an API key is enough, so there is no login step), then the deploy. Sample workflows for push to deploy, pull-request previews and template deploys are in `examples/ci/`, and the docs-site page "GitHub Actions" explains them.
+
 ## 🔒 Checking what you run
 
 - Each installer is a script you can read first: `curl -fsSL <url> -o install-server.sh`, then `sh install-server.sh ...`.

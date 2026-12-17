@@ -136,6 +136,21 @@ The CLI can be logged in to any number of servers and remembers them locally as 
 | macOS keychain entries for a renamed profile | 🟡 entries are keyed by the profile name, which migration keeps; not covered by a test |
 | Server installer output with the new hint line | 🟡 `sh -n` only; `scripts/test-installers.sh` was not rerun |
 
+## ⚙️ GitHub Actions: install and use from CI (added 2026-12-18)
+
+| Item | Status |
+| --- | --- |
+| Composite action `action.yml` (inputs `version`, `binary-path`, `server`, `token`, `verify`, `repository`, `github-token`, `run`; outputs `version`, `path`): installs the client, masks the key, exports `CRABPLOY_SERVER` and `CRABPLOY_TOKEN`, checks the key with `whoami`, refuses a bad key with a clear message | ✅ `action-e2e.yml` on a GitHub runner, using the action with a binary built in the job |
+| The commands of `examples/ci/push-to-deploy.yml` (deploy, redeploy, a deploy that never becomes healthy is rejected with exit 4 and the old version keeps serving, status) | ✅ same run, against a real daemon on the runner with Docker |
+| The commands of `examples/ci/preview.yml` (`deploy --preview pr-N --json` and its `url`, the preview on its own host, production untouched, `destroy --preview`, the host answering 404 afterwards, no container left) | ✅ same run |
+| The preview comment (posted once, updated in place on the next push, found by its marker) | ✅ same run, on a pull request (the job posts it twice and checks there is one comment) |
+| The samples parse and pass actionlint (YAML, expressions, shell) | ✅ `lint-samples` job |
+| Download of a release by the action (latest or pinned, checksum check, `gh release download` for a private repository) | 🟡 built, not verified: no release exists yet, and a test that downloads from GitHub needs one. The checksum and archive handling are the same logic as the other installers |
+| Docker build and push to GHCR in the samples (`docker/*` actions, pinned by commit) | 🟡 not run: the e2e job pushes to a local registry instead |
+| `examples/ci/template.yml` (deploy a template folder by hand) | 🟡 written and linted; not run against a daemon |
+| Hosts are checked with a `Host` header on localhost (no DNS points at a runner); HTTPS and wildcard DNS for preview hosts are not exercised | 🟡 |
+| The workflow `supply-chain.yml` from the previous task ran on GitHub for the first time on the pull request for this change | ✅ passed |
+
 ## 💾 Backups and rebuild (after milestone 1)
 Built: see [backups-status.md](backups-status.md) for what was run and the real-server checklist. Needs from the owner: a bucket on R2 and, for the full test, a second VPS (steps 1 to 4 of that checklist).
 

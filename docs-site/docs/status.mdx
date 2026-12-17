@@ -39,6 +39,16 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | GitHub Actions example | 🟡 never run on GitHub |
 | HTTPS on preview hosts | 🟡 not tested on real Let's Encrypt |
 
+## ⚙️ GitHub Actions
+
+| | |
+| --- | --- |
+| The action installs the client, masks the key, checks it, refuses a bad one | ✅ run on a GitHub runner against a real daemon |
+| Push-to-deploy commands, a rejected deploy that leaves the old version serving | ✅ same run |
+| Preview deploy on its own host, comment posted and updated once, removal on close | ✅ same run |
+| Downloading from a real release | 🟡 no release exists yet |
+| Docker push to GHCR in the samples, wildcard DNS and HTTPS for preview hosts | 🟡 not run |
+
 ## 💾 Backups
 
 | | |
