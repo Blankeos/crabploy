@@ -14,6 +14,10 @@ use std::time::Duration;
 
 use common::*;
 
+/// A daemon removes every Crabploy app container it does not know when it starts, so two
+/// daemons must never overlap: these tests run one at a time.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Server(Option<Child>);
 impl Server {
     fn stop(&mut self) {
