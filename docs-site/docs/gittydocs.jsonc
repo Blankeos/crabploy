@@ -35,6 +35,7 @@
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },
         { "label": "Login and API keys", "path": "/access", "icon": "settings" },
         { "label": "Preview deployments", "path": "/previews", "icon": "rocket" },
+        { "label": "GitHub Actions", "path": "/github-actions", "icon": "code" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },
         { "label": "Backups and recovery", "path": "/recovery", "icon": "package" }
       ]

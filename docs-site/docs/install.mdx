@@ -3,7 +3,9 @@ title: Install
 description: The server installer and the client installer.
 ---
 
-There are two one-paste installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing. Both are safe to re-run.
+There are three ways to use Crabploy: two one-paste installers (below), and a [GitHub Action](/github-actions) that installs the client in CI. The order never changes: **server first**, then the client, then log in, then deploy.
+
+The two installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing. Both are safe to re-run.
 
 > [!NOTE]
 > `<release-url>` stands for the base URL of the release files. It is defined in one place in the repository, so moving the files to another host later changes one line.
@@ -49,6 +51,17 @@ The server installer prints this as one line with your address and code filled i
 
 > [!WARNING]
 > Piping a script into a shell trusts that script. Each installer is a short readable file, checks its download against a checksum, and accepts `--version` to pin a release. Read it first if you prefer.
+
+## ⚙️ GitHub Actions
+
+The third way: in CI, the [GitHub Action](/github-actions) installs only the client on the runner, from the same release assets and with the same checksum check. The server is installed once beforehand, as above, and the runner logs in with an API key (`crabploy key add`) stored as a secret, so there is no login step.
+
+```yaml
+- uses: Blankeos/crabploy@main   # pin a commit SHA; see GitHub Actions
+  with:
+    server: ${{ secrets.CRABPLOY_SERVER }}
+    token: ${{ secrets.CRABPLOY_TOKEN }}
+```
 
 ## 🧪 Tested and not tested
 

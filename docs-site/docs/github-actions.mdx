@@ -1,0 +1,142 @@
+---
+title: GitHub Actions
+description: Deploy on every push, and a preview for every pull request.
+---
+
+GitHub Actions is the third way to use Crabploy, next to your laptop and an agent: a push to `main` deploys, and every pull request gets its own preview.
+
+> [!NOTE]
+> **The order is always the same: server first, then client, then log in, then deploy.** The server (`crabployd`) is installed **once, beforehand**, on your VPS (see [Install](/install)). The GitHub Action installs only the **client** (`crabploy`) on the runner. It never installs or changes the server.
+
+## 🔑 Set up once
+
+<Steps>
+  <Step title="The server is already installed">
+
+Follow [Quickstart](/quickstart) first. You need a server that answers over HTTPS from the internet, because the runner reaches it from GitHub's network.
+
+  </Step>
+  <Step title="Make an API key for CI">
+
+On your laptop, as an admin. The key is shown once:
+
+```bash
+crabploy key add --label github-deploy --expires 90d
+```
+
+  </Step>
+  <Step title="Store two repository secrets">
+
+In the repository: **Settings → Secrets and variables → Actions**.
+
+| Secret | Value |
+| --- | --- |
+| `CRABPLOY_SERVER` | `https://deploy.example.com` |
+| `CRABPLOY_TOKEN` | the API key |
+
+  </Step>
+  <Step title="Copy a workflow">
+
+Put one of the files below in `.github/workflows/`. They live in [`examples/ci`](https://github.com/Blankeos/crabploy/tree/main/examples/ci).
+
+  </Step>
+</Steps>
+
+## 🚀 Push to deploy
+
+Build the image, push it to GHCR, deploy it. A deploy that does not become healthy is rejected, the old version keeps serving, and the job fails.
+
+```yaml
+name: deploy
+on:
+  push:
+    branches: [main]
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+      - run: crabploy deploy --tag "${{ github.sha }}" --yes
+        env:
+          CRABPLOY_REGISTRY_USER: ${{ github.actor }}          # only for a private image
+          CRABPLOY_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+```
+
+`crabploy.toml` names the same image without a tag: `image = "ghcr.io/<owner>/<repo>"`. To go back to an older version: `crabploy rollback <app>`.
+
+## 🔖 A preview for every pull request
+
+On `opened`, `synchronize` and `reopened`, the workflow builds an image for that commit, runs `crabploy deploy --preview pr-<number>`, and posts the link on the pull request. Each push updates the same comment. When the pull request closes, `crabploy destroy <app> --preview pr-<number>` removes it. A preview also expires on its own (`--ttl`, default 7 days).
+
+The full file is [`examples/ci/preview.yml`](https://github.com/Blankeos/crabploy/blob/main/examples/ci/preview.yml). The core of it:
+
+```yaml
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+      - id: deploy
+        run: |
+          out="$(crabploy deploy --preview "pr-${{ github.event.number }}" --ttl 7d --yes --json \
+                 --tag "pr-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}")"
+          echo "url=$(printf '%s\n' "$out" | tail -n 1 | jq -r '.url // empty')" >> "$GITHUB_OUTPUT"
+```
+
+The preview host is the label in front of your domain: `pr-12.myapp.example.com`. Point a wildcard DNS record (`*.myapp.example.com`) at the server, or use `domain = "auto"` for a [generated name](/domains).
+
+> [!WARNING]
+> Pull requests from forks get no secrets from GitHub, so the sample skips them on purpose. Do not work around that with `pull_request_target`: it would run untrusted code with your Crabploy key.
+
+## 📦 Deploy a template
+
+[`examples/ci/template.yml`](https://github.com/Blankeos/crabploy/blob/main/examples/ci/template.yml) deploys a [template](/templates) folder from the Actions tab (`workflow_dispatch`). Secrets a template generates are made on the machine where `crabploy env init` ran, so store them as repository secrets and pass them with `env:`; a fresh runner would otherwise generate new ones every time.
+
+## 🧩 The action
+
+`uses: Blankeos/crabploy@<ref>` installs the `crabploy` client on the runner and, when you give it the server and key, exports them to later steps.
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| `version` | `latest` | The release to install: `latest` or a tag like `v0.2.0`. Pin it for repeatable builds. |
+| `server` | | The server, a host or a URL. Exported as `CRABPLOY_SERVER`. |
+| `token` | | The API key. Masked in the logs, exported as `CRABPLOY_TOKEN`. No separate login step: an API key is enough. |
+| `verify` | `true` | With a server and a token, calls the server once (`crabploy whoami`) so a wrong secret fails here with a clear message. |
+| `github-token` | | A token that can read the releases. Only needed while the repository is private. |
+| `repository` | `Blankeos/crabploy` | Where releases come from. Change it for a fork. |
+| `binary-path` | | Use an already-built binary instead of downloading one (for testing a build). |
+| `run` | | Optional shell commands to run once the client is ready. |
+
+Outputs: `version` (what `crabploy --version` printed) and `path` (the directory that holds the binary, also added to `PATH`).
+
+The download is checked against the release's SHA-256 file; a mismatch installs nothing. Nothing is cached, and the key is never written to a file or printed.
+
+## 🏷️ Which ref to use
+
+There is no release tag yet, so use `@main` while you try it, and pin a **full commit SHA** (`Blankeos/crabploy@<sha>`) for anything you depend on. Once a release is tagged, `@v1`-style refs and a pinned `version:` work the same way. Until the repository is public, the runner needs `github-token` to download releases.
+
+## ✅ What is tested
+
+The action and the sample commands run on every change in this repository against a real daemon on a GitHub runner: install, key check, push to deploy, a rejected deploy that leaves the old version serving, a preview on its own host, the comment posted and updated on a pull request, and the preview's removal. Two things are not covered: downloading from a real release (none exists yet), and a real GHCR push from the samples. The hosts are checked with a `Host` header, because no DNS points at a runner.

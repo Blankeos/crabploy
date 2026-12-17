@@ -60,6 +60,10 @@ A failed deploy never replaces a working one, so rollback is for a version that 
   </Step>
 </Steps>
 
+## ⚙️ Deploy from GitHub
+
+Once the server is up and your first deploy works, let GitHub do it: [push to deploy and a preview for every pull request](/github-actions). The server stays as installed above; the workflow installs only the client.
+
 ## ✅ What has been run
 
 The deploy, the broken-deploy rejection, rollback and the installers were run in Linux with real Docker and on a Debian VM with systemd. A first run on a public server with real DNS and a real certificate is still to be done: the checklist is in [What is tested](/status).
