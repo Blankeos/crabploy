@@ -1,5 +1,6 @@
 import { For, onMount } from "solid-js"
 import { withBasePath } from "@/utils/base-path"
+import templates from "./_data/templates"
 
 export const sidebar = false
 export const toc = false
@@ -79,7 +80,7 @@ const FEATURES = [
   { icon: "undo-2", t: "Instant rollback", b: "One command to the last good version.", badge: "" },
   { icon: "git-pull-request", t: "Preview every PR", b: "Own URL per PR. Cleans itself up.", badge: "" },
   { icon: "database-backup", t: "Never lose your data", b: "Encrypted off-server backups. Rebuild on a fresh VPS.", badge: "" },
-  { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ ready-made templates.", badge: "" },
+  { icon: "package", t: "Deploy 800+ apps", b: "Pick from 800+ templates.", badge: "" },
   { icon: "key-round", t: "Built for your team", b: "Logins, roles and API keys for CI.", badge: "" },
   { icon: "server", t: "Multiple machines", b: "One login, many servers.", badge: "Coming soon" },
 ]
@@ -87,6 +88,7 @@ const FEATURES = [
 const AGENT_JSON = `{"app":{"domain":"hello.example.com","health":"tcp","image":"traefik/whoami","name":"hello","port":80,"protected":false,"strategy":"bluegreen"},"dry_run":true,"env_names":[],"env_not_set":[],"ok":true,"registry_auth":false,"tag":"latest"}`
 
 const WORKS_WITH = [
+  { k: "rust", n: "Rust" },
   { k: "docker", n: "Docker" },
   { k: "postgresql", n: "PostgreSQL" },
   { k: "letsencrypt", n: "Let's Encrypt" },
@@ -253,6 +255,30 @@ export default function Page() {
             )}
           </For>
         </ul>
+      </section>
+
+      <section class="cp-wrap" id="templates" aria-labelledby="tpl-h">
+        <h2 id="tpl-h" class="cp-h2">
+          <Icon name="package" />
+          800+ templates
+        </h2>
+        <ul class="cp-tpl">
+          <For each={templates.templates}>
+            {(a) => (
+              <li class="cp-tpl__item">
+                <span class="cp-tpl__logo" style={`--logo:url(${withBasePath(a.logo)})`} aria-hidden="true" />
+                <b>{a.name}</b>
+                <small>{a.category}</small>
+              </li>
+            )}
+          </For>
+        </ul>
+        <div class="cp-actions cp-actions--left">
+          <a class="cp-btn cp-btn--line" href={withBasePath("/templates")}>
+            All templates
+            <Icon name="arrow-right" />
+          </a>
+        </div>
       </section>
 
       {/*
@@ -486,6 +512,7 @@ const css = `
 .cp-small--c { text-align: center; }
 
 .cp-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.7rem; margin-top: 1.3rem; }
+.cp-actions--left { justify-content: flex-start; margin-top: 1.2rem; }
 .cp-btn { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 2.75rem; padding: 0 1.1rem; border-radius: 12px; font-weight: 600; font-size: 0.98rem; text-decoration: none; border: 1.5px solid transparent; transition: transform 0.18s var(--ease), background-color 0.18s var(--ease), border-color 0.18s var(--ease); }
 .cp-btn:active { transform: translateY(1px); }
 .cp-btn--line { border-color: var(--line); color: var(--ink); background: var(--card); }
@@ -558,10 +585,10 @@ const css = `
 /* feature list */
 .cp-list { list-style: none; margin: 1.2rem 0 0; padding: 0; display: grid; border-top: 1.5px solid var(--ink); }
 .cp-list li { padding: 1rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.2rem; }
-.cp-list h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem; margin: 0; color: var(--ink); font-size: 1.12rem; font-weight: 700; }
+.cp-list h3 { display: flex; align-items: center; gap: 0.6rem; margin: 0; color: var(--ink); font-size: 1.12rem; font-weight: 700; }
 .cp-list h3 .cp-i { color: var(--accent); }
 .cp-list p { margin: 0; padding-left: 1.75rem; }
-@media (min-width: 820px) { .cp-list li { grid-template-columns: 22rem 1fr; align-items: center; gap: 2rem; } .cp-list p { padding-left: 0; } }
+@media (min-width: 820px) { .cp-list li { grid-template-columns: 16rem 1fr; align-items: center; gap: 2rem; } .cp-list p { padding-left: 0; } }
 
 /* commands */
 .cp-cmds { margin: 1.2rem 0 0; border-top: 1.5px solid var(--ink); }
@@ -597,10 +624,19 @@ const css = `
 .cp-light h3 { margin: 0; font-size: 1.25rem; font-weight: 700; }
 .cp-light p { margin: 0.1rem 0 0; font-size: 1.05rem; }
 .cp-light small { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.8rem; }
-.cp-badge { margin-left: 0.4rem; white-space: nowrap; padding: 0.12rem 0.6rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.cp-badge { margin-left: 0.4rem; padding: 0.12rem 0.6rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 :is(.dark) .cp-badge { color: #1a0f0a; }
 .cp-file--agent .mut { color: var(--term-mute); }
 .cp-file--agent .json { color: var(--term-str); word-break: break-all; }
+
+/* template gallery */
+.cp-tpl { list-style: none; margin: 1.1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
+@media (min-width: 640px) { .cp-tpl { grid-template-columns: repeat(5, 1fr); gap: 0.75rem; } }
+.cp-tpl__item { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.95rem 0.4rem 0.8rem; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-align: center; color: var(--ink2); transition: color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease); }
+.cp-tpl__item:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-2px); }
+.cp-tpl__logo { width: 2rem; height: 2rem; margin-bottom: 0.45rem; background: currentColor; -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
+.cp-tpl__item b { color: var(--ink); font-size: 0.92rem; font-weight: 650; line-height: 1.2; }
+.cp-tpl__item small { color: var(--mute); font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; }
 
 .cp-foot { display: flex; align-items: center; gap: 0.8rem; padding-top: 3.5rem; padding-bottom: 1rem; color: var(--mute); font-size: 0.95rem; }
 .cp-foot p { margin: 0; }

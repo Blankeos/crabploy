@@ -62,6 +62,14 @@ The logos remain trademarks of their owners. They are used only to say that Crab
 - **The maintainer's own sites** (crabcode, gittydocs, crabenv): a warm cream page with an orange accent, a friendly crab, short sentences. Borrowed: the palette family and the crab as the one character.
 - **Restrained tool pages** (Kamal, Fly, Zed, Ghostty, Bun, uv): a plain promise, real terminal output instead of dashboard screenshots, ruled lists instead of cards. Borrowed: the order "promise, proof, install, what it leaves out" and the ruled lists.
 
+## Template gallery
+
+A grid of 15 well-known apps under the heading "800+ templates" (804 templates are converted from Dokploy's set). Each app was deployed for real and answered an HTTP request through the proxy (`crabploy-templates/DEPLOY-RESULTS.md`): Plausible, Umami, Ghost, WordPress, Directus, n8n, Grafana, Uptime Kuma, Vaultwarden, Metabase, Jellyfin, BookStack, Excalidraw, SearXNG, Adminer. The page does not claim that all 800+ were deployed.
+
+- **Data.** `docs/[static]/templates/templates.json` holds `name`, `slug`, `category` and `logo` for each app and is the source of truth. `node docs-site/scripts/sync-templates.mjs` generates `docs/_data/templates.ts` from it, because gittydocs copies only pages and private `.ts`/`.tsx` modules (folders starting with `_`) into the build, not `.json` files. A docs page can import `./_data/templates` to reuse the same list for a full gallery.
+- **Logos.** The real marks from Simple Icons (CC0 1.0 asset files), fetched through Iconify with `iconmate iconify get simple-icons/<slug>` and stored as SVG in `docs/[static]/templates/logos/`. They are drawn in one colour with a CSS mask over `currentColor`, so every logo gets the same treatment and light and dark mode follow the page. The marks stay trademarks of their owners; they identify the apps and imply no endorsement. Dokploy's blueprint folders also carry logos, but in mixed formats (PNG, JPEG, SVG), which would not give one consistent treatment. Some popular apps have no Simple Icons mark (for example NocoDB, Memos, File Browser, IT Tools, Navidrome) and are left out of the gallery for now.
+- **Layout.** Three columns on phones (five rows), five columns from 640 px (three rows). Each tile has the logo, the name and one use-case tag. The button below links to the templates guide in the docs.
+
 ## Hero layout
 
 Centered. The headline, one supporting line, the install command and the buttons sit in one column on the page's center axis; nothing sits in a separate column. The creative pieces frame that column instead of competing with it.

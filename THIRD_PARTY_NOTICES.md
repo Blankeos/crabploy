@@ -68,3 +68,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - **Geist Mono** (variable), Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font). SIL Open Font License 1.1.
 
 The font files are in `docs-site/docs/[static]/fonts/`, with their licence texts next to them. They were taken from the `@fontsource-variable` packages.
+
+## App logos in the template gallery
+
+The logos in `docs-site/docs/[static]/templates/logos/` are the real marks of Plausible, Umami, Ghost, WordPress, Directus, n8n, Grafana, Uptime Kuma, Vaultwarden, Metabase, Jellyfin, BookStack, Excalidraw, SearXNG and Adminer, taken from Simple Icons (CC0 1.0, https://github.com/simple-icons/simple-icons). The marks are trademarks of their owners and are used only to say that Crabploy can deploy those apps.
