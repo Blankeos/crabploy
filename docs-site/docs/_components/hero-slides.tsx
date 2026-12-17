@@ -166,7 +166,7 @@ function Term(props: { title: string; copy: string; follow?: boolean; children: 
   return (
     <div class="sl-frame sl-frame--term">
       <Chrome title={props.title} copy={props.copy} label={props.copy.includes("\n") ? "Copy the commands" : "Copy the command"} />
-      {/* data-follow: a long session (the wizard) scrolls like a real terminal, newest line in view; the command stays stuck at the top */}
+      {/* data-follow: a long session (the wizard) scrolls like a real terminal: lines are appended and the whole thing scrolls up smoothly, the command included */}
       <div class="sl-body" data-fit data-follow={props.follow ? "" : undefined}>
         {props.children}
       </div>
@@ -226,7 +226,7 @@ const SLIDES: Slide[] = [
   {
     id: "server",
     label: "Server",
-    title: "On your server",
+    title: "Install on server",
     line: "Point your domain at the server first.",
     body: () => (
       <Term title="server" copy={SERVER_INSTALL} follow>
@@ -255,7 +255,7 @@ const SLIDES: Slide[] = [
   {
     id: "laptop",
     label: "Laptop",
-    title: "On your laptop",
+    title: "Install on your laptop",
     line: "Paste the line it printed.",
     body: () => (
       <Term title="laptop" copy={LAPTOP_CMD} follow>
@@ -645,13 +645,45 @@ export function Slides() {
         tick = window.setTimeout(r, ms)
       })
 
-    /** A session that grows line by line scrolls like a real terminal: the line that just appeared is kept in view. */
+    /**
+     * A session that grows line by line scrolls like a real terminal: every new line (or wrapped row of a typed line) moves
+     * the whole content up by that much, smoothly (a short ease-out), so older lines, the command included, slide off the top.
+     * There is nothing sticky: the command is an ordinary row.
+     */
+    const scrollAnims = new WeakMap<HTMLElement, number>()
+    const stopScroll = (b: HTMLElement) => {
+      const raf = scrollAnims.get(b)
+      if (raf) cancelAnimationFrame(raf)
+      scrollAnims.delete(b)
+    }
+    const scrollTo = (b: HTMLElement, target: number) => {
+      stopScroll(b)
+      const from = b.scrollTop
+      const dist = target - from
+      if (reduced || Math.abs(dist) < 0.5) {
+        b.scrollTop = target
+        b.classList.toggle("is-scrolled", b.scrollTop > 2)
+        return
+      }
+      const t0 = performance.now()
+      // Longer when there is more to travel (a block of lines arriving at once), so it reads as scrolling, not a jump.
+      const dur = Math.min(340, 80 + Math.abs(dist) * 1.5)
+      const step = (now: number) => {
+        const k = Math.max(0, Math.min(1, (now - t0) / dur)) // a frame's timestamp can be a hair before t0
+        const e = 1 - Math.pow(1 - k, 3) // ease-out
+        b.scrollTop = from + dist * e
+        b.classList.toggle("is-scrolled", b.scrollTop > 2)
+        if (k < 1) scrollAnims.set(b, requestAnimationFrame(step))
+        else scrollAnims.delete(b)
+      }
+      scrollAnims.set(b, requestAnimationFrame(step))
+    }
     const follow = (s: HTMLElement, line: HTMLElement) => {
       const b = s.querySelector<HTMLElement>("[data-follow]")
       if (!b) return
       const bottom = b.getBoundingClientRect().bottom - parseFloat(getComputedStyle(b).paddingBottom)
       const over = line.getBoundingClientRect().bottom - bottom
-      if (over > 0) b.scrollTop += over
+      if (over > 0.5) scrollTo(b, b.scrollTop + over)
     }
 
     /**
@@ -664,9 +696,13 @@ export function Slides() {
     const fit = (s: HTMLElement) => {
       const b = s.querySelector<HTMLElement>("[data-fit]")
       if (!b) return
+      // A following session (the wizard) is a plain terminal: it rests on its end, the older lines (the command included) above.
+      if (b.hasAttribute("data-follow")) {
+        if (!scrollAnims.has(b)) b.scrollTop = b.scrollHeight
+        b.classList.toggle("is-scrolled", b.scrollTop > 2)
+        return
+      }
       b.scrollTop = b.scrollHeight
-      // A following session (the wizard) keeps its command stuck at the top by CSS, so nothing to pin; it rests on its end.
-      if (b.hasAttribute("data-follow")) return
       if (b.scrollTop > 0) {
         const cmd = Array.from(b.querySelectorAll<HTMLElement>(".sl-cmdrow")).pop()
         if (cmd) {
@@ -690,7 +726,11 @@ export function Slides() {
       }
       s.classList.remove("is-playing")
       const fb = s.querySelector<HTMLElement>("[data-follow]")
-      if (fb) fb.scrollTop = fb.scrollHeight
+      if (fb) {
+        stopScroll(fb)
+        fb.scrollTop = fb.scrollHeight
+        fb.classList.toggle("is-scrolled", fb.scrollTop > 2)
+      }
       if (s.dataset.slide === "config") {
         // The config step rests on the finished file: the editor and the terminal are put away.
         const cfg = s.querySelector<HTMLElement>(".sl-cfg")
@@ -816,7 +856,11 @@ export function Slides() {
         else e.classList.add("is-hid")
       }
       const fb = s.querySelector<HTMLElement>("[data-follow]")
-      if (fb) fb.scrollTop = 0
+      if (fb) {
+        stopScroll(fb)
+        fb.scrollTop = 0
+        fb.classList.remove("is-scrolled")
+      }
       s.classList.add("is-playing")
       const rnd = seeded(`${s.dataset.slide}:lines`)
       if (startDelay) await wait(startDelay)
@@ -1249,7 +1293,8 @@ export function Slides() {
                     type="button"
                     class="sl-dot"
                     data-dot
-                    aria-label={`Step ${i() + 1} of ${SLIDES.length}: ${s.label}`}
+                    aria-label={`Step ${i() + 1} of ${SLIDES.length}: ${s.title}`}
+                    title={s.title}
                     aria-current={i() === 0 ? "step" : undefined}
                   >
                     <span class="sl-dot__n">
@@ -1339,10 +1384,8 @@ export const slidesCss = `
 .sl-ans.is-typing::after { content: ""; display: inline-block; width: 0.6em; height: 1.1em; margin-left: 1px; vertical-align: -0.2em; background: var(--term-ink); }
 .sl-hl { color: var(--accent); font-weight: 700; }
 :is(.dark) .sl-hl { color: #ff8a6a; }
-/* a long wizard: the command stays stuck at the top while the lines scroll beneath it */
-.sl-body[data-follow] { padding-top: 0; scroll-behavior: auto; }
-.sl-body[data-follow] .sl-cmdrow { position: sticky; top: 0; z-index: 2; background: var(--term); padding: 0.85rem 0 0.3rem; }
-.sl-body[data-follow] .sl-cmdrow::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 1rem; background: linear-gradient(var(--term) 40%, transparent); pointer-events: none; }
+/* a long session (the wizard): a real terminal; lines are appended and the content scrolls up, the command included */
+.sl-body[data-follow] { scroll-behavior: auto; }
 .sl-body[data-follow] .sl-out code { padding-left: 2ch; text-indent: -2ch; }
 /* a pasted line: the cursor blinks on the empty prompt, then the text lands all at once with a quick flash */
 .sl-cmd.is-pasted { animation: sl-paste 0.36s ease-out 1 both; border-radius: 4px; }
