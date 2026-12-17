@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "crabploy-docs",
+  "name": "crabploy",
   "compatibility_date": "2026-12-17",
   // The site is static: Workers static assets serve the build folder with no script.
   "assets": {

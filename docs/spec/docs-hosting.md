@@ -1,6 +1,6 @@
 # Hosting the docs site
 
-Status: deployed by hand on 2026-12-17 to `https://crabploy-docs.carloantonioct.workers.dev` (Workers static assets, personal account, `just docs-deploy`). No custom domain and no GitHub auto-deploy yet.
+Status: deployed by hand on 2026-12-17 to `https://crabploy.carloantonioct.workers.dev` (Workers static assets, personal account, `just docs-deploy`). No custom domain and no GitHub auto-deploy yet.
 
 The docs site is static: `gittydocs build docs-site/docs --out <dir>` writes pre-rendered HTML, JS and CSS (see `docs-site/README.md`). Any static host works. This note compares the two methods the maintainer already uses in other personal projects and proposes one.
 
@@ -24,7 +24,7 @@ This matches the Cloudflare projects above and keeps docs on the personal Cloudf
 ```jsonc
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "crabploy-docs",
+  "name": "crabploy",
   // Use the date of the first deploy.
   "compatibility_date": "YYYY-MM-DD",
   "assets": {
@@ -80,7 +80,7 @@ Pin the action versions the way the other workflows in the repository do before 
 
 ### 4. Domain
 
-A Workers deployment is reachable at `crabploy-docs.<account-subdomain>.workers.dev`. A custom domain is added in the Cloudflare dashboard (Workers, Settings, Domains) or with a `routes` entry with `custom_domain: true` in `wrangler.jsonc`. The domain is a placeholder: `docs.<domain>`.
+A Workers deployment is reachable at `crabploy.<account-subdomain>.workers.dev`. A custom domain is added in the Cloudflare dashboard (Workers, Settings, Domains) or with a `routes` entry with `custom_domain: true` in `wrangler.jsonc`. The domain is a placeholder: `docs.<domain>`.
 
 ## Alternative: GitHub Pages
 

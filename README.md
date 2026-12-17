@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://crabploy-docs.carloantonioct.workers.dev">Docs</a> ·
+  <a href="https://crabploy.carloantonioct.workers.dev">Docs</a> ·
   <a href="docs/overview.md">Overview</a> ·
   <a href="docs/guides/install.md">Install</a> ·
   <a href="docs/adr/README.md">Decisions</a>

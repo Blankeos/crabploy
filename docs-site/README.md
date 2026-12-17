@@ -29,7 +29,7 @@ node docs-site/scripts/brand.mjs inject /tmp/crabploy-docs     # tags in every p
 just docs-deploy        # build, then publish with the personal Cloudflare profile
 ```
 
-It publishes the folder `docs-site/dist` as Workers static assets (`docs-site/wrangler.jsonc`, project `crabploy-docs`) to the personal account, at `https://crabploy-docs.carloantonioct.workers.dev`. It always passes `--profile personal` and never touches another Cloudflare account. First time on a machine: `wrangler auth create personal` (opens a browser), then `wrangler auth activate personal ~/Desktop/projects/crabploy`. Cloudflare Pages is now handled as Workers, so the Pages project command is not used. A custom domain and an automatic deploy from GitHub are not set up yet; the plan is in `docs/spec/docs-hosting.md`.
+It publishes the folder `docs-site/dist` as Workers static assets (`docs-site/wrangler.jsonc`, Worker `crabploy`) to the personal account, at `https://crabploy.carloantonioct.workers.dev`. It always passes `--profile personal` and never touches another Cloudflare account. First time on a machine: `wrangler auth create personal` (opens a browser), then `wrangler auth activate personal ~/Desktop/projects/crabploy`. Cloudflare Pages is now handled as Workers, so the Pages project command is not used. A custom domain and an automatic deploy from GitHub are not set up yet; the plan is in `docs/spec/docs-hosting.md`.
 
 ## A gittydocs 0.0.7 dependency note
 
