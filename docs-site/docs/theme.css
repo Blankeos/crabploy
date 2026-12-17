@@ -1,20 +1,27 @@
 @font-face {
-  font-family: "Bricolage Grotesque";
+  font-family: "Rethink Sans";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 800;
-  src: url("/static/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 400 800;
+  src: url("/static/fonts/rethink-sans-latin-wght-normal.woff2") format("woff2-variations");
 }
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "Fragment Mono";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("/static/fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 400;
+  src: url("/static/fonts/fragment-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Pixelify Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 700;
+  src: url("/static/fonts/pixelify-sans-latin-wght-normal.woff2") format("woff2-variations");
 }
 
 :root {
   --gd-accent: #c2381f;
-  --font-sans: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: "Rethink Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Fragment Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }

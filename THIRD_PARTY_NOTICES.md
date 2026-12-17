@@ -64,8 +64,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Fonts used by the docs site and landing page
 
-- **Bricolage Grotesque** (variable), Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage). SIL Open Font License 1.1.
-- **Geist Mono** (variable), Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font). SIL Open Font License 1.1.
+- **Rethink Sans** (variable), Copyright 2022 The Rethink Sans Project Authors (https://github.com/hans-thiessen/Rethink-Sans). SIL Open Font License 1.1.
+- **Fragment Mono** (regular), Copyright 2022 The Fragment-Mono Project Authors (https://github.com/weiweihuanghuang/fragment-mono). SIL Open Font License 1.1.
+- **Pixelify Sans** (variable), Copyright 2021 The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans). SIL Open Font License 1.1.
 
 The font files are in `docs-site/docs/[static]/fonts/`, with their licence texts next to them. They were taken from the `@fontsource-variable` packages.
 

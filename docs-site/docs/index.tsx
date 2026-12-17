@@ -366,12 +366,33 @@ export default function Page() {
       </section>
 
       <div class="cp-foot cp-wrap">
-        <CrabMark class="cp-foot__crab" />
+        <PixelCrab class="cp-foot__crab" />
+        <span class="cp-wordmark">crabploy</span>
         <p>
           Open source. <a href="https://github.com/blankeos/crabploy">github.com/blankeos/crabploy</a>
         </p>
       </div>
     </div>
+  )
+}
+
+function PixelCrab(props: { class?: string }) {
+  const rows = [
+    "..X.......X..",
+    ".X.........X.",
+    "XX..X...X..XX",
+    "X..XXXXXXX..X",
+    "..XXXXXXXXX..",
+    ".XXXXXXXXXXX.",
+    "..X.X...X.X..",
+    ".X.X.....X.X.",
+  ]
+  return (
+    <svg class={props.class} viewBox="0 0 13 8" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
+      <For each={rows}>
+        {(r, y) => <For each={r.split("")}>{(c, x) => (c === "X" ? <rect x={x()} y={y()} width="1" height="1" /> : null)}</For>}
+      </For>
+    </svg>
   )
 }
 
@@ -410,8 +431,9 @@ const css = `
   --term-num: #f2c879;
   --card: #fffdf8;
   --ease: cubic-bezier(0.22, 0.8, 0.2, 1);
-  --sans: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: "Rethink Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Fragment Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --pixel: "Pixelify Sans", "Rethink Sans", ui-sans-serif, system-ui, sans-serif;
   width: 100%;
   background: var(--bg);
   color: var(--ink2);
@@ -449,7 +471,7 @@ const css = `
 .cp-hero { position: relative; overflow: hidden; padding: clamp(2.2rem, 6vw, 4.2rem) 0 clamp(1.6rem, 4vw, 2.6rem); text-align: center; }
 .cp-hero::before { content: ""; position: absolute; inset: 0; background-image: radial-gradient(var(--line) 1.3px, transparent 1.3px); background-size: 26px 26px; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 45%, #000 25%, transparent 75%); mask-image: radial-gradient(ellipse 70% 80% at 50% 45%, #000 25%, transparent 75%); opacity: 0.9; pointer-events: none; }
 .cp-hero__inner { position: relative; display: flex; flex-direction: column; align-items: center; }
-.cp-h1 { margin: 0; max-width: 12ch; color: var(--ink); font-size: clamp(2.8rem, 10vw, 5.6rem); font-weight: 750; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
+.cp-h1 { margin: 0; max-width: 11ch; color: var(--ink); font-size: clamp(3rem, 12.6vw, 6.8rem); font-weight: 800; line-height: 0.95; letter-spacing: -0.04em; text-wrap: balance; }
 .cp-h1__alt { color: var(--accent); }
 .cp-lede { max-width: 26rem; margin: 1.1rem 0 0; font-size: clamp(1.1rem, 2.6vw, 1.3rem); color: var(--ink2); text-wrap: balance; }
 
@@ -575,8 +597,10 @@ const css = `
 .cp-tpl__item small { color: var(--mute); font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; }
 
 .cp-foot { display: flex; align-items: center; gap: 0.8rem; padding-top: 3.5rem; padding-bottom: 1rem; color: var(--mute); font-size: 0.95rem; }
-.cp-foot p { margin: 0; }
-.cp-foot__crab { width: 2.2rem; height: 2.2rem; flex: none; color: var(--accent); }
+.cp-foot { flex-wrap: wrap; }
+.cp-foot p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cp-foot__crab { width: 2.6rem; height: 1.6rem; flex: none; color: var(--accent); }
+.cp-wordmark { font-family: var(--pixel); font-weight: 700; font-size: 1.5rem; letter-spacing: 0.02em; color: var(--ink); margin-right: 0.6rem; }
 
 @media (prefers-reduced-motion: no-preference) {
   .cp-hero > * { animation: cp-in 0.6s var(--ease) both; }

@@ -37,7 +37,7 @@ The landing page is `docs-site/docs/index.tsx`. This note records the goals, the
 
 ## Type and colour
 
-- Text and headings: Bricolage Grotesque (variable weight). Code and terminal text: Geist Mono (variable weight).
+- Headings and body: Rethink Sans (variable, weights 400 to 800 shipped; the headline uses 800 with tight tracking of -0.05em). Code, the command box and terminal text: Fragment Mono (regular only, the one weight the family ships as a static file). Pixelify Sans (variable) is used only for the pixel crab wordmark in the footer. Files: `docs/[static]/fonts/`, Latin subset only, from Fontsource.
 - Light: warm paper `#fbf5ec`, brown-black ink, accent `#c2381f`. Dark: warm black `#17110d`, cream ink, accent `#ff7d5b`. Terminals stay dark in both modes.
 - The accent is used for large text, short labels, icons and lines, not for body text.
 

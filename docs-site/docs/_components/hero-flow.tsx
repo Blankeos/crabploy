@@ -414,7 +414,7 @@ export const flowCss = `
   .cp-hero { padding: 0 !important; display: grid; }
   .cp-hero__inner { grid-area: 1 / 1; position: relative; z-index: 1; align-self: center; padding-top: 2rem; padding-bottom: 2rem; }
   .cp-hero .cp-cmd { max-width: 34rem; }
-  .cp-hero .cp-h1 { font-size: clamp(3.4rem, 5.6vw, 5.4rem); }
+  .cp-hero .cp-h1 { font-size: clamp(4rem, 6.9vw, 6.4rem); }
   .cp-flowbg { display: block; grid-area: 1 / 1; position: relative; z-index: 0; width: 100%; max-width: 1440px; margin: 0 auto; aspect-ratio: 1200 / 720; }
   .cp-flowtall-wrap { display: none; }
   #hero-flow { position: absolute; width: 1px; height: 1px; padding: 0 !important; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
