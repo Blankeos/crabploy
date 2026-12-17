@@ -1,8 +1,8 @@
 {
-"source": "Dokploy/templates",
+"source": "Dokploy/templates, and hand-written",
 "commit": "5a4bc1c0923e724463bcdcd1cc17f851ccb5f725",
-"counts": {"total":804,"deployed":36,"validated":671,"review":97,"logos":73},
-"categories": ["AI","Analytics","Automation","Business","CMS","Database","Dev tools","Media","Messaging","Monitoring","Networking","Productivity","Security","Storage","Other"],
+"counts": {"total":805,"handWritten":1,"deployed":37,"validated":671,"review":97,"logos":74},
+"categories": ["AI","Analytics","Automation","Business","CMS","Database","Dev tools","Game servers","Media","Messaging","Monitoring","Networking","Productivity","Security","Storage","Other"],
 "templates": [
 {"slug":"adminer","name":"Adminer","desc":"Adminer is a lightweight, web-based database management tool.","cat":"Dev tools","st":"deployed","logo":true},
 {"slug":"bookstack","name":"BookStack","desc":"BookStack is a wiki platform for organizing documentation.","cat":"Productivity","st":"deployed","logo":true},
@@ -29,6 +29,7 @@
 {"slug":"navidrome","name":"Navidrome","desc":"Navidrome is a modern music server and streamer compatible with Subsonic/Airsonic.","cat":"Media","st":"deployed","logo":false},
 {"slug":"nginx","name":"Nginx","desc":"Nginx is a high-performance web server and reverse proxy.","cat":"Other","st":"deployed","logo":false},
 {"slug":"nocodb","name":"NocoDB","desc":"NocoDB is an open-source alternative to Airtable that turns your database into a smart…","cat":"Database","st":"deployed","logo":false},
+{"slug":"noray-go","name":"noray-go","desc":"Connection orchestrator and UDP relay for online multiplayer games.","cat":"Game servers","st":"deployed","logo":true,"hand":true},
 {"slug":"ntfy","name":"NTFY","desc":"ntfy lets you send push notifications to your phone or desktop via scripts from any…","cat":"Dev tools","st":"deployed","logo":false},
 {"slug":"plausible","name":"Plausible","desc":"Plausible is an open-source, lightweight, and privacy-friendly web analytics tool.","cat":"Analytics","st":"deployed","logo":true},
 {"slug":"pocketbase","name":"PocketBase","desc":"Open Source backend in 1 file","cat":"Database","st":"deployed","logo":false},

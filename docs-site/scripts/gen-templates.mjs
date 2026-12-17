@@ -18,8 +18,12 @@
 //   docs/_data/featured.ts                   the few apps shown on the landing page
 //   docs/[static]/templates/logos/<slug>.svg real logos (with --logos)
 //
+// Hand-written templates (not converted from Dokploy) are folders whose meta.json has "source": { "handWritten": true } and
+// carry their own name, description, tags and category; they need nothing in --upstream. Their deploy result is the table
+// under "## Hand-written templates" in DEPLOY-RESULTS.md (a row whose Result starts with "passed").
+//
 // Status of each template ("st"):
-//   deployed   deployed for real and answered an HTTP request (DEPLOY-RESULTS.md)
+//   deployed   deployed for real and answered a request: HTTP, or for a game relay its own ports (DEPLOY-RESULTS.md)
 //   validated  converts and passes `crabploy deploy --dry-run`; not deployed
 //   review     fails the dry run, or the converter says it needs a human decision
 
@@ -88,6 +92,18 @@ const LOGO_ALIAS = { plausible: "plausibleanalytics", "uptime-kuma": "uptimekuma
 const read = (p) => readFileSync(p, "utf8")
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
 
+/** meta.json of a hand-written template, or null for a converted one. */
+function handMeta(slug) {
+  const p = join(repo, "templates", slug, "meta.json")
+  if (!existsSync(p)) return null
+  try {
+    const m = JSON.parse(readFileSync(p, "utf8"))
+    return m?.source?.handWritten ? m : null
+  } catch {
+    return null
+  }
+}
+
 // ---- the template folders
 const slugs = readdirSync(join(repo, "templates")).filter((d) => existsSync(join(repo, "templates", d, "crabploy.toml"))).sort()
 
@@ -100,8 +116,13 @@ const deployed = new Set()
   const rerun = results.split(/^## Re-run/m)[1]?.split(/^## /m)[0] ?? ""
   for (const m of rerun.matchAll(/^\| ([a-z0-9][a-z0-9._-]*) \|[^|]*\|\s*(\d{3})\s*\|/gm)) if (Number(m[2]) < 500) deployed.add(m[1])
 }
+{
+  const hw = results.split(/^## Hand-written templates/m)[1]?.split(/^## /m)[0] ?? ""
+  for (const m of hw.matchAll(/^\| ([a-z0-9][a-z0-9._-]*) \| passed\b/gm)) deployed.add(m[1])
+}
 const stated = results.match(/(\d+) passed/)?.[1]
-if (stated && Number(stated) !== deployed.size) console.warn(`warning: DEPLOY-RESULTS.md says ${stated} passed, parsed ${deployed.size}`)
+const handDeployed = [...deployed].filter((slug) => handMeta(slug))
+if (stated && Number(stated) !== deployed.size - handDeployed.length) console.warn(`warning: DEPLOY-RESULTS.md says ${stated} passed, parsed ${deployed.size - handDeployed.length}`)
 
 // ---- dry-run failures: VALIDATION.md
 const dryFail = new Set()
@@ -138,7 +159,8 @@ if (wantLogos) {
 const out = []
 const matched = []
 for (const slug of slugs) {
-  const meta = JSON.parse(read(join(upstream, "blueprints", slug, "meta.json")))
+  const hand = handMeta(slug)
+  const meta = hand ?? JSON.parse(read(join(upstream, "blueprints", slug, "meta.json")))
   const report = read(join(repo, "templates", slug, "REPORT.md"))
   const conversion = report.match(/Status: \*\*(\w+)\*\*/)?.[1] ?? "ok"
   const tags = meta.tags ?? []
@@ -157,20 +179,20 @@ for (const slug of slugs) {
       }
     }
   }
-  out.push({ slug, name: meta.name ?? slug, desc: clean(meta.description), cat: SLUG_CATEGORY[slug] ?? (tag ? CATEGORY_OF[tag] : "Other"), st, logo })
+  out.push({ slug, name: meta.name ?? slug, desc: hand ? String(meta.description ?? "") : clean(meta.description), cat: hand?.category ?? SLUG_CATEGORY[slug] ?? (tag ? CATEGORY_OF[tag] : "Other"), st, logo, ...(hand ? { hand: true } : {}) })
 }
 
 // Deployed first, so the first screen of the gallery shows what has been run for real.
 const RANK = { deployed: 0, validated: 1, review: 2 }
 out.sort((a, b) => RANK[a.st] - RANK[b.st] || a.name.localeCompare(b.name, "en", { sensitivity: "base" }))
 
-const counts = { total: out.length, deployed: 0, validated: 0, review: 0, logos: 0 }
+const counts = { total: out.length, handWritten: out.filter((t) => t.hand).length, deployed: 0, validated: 0, review: 0, logos: 0 }
 for (const t of out) { counts[t.st]++; if (t.logo) counts.logos++ }
 const categories = [...new Set(out.map((t) => t.cat))].filter((c) => c !== "Other").sort()
 if (out.some((t) => t.cat === "Other")) categories.push("Other")
 const upstreamCommit = read(join(repo, "UPSTREAM")).match(/[0-9a-f]{40}/)?.[0] ?? ""
 
-const data = { source: "Dokploy/templates", commit: upstreamCommit, counts, categories, templates: out }
+const data = { source: "Dokploy/templates, and hand-written", commit: upstreamCommit, counts, categories, templates: out }
 const staticDir = join(docs, "[static]", "templates")
 const json = `{\n"source": ${JSON.stringify(data.source)},\n"commit": ${JSON.stringify(data.commit)},\n"counts": ${JSON.stringify(counts)},\n"categories": ${JSON.stringify(categories)},\n"templates": [\n${out.map((t) => JSON.stringify(t)).join(",\n")}\n]\n}\n`
 writeFileSync(join(staticDir, "templates.json"), json)

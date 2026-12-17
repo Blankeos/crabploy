@@ -134,7 +134,7 @@ export default function Page() {
 
       <h2 class="tp-h2">Status</h2>
       <ul class="tp-legend">
-        <li><span class="tp-st tp-st--deployed">Deployed</span><span><b>{c.deployed}</b> deployed for real and answered an HTTP request in tests. Plain HTTP only, no TLS, no real DNS.</span></li>
+        <li><span class="tp-st tp-st--deployed">Deployed</span><span><b>{c.deployed}</b> deployed for real and answered in tests: an HTTP request, or for the game relay its own TCP and UDP ports. Plain HTTP only, no TLS, no real DNS.</span></li>
         <li><span class="tp-st tp-st--validated">Validated</span><span><b>{c.validated}</b> pass <code>crabploy deploy --dry-run</code>. Not deployed.</span></li>
         <li><span class="tp-st tp-st--review">Review</span><span><b>{c.review}</b> fail the dry run or need a decision from you. Read their <code>REPORT.md</code>.</span></li>
       </ul>
@@ -174,9 +174,15 @@ export default function Page() {
       <p class="tp-none" data-none hidden>Nothing matches.</p>
       <button type="button" class="tp-more" data-more hidden>Show more</button>
 
+      <h2 class="tp-h2">Written by hand</h2>
+      <p class="tp-note">
+        Most folders are converted, but not all: <b>noray-go</b>, a relay for online multiplayer games, is written by hand because Dokploy has no such app.
+        It opens raw TCP and UDP ports instead of a web address; read <a href={withBasePath("/game-servers")}>Game servers and other published ports</a> before you deploy it.
+      </p>
+
       <h2 class="tp-h2">Convert or add one</h2>
       <p class="tp-note">
-        The folders are converted from the <a href="https://github.com/Dokploy/templates" target="_blank" rel="noopener noreferrer">Dokploy templates</a> (MIT)
+        Most folders are converted from the <a href="https://github.com/Dokploy/templates" target="_blank" rel="noopener noreferrer">Dokploy templates</a> (MIT)
         by a small converter. It does not call a language model and it reports what it could not translate. To add or fix one, change the converter and open a pull request:
       </p>
       <pre class="tp-code"><code>{CONVERT}</code></pre>

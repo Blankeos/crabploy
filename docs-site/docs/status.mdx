@@ -16,7 +16,7 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | `status`, `logs`, `destroy`, protected apps | ✅ |
 | Restart safety after `kill -9` | ✅ |
 | Multi-service apps, shipped files, generated secrets | ✅ Directus and Plausible deployed and answering |
-| Templates | ✅ 804 converted, 796 pass `deploy --dry-run`, 36 deployed for real and answered HTTP in Linux. The rest are not deployed. See the [gallery](/templates) |
+| Templates | ✅ 804 converted plus 1 written by hand (noray-go). 797 pass `deploy --dry-run`; 36 converted ones were deployed for real and answered HTTP in Linux, and noray-go was deployed for real with its TCP and UDP ports answering. The rest are not deployed. See the [gallery](/templates) |
 | Rollback of a whole multi-service app | 🟡 no dedicated test |
 | [Game servers](/game-servers): TCP and UDP ports, a taken port refused before anything stops, a failed update starts the old version again | ✅ real Docker in Linux, and noray-go deployed through the CLI: TCP and the UDP registrar answered, update gap under a second with 200 relay ports |
 | Game servers: relay traffic between two players, a real firewall, real players | 🧑 the relay logic ran, but local traffic through Docker's port forwarding changes source ports, so data between two clients was not seen arriving |
