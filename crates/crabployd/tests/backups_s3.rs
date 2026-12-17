@@ -254,6 +254,8 @@ async fn the_timer_runs_a_backup_when_it_is_due_and_not_before() {
         .meta_set("backup_last_run", &crabployd::util::now_secs().to_string())
         .unwrap();
     let timer = tokio::spawn(backup::scheduler(state.clone()));
+    // a negative check needs a window: nothing may be uploaded within 3 s of the timer starting
+    // (it decides at once; a backup that ran would land well inside this window)
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert_eq!(count(&s3, &prefix).await, 0, "not due yet");
     timer.abort();
