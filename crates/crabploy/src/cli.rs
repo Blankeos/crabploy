@@ -571,6 +571,10 @@ pub struct DeployArgs {
     /// of the same name and is kept only with this deploy: a preview's overrides go away with it.
     #[arg(long = "env", value_name = "KEY=value")]
     pub env_overrides: Vec<String>,
+    /// Also read values from this dotenv file (repeat for several; a later file wins). It is read
+    /// after `.env` and `.env.production` (or `.env.preview` for a preview), before your shell.
+    #[arg(long = "env-file", value_name = "PATH")]
+    pub env_files: Vec<PathBuf>,
 }
 
 /// Parse `args` (including the program name) and run. Returns the process exit code.
@@ -893,27 +897,89 @@ fn fail_missing(out: &Out, file: &std::path::Path, names: &[String]) -> i32 {
             file.display(),
             names.join(", ")
         ),
-        Some("Put them in the environment (`varlock run -- crabploy deploy`), or in a `.env` next to the file (`crabploy env init` writes one from vars.toml)."),
+        Some("Put them in the environment (`varlock run -- crabploy deploy`), or in a `.env` next to the file, or in `.env.production` (`.env.preview` for a preview). `crabploy env init` writes a `.env` from vars.toml."),
     )
 }
 
-/// The variables a deploy can use: the process environment first, then the `.env` next to
-/// crabploy.toml.
-fn env_lookup(base: &std::path::Path) -> impl Fn(&str) -> Option<String> {
-    let dotenv = std::fs::read_to_string(base.join(".env"))
-        .map(|t| parse_dotenv(&t))
-        .unwrap_or_default();
-    move |n: &str| std::env::var(n).ok().or_else(|| dotenv.get(n).cloned())
+/// Where a deploy's values come from, weakest first: `.env`, then `.env.production` (or
+/// `.env.preview` for a preview), then each `--env-file` in order; the process environment wins
+/// over all files. Only names the plan asks for are read.
+struct EnvFiles {
+    /// The files that were found and read, as given or relative to crabploy.toml.
+    read: Vec<String>,
+    /// name -> (value, file it came from); a later file replaces an earlier one.
+    values: std::collections::BTreeMap<String, (String, String)>,
+    /// A varlock schema sits next to crabploy.toml.
+    varlock_schema: bool,
 }
 
-fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<Plan, i32> {
+impl EnvFiles {
+    fn load(base: &std::path::Path, preview: bool, extra: &[PathBuf]) -> Result<EnvFiles, String> {
+        let mut ef = EnvFiles {
+            read: Vec::new(),
+            values: Default::default(),
+            varlock_schema: base.join(".env.schema").is_file(),
+        };
+        let per_env = if preview {
+            ".env.preview"
+        } else {
+            ".env.production"
+        };
+        for name in [".env", per_env] {
+            let path = base.join(name);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                ef.add(name, &text);
+            }
+        }
+        for path in extra {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("--env-file {}: {e}", path.display()))?;
+            ef.add(&path.display().to_string(), &text);
+        }
+        Ok(ef)
+    }
+
+    fn add(&mut self, label: &str, text: &str) {
+        self.read.push(label.to_owned());
+        for (k, v) in parse_dotenv(text) {
+            self.values.insert(k, (v, label.to_owned()));
+        }
+    }
+}
+
+/// A value such as `op(op://vault/item/field)` or `remap($X, ...)`: a varlock function that only
+/// `varlock run` can resolve. Sending it as is would hand the app the reference, not the secret.
+fn looks_like_varlock_function(v: &str) -> bool {
+    let v = v.trim();
+    let Some(open) = v.find('(') else {
+        return false;
+    };
+    let name = &v[..open];
+    !name.is_empty()
+        && v.ends_with(')')
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<(Plan, Vec<String>), i32> {
     let base = a
         .file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let lookup = env_lookup(&base);
+    let files = EnvFiles::load(&base, a.preview.is_some(), &a.env_files)
+        .map_err(|m| out.fail("usage", m, None))?;
+    // names whose value came from a file rather than the process environment
+    let from_files = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let lookup = |n: &str| {
+        std::env::var(n).ok().or_else(|| {
+            files.values.get(n).map(|(v, _)| {
+                from_files.borrow_mut().insert(n.to_owned());
+                v.clone()
+            })
+        })
+    };
     let mut file = file.clone();
     let mut preview = None;
     if let Some(label) = &a.preview {
@@ -928,12 +994,35 @@ fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<Plan, i32> {
     let mut plan = file
         .plan(&base, &lookup)
         .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
+    if files.varlock_schema {
+        let raw: Vec<String> = from_files
+            .borrow()
+            .iter()
+            .filter(|n| {
+                files
+                    .values
+                    .get(*n)
+                    .is_some_and(|(v, _)| looks_like_varlock_function(v))
+            })
+            .map(|n| format!("{n} (in {})", files.values[n].1))
+            .collect();
+        if !raw.is_empty() {
+            return Err(out.fail(
+                "usage",
+                format!(
+                    "these values are varlock functions that only varlock can resolve: {}",
+                    raw.join(", ")
+                ),
+                Some("Run it through varlock: `varlock run -- crabploy deploy` (with APP_ENV=preview for a preview)."),
+            ));
+        }
+    }
     if let Some((label, ttl)) = preview {
         plan = plan
             .into_preview(&label, ttl)
             .map_err(|m| out.fail("usage", format!("{}: {m}", a.file.display()), None))?;
     }
-    Ok(plan)
+    Ok((plan, files.read))
 }
 
 /// A name in `env = [...]` that has no value on this machine may still have one on the server
@@ -1058,10 +1147,13 @@ async fn upload_context(
 }
 
 async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
-    let mut plan = match plan_for(out, a, &file) {
+    let (mut plan, env_files) = match plan_for(out, a, &file) {
         Ok(p) => p,
         Err(code) => return code,
     };
+    if !env_files.is_empty() && !out.json && !a.dry_run {
+        eprintln!("note: read {}", env_files.join(", "));
+    }
     // `--env KEY=value`: values for this deploy only. They are sent like any value from the
     // environment, so they win over a server env of the same name and are kept only with this
     // deploy (a preview's overrides go away with the preview).
@@ -1119,6 +1211,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
             out.json_value(&serde_json::json!({
                 "ok": true,
                 "dry_run": true,
+                "env_files": env_files,
                 "app": describe_spec(&svc.spec),
                 "tag": tag_for(svc),
                 "env_names": svc.env.keys().collect::<Vec<_>>(),
@@ -1144,6 +1237,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
             out.json_value(&serde_json::json!({
                 "ok": true,
                 "dry_run": true,
+                "env_files": env_files,
                 "app": plan.app,
                 "services": services,
                 "registry_auth": registry.is_some(),

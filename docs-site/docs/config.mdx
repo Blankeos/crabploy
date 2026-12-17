@@ -41,7 +41,7 @@ env_names_from = ".env.schema"         # or read the names from a varlock schema
 DATABASE_URL = "postgres://app:${DB_PASSWORD}@mydb:5432/app"   # a value, with ${VAR} filled in
 ```
 
-Names are listed once. The values come from the process that runs `crabploy deploy`, so `varlock run -- crabploy deploy` delivers them and nothing else. Values are stored with the deploy so a rollback brings the old ones back; they never appear in `--dry-run` output.
+Names are listed once. The values come from the process that runs `crabploy deploy` (so `varlock run -- crabploy deploy` delivers them), then from `.env` next to the file, with `.env.production` or `.env.preview` on top for that kind of deploy ([precedence](/env#env-files)). Nothing else is read or sent. Values are stored with the deploy so a rollback brings the old ones back; `--dry-run` shows the files it read and the names, never the values.
 
 Three ways to supply the values (we recommend a secrets manager), and the difference between static (build) and runtime variables, are on [Environment variables](/env).
 

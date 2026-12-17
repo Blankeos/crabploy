@@ -17,9 +17,20 @@ crabploy destroy myapp --preview pr-42     # remove one at once
 
 - **Name:** `myapp--pr-42`. A multi-service app becomes its own group with its own network.
 - **Host:** the label as a subdomain, `pr-42.myapp.example.com`.
-- **Data:** volumes are named after the preview, so it never touches the real app. A preview of an app with a database gets its own empty database. To use an existing test database, set it in the environment of the deploy.
+- **Data:** volumes are named after the preview, so it never touches the real app. A preview of an app with a database gets its own empty database. To use an existing test database, give previews their own `DATABASE_URL` (see below).
 - **Never protected:** previews expire, databases included.
 - **Label rule:** lowercase letters, digits and dashes, 1 to 30 characters.
+
+## 🌗 Preview settings
+
+A preview can have its own values, the same way Vercel has a Preview environment:
+
+- **Local files:** a preview deploy reads `.env`, then `.env.preview` on top (a normal deploy reads `.env.production` instead).
+- **Server envs:** `crabploy env set DATABASE_URL=... --target preview`. Every preview uses it; production does not.
+- **Secrets manager:** run `APP_ENV=preview varlock run -- crabploy deploy --preview pr-42` with the preview service account token, so previews can only read the preview vault.
+- **One preview only:** `crabploy deploy --preview pr-42 --env KEY=value` keeps the value with that preview and it goes away with it.
+
+Details and precedence: [Environment variables](/env#production-and-preview).
 
 ## ⏳ Expiry
 

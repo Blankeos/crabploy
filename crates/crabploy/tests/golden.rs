@@ -456,6 +456,158 @@ async fn env_forwarding_sends_only_the_named_variables() {
     );
 }
 
+/// A folder with `.env`, `.env.production`, `.env.preview` and `extra.env`, each giving `DB` its
+/// own value, and a crabploy.toml that asks for `DB` and `SHARED` only.
+fn env_files_dir(name: &str) -> PathBuf {
+    let dir = workdir(name);
+    std::fs::write(
+        dir.join("crabploy.toml"),
+        "name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nenv = [\"DB\", \"SHARED\"]\n",
+    )
+    .unwrap();
+    for (file, text) in [
+        (
+            ".env",
+            "DB=base\nSHARED=shared\nUNLISTED=stays-on-the-laptop\n",
+        ),
+        (".env.production", "DB=prod-file\n"),
+        (".env.preview", "DB=preview-file\n"),
+        ("extra.env", "DB=extra-file\n"),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    dir
+}
+
+fn sent_env(seen: &Seen) -> (BTreeMap<String, String>, String) {
+    let reqs = seen.requests.lock().unwrap();
+    let body = reqs
+        .iter()
+        .find(|r| r.0 == "POST")
+        .expect("a deploy was sent")
+        .3
+        .clone();
+    let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+    (serde_json::from_value(sent["env"].clone()).unwrap(), body)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_kind_of_deploy_takes_its_values_from_the_right_env_file() {
+    // (arguments, process environment, the DB value the deploy must send)
+    type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a str);
+    let cases: [Case; 4] = [
+        (&["deploy", "--json"], &[], "prod-file"),
+        (
+            &["deploy", "--json", "--preview", "pr-1"],
+            &[],
+            "preview-file",
+        ),
+        (
+            &["deploy", "--json", "--env-file", "extra.env"],
+            &[],
+            "extra-file",
+        ),
+        (&["deploy", "--json"], &[("DB", "from-shell")], "from-shell"),
+    ];
+    for (args, envs, want) in cases {
+        let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
+        let dir = env_files_dir("envfiles");
+        let r = tokio::task::spawn_blocking(move || crabploy(Some(addr), "k", &dir, envs, args))
+            .await
+            .unwrap();
+        assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+        let (env, body) = sent_env(&seen);
+        assert_eq!(env["DB"], want, "{args:?}");
+        assert_eq!(
+            env["SHARED"], "shared",
+            "{args:?}: the shared .env still applies"
+        );
+        assert!(
+            !body.contains("stays-on-the-laptop"),
+            "{args:?}: unlisted names are not sent"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dry_run_names_the_env_files_it_read_but_shows_no_values() {
+    let dir = env_files_dir("envfiles-dry");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            None,
+            "",
+            &dir,
+            &[],
+            &["deploy", "--dry-run", "--json", "--preview", "pr-1"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let v = json_of(&r);
+    assert_eq!(v["env_files"], serde_json::json!([".env", ".env.preview"]));
+    for value in ["base", "shared", "preview-file", "prod-file"] {
+        assert!(
+            !r.stdout.contains(value),
+            "a value leaked into --dry-run: {value}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_varlock_function_in_an_env_file_is_never_sent_as_a_value() {
+    let make = |name: &str| {
+        let dir = env_files_dir(name);
+        std::fs::write(
+            dir.join(".env.schema"),
+            "# @currentEnv=$APP_ENV\n# ---\nDB=\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".env.production"),
+            "DB=op(op://app-production/db/url)\n",
+        )
+        .unwrap();
+        dir
+    };
+    // run without varlock: the raw reference would be sent, so the deploy stops first
+    let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
+    let dir = make("varlock-raw");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(Some(addr), "k", &dir, &[], &["deploy", "--json"])
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 2, "{}", r.stdout);
+    assert!(r.stdout.contains("DB (in .env.production)"), "{}", r.stdout);
+    assert!(r.stdout.contains("varlock run"), "{}", r.stdout);
+    assert!(
+        !r.stdout.contains("op://"),
+        "the reference itself is not echoed"
+    );
+    assert!(
+        seen.requests.lock().unwrap().iter().all(|r| r.0 != "POST"),
+        "nothing was deployed"
+    );
+
+    // through varlock the resolved value is in the environment and wins over the file
+    let (addr, seen) = mock(fixed(200, OK_STREAM)).await;
+    let dir = make("varlock-resolved");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "k",
+            &dir,
+            &[("DB", "postgres://resolved")],
+            &["deploy", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(sent_env(&seen).0["DB"], "postgres://resolved");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn login_checks_the_key_then_saves_the_profile_and_the_profile_commands_work() {
     let (addr, _) = mock(Arc::new(|_, path| {

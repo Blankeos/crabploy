@@ -144,6 +144,7 @@ crabploy deploy [OPTIONS]
 - `--ttl <DURATION>`: How long a preview lives after its last deploy: 90s, 30m, 12h or 7d (default 7d).
 - `--no-cache`: For a service that builds on the server: build without the layer cache.
 - `--env <KEY=value>`: A value for this deploy only, as KEY=value (repeat for several). It wins over a server env of the same name and is kept only with this deploy: a preview's overrides go away with it.
+- `--env-file <PATH>`: Also read values from this dotenv file (repeat for several; a later file wins). It is read after `.env` and `.env.production` (or `.env.preview` for a preview), before your shell.
 
 #### status
 
