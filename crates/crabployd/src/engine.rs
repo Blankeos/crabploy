@@ -15,7 +15,8 @@ use crabploy_types::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::docker::{
-    ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND, LABEL_SERVER,
+    ContainerEvent, ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND,
+    LABEL_SERVER,
 };
 use crate::state::State;
 use crate::store::{AppRow, DeployRow, StoreError};
@@ -979,6 +980,20 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
             info = i;
         }
     }
+    let old: Option<SocketAddr> = d.upstream.as_deref().and_then(|u| u.parse().ok());
+    if mode == Refresh::Running && !info.running {
+        // Stopped and not back (a missed stop event, or still restarting): its address may go
+        // to another container any moment, so nothing is sent there until it is confirmed back.
+        if let Some(old) = old {
+            if mark_app(state, app, old.ip(), true) > 0 {
+                notes.push(format!(
+                    "app {}: its container is not running; visitors get a restarting page",
+                    app.spec.name
+                ));
+            }
+        }
+        return;
+    }
     let Some(addr) = info
         .ip
         .and_then(|ip| format!("{ip}:{}", app.spec.port).parse::<SocketAddr>().ok())
@@ -988,11 +1003,33 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
                 "app {} has a container but no address yet",
                 app.spec.name
             ));
+            // Its routes exist but answer "restarting" until the container is back (the
+            // follower brings them up), instead of "no app is configured for this host".
+            if let (Some(old), false) = (old, app.spec.is_internal()) {
+                for c in app.spec.claims() {
+                    let route = crabploy_proxy::router::RouteSpec {
+                        prefix: c.prefix.clone(),
+                        strip_prefix: c.strip_prefix,
+                        addr: SocketAddr::new(old.ip(), c.port),
+                    };
+                    let _ = state.router.restore_route(&c.host, &route);
+                    state.router.set_down(&c.host, old.ip(), true);
+                }
+            }
         }
         return;
     };
-    let old: Option<SocketAddr> = d.upstream.as_deref().and_then(|u| u.parse().ok());
     if mode == Refresh::Running && old == Some(addr) {
+        // Same address. If it was marked down (it stopped and came back), check it answers,
+        // then let traffic in again.
+        if app
+            .spec
+            .claims()
+            .iter()
+            .any(|c| state.router.is_down(&c.host, addr.ip()))
+        {
+            confirm_up(state, app, name, addr);
+        }
         return;
     }
     let _ = state.store.set_deploy_upstream(id, &addr.to_string());
@@ -1008,6 +1045,8 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
             // has already switched the host to its new container is never undone.
             (Refresh::Running, Some(old)) => {
                 if state.router.retarget(&c.host, old.ip(), addr.ip()) > 0 {
+                    // held back until it answers its health check (it may still be booting)
+                    state.router.set_down(&c.host, addr.ip(), true);
                     notes.push(format!(
                         "{}{}: container moved {} -> {}",
                         c.host,
@@ -1024,30 +1063,86 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
                     addr: SocketAddr::new(addr.ip(), c.port),
                 };
                 let _ = state.router.restore_route(&c.host, &route);
+                // held back until it answers its health check (it may still be booting)
+                state.router.set_down(&c.host, addr.ip(), true);
                 notes.push(format!("restored {}{} -> {addr}", c.host, c.prefix));
             }
         }
     }
+    confirm_up(state, app, name, addr);
 }
 
-/// Follow container addresses while the daemon runs. Docker reports every container start; when
-/// one of ours starts, its app's address is checked again. When the event stream breaks (Docker
-/// restarted) every app is checked once the stream is back, and once a minute as a safety net.
-/// Cheap: one idle connection to Docker, and one container list a minute.
+/// Mark every route of `app` that sends to `ip` down (or up). Returns how many routes changed.
+fn mark_app(state: &State, app: &AppRow, ip: std::net::IpAddr, down: bool) -> usize {
+    app.spec
+        .claims()
+        .iter()
+        .map(|c| state.router.set_down(&c.host, ip, down))
+        .sum()
+}
+
+/// In the background: wait until the container answers its health check at `addr`, make sure
+/// it still is the same running container with the same address, then send traffic to it again.
+/// Until then its routes answer "restarting". Gives up (routes stay down) after the health
+/// deadline; the next check (an event or the periodic one) tries again.
+fn confirm_up(state: &Arc<State>, app: &AppRow, container: &str, addr: SocketAddr) {
+    let (state, app, container) = (state.clone(), app.clone(), container.to_owned());
+    tokio::spawn(async move {
+        let net = network_name(&app.spec.group);
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_secs(state.cfg.health_deadline_secs);
+        loop {
+            let healthy = match app.spec.health.as_str() {
+                // a service that only says "I am running" (UDP): running is the check
+                "running" => true,
+                h => crabploy_proxy::health::probe_mode(addr, h, Duration::from_secs(2))
+                    .await
+                    .is_ok(),
+            };
+            if healthy {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        // the address answered: is it still ours?
+        let still_ours = match state.docker.inspect(&container, &net).await {
+            Ok(Some(i)) => i.running && i.ip.as_deref() == Some(addr.ip().to_string().as_str()),
+            _ => false,
+        };
+        if still_ours {
+            mark_app(&state, &app, addr.ip(), false);
+        }
+    });
+}
+
+/// Follow containers while the daemon runs. Docker reports every container start and stop; when
+/// one of ours stops, its routes answer "restarting" at once (its address may be handed to
+/// another container); when it starts, its address is checked again and traffic goes back once
+/// its health check passes. When the event stream breaks (Docker restarted) every app is checked
+/// once the stream is back, and every 15 seconds as a safety net. Cheap: one idle connection to
+/// Docker, and one inspect per app every 15 seconds.
 pub async fn follow_container_addresses(state: Arc<State>) {
     let mut backoff = Duration::from_secs(1);
     loop {
         // Subscribe first, then check everything: a start that happens in between is not lost.
-        match state.docker.container_starts(LABEL_KIND, "app").await {
-            Ok(mut starts) => {
+        match state.docker.container_events(LABEL_KIND, "app").await {
+            Ok(mut events) => {
                 backoff = Duration::from_secs(1);
                 refresh_all_running(&state).await;
-                let mut tick = tokio::time::interval(Duration::from_secs(60));
+                let mut tick = tokio::time::interval(Duration::from_secs(15));
                 tick.tick().await;
                 loop {
                     tokio::select! {
-                        ev = starts.recv() => match ev {
-                            Some(container) => refresh_container(&state, &container).await,
+                        ev = events.recv() => match ev {
+                            Some((container, ContainerEvent::Started)) => {
+                                refresh_container(&state, &container).await
+                            }
+                            Some((container, ContainerEvent::Stopped)) => {
+                                container_stopped(&state, &container)
+                            }
                             None => break,
                         },
                         _ = tick.tick() => refresh_all_running(&state).await,
@@ -1070,6 +1165,37 @@ async fn refresh_all_running(state: &Arc<State>) {
     }
     for n in notes {
         eprintln!("crabployd: {n}");
+    }
+}
+
+/// The live container of an app stopped (died, was killed or stopped, ran out of memory):
+/// its routes answer "restarting" at once. Docker may hand its address to another container
+/// before it is back, and visitors must never reach that one.
+fn container_stopped(state: &Arc<State>, container: &str) {
+    for app in state.store.list_apps().unwrap_or_default() {
+        let Some(d) = app
+            .live_deploy
+            .as_ref()
+            .and_then(|id| state.store.get_deploy(id).ok().flatten())
+        else {
+            continue;
+        };
+        if d.container.as_deref() != Some(container) {
+            continue;
+        }
+        if let Some(ip) = d
+            .upstream
+            .as_deref()
+            .and_then(|u| u.parse::<SocketAddr>().ok())
+            .map(|a| a.ip())
+        {
+            if mark_app(state, &app, ip, true) > 0 {
+                eprintln!(
+                    "crabployd: app {}: its container stopped; visitors get a restarting page until it is back",
+                    app.spec.name
+                );
+            }
+        }
     }
 }
 

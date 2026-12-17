@@ -158,7 +158,12 @@ async fn a_restarted_daemon_routes_to_the_address_a_container_has_now() {
     )
     .await;
     crabployd::engine::restore_on_start(&second.state).await;
-    let routed = matches!(get(second.proxy, &host, "/").await, Ok((200, ref b)) if b == "v1");
+    // routes come back once the container answers its health check (they say "restarting" until
+    // then), so this waits (bounded) instead of asking once
+    let routed = eventually(Duration::from_secs(15), || async {
+        matches!(get(second.proxy, &host, "/").await, Ok((200, ref b)) if b == "v1")
+    })
+    .await;
     let healthy = health_of(&second, &app).await == Health::Healthy;
     docker(&["rm", "-f", &filler]);
     cleanup(&second, &app).await;

@@ -19,6 +19,14 @@ use tokio::sync::mpsc;
 
 /// The network single-service apps share. A multi-service app gets its own (`network_name`).
 pub const NETWORK: &str = "crabploy";
+
+/// What happened to a container, from Docker's event stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerEvent {
+    Started,
+    /// It died, was killed or stopped, or ran out of memory: its address is no longer its own.
+    Stopped,
+}
 pub const LABEL_APP: &str = "crabploy.app";
 pub const LABEL_DEPLOY: &str = "crabploy.deploy";
 pub const LABEL_KIND: &str = "crabploy.kind";
@@ -837,13 +845,18 @@ impl Docker {
 
     /// Stream log lines as they come (`follow`), after the last `tail` ones.
     /// The channel closes when the container stops or the receiver is dropped.
-    /// The names of containers labelled `key=value` as Docker starts them (a restart policy
-    /// bringing one back, `docker start`, a Docker or host restart). The channel closes when
-    /// the event stream ends, for example when Docker itself restarts.
-    pub async fn container_starts(&self, key: &str, value: &str) -> Result<mpsc::Receiver<String>> {
+    /// Starts and stops of containers labelled `key=value`, as (container name, event):
+    /// `start` when Docker starts one (a restart policy bringing it back, `docker start`, a
+    /// Docker or host restart), and `die`, `kill`, `stop` or `oom` when it goes down. The
+    /// channel closes when the event stream ends, for example when Docker itself restarts.
+    pub async fn container_events(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> Result<mpsc::Receiver<(String, ContainerEvent)>> {
         let filters = json!({
             "type": ["container"],
-            "event": ["start"],
+            "event": ["start", "die", "kill", "stop", "oom"],
             "label": [format!("{key}={value}")],
         })
         .to_string();
@@ -867,8 +880,13 @@ impl Docker {
                     let Ok(v) = serde_json::from_slice::<Value>(&line) else {
                         continue;
                     };
+                    let event = match v["Action"].as_str().or(v["status"].as_str()) {
+                        Some("start") => ContainerEvent::Started,
+                        Some("die" | "kill" | "stop" | "oom") => ContainerEvent::Stopped,
+                        _ => continue,
+                    };
                     if let Some(name) = v["Actor"]["Attributes"]["name"].as_str() {
-                        if tx.send(name.to_owned()).await.is_err() {
+                        if tx.send((name.to_owned(), event)).await.is_err() {
                             return;
                         }
                     }

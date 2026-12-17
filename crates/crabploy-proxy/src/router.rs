@@ -24,6 +24,23 @@ use crate::health::{wait_until_healthy, HealthError, HealthOpts};
 
 pub type RespBody = BoxBody<Bytes, hyper::Error>;
 
+/// What a visitor sees while the app's container is restarting.
+fn restarting() -> Response<RespBody> {
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header("content-type", "text/plain; charset=utf-8")
+        .header("retry-after", "5")
+        .header("cache-control", "no-store")
+        .body(
+            Full::new(Bytes::from_static(
+                b"this app is restarting; try again in a few seconds\n",
+            ))
+            .map_err(|n| match n {})
+            .boxed(),
+        )
+        .expect("static response")
+}
+
 fn full(status: StatusCode, msg: &'static str) -> Response<RespBody> {
     Response::builder()
         .status(status)
@@ -41,6 +58,9 @@ pub struct Target {
     pub addr: SocketAddr,
     inflight: AtomicUsize,
     draining: AtomicBool,
+    /// The container behind `addr` stopped and is not confirmed back: nothing is sent to
+    /// `addr`, which Docker may have handed to another container meanwhile.
+    down: AtomicBool,
     idle: Notify,
 }
 
@@ -50,8 +70,13 @@ impl Target {
             addr,
             inflight: AtomicUsize::new(0),
             draining: AtomicBool::new(false),
+            down: AtomicBool::new(false),
             idle: Notify::new(),
         })
+    }
+
+    pub fn is_down(&self) -> bool {
+        self.down.load(Ordering::SeqCst)
     }
 
     /// Take a slot. Returns None if the target started draining: the caller must
@@ -571,6 +596,34 @@ impl Router {
         changed
     }
 
+    /// Mark the backend at `ip` of every route of `host` down (`true`) or up again (`false`).
+    /// While down, requests get a 503 "restarting" answer and are never forwarded: the address
+    /// may already belong to another container. Returns how many routes changed state.
+    pub fn set_down(&self, host: &str, ip: std::net::IpAddr, down: bool) -> usize {
+        let Some(hr) = self.routes.load().get(&host.to_ascii_lowercase()).cloned() else {
+            return 0;
+        };
+        let mut n = 0;
+        for e in hr.entries.iter().filter(|e| e.target.addr.ip() == ip) {
+            if e.target.down.swap(down, Ordering::SeqCst) != down {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Whether any route of `host` sends to `ip` while it is marked down.
+    pub fn is_down(&self, host: &str, ip: std::net::IpAddr) -> bool {
+        self.routes
+            .load()
+            .get(&host.to_ascii_lowercase())
+            .is_some_and(|hr| {
+                hr.entries
+                    .iter()
+                    .any(|e| e.target.addr.ip() == ip && e.target.is_down())
+            })
+    }
+
     /// Take one route away. When it was the host's last route the host goes too. Returns true
     /// when the host has no routes left.
     pub fn unset_route(&self, host: &str, prefix: &str) -> bool {
@@ -654,6 +707,11 @@ impl Router {
                 let Some(entry) = hr.find(&path) else {
                     break;
                 };
+                if entry.target.is_down() {
+                    // the app's container stopped and is not back yet: never forward to an
+                    // address that may now belong to someone else
+                    return Ok(restarting());
+                }
                 if let Some(g) = entry.target.acquire() {
                     found = Some((
                         entry.target.clone(),

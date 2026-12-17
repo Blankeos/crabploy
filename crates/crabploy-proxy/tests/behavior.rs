@@ -546,3 +546,66 @@ async fn target_that_becomes_healthy_after_a_few_retries_is_swapped_in() {
         "v2"
     );
 }
+
+// While an app's container is down, Docker may give its address to another container. The proxy
+// must answer "restarting" and never forward there, until the daemon confirms the app is back.
+#[tokio::test]
+async fn a_backend_marked_down_is_never_forwarded_to_even_when_its_address_answers() {
+    let a = backend("A").await;
+    let p = proxy().await;
+    p.router
+        .swap("a.test", a.addr, &fast_health(), DRAIN)
+        .await
+        .unwrap();
+    let c = client();
+    assert_eq!(get(&c, p.http, "a.test", "/").await.unwrap().1, "A");
+
+    // A's container stops: the daemon marks it down ...
+    assert_eq!(p.router.set_down("a.test", a.addr.ip(), true), 1);
+    assert!(p.router.is_down("a.test", a.addr.ip()));
+    let old = a.addr;
+    a.kill();
+    // ... and another app's container takes over the very same address
+    let mut freed = None;
+    wait_until("A's old address to be free", Duration::from_secs(5), || {
+        freed = std::net::TcpListener::bind(old).ok();
+        freed.is_some()
+    })
+    .await;
+    let l = freed.unwrap();
+    l.set_nonblocking(true).unwrap();
+    let b = backend_on("B", tokio::net::TcpListener::from_std(l).unwrap()).await;
+    let req = hyper::Request::builder()
+        .uri(format!("http://{}/", p.http))
+        .header("host", "a.test")
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .unwrap();
+    let resp = c.request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(resp.headers()["retry-after"], "5");
+    for _ in 0..20 {
+        let (status, body) = get(&c, p.http, "a.test", "/").await.unwrap();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("restarting"), "{body}");
+    }
+    assert_eq!(
+        b.hits.load(Ordering::SeqCst),
+        0,
+        "B's app never saw A's visitors"
+    );
+
+    // A is back (on a new address, as Docker may do): the daemon points the route there, up
+    let a2 = backend("A2").await;
+    p.router
+        .restore_route(
+            "a.test",
+            &crabploy_proxy::router::RouteSpec {
+                prefix: "/".into(),
+                strip_prefix: false,
+                addr: a2.addr,
+            },
+        )
+        .unwrap();
+    assert_eq!(get(&c, p.http, "a.test", "/").await.unwrap().1, "A2");
+    assert_eq!(b.hits.load(Ordering::SeqCst), 0);
+}
