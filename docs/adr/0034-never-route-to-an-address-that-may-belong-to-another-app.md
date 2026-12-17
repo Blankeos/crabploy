@@ -1,4 +1,4 @@
-# 0033. Never send a visitor to an address that may belong to another app
+# 0034. Never send a visitor to an address that may belong to another app
 
 - Status: ✅ Accepted
 - Date: 2026-12-18

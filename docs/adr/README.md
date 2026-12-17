@@ -64,6 +64,7 @@ What we didn't pick, and why.
 | 0031 | Build locally or in CI and upload the image (no registry) | ✅ |
 | 0032 | Sign in with Google (OpenID Connect, bring your own client; easy and passwordless) | ✅ Accepted and built |
 | 0033 | A smaller crabploy.toml: build shorthand, no env name lists, the keys decide where builds happen | ✅ |
+| 0034 | Never send a visitor to an address that may belong to another app | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 
