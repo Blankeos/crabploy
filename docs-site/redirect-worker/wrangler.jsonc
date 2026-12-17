@@ -1,0 +1,7 @@
+{
+  // Keeps the old address working: every path is redirected to the current site.
+  // Delete this Worker later with: wrangler delete --name crabploy-docs --profile personal
+  "name": "crabploy-docs",
+  "main": "index.js",
+  "compatibility_date": "2026-12-17"
+}
