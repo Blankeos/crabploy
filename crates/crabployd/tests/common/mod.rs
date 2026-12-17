@@ -497,3 +497,93 @@ pub async fn cleanup(d: &Daemon, app: &str) {
     )
     .await;
 }
+
+
+// ---------------------------------------------------------------------------------------
+// A throwaway S3 server (Versity S3 Gateway) for the backup tests.
+// ---------------------------------------------------------------------------------------
+
+pub struct S3Server {
+    pub name: String,
+    pub port: u16,
+}
+
+pub const S3_ACCESS: &str = "crabploy-test-access";
+pub const S3_SECRET: &str = "crabploy-test-secret-key";
+
+impl S3Server {
+    /// Start the server and wait until it answers. `None` if its image cannot be had.
+    pub async fn start() -> Option<Self> {
+        let image = std::env::var("CRABPLOY_TEST_S3_IMAGE")
+            .unwrap_or_else(|_| "versity/versitygw:latest".into());
+        let name = format!("crabploy-test-s3-{}", crabployd::util::random_hex(3));
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let out = Command::new("docker")
+            .args([
+                "run",
+                "-d",
+                "--name",
+                &name,
+                "-p",
+                &format!("127.0.0.1:{port}:7070"),
+                "-v",
+                "/data",
+                "-e",
+                &format!("ROOT_ACCESS_KEY={S3_ACCESS}"),
+                "-e",
+                &format!("ROOT_SECRET_KEY={S3_SECRET}"),
+                &image,
+                "posix",
+                "/data",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            eprintln!("S3 server did not start: {}", String::from_utf8_lossy(&out.stderr));
+            return None;
+        }
+        let s = Self { name, port };
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                return Some(s);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        eprintln!("S3 server never listened");
+        None
+    }
+
+    pub fn endpoint(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn config(&self, bucket: &str, recipients: Vec<String>) -> crabploy_types::BackupConfig {
+        crabploy_types::BackupConfig {
+            endpoint: self.endpoint(),
+            region: "us-east-1".into(),
+            bucket: bucket.into(),
+            prefix: "crabploy/test".into(),
+            access_key: S3_ACCESS.into(),
+            secret_key: S3_SECRET.into(),
+            recipients,
+            path_style: true,
+            interval_hours: 24,
+            keep_daily: 7,
+            keep_weekly: 4,
+        }
+    }
+}
+
+impl Drop for S3Server {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", "-v", &self.name])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}

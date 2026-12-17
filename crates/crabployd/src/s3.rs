@@ -100,6 +100,24 @@ impl S3 {
         format!("{what}: storage answered {status} {detail}")
     }
 
+    /// Create the bucket (used by tests and by setup helpers; an existing bucket is fine).
+    pub async fn create_bucket(&self) -> Result<(), String> {
+        let url = rusty_s3::actions::CreateBucket::new(&self.bucket, &self.creds).sign(SIGN_FOR);
+        let resp = self
+            .send(Method::PUT, url, FileBody::from_bytes(Vec::new()))
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let msg = Self::fail(resp, "create the bucket").await;
+        if msg.contains("BucketAlreadyOwnedByYou") || msg.contains("BucketAlreadyExists") {
+            Ok(())
+        } else {
+            Err(msg)
+        }
+    }
+
     pub async fn put_file(&self, key: &str, path: &Path) -> Result<u64, String> {
         let body = FileBody::open(path)
             .await
