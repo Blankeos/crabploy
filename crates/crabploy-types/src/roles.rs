@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// - **Admin**: runs the projects: destroy apps, read and edit env values, API keys, invite and
 ///   manage Developers, read the full audit log.
 /// - **Developer**: ships code: deploy, rollback, logs, status, previews. Sees env names, not values,
-///   and the activity feed without IP addresses (ADR 0033).
+///   and the activity feed without IP addresses (ADR 0035).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -109,7 +109,7 @@ impl Action {
     pub fn min_role(self) -> Role {
         use Action::*;
         match self {
-            // ReadAudit: everyone reads the activity feed (ADR 0033); Developers get it without
+            // ReadAudit: everyone reads the activity feed (ADR 0035); Developers get it without
             // the IP addresses and token ids (see `crabployd::accounts::audit`).
             Deploy | Rollback | Logs | Status | Previews | EnvNames | ReadAudit => Role::Developer,
             EnvRead | EnvEdit | DestroyApp | ManageKeys | ManageDevelopers => Role::Admin,

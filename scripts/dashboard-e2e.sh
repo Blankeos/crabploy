@@ -1,0 +1,100 @@
+#!/bin/sh
+# The dashboard in real browsers against a real daemon (ADR 0035).
+#
+# A crabployd runs in the Linux test container (host network, the Docker socket, like a VPS)
+# with a few real apps deployed through its API; Playwright then drives the dashboard it serves,
+# in Chromium (desktop) and WebKit with iPhone emulation and touch.
+#   scripts/dashboard-e2e.sh               run the browser test
+#   DASH_E2E_KEEP=1 scripts/dashboard-e2e.sh   leave the daemon running afterwards (port 18991)
+set -eu
+cd "$(dirname "$0")/.."
+API_PORT=18991
+PROXY_PORT=18990
+BASE="http://127.0.0.1:$API_PORT"
+NAME=crabploy-dash-e2e
+PASSWORD="a long enough password"
+
+# One real-Docker run at a time (the same lock as scripts/test-in-linux.sh).
+LOCK=/tmp/crabploy-test-docker.lock
+while ! mkdir "$LOCK" 2>/dev/null; do
+  owner=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+  echo "waiting for another real-Docker test run ($(cat "$LOCK/what" 2>/dev/null || echo "pid $owner"))" >&2
+  sleep 10
+done
+echo $$ > "$LOCK/pid"
+echo "dashboard-e2e" > "$LOCK/what"
+cleanup() {
+  [ -n "${DASH_E2E_KEEP:-}" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
+  # the apps this daemon made carry its server id
+  [ -n "${DASH_E2E_KEEP:-}" ] || docker ps -aq --filter label=crabploy.server=dash-e2e | xargs -r docker rm -f >/dev/null 2>&1 || true
+  rm -rf "$LOCK"
+}
+trap cleanup EXIT INT TERM
+
+docker build -q -t crabploy-linux-test -f scripts/linux-test.Dockerfile scripts >/dev/null
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+
+# The test apps (busybox web servers in a local registry) are made by the Rust test helpers.
+if ! curl -s -m 3 http://127.0.0.1:5055/v2/crabploy-test/app/tags/list | grep -q '"crash"'; then
+  echo "building the test images" >&2
+  docker run --rm --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
+    -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
+    -e CARGO_TARGET_DIR=/target crabploy-linux-test \
+    sh -c 'cargo test -q -p crabployd --test dashboard logs_stream >/dev/null'
+fi
+
+KEY_HASH="sha256:$(printf 'dash-e2e-bootstrap-key' | shasum -a 256 | cut -d' ' -f1)"
+docker run -d --name "$NAME" --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
+  -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
+  -e CARGO_TARGET_DIR=/target crabploy-linux-test sh -c "
+    set -e
+    # The build volume is shared by every worktree (all mounted at /work): make Cargo rebuild
+    # this worktree's crates instead of trusting another worktree's build of the same paths.
+    find crates -name '*.rs' -exec touch {} +
+    cargo build -q -p crabployd --bin crabployd
+    D=/tmp/dash-e2e; rm -rf \$D; mkdir -p \$D
+    cat > \$D/server.toml <<EOF
+host = \"deploy.test\"
+bootstrap_key_hash = \"$KEY_HASH\"
+server_id = \"dash-e2e\"
+tls = false
+http_listen = \"127.0.0.1:$PROXY_PORT\"
+api_listen = \"127.0.0.1:$API_PORT\"
+data_dir = \"\$D\"
+drain_secs = 2
+health_deadline_secs = 15
+EOF
+    printf '$PASSWORD\n' | /target/debug/crabployd create-owner --username carlo --config \$D/server.toml
+    exec /target/debug/crabployd run --config \$D/server.toml
+  " >/dev/null
+
+echo "starting the daemon (builds it first)" >&2
+i=0
+until curl -s -m 2 "$BASE/v1/health" >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "$i" -gt 600 ]; then docker logs --tail 40 "$NAME" >&2; echo "the daemon never answered" >&2; exit 1; fi
+  if [ -z "$(docker ps -q --filter name=$NAME)" ]; then docker logs --tail 40 "$NAME" >&2; exit 1; fi
+  sleep 1
+done
+
+TOKEN=$(curl -s "$BASE/v1/login" -H 'content-type: application/json' \
+  -d "{\"username\":\"carlo\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+[ -n "$TOKEN" ] || { echo "could not log in as the Owner" >&2; exit 1; }
+api() { curl -s -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' "$@"; }
+api "$BASE/v1/users" -d "{\"username\":\"dev\",\"password\":\"$PASSWORD\",\"role\":\"developer\"}" >/dev/null
+
+deploy() { # app tag [shell command]
+  cmd=${3:-"echo hello-from-$1; exec httpd -f -v -p 3000 -h /www"}
+  api "$BASE/v1/apps/$1/deploys" -d "{\"app\":{\"name\":\"$1\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"$1.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"$cmd\"]},\"tag\":\"$2\",\"env\":{}}" | tail -1
+}
+echo "deploying the test apps" >&2
+deploy shop v1 >/dev/null
+deploy shop v2 >/dev/null
+# a version that never goes live, with its own last words on stderr
+deploy shop v3 "echo starting checkout; echo Error: missing STRIPE_KEY >&2; exit 1" >/dev/null || true
+deploy scratch v1 >/dev/null
+
+cd ui
+CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_PROXY="http://127.0.0.1:$PROXY_PORT" CRABPLOY_E2E_PASSWORD="$PASSWORD" \
+  node e2e/dashboard.e2e.mjs

@@ -243,13 +243,14 @@ async fn every_route_gives_each_role_exactly_what_the_matrix_says() {
             false,
         ),
         (
+            // everyone reads the activity feed (ADR 0035); Developers without IP addresses
             "read the audit log",
             Method::GET,
             "/v1/audit",
             None,
             true,
             true,
-            false,
+            true,
         ),
         (
             "change a role",
@@ -501,11 +502,10 @@ async fn a_developer_ships_code_and_sees_status_but_manages_nothing() {
         404,
         "logs: past the permission check, then no such app"
     );
-    // not accounts, keys, roles, the audit log, backups
+    // not accounts, keys, roles, backups (the activity feed they read, without IP addresses)
     for (m, p) in [
         (Method::GET, "/v1/users"),
         (Method::GET, "/v1/keys"),
-        (Method::GET, "/v1/audit"),
         (Method::GET, "/v1/backups"),
     ] {
         assert_eq!(call_as(r.addr, m, p, &r.dev, None).await.status, 403, "{p}");
@@ -1222,4 +1222,28 @@ async fn recovering_on_the_server_makes_one_account_the_only_owner() {
     );
     assert!(!r.state.store.make_owner("ghost").unwrap());
     assert_eq!(r.state.store.count_owners().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn developers_read_the_activity_feed_without_where_people_signed_in_from() {
+    let r = rig().await;
+    let as_dev = call_as(r.addr, Method::GET, "/v1/audit?limit=500", &r.dev, None).await;
+    assert_eq!(as_dev.status, 200, "{}", as_dev.body);
+    let dev_view: AuditResponse = serde_json::from_str(&as_dev.body).unwrap();
+    assert!(
+        dev_view.entries.iter().any(|e| e.action == "login"),
+        "the logins of the rig are in the feed"
+    );
+    assert!(
+        dev_view
+            .entries
+            .iter()
+            .all(|e| e.ip.is_none() && e.token_id.is_none()),
+        "a Developer sees no IP addresses or token ids"
+    );
+    let owner_view = audit(&r).await;
+    assert!(
+        owner_view.entries.iter().any(|e| e.ip.is_some()),
+        "an Owner still sees where each sign-in came from"
+    );
 }

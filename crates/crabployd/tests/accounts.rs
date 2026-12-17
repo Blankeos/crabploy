@@ -269,7 +269,6 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
             Some(r#"{"label":"ci","role":"member"}"#),
         ),
         (Method::DELETE, "/v1/keys/t_whatever", None),
-        (Method::GET, "/v1/audit", None),
         (Method::DELETE, "/v1/apps/myapp", None),
     ] {
         let r = call(addr, m.clone(), path, Some(&member), body).await;

@@ -1,4 +1,4 @@
-//! The web dashboard (ADR 0033, building on ADR 0024): the static files of the single-page app,
+//! The web dashboard (ADR 0035, building on ADR 0024): the static files of the single-page app,
 //! embedded in this binary at build time, and the browser's cookie session.
 //!
 //! - Files: served on the API host for every path outside `/v1/`, with a fallback to
@@ -34,11 +34,24 @@ include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 pub const COOKIE_NAME: &str = "crabploy_session";
 
 /// The dashboard's Content-Security-Policy: everything from this host only, no inline scripts,
-/// no `eval`, no third-party anything, and never inside a frame.
-pub const CSP: &str =
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
-frame-ancestors 'none'";
+/// no `eval`, no third-party anything, never inside a frame. Inline styles are allowed only by
+/// hash: the bottom sheet library inserts one fixed stylesheet at run time, and the UI build
+/// records its hashes in `csp-style-hashes.txt`.
+pub fn csp() -> &'static str {
+    static CSP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSP.get_or_init(|| {
+        let hashes = file("csp-style-hashes.txt")
+            .map(|b| String::from_utf8_lossy(b).trim().to_owned())
+            .filter(|h| h.split_whitespace().all(|t| t.starts_with("'sha256-") && t.ends_with('\'')))
+            .unwrap_or_default();
+        format!(
+            "default-src 'self'; script-src 'self'; style-src 'self'{}{hashes}; img-src 'self' data:; \
+             font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
+             form-action 'self'; frame-ancestors 'none'",
+            if hashes.is_empty() { "" } else { " " }
+        )
+    })
+}
 
 fn file(path: &str) -> Option<&'static [u8]> {
     UI_FILES
@@ -118,7 +131,7 @@ pub fn serve(
             },
         )
         .header(VARY, "Accept-Encoding")
-        .header("content-security-policy", CSP)
+        .header("content-security-policy", csp())
         .header("x-content-type-options", "nosniff")
         .header("x-frame-options", "DENY")
         .header("referrer-policy", "no-referrer")

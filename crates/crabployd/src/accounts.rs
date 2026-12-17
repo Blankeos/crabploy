@@ -326,7 +326,7 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
 }
 
 /// The login itself, for a request already read: the CLI's `POST /v1/login` and the dashboard's
-/// cookie login `POST /v1/session` (ADR 0033) share it, so both get the same checks, rate limits
+/// cookie login `POST /v1/session` (ADR 0035) share it, so both get the same checks, rate limits
 /// and audit records.
 pub async fn login_with(
     state: Arc<State>,
@@ -1561,7 +1561,7 @@ pub fn revoke_user_sessions(
 
 /// `GET /v1/audit?since=<seconds ago>&limit=<n>`.
 pub fn audit(state: &State, who: &Identity, query: Option<&str>) -> Response<ApiBody> {
-    // Developers read the activity feed too (ADR 0033), without where people signed in from.
+    // Developers read the activity feed too (ADR 0035), without where people signed in from.
     let full = who.role >= Role::Admin;
     let num = |name: &str| -> Option<i64> {
         query?

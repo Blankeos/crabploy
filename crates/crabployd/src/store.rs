@@ -328,7 +328,7 @@ CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NUL
 ",
     "
 -- The app's own last output lines when a deploy failed (JSON list), shown verbatim by the
--- dashboard next to Crabploy's reason (ADR 0033).
+-- dashboard next to Crabploy's reason (ADR 0035).
 ALTER TABLE deploys ADD COLUMN last_logs TEXT NOT NULL DEFAULT '';
 ",
 ];

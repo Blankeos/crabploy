@@ -847,7 +847,7 @@ pub async fn run_restart(
     restart_with(state, app, tx, false).await
 }
 
-/// `POST /v1/apps/{app}/redeploy` (the dashboard's Redeploy, ADR 0033): run the running version's
+/// `POST /v1/apps/{app}/redeploy` (the dashboard's Redeploy, ADR 0035): run the running version's
 /// definition again, pulling its image tag afresh so a moved tag such as `latest` is picked up.
 /// An image built on this server or uploaded to it cannot be pulled, so it is reused as is.
 pub async fn run_redeploy(

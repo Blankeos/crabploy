@@ -2,7 +2,7 @@
 //! commit when the release scripts pass it in `CRABPLOY_GIT_SHA` (release builds are clean
 //! checkouts, so reading it from the environment keeps builds reproducible).
 //!
-//! It also embeds the web dashboard (ADR 0033): every file under `ui-dist/` (the committed output
+//! It also embeds the web dashboard (ADR 0035): every file under `ui-dist/` (the committed output
 //! of `just ui-build`) becomes a `(path, bytes)` entry in `ui_assets.rs`, so the binary serves
 //! the dashboard with no files next to it and no Node toolchain on the build machine.
 

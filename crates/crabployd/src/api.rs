@@ -370,7 +370,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     if crate::oidc::is_web_path(req.uri().path()) {
         return crate::oidc::web(state, req).await;
     }
-    // Everything outside `/v1/` on the API host is the dashboard (ADR 0033), when it is on.
+    // Everything outside `/v1/` on the API host is the dashboard (ADR 0035), when it is on.
     if let Some(page) = crate::ui::serve(&state, req.method(), req.uri().path(), req.headers()) {
         return page;
     }
@@ -400,7 +400,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     }
     // Everything else needs a valid token. Check it before even saying "wrong method".
     // The CLI and CI send a bearer token; the dashboard's browser sends its session cookie
-    // instead (ADR 0033), and a cookie request that changes anything must come from this host's
+    // instead (ADR 0035), and a cookie request that changes anything must come from this host's
     // own pages.
     let header = req
         .headers()

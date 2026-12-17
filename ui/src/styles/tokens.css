@@ -1,0 +1,185 @@
+/*
+ * Crabploy dashboard design tokens (ADR 0035). THE one place for colours, type, radii, spacing
+ * and layout sizes. Every other stylesheet uses these variables only: `bun run lint:spacing`
+ * (scripts/check-spacing.mjs, also in CI) fails on a raw px value outside this file.
+ *
+ * Colours and type come from the doop design canvas (https://doop.design/c/xqri8q8WUN).
+ */
+
+@font-face {
+  font-family: "Rethink Sans";
+  src: url("/fonts/rethink-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Fragment Mono";
+  src: url("/fonts/fragment-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Colour, light theme */
+  --color-ground: #fbf5ec;
+  --color-ground-2: #f5ecdf;
+  --color-ink: #2a1f17;
+  --color-ink-2: #6e6158;
+  --color-ink-3: #8a7d73;
+  --color-line: rgba(42, 31, 23, 0.1);
+  --color-line-2: rgba(42, 31, 23, 0.18);
+  --color-brand: #c2381f;
+  --color-ok: #2f7a3f;
+  --color-ok-bg: #e6f0e3;
+  --color-warn: #9a6400;
+  --color-warn-bg: #f8edd2;
+  --color-off: #7d736b;
+  --color-off-bg: #ece5dc;
+  --color-bad: #b3261e;
+  --color-bad-bg: #f8e2df;
+  --color-term: #1a130e;
+  --color-term-ink: #eadfd3;
+  --color-term-dim: #9b8e84;
+  --color-term-warn: #e9b44c;
+  --color-term-bad: #ff8a80;
+  --color-term-bad-bg: rgba(255, 138, 128, 0.1);
+  --color-btn: #2a1f17;
+  --color-btn-ink: #fbf5ec;
+  --color-on-bad: #ffffff;
+  --color-scrim: rgba(26, 19, 14, 0.4);
+  --color-focus: #2a1f17;
+  --shadow-raised: 0 1px 2px rgba(42, 31, 23, 0.08), 0 0 0 1px var(--color-line);
+  --shadow-sheet: 0 -8px 32px rgba(26, 19, 14, 0.16);
+
+  /* Type: two faces, one scale */
+  --font-sans: "Rethink Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Fragment Mono", ui-monospace, Menlo, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --leading-tight: 1.2;
+  --leading-normal: 1.4;
+  --leading-log: 1.55;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  /* Spacing: ONE scale on a 4px base. Nothing else is allowed for margins, paddings and gaps. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Layout rules, built from the scale */
+  --page-pad: var(--space-4); /* left/right edge of every screen: 16 phone, 24 desktop */
+  --stack-gap: var(--space-4); /* between blocks at the top of a screen: banner, search, list */
+  --stack-gap-tight: var(--space-3); /* search to its filter row */
+  --section-gap: var(--space-6); /* between sections: 24 phone, 32 desktop */
+  --row-pad-y: var(--space-3); /* list rows: 12 top and bottom */
+  --row-pad-x: var(--space-4); /* list rows: 16 left and right */
+  --label-gap: var(--space-1); /* a label to its value, a line to the next line in a row */
+  --inline-gap: var(--space-2); /* icon to text, chip to chip, button to button */
+  --chip-pad-y: var(--space-1);
+  --chip-pad-x: var(--space-2);
+
+  /* Sizes */
+  --size-touch: 44px; /* the smallest thing a thumb taps */
+  --size-control: 44px;
+  --size-control-sm: 36px;
+  --size-pill: 32px;
+  --size-icon: 20px;
+  --size-icon-sm: 16px;
+  --size-dot: 8px;
+  --size-topbar: 64px;
+  --size-bottomnav: 64px;
+  --size-sidebar: 248px;
+  --size-content: 720px;
+  --size-hairline: 1px;
+
+  /* Motion: ease-out in, ease-in-out between, nothing linear; off with reduced motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+}
+
+@media (min-width: 900px) {
+  :root {
+    --page-pad: var(--space-6);
+    --section-gap: var(--space-8);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-ground: #17110d;
+    --color-ground-2: #211913;
+    --color-ink: #f2e8dc;
+    --color-ink-2: #b6a89b;
+    --color-ink-3: #85786d;
+    --color-line: rgba(242, 232, 220, 0.1);
+    --color-line-2: rgba(242, 232, 220, 0.18);
+    --color-brand: #ff7d5b;
+    --color-ok: #7fcb8a;
+    --color-ok-bg: rgba(127, 203, 138, 0.12);
+    --color-warn: #e9b44c;
+    --color-warn-bg: rgba(233, 180, 76, 0.13);
+    --color-off: #a59a90;
+    --color-off-bg: rgba(165, 154, 144, 0.13);
+    --color-bad: #ff8a80;
+    --color-bad-bg: rgba(255, 138, 128, 0.12);
+    --color-term: #0f0b08;
+    --color-btn: #f2e8dc;
+    --color-btn-ink: #17110d;
+    --color-on-bad: #17110d;
+    --color-focus: #f2e8dc;
+    --color-scrim: rgba(0, 0, 0, 0.55);
+    --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--color-line);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-ground: #17110d;
+  --color-ground-2: #211913;
+  --color-ink: #f2e8dc;
+  --color-ink-2: #b6a89b;
+  --color-ink-3: #85786d;
+  --color-line: rgba(242, 232, 220, 0.1);
+  --color-line-2: rgba(242, 232, 220, 0.18);
+  --color-brand: #ff7d5b;
+  --color-ok: #7fcb8a;
+  --color-ok-bg: rgba(127, 203, 138, 0.12);
+  --color-warn: #e9b44c;
+  --color-warn-bg: rgba(233, 180, 76, 0.13);
+  --color-off: #a59a90;
+  --color-off-bg: rgba(165, 154, 144, 0.13);
+  --color-bad: #ff8a80;
+  --color-bad-bg: rgba(255, 138, 128, 0.12);
+  --color-term: #0f0b08;
+  --color-btn: #f2e8dc;
+  --color-btn-ink: #17110d;
+  --color-on-bad: #17110d;
+  --color-focus: #f2e8dc;
+  --color-scrim: rgba(0, 0, 0, 0.55);
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--color-line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+  }
+}

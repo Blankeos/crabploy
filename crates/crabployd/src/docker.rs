@@ -932,7 +932,7 @@ impl Docker {
 
 impl Docker {
     /// Like [`Docker::logs_stream`], with Docker's timestamp on every line and which stream
-    /// (`1` stdout, `2` stderr) it came from: for the dashboard's log view (ADR 0033).
+    /// (`1` stdout, `2` stderr) it came from: for the dashboard's log view (ADR 0035).
     pub async fn logs_stream_tagged(
         &self,
         id: &str,

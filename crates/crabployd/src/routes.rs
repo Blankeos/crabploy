@@ -548,7 +548,7 @@ async fn logs(state: &Arc<State>, app: &str, query: Option<&str>) -> Response<Ap
     let lines = query_num(query, "lines").unwrap_or(100).min(10_000);
     let follow = query_flag(query, "follow");
     // `?format=ndjson`: one JSON object per line with Docker's timestamp and the stream, for the
-    // dashboard's log view (ADR 0033). The plain-text form below is unchanged for the CLI.
+    // dashboard's log view (ADR 0035). The plain-text form below is unchanged for the CLI.
     if query.is_some_and(|q| q.split('&').any(|kv| kv == "format=ndjson")) {
         return match state
             .docker

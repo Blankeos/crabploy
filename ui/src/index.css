@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/app.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --color-foreground: var(--color-ink);
+    --color-muted-foreground: var(--color-ink-2);
+    --color-hover: var(--hover);
+    --color-active: var(--active);
+    --color-selected: var(--selected);
+    --color-destructive-light: var(--destructive-light);
+    --text-display: var(--fs-display);
+    --text-display--line-height: var(--lh-display);
+    --text-title: var(--fs-title);
+    --text-title--line-height: var(--lh-title);
+    --text-subtitle: var(--fs-subtitle);
+    --text-subtitle--line-height: var(--lh-subtitle);
+    --text-body: var(--fs-body);
+    --text-body--line-height: var(--lh-body);
+    --text-caption: var(--fs-caption);
+    --text-caption--line-height: var(--lh-caption);
+    --text-micro: var(--fs-micro);
+    --text-micro--line-height: var(--lh-micro);
+    --lh-micro-compact: var(--lh-micro-compact);
+    --fs-micro-compact: var(--fs-micro-compact);
+    --lh-micro: var(--lh-micro);
+    --fs-micro: var(--fs-micro);
+    --lh-caption-compact: var(--lh-caption-compact);
+    --fs-caption-compact: var(--fs-caption-compact);
+    --lh-caption: var(--lh-caption);
+    --fs-caption: var(--fs-caption);
+    --lh-body-compact: var(--lh-body-compact);
+    --fs-body-compact: var(--fs-body-compact);
+    --lh-body: var(--lh-body);
+    --fs-body: var(--fs-body);
+    --lh-subtitle-compact: var(--lh-subtitle-compact);
+    --fs-subtitle-compact: var(--fs-subtitle-compact);
+    --lh-subtitle: var(--lh-subtitle);
+    --fs-subtitle: var(--fs-subtitle);
+    --lh-title-compact: var(--lh-title-compact);
+    --fs-title-compact: var(--fs-title-compact);
+    --lh-title: var(--lh-title);
+    --fs-title: var(--fs-title);
+    --lh-display-compact: var(--lh-display-compact);
+    --fs-display-compact: var(--fs-display-compact);
+    --lh-display: var(--lh-display);
+    --fs-display: var(--fs-display);
+    --z-tooltip: var(--z-tooltip);
+    --z-popover: var(--z-popover);
+    --z-modal: var(--z-modal);
+    --z-overlay: var(--z-overlay);
+    --z-sticky: var(--z-sticky);
+    --color-tint-hover: var(--tint-hover);
+    --color-tint: var(--tint);
+    --focus-ring: var(--focus-ring);
+    --color-fluid-accent: var(--fluid-accent);
+    --overlay: var(--overlay);
+}
+
+:root {
+    --hover: var(--color-line);
+    --active: var(--color-ground);
+    --selected: #D4D4D4;
+    --destructive-light: #FEF2F2;
+    --overlay: 0 0 0;
+    --fluid-accent: var(--color-ink);
+    --focus-ring: var(--color-focus);
+    --tint: rgb(0 0 0 / 0.08);
+    --tint-hover: rgb(0 0 0 / 0.065);
+    --z-sticky: 30;
+    --z-overlay: 40;
+    --z-modal: 50;
+    --z-popover: 60;
+    --z-tooltip: 70;
+    --fs-display: 28px;
+    --lh-display: 34px;
+    --fs-display-compact: 24px;
+    --lh-display-compact: 30px;
+    --fs-title: 16px;
+    --lh-title: 22px;
+    --fs-title-compact: 15px;
+    --lh-title-compact: 20px;
+    --fs-subtitle: 14px;
+    --lh-subtitle: 20px;
+    --fs-subtitle-compact: 13px;
+    --lh-subtitle-compact: 18px;
+    --fs-body: 13px;
+    --lh-body: 20px;
+    --fs-body-compact: 12px;
+    --lh-body-compact: 18px;
+    --fs-caption: 12px;
+    --lh-caption: 16px;
+    --fs-caption-compact: 11px;
+    --lh-caption-compact: 14px;
+    --fs-micro: 11px;
+    --lh-micro: 14px;
+    --fs-micro-compact: 10px;
+    --lh-micro-compact: 12px;
+}
+
+
+@layer base {
+  ::selection {
+    background-color: color-mix(in oklab, var(--fluid-accent, #6B97FF) 25%, transparent);
+    }
+  .dark ::selection {
+    background-color: color-mix(in oklab, var(--fluid-accent, #6B97FF) 40%, transparent);
+    }
+  :focus-visible {
+    outline: 1px solid var(--focus-ring, #6B97FF);
+    outline-offset: 2px;
+    border-radius: var(--shape-input-radius, 8px);
+    }
+  a:focus-visible {
+    border-radius: 2px;
+    }
+}
+  html.transitioning *, html.transitioning *::before, html.transitioning *::after {
+    transition: border-radius 180ms ease-in-out, background-color 180ms ease-in-out, color 180ms ease-in-out, border-color 180ms ease-in-out, fill 180ms ease-in-out, stroke 180ms ease-in-out !important;
+}
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+}

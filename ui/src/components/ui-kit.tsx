@@ -1,0 +1,170 @@
+// The dashboard's components, after the doop canvas (StatusDot, Chip, Button, Banner, TopBar,
+// IconButton, SearchField, FilterPill, SectionLabel, Brand). Styles live in styles/app.css.
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { ICONS, type IconName } from "@/icon-paths";
+
+export type Tone = "ok" | "warn" | "off" | "bad";
+
+export function Icon({ name, small, label }: { name: IconName; small?: boolean; label?: string }) {
+  return (
+    <svg
+      className={small ? "icon-sm" : "icon"}
+      viewBox="0 0 24 24"
+      aria-hidden={label ? undefined : true}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      dangerouslySetInnerHTML={{ __html: ICONS[name] }}
+    />
+  );
+}
+
+export function StatusDot({ tone }: { tone: Tone }) {
+  return <span className="dot" data-tone={tone} aria-hidden="true" />;
+}
+
+export function Chip({ tone = "neutral", mono, children }: { tone?: Tone | "neutral"; mono?: boolean; children: ReactNode }) {
+  return (
+    <span className="chip" data-tone={tone} data-mono={mono ? "true" : undefined}>
+      {children}
+    </span>
+  );
+}
+
+type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  tone?: "primary" | "secondary" | "ghost" | "danger";
+  size?: "md" | "sm";
+  block?: boolean;
+};
+
+export function Button({ tone = "primary", size = "md", block, className, ...rest }: BtnProps) {
+  return (
+    <button
+      type="button"
+      className={["btn", className].filter(Boolean).join(" ")}
+      data-tone={tone === "primary" ? undefined : tone}
+      data-size={size === "md" ? undefined : size}
+      data-block={block ? "true" : undefined}
+      {...rest}
+    />
+  );
+}
+
+export function IconButton({ icon, label, onClick, href }: { icon: IconName; label: string; onClick?: () => void; href?: string }) {
+  if (href) {
+    return (
+      <a className="iconbtn" href={href} target="_blank" rel="noreferrer noopener" aria-label={label} title={label}>
+        <Icon name={icon} />
+      </a>
+    );
+  }
+  return (
+    <button type="button" className="iconbtn" aria-label={label} title={label} onClick={onClick}>
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+export function Banner({
+  tone = "bad",
+  title,
+  children,
+  action,
+  onAction,
+}: {
+  tone?: "bad" | "warn" | "ok";
+  title: string;
+  children?: ReactNode;
+  action?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <div className="banner" data-tone={tone === "bad" ? undefined : tone} role={tone === "bad" ? "alert" : "status"}>
+      <div className="banner-text">
+        <div className="banner-title">{title}</div>
+        {children && <div className="banner-body">{children}</div>}
+      </div>
+      {action && (
+        <button type="button" className="banner-act" onClick={onAction}>
+          {action}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function TopBar({
+  title,
+  sub,
+  onBack,
+  trail,
+}: {
+  title: string;
+  sub?: ReactNode;
+  onBack?: () => void;
+  trail?: ReactNode;
+}) {
+  return (
+    <header className="topbar">
+      {onBack && (
+        <div className="topbar-back">
+          <IconButton icon="chevron-left" label="Back" onClick={onBack} />
+        </div>
+      )}
+      <div className="topbar-text">
+        <h1 className="topbar-title">{title}</h1>
+        {sub && <div className="topbar-sub">{sub}</div>}
+      </div>
+      {trail && <div className="topbar-trail">{trail}</div>}
+    </header>
+  );
+}
+
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  label: string;
+}) {
+  return (
+    <label className="search">
+      <Icon name="search" />
+      <span className="sr-only">{label}</span>
+      <input type="search" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
+}
+
+export function FilterPill({ on, label, count, onClick }: { on: boolean; label: string; count?: number; onClick: () => void }) {
+  return (
+    <button type="button" className="pill" aria-pressed={on} onClick={onClick}>
+      {label}
+      {count !== undefined && <span className="pill-count">{count}</span>}
+    </button>
+  );
+}
+
+export function SectionLabel({ children, note }: { children: ReactNode; note?: ReactNode }) {
+  return (
+    <h2 className="label">
+      <span>{children}</span>
+      {note && <span className="label-note">{note}</span>}
+    </h2>
+  );
+}
+
+export function Brand({ name }: { name?: string }) {
+  return (
+    <div className="brand">
+      <picture>
+        <source srcSet="/img/crabploy-mark-red-dark.svg" media="(prefers-color-scheme: dark)" />
+        <img src="/img/crabploy-mark-red.svg" alt="Crabploy" width={32} height={20} />
+      </picture>
+      {name && <span className="brand-name">{name}</span>}
+    </div>
+  );
+}
