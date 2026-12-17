@@ -575,6 +575,11 @@ impl Loop {
         }
     }
 
+    /// Requests that failed so far (the loop keeps running).
+    pub fn failed_so_far(&self) -> usize {
+        self.failed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub async fn stop(self) -> LoopResult {
         use std::sync::atomic::Ordering;
         self.stop.store(true, Ordering::SeqCst);

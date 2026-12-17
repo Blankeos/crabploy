@@ -36,6 +36,8 @@ pub struct State {
     pub build_state: Mutex<std::collections::BTreeMap<String, &'static str>>,
     /// The latest long-running job (a backup run, a verify or a restore).
     pub job: Mutex<Option<JobState>>,
+    /// What the server last heard about the newest release (ADR 0036).
+    pub release: Mutex<crate::upgrade::ReleaseCheck>,
 }
 
 /// A long operation the client polls (`GET /v1/jobs/{id}`). The identity of a restore never
@@ -87,6 +89,7 @@ impl State {
             build_slot: tokio::sync::Semaphore::new(1),
             build_state: Mutex::new(std::collections::BTreeMap::new()),
             clock_offset: std::sync::atomic::AtomicI64::new(0),
+            release: Mutex::new(Default::default()),
         })
     }
 
@@ -99,6 +102,11 @@ impl State {
     pub fn advance_clock(&self, secs: i64) {
         self.clock_offset
             .fetch_add(secs, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many deploys and builds are running or waiting right now.
+    pub fn busy(&self) -> usize {
+        self.deploying.lock().expect("lock").len() + self.build_state.lock().expect("lock").len()
     }
 
     /// `None` when another deploy of this app is already running.

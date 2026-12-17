@@ -19,6 +19,7 @@ build = ["true"]
 [dependencies]
 crabploy-types = { path = "../crabploy-types" }
 crabploy-proxy = { path = "../crabploy-proxy" }
+crabploy-release = { path = "../crabploy-release" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 getrandom = "0.4.4"
 serde = { version = "1.0.230", features = ["derive"] }

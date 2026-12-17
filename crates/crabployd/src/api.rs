@@ -47,7 +47,7 @@ pub fn status_for(code_str: &str) -> StatusCode {
         code::BAD_REQUEST => StatusCode::BAD_REQUEST,
         code::CONFLICT | code::ALREADY_EXISTS | code::STATE_CONFLICT => StatusCode::CONFLICT,
         code::RATE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
-        code::DOCKER_UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
+        code::DOCKER_UNAVAILABLE | code::UPGRADING => StatusCode::SERVICE_UNAVAILABLE,
         // A rejected deploy is not a server fault: the request was valid, the new version was bad.
         code::TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
         code::PULL_FAILED | code::HEALTH_CHECK_FAILED | code::START_FAILED | code::BUILD_FAILED => {
@@ -170,6 +170,10 @@ pub enum Route {
     Job {
         id: String,
     },
+    ServerVersion,
+    ServerUpgrade,
+    ServerUpgradeStatus,
+    GithubToken,
     NotFound,
     MethodNotAllowed,
 }
@@ -256,6 +260,10 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["backups", "verify"], &Method::POST) => Route::BackupsVerify,
         (["restore"], &Method::POST) => Route::Restore,
         (["jobs", id], &Method::GET) => Route::Job { id: id.to_string() },
+        (["server", "version"], &Method::GET) => Route::ServerVersion,
+        (["server", "upgrade"], &Method::POST) => Route::ServerUpgrade,
+        (["server", "upgrade"], &Method::GET) => Route::ServerUpgradeStatus,
+        (["server", "github-token"], &Method::PUT | &Method::DELETE) => Route::GithubToken,
         (
             ["health"]
             | ["status"]
@@ -274,6 +282,7 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["backups", "config" | "run" | "verify"]
             | ["owner", "transfer"]
             | ["restore"]
+            | ["server", "version" | "upgrade" | "github-token"]
             | ["build", "platform"],
             _,
         )
@@ -301,7 +310,10 @@ pub fn route(method: &Method, path: &str) -> Route {
 /// password), with the same table.
 fn action_for(route: &Route) -> Option<Action> {
     match route {
-        Route::Status | Route::Deploys { .. } => Some(Action::Status),
+        Route::Status | Route::Deploys { .. } | Route::ServerVersion => Some(Action::Status),
+        Route::ServerUpgrade | Route::ServerUpgradeStatus | Route::GithubToken => {
+            Some(Action::ServerAdmin)
+        }
         Route::Deploy { .. } | Route::Context { .. } | Route::BuildPlatform => Some(Action::Deploy),
         Route::Rollback { .. } => Some(Action::Rollback),
         Route::Restart { .. } | Route::Redeploy { .. } => Some(Action::Deploy),
@@ -353,6 +365,8 @@ fn audit_action(route: &Route) -> Option<(&'static str, String)> {
         Route::BackupsRun => Some(("backup-run", String::new())),
         Route::BackupsVerify => Some(("backup-verify", String::new())),
         Route::Restore => Some(("restore", String::new())),
+        Route::ServerUpgrade => Some(("upgrade-request", "server".into())),
+        Route::GithubToken => Some(("github-token", "server".into())),
         _ => None,
     }
 }
@@ -458,6 +472,23 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     }
     req.extensions_mut().insert(who.clone());
     let query = req.uri().query().map(str::to_owned);
+    // While the server is being upgraded, nothing new is started (ADR 0036).
+    if matches!(
+        route_,
+        Route::Deploy { .. }
+            | Route::Rollback { .. }
+            | Route::Restart { .. }
+            | Route::Context { .. }
+            | Route::Destroy { .. }
+            | Route::BackupsRun
+            | Route::Restore
+    ) && crate::upgrade::in_progress(&state.cfg.data_dir)
+    {
+        return error_for(
+            ErrorBody::new(code::UPGRADING, "the server is being upgraded")
+                .hint("Try again in a minute: `crabploy server version` shows when it is done."),
+        );
+    }
     let resp = match &route_ {
         Route::Logout => accounts::logout(&state, &who),
         Route::SessionLogout => crate::ui::logout(&state, &who),
@@ -493,6 +524,60 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::BackupsVerify => crate::backup_routes::start_verify(&state, req).await,
         Route::Restore => crate::backup_routes::start_restore(&state, req).await,
         Route::Job { id } => crate::backup_routes::job(&state, id),
+        Route::ServerVersion => {
+            let refresh = query
+                .as_deref()
+                .is_some_and(|q| q.split('&').any(|p| p == "refresh=1"));
+            json(
+                StatusCode::OK,
+                &crate::upgrade::version(&state, refresh).await,
+            )
+        }
+        Route::ServerUpgradeStatus => json(
+            StatusCode::OK,
+            &crate::upgrade::read_status(&state.cfg.data_dir).unwrap_or(
+                crabploy_types::UpgradeStatus {
+                    state: crabploy_types::UpgradeStatus::IDLE.into(),
+                    ..Default::default()
+                },
+            ),
+        ),
+        Route::ServerUpgrade => match read_json::<crabploy_types::UpgradeRequest>(req).await {
+            Err(r) => r,
+            Ok(body) => match crate::upgrade::request(&state, &who.username, &body).await {
+                Ok(ok) => json(StatusCode::ACCEPTED, &ok),
+                Err((c, m, hint)) => {
+                    let mut e = ErrorBody::new(c, m);
+                    if let Some(h) = hint {
+                        e = e.hint(h);
+                    }
+                    error_for(e)
+                }
+            },
+        },
+        Route::GithubToken if req.method() == Method::DELETE => {
+            match state.store.github_token_set(None) {
+                Ok(()) => json(
+                    StatusCode::OK,
+                    &serde_json::json!({"ok": true, "github_token": false}),
+                ),
+                Err(e) => error_for(ErrorBody::new(code::INTERNAL, e.to_string())),
+            }
+        }
+        Route::GithubToken => match read_json::<crabploy_types::GithubTokenRequest>(req).await {
+            Err(r) => r,
+            Ok(b) if b.token.trim().is_empty() => {
+                error_for(ErrorBody::new(code::BAD_REQUEST, "the token is empty"))
+            }
+            Ok(b) => match state.store.github_token_set(Some(b.token.trim())) {
+                // the next check uses it (`crabploy server version --check` asks at once)
+                Ok(()) => json(
+                    StatusCode::OK,
+                    &serde_json::json!({"ok": true, "github_token": true}),
+                ),
+                Err(e) => error_for(ErrorBody::new(code::INTERNAL, e.to_string())),
+            },
+        },
         _ => crate::routes::dispatch(state.clone(), route_.clone(), req).await,
     };
     if let Some((action, target)) = audit_action(&route_) {

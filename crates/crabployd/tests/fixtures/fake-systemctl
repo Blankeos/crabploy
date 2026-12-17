@@ -1,0 +1,23 @@
+#!/bin/sh
+# Stands in for systemd in tests/upgrade_e2e.rs: "the crabployd service" is the daemon run as a
+# background process. Only what the upgrade uses: is-active, start, stop; anything else succeeds.
+# CRABPLOY_FAKE_SYSTEMD_DIR, CRABPLOY_FAKE_BIN and CRABPLOY_FAKE_CONFIG come from the test.
+pidf="$CRABPLOY_FAKE_SYSTEMD_DIR/crabployd.pid"
+alive() { [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
+for a in "$@"; do case "$a" in -*) ;; *) verb="${verb:-$a}" ;; esac; done
+case "$verb" in
+  is-active) alive ;;
+  stop)
+    if alive; then
+      kill -TERM "$(cat "$pidf")"
+      # like systemd: wait for the process to exit (bounded), then report
+      i=0; while alive && [ "$i" -lt 600 ]; do sleep 0.05; i=$((i+1)); done
+      alive && { echo "crabployd did not stop" >&2; exit 1; }
+    fi
+    rm -f "$pidf" ;;
+  start)
+    alive && exit 0
+    "$CRABPLOY_FAKE_BIN" run --config "$CRABPLOY_FAKE_CONFIG" >> "$CRABPLOY_FAKE_SYSTEMD_DIR/daemon.log" 2>&1 &
+    echo $! > "$pidf" ;;
+  *) exit 0 ;;
+esac

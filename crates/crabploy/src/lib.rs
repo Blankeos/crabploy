@@ -16,3 +16,4 @@ pub mod http;
 pub mod localbuild;
 pub mod ls;
 pub mod output;
+pub mod upgrade_cmd;

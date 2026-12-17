@@ -83,6 +83,8 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     tokio::spawn(crate::engine::follow_container_addresses(state.clone()));
     tokio::spawn(crate::previews::scheduler(state.clone()));
     tokio::spawn(crate::backup::scheduler(state.clone()));
+    tokio::spawn(crate::upgrade::checker(state.clone()));
+    crate::upgrade::audit_outcome(&state);
     tokio::spawn(crate::api::serve(api, state.clone()));
     router.restore(&cfg.host, api_addr);
 
@@ -136,6 +138,18 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         }
     );
     shutdown_signal().await;
+    // Deploys and builds in progress finish first (an upgrade refuses new ones meanwhile), up to
+    // a limit below systemd's default stop timeout of 90 s.
+    let started = std::time::Instant::now();
+    if state.busy() > 0 {
+        eprintln!(
+            "crabployd: shutting down after {} deploy(s) in progress",
+            state.busy()
+        );
+    }
+    while state.busy() > 0 && started.elapsed() < Duration::from_secs(80) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     eprintln!("crabployd: shutting down");
     Ok(())
 }

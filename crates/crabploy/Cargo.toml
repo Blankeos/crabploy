@@ -16,6 +16,7 @@ age = "0.13"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 crabploy-types = { path = "../crabploy-types" }
+crabploy-release = { path = "../crabploy-release" }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "client"] }
 hyper-rustls = { version = "0.27.11", default-features = false, features = ["http1", "ring", "webpki-tokio"] }

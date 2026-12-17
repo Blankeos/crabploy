@@ -652,6 +652,7 @@ dependencies = [
  "age",
  "bytes",
  "clap",
+ "crabploy-release",
  "crabploy-types",
  "flate2",
  "http-body-util",
@@ -689,6 +690,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "crabploy-release"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tokio",
+]
+
+[[package]]
 name = "crabploy-types"
 version = "0.0.1"
 dependencies = [
@@ -705,6 +724,7 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "crabploy-proxy",
+ "crabploy-release",
  "crabploy-types",
  "flate2",
  "getrandom 0.4.4",

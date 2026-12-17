@@ -153,6 +153,18 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Update this crabploy to the newest release: download it, check its checksum and replace
+    /// this binary. While the repository is private, set CRABPLOY_DOWNLOAD_TOKEN to a GitHub
+    /// token that can read it.
+    Upgrade(UpgradeArgs),
+    /// This client's version and the server's, whether they work together (the same minor
+    /// version), and whether either has an update.
+    Version,
+    /// The server itself: its version, and upgrading it (Owner).
+    Server {
+        #[command(subcommand)]
+        action: ServerAction,
+    },
     /// Prepare the environment a crabploy.toml needs (the `.env` next to it).
     Env {
         #[command(subcommand)]
@@ -446,6 +458,60 @@ pub enum ContextAction {
     Use { name: String },
 }
 
+#[derive(Args)]
+pub struct UpgradeArgs {
+    /// Only say whether there is a newer release.
+    #[arg(long)]
+    pub check: bool,
+    /// Install this release (a tag like v0.4.0) instead of the newest.
+    #[arg(long, value_name = "TAG")]
+    pub version: Option<String>,
+    /// Install it even when it is not newer.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Subcommand)]
+pub enum ServerAction {
+    /// The server's version, its store schema, and whether a newer release is available.
+    Version {
+        /// Ask GitHub now instead of using the server's last check (it checks every 6 hours).
+        #[arg(long)]
+        check: bool,
+    },
+    /// Upgrade the server to the newest release (Owner). The server downloads it, checks its
+    /// checksum, backs up its store and key, swaps the binary, migrates and restarts; if the new
+    /// version fails, the previous one is put back by itself. Apps keep running throughout.
+    Upgrade {
+        /// Install this release (a tag like v0.4.0) instead of the newest.
+        #[arg(long, value_name = "TAG")]
+        version: Option<String>,
+        /// Install it even when it is not newer (to repair, or to go back to an older release).
+        #[arg(long)]
+        force: bool,
+        /// Ask for it and return at once, without following it.
+        #[arg(long)]
+        no_wait: bool,
+        /// Show the last or current upgrade instead of starting one.
+        #[arg(long, conflicts_with_all = ["version", "force", "no_wait"])]
+        status: bool,
+    },
+    /// The GitHub token the server uses to find and download releases while the repository is
+    /// private (Owner). Not needed once it is public.
+    GithubToken {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TokenAction {
+    /// Store it (read from standard input, or asked for without echo). Kept sealed on the server.
+    Set,
+    /// Remove it.
+    Remove,
+}
+
 #[derive(Subcommand)]
 pub enum ConfigAction {
     /// Check the file and print each deprecated key with its replacement. Needs no server.
@@ -668,6 +734,9 @@ pub async fn run(args: Vec<String>) -> i32 {
         Command::Config {
             action: ConfigAction::Check { file },
         } => config_check(&out, file),
+        Command::Upgrade(a) => crate::upgrade_cmd::self_upgrade(&out, a).await,
+        Command::Version => crate::upgrade_cmd::version(&cli, &out, &store).await,
+        Command::Server { action } => crate::upgrade_cmd::server(&cli, &out, &store, action).await,
         Command::Ls(a) if a.all_servers => crate::ls::all_servers(&cli, &out, &store, a).await,
         Command::Backup { action } => crate::backup_cmd::backup(&cli, &out, &store, action).await,
         Command::Restore(a) => crate::backup_cmd::restore(&cli, &out, &store, a).await,
@@ -743,6 +812,9 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Use { .. }
         | Command::Context { .. }
         | Command::Config { .. }
+        | Command::Upgrade(_)
+        | Command::Version
+        | Command::Server { .. }
         | Command::Backup { .. }
         | Command::Restore(_) => {
             unreachable!("handled before")

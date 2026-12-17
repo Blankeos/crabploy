@@ -65,6 +65,7 @@ What we didn't pick, and why.
 | 0032 | Sign in with Google (OpenID Connect, bring your own client; easy and passwordless) | ✅ Accepted and built |
 | 0033 | A smaller crabploy.toml: build shorthand, no env name lists, the keys decide where builds happen | ✅ |
 | 0034 | Never send a visitor to an address that may belong to another app | ✅ |
+| 0036 | Safe upgrades: one mechanism in the daemon, for the server CLI, the API and the dashboard | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

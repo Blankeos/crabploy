@@ -276,6 +276,16 @@ main() {
   fi
 
   # --- 5. the binary ------------------------------------------------------------------------
+  # Already installed, with a crabployd that can upgrade itself (ADR 0036): use that, so a re-run
+  # gets the same backup, migration check and automatic rollback as `crabployd upgrade`.
+  if [ "$installed_before" = 1 ] && [ "$new_key" = 0 ] && [ -z "${CRABPLOY_BASE_URL:-}" ] \
+     && "$bin" --help 2>/dev/null | grep -q "crabployd upgrade"; then
+    step "Upgrading"
+    set -- upgrade --config "$conf"
+    [ -n "$version" ] && set -- "$@" --version "$version" --force
+    if "$bin" "$@"; then exit 0; fi
+    fail "the upgrade did not complete" "What happened is above (and in $data/upgrade/status.json). Your data and the previous version were kept."
+  fi
   step "Installing"
   command -v curl >/dev/null 2>&1 || fail "curl is needed" "apt-get install -y curl"
   if [ -n "${CRABPLOY_BASE_URL:-}" ]; then base="${CRABPLOY_BASE_URL%/}"
@@ -376,6 +386,27 @@ UMask=0077
 WantedBy=multi-user.target
 UNIT
   mv -f "$unit.new" "$unit"
+  # Upgrades asked for through the API (`crabploy server upgrade`, the dashboard): the daemon
+  # writes a request file, this path unit sees it and runs `crabployd upgrade` as root (ADR 0036).
+  cat > /etc/systemd/system/crabployd-upgrade.service <<UNIT
+[Unit]
+Description=Crabploy upgrade asked for through the API (ADR 0036)
+
+[Service]
+Type=oneshot
+ExecStart=$bin upgrade --from-request --config $conf
+UNIT
+  cat > /etc/systemd/system/crabployd-upgrade.path <<UNIT
+[Unit]
+Description=Crabploy: start an upgrade the Owner asked for
+
+[Path]
+PathExists=$data/upgrade/request.json
+Unit=crabployd-upgrade.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
     ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ok "opened ports 80 and 443 in ufw (it was active)"
   fi
@@ -406,6 +437,7 @@ UNIT
   # --- 7. start and wait ---------------------------------------------------------------------
   step "Starting Crabploy"
   systemctl enable crabployd >/dev/null 2>&1 || true
+  systemctl enable --now crabployd-upgrade.path >/dev/null 2>&1 || true
   systemctl restart crabployd
   api_port="$(sed -n 's/^api_listen *= *"[^"]*:\([0-9]*\)"/\1/p' "$conf" | head -n1)"
   api_port="${api_port:-8787}"
@@ -659,8 +691,8 @@ confirm() { # $1 = prompt; reads from the terminal because stdin is the script i
 
 uninstall_all() {
   step "Removing Crabploy"
-  systemctl disable --now crabployd >/dev/null 2>&1 || true
-  rm -f "$unit" "$bin"
+  systemctl disable --now crabployd crabployd-upgrade.path >/dev/null 2>&1 || true
+  rm -f "$unit" "$bin" /etc/systemd/system/crabployd-upgrade.service /etc/systemd/system/crabployd-upgrade.path
   systemctl daemon-reload || true
   ok "stopped and removed the service and the binary"
   if [ "$purge" = 1 ]; then

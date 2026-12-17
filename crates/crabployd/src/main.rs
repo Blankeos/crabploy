@@ -30,6 +30,13 @@ USAGE:
                                       secret is asked without echo (or read from stdin or a file)
   crabployd auth google show [--config PATH]   the client ID and the redirect URL (never the secret)
   crabployd auth google remove [--yes] [--config PATH]
+  crabployd upgrade [--check] [--version TAG] [--force] [--wait SECS] [--config PATH]
+                                      upgrade this server to the newest release (as root): download and
+                                      check it, back up the store, swap the binary, migrate, restart,
+                                      and put everything back if the new version fails (ADR 0036)
+  crabployd upgrade token set|remove  the GitHub token for releases while the repository is private
+                                      (set reads it from standard input; stored sealed)
+  crabployd migrate [--config PATH]   run the store migrations this build has, and say what changed
   crabployd generated-host NAME IPV4  print the generated domain for an app name and a public IP
   crabployd --version
 ";
@@ -442,6 +449,26 @@ fn restore(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Run the store migrations this build knows, before the daemon starts (the upgrade does this as
+/// the daemon's user, so a failure is caught before anything is restarted).
+fn migrate(args: &[String]) -> Result<(), String> {
+    let cfg = Config::load(&config_path(args))?;
+    let db = cfg.db_path();
+    let before = if db.exists() {
+        crabployd::store::Store::schema_of(&db).map_err(|e| e.to_string())?
+    } else {
+        0
+    };
+    let store = crabployd::store::Store::open(&db).map_err(|e| e.to_string())?;
+    let after = store.schema_version();
+    if after == before {
+        println!("store schema {after}: nothing to migrate");
+    } else {
+        println!("migrated the store: schema {before} -> {after}");
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -453,6 +480,8 @@ fn main() {
         Some("reset-admin") => reset_admin(&args),
         Some("create-owner") => create_owner(&args),
         Some("auth") => auth_cmd(&args),
+        Some("upgrade") => crabployd::upgrade::cli(&args),
+        Some("migrate") => migrate(&args),
         Some("restore") => restore(&args),
         // used by the installer, so the provider name lives in one place (wildcard_dns.rs)
         Some("generated-host") => match (args.get(1), args.get(2)) {

@@ -13,6 +13,8 @@ mod roles;
 pub use roles::*;
 mod envs;
 pub use envs::*;
+mod upgrade;
+pub use upgrade::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +54,8 @@ pub mod code {
     pub const BUILD_FAILED: &str = "build_failed";
     /// An uploaded build context is bigger than the server allows (HTTP 413).
     pub const TOO_LARGE: &str = "too_large";
+    /// The server is being upgraded: deploys wait until it is back (HTTP 503).
+    pub const UPGRADING: &str = "upgrading";
 
     /// Codes that mean "your deploy was rejected, the old version still serves" (exit 4).
     pub fn is_deploy_rejection(c: &str) -> bool {

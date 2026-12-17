@@ -1276,6 +1276,66 @@ impl Store {
         self.meta_set(Self::OIDC_KEY, &v.to_string())
     }
 
+    const GITHUB_TOKEN_KEY: &'static str = "github_token";
+
+    /// The GitHub token the server uses to find and download releases while the repository is
+    /// private (ADR 0036), unsealed. Sealed at rest like server envs.
+    pub fn github_token_get(&self) -> Result<Option<String>> {
+        let Some(sealed) = self.meta_get(Self::GITHUB_TOKEN_KEY)? else {
+            return Ok(None);
+        };
+        self.cipher
+            .open_text(Self::GITHUB_TOKEN_KEY, &sealed)
+            .map_err(|e| StoreError::Corrupt(format!("github token: {e}")))
+            .map(|t| t.filter(|t| !t.is_empty()))
+    }
+
+    /// Store (sealed) or, with None, remove the GitHub token.
+    pub fn github_token_set(&self, token: Option<&str>) -> Result<()> {
+        match token {
+            Some(t) => self.meta_set(
+                Self::GITHUB_TOKEN_KEY,
+                &self.cipher.seal_text(Self::GITHUB_TOKEN_KEY, t),
+            ),
+            None => {
+                let conn = self.conn.lock().expect("store lock");
+                conn.execute("DELETE FROM meta WHERE key = ?1", [Self::GITHUB_TOKEN_KEY])?;
+                Ok(())
+            }
+        }
+    }
+
+    /// A consistent copy of the database at `db` (what is still in its write-ahead log included)
+    /// into the new file `dest`, owner-only. Safe while the daemon runs. Used before an upgrade.
+    pub fn copy_to(db: &Path, dest: &Path) -> Result<()> {
+        if dest.exists() {
+            return Err(StoreError::Corrupt(format!(
+                "{} already exists",
+                dest.display()
+            )));
+        }
+        let conn = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    /// The schema version of the database at `path`, without changing it.
+    pub fn schema_of(path: &Path) -> Result<usize> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize)
+    }
+
+    /// How many migrations this build knows.
+    pub fn latest_schema() -> usize {
+        MIGRATIONS.len()
+    }
+
     pub fn oidc_remove(&self) -> Result<bool> {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn.execute("DELETE FROM meta WHERE key = ?1", [Self::OIDC_KEY])? > 0)

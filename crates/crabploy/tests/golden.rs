@@ -1678,3 +1678,150 @@ async fn logout_revokes_on_the_server_and_forgets_the_token_here() {
         .unwrap();
     assert_eq!(r.code, 3);
 }
+
+// ADR 0036: `crabploy version` shows both sides, says which one to update when their minor
+// versions differ, and still works with a server from before the version endpoint.
+#[tokio::test(flavor = "multi_thread")]
+async fn version_shows_both_sides_and_warns_which_to_update_when_minor_versions_differ() {
+    let this = env!("CARGO_PKG_VERSION");
+    let (newer, _) = mock(Arc::new(|_, path| match path {
+        "/v1/server/version" => (
+            200,
+            serde_json::json!({
+                "ok": true, "version": "0.99.0", "schema": 20, "update_available": false,
+                "github_token": false, "upgrade_service": true,
+            })
+            .to_string(),
+        ),
+        "/repos/Blankeos/crabploy/releases/latest" => {
+            (200, "{\"tag_name\":\"v0.99.0\",\"assets\":[]}".into())
+        }
+        _ => (404, "{}".into()),
+    }))
+    .await;
+    let dir = workdir("version");
+    let api = format!("http://{newer}");
+    let d = dir.clone();
+    let api1 = api.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(newer),
+            "k",
+            &d,
+            &[("CRABPLOY_API_URL", api1.as_str())],
+            &["version"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.contains("0.99.0 available: crabploy upgrade"),
+        "{}",
+        r.stdout
+    );
+    assert!(r.stdout.contains("crabployd 0.99.0"), "{}", r.stdout);
+    assert!(
+        r.stderr.contains("warning:") && r.stderr.contains("`crabploy upgrade`"),
+        "{}",
+        r.stderr
+    );
+    let d = dir.clone();
+    let api2 = api.clone();
+    let j = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(newer),
+            "k",
+            &d,
+            &[("CRABPLOY_API_URL", api2.as_str())],
+            &["version", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    let v = json_of(&j);
+    assert_eq!(
+        (
+            v["compatible"].as_bool(),
+            v["client"]["update_available"].as_bool()
+        ),
+        (Some(false), Some(true))
+    );
+
+    // a server from before /v1/server/version: its health answer gives the version
+    let (older, _) = mock(Arc::new(move |_, path| match path {
+        "/v1/health" => (200, format!("{{\"ok\":true,\"version\":\"{this}\"}}")),
+        _ => (
+            404,
+            "{\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"no such route\"}}"
+                .into(),
+        ),
+    }))
+    .await;
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(older),
+            "k",
+            &dir,
+            &[("CRABPLOY_API_URL", api.as_str())],
+            &["version", "--json"],
+        )
+    })
+    .await
+    .unwrap();
+    let v = json_of(&r);
+    assert_eq!(v["server"]["version"], this, "{}", r.stdout);
+    assert_eq!(v["compatible"], true);
+}
+
+// ADR 0036: `crabploy server upgrade` asks, then follows the upgrade through the server's
+// restart (a moment without an answer) to its outcome; a rollback exits 4 like a rejected deploy.
+#[tokio::test(flavor = "multi_thread")]
+async fn server_upgrade_follows_the_restart_to_the_outcome_and_a_rollback_exits_4() {
+    for (outcome, want) in [("succeeded", 0), ("rolled_back", 4)] {
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let p = polls.clone();
+        let (addr, seen) = mock(Arc::new(move |method, path| match (method, path) {
+            ("POST", "/v1/server/upgrade") => (
+                202,
+                "{\"ok\":true,\"id\":\"u1\",\"from\":\"0.3.1\",\"to\":\"0.4.0\"}".into(),
+            ),
+            ("GET", "/v1/server/upgrade") => {
+                if p.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    (503, String::new()) // the proxy is restarting
+                } else {
+                    (200, serde_json::json!({
+                        "id": "u1", "state": outcome, "from": "0.3.1", "to": "0.4.0", "by": "carlo",
+                        "steps": ["upgrading 0.3.1 -> 0.4.0 (v0.4.0)", "installed 0.4.0"],
+                        "message": format!("the outcome: {outcome}"),
+                    }).to_string())
+                }
+            }
+            _ => (404, "{}".into()),
+        }))
+        .await;
+        let dir = workdir("server-upgrade");
+        let r = tokio::task::spawn_blocking(move || {
+            crabploy(Some(addr), "k", &dir, &[], &["server", "upgrade"])
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.code, want, "{outcome}: {} {}", r.stdout, r.stderr);
+        assert!(
+            r.stdout.contains("asked") && r.stdout.contains("0.3.1 -> 0.4.0"),
+            "{}",
+            r.stdout
+        );
+        assert!(
+            r.stdout.contains("-> installed 0.4.0"),
+            "the steps are shown: {}",
+            r.stdout
+        );
+        assert!(r.stdout.contains("restarting"), "{}", r.stdout);
+        let body = &seen.requests.lock().unwrap()[0].3;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["force"],
+            false
+        );
+    }
+}

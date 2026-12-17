@@ -25,4 +25,6 @@ cargo test -p crabployd \
   --test secrets_never_stored \
   --test sessions_e2e \
   --test sessions_keys \
+  --test upgrade_api \
+  --test upgrade_store \
   "$@"

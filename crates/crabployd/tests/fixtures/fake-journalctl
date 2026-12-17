@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for journalctl in tests/upgrade_e2e.rs: the daemon's log file.
+tail -n 5 "$CRABPLOY_FAKE_SYSTEMD_DIR/daemon.log" 2>/dev/null
