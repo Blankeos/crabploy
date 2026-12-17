@@ -252,6 +252,7 @@ engine = "postgres"
 
 #[tokio::test(flavor = "multi_thread")]
 async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_rebuilt() {
+    let _one = ONE_AT_A_TIME.lock().await;
     let Some((env, mut server)) = setup("pg").await else {
         return;
     };
@@ -582,6 +583,7 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_volume_is_backed_up_and_restored_and_the_service_comes_back() {
+    let _one = ONE_AT_A_TIME.lock().await;
     let Some((env, mut server)) = setup("vol").await else {
         return;
     };
