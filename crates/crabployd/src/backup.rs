@@ -124,7 +124,7 @@ fn add_dir_if_exists<W: std::io::Write>(
 
 /// Write the plaintext tar of the server state: the consistent database copy, the certificates,
 /// the ACME account and the config text.
-fn write_state_tar(
+pub fn write_state_tar(
     w: &mut dyn std::io::Write,
     db_copy: &Path,
     data_dir: &Path,
