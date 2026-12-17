@@ -8,12 +8,14 @@ use std::io::{BufRead, IsTerminal, Write};
 
 use crabploy_types::{
     code, exit, valid_password, valid_username, AuditResponse, Done, KeysResponse, LoginRequest,
-    LoginResponse, NewKey, NewKeyResponse, NewUser, Role, SetPassword, UsersResponse, WhoAmI,
+    LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
+    RollKeyResponse, SessionsResponse, SetPassword, UserRemoved, UsersResponse, WhoAmI,
+    MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
 
 use crate::cfg::{self, Config, Profile, Store};
-use crate::cli::{Cli, KeyAction, LoginArgs, UserAction};
+use crate::cli::{Cli, KeyAction, LoginArgs, SessionAction, UserAction};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
 
@@ -486,7 +488,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Err(e) => api_failure(out, e),
             }
         }
-        UserAction::Rm { name } => {
+        UserAction::Rm { name, revoke_keys } => {
             if !cli.yes && interactive() {
                 let a = prompt_line(&format!(
                     "Remove {name} and end their sessions? Type the name to confirm: "
@@ -501,15 +503,35 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                     Some("Add --yes if you are sure."),
                 );
             }
+            let path = if *revoke_keys {
+                format!("/v1/users/{name}?revoke_keys=1")
+            } else {
+                format!("/v1/users/{name}")
+            };
             match api
-                .json::<Done>(Method::DELETE, &format!("/v1/users/{name}"), None::<&()>)
+                .json::<UserRemoved>(Method::DELETE, &path, None::<&()>)
                 .await
             {
-                Ok(_) => {
+                Ok(r) => {
                     if out.json {
-                        out.json_value(&serde_json::json!({"ok": true, "removed": name}));
+                        out.json_value(&serde_json::json!({
+                            "ok": true, "removed": name, "sessions_ended": r.sessions_ended,
+                            "keys_revoked": r.keys_revoked, "keys_left": r.keys_left
+                        }));
                     } else {
-                        println!("Removed {name}.");
+                        println!(
+                            "Removed {name}. {} session(s) ended; their next request fails.",
+                            r.sessions_ended
+                        );
+                        if r.keys_revoked > 0 {
+                            println!("{} API key(s) they created were revoked.", r.keys_revoked);
+                        }
+                        if r.keys_left > 0 {
+                            println!(
+                                "{} API key(s) they created still work (they belong to CI). `crabploy key revoke --user {name}` ends them.",
+                                r.keys_left
+                            );
+                        }
                     }
                     exit::OK
                 }
@@ -707,22 +729,262 @@ pub async fn key(cli: &Cli, out: &Out, store: &Store, action: &KeyAction) -> i32
                 Err(e) => api_failure(out, e),
             }
         }
-        KeyAction::Revoke { id } => {
+        KeyAction::Revoke { id, user, label } => match (id, user, label) {
+            (Some(id), None, None) => {
+                match api
+                    .json::<Done>(Method::DELETE, &format!("/v1/keys/{id}"), None::<&()>)
+                    .await
+                {
+                    Ok(_) => {
+                        if out.json {
+                            out.json_value(&serde_json::json!({"ok": true, "revoked": id}));
+                        } else {
+                            println!("Revoked {id}. Its next call will fail.");
+                        }
+                        exit::OK
+                    }
+                    Err(e) => api_failure(out, e),
+                }
+            }
+            (None, None, None) => out.fail(
+                "usage",
+                "name a key id, or --user and/or --label to revoke several",
+                None,
+            ),
+            (None, user, label) => {
+                let what = match (user, label) {
+                    (Some(u), Some(l)) => format!("every live key of {u} labelled {l:?}"),
+                    (Some(u), None) => format!("every live key {u} created"),
+                    (None, Some(l)) => format!("every live key labelled {l:?}"),
+                    (None, None) => unreachable!(),
+                };
+                if !cli.yes {
+                    if interactive() && !out.json {
+                        let a = prompt_line(&format!("Revoke {what}? Type yes to confirm: "));
+                        if a != "yes" {
+                            return out.fail("usage", "not confirmed, nothing was revoked", None);
+                        }
+                    } else {
+                        return out.fail(
+                            "usage",
+                            format!("refusing to revoke {what} without --yes in a non-interactive session"),
+                            Some("Add --yes if you are sure."),
+                        );
+                    }
+                }
+                match api
+                    .json::<RevokedResponse>(
+                        Method::POST,
+                        "/v1/keys/revoke",
+                        Some(&RevokeKeys {
+                            user: user.clone(),
+                            label: label.clone(),
+                        }),
+                    )
+                    .await
+                {
+                    Ok(r) => {
+                        if out.json {
+                            out.json_value(&r);
+                        } else {
+                            println!("Revoked {} key(s): {}", r.revoked, r.ids.join(", "));
+                        }
+                        exit::OK
+                    }
+                    Err(e) => api_failure(out, e),
+                }
+            }
+            _ => out.fail("usage", "give a key id, or --user/--label, not both", None),
+        },
+        KeyAction::Roll { id, grace, expires } => {
+            let grace_secs = match grace.as_deref().map(parse_grace).transpose() {
+                Ok(g) => g,
+                Err(m) => return out.fail("usage", m, None),
+            };
+            let expires_in_days = match expires.as_deref().map(parse_days).transpose() {
+                Ok(d) => d,
+                Err(m) => return out.fail("usage", m, None),
+            };
             match api
-                .json::<Done>(Method::DELETE, &format!("/v1/keys/{id}"), None::<&()>)
+                .json::<RollKeyResponse>(
+                    Method::POST,
+                    &format!("/v1/keys/{id}/roll"),
+                    Some(&RollKey {
+                        grace_secs,
+                        expires_in_days,
+                    }),
+                )
                 .await
             {
-                Ok(_) => {
+                Ok(r) => {
                     if out.json {
-                        out.json_value(&serde_json::json!({"ok": true, "revoked": id}));
+                        out.json_value(&r);
                     } else {
-                        println!("Revoked {id}. Its next call will fail.");
+                        println!(
+                            "New key {} for {:?} (replaces {}):",
+                            r.id, r.label, r.rolled_from
+                        );
+                        println!("{}", r.key);
+                        println!(
+                            "Shown once: copy it now. {}",
+                            match (&r.old_valid_until, r.old_revoked) {
+                                (Some(u), _) => format!(
+                                    "The old secret works until {u}; update CI before then."
+                                ),
+                                (None, true) =>
+                                    "The old secret was revoked and no longer works.".to_owned(),
+                                _ => String::new(),
+                            }
+                        );
+                        if let Some(e) = &r.expires_at {
+                            println!("The new key expires {e}.");
+                        }
                     }
                     exit::OK
                 }
                 Err(e) => api_failure(out, e),
             }
         }
+    }
+}
+
+/// `--grace`: `0`, or a length of time like 30s, 10m, 2h, 1d (at most 30 days), as seconds.
+fn parse_grace(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    let secs = if s == "0" {
+        0
+    } else if let Some(n) = s.strip_suffix('s') {
+        n.parse::<u64>()
+            .map_err(|_| format!("{s:?} is not a length of time: use 30s, 10m, 2h or 1d"))?
+    } else {
+        parse_since(s)?
+    };
+    if secs > MAX_ROLL_GRACE_SECS {
+        return Err("the grace period is at most 30 days".into());
+    }
+    Ok(secs)
+}
+
+/// `crabploy session ...`.
+pub async fn session(cli: &Cli, out: &Out, store: &Store, action: &SessionAction) -> i32 {
+    let (_, api) = match target(cli, out, store) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    match action {
+        SessionAction::Ls { user, all } => {
+            let mut q = Vec::new();
+            if let Some(u) = user {
+                q.push(format!("user={u}"));
+            }
+            if *all {
+                q.push("all=1".to_owned());
+            }
+            let path = if q.is_empty() {
+                "/v1/sessions".to_owned()
+            } else {
+                format!("/v1/sessions?{}", q.join("&"))
+            };
+            match api
+                .json::<SessionsResponse>(Method::GET, &path, None::<&()>)
+                .await
+            {
+                Ok(r) => {
+                    if out.json {
+                        out.json_value(&r);
+                    } else if r.sessions.is_empty() {
+                        println!("No sessions.");
+                    } else {
+                        println!(
+                            "  {:<14} {:<12} {:<22} {:<22} {:<22} FROM",
+                            "ID", "USER", "CREATED", "LAST USED", "EXPIRES"
+                        );
+                        for x in r.sessions {
+                            let from =
+                                [x.label.as_deref(), x.ip.as_deref(), x.user_agent.as_deref()]
+                                    .into_iter()
+                                    .flatten()
+                                    .collect::<Vec<_>>()
+                                    .join(" · ");
+                            println!(
+                                "{} {:<14} {:<12} {:<22} {:<22} {:<22} {}{}",
+                                if x.current { "*" } else { " " },
+                                x.id,
+                                x.user,
+                                x.created_at,
+                                x.last_used.as_deref().unwrap_or("never"),
+                                x.expires_at.as_deref().unwrap_or("never"),
+                                from,
+                                if x.revoked { "  (ended)" } else { "" }
+                            );
+                        }
+                        println!("(* is the session this command used.)");
+                    }
+                    exit::OK
+                }
+                Err(e) => api_failure(out, e),
+            }
+        }
+        SessionAction::Revoke {
+            id,
+            user,
+            all,
+            keep_current,
+        } => match (id, *all) {
+            (Some(id), false) => {
+                match api
+                    .json::<Done>(Method::DELETE, &format!("/v1/sessions/{id}"), None::<&()>)
+                    .await
+                {
+                    Ok(_) => {
+                        if out.json {
+                            out.json_value(&serde_json::json!({"ok": true, "revoked": id}));
+                        } else {
+                            println!("Signed out session {id}. Its next request fails.");
+                        }
+                        exit::OK
+                    }
+                    Err(e) => api_failure(out, e),
+                }
+            }
+            (None, true) => {
+                // your own account unless --user names another (an admin)
+                let name = match user {
+                    Some(u) => u.clone(),
+                    None => match api
+                        .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
+                        .await
+                    {
+                        Ok(w) => w.username,
+                        Err(e) => return api_failure(out, e),
+                    },
+                };
+                let path = if *keep_current {
+                    format!("/v1/users/{name}/sessions?keep_current=1")
+                } else {
+                    format!("/v1/users/{name}/sessions")
+                };
+                match api
+                    .json::<RevokedResponse>(Method::DELETE, &path, None::<&()>)
+                    .await
+                {
+                    Ok(r) => {
+                        if out.json {
+                            out.json_value(&serde_json::json!({"ok": true, "user": name, "revoked": r.revoked}));
+                        } else {
+                            println!("Signed {name} out of {} session(s).", r.revoked);
+                        }
+                        exit::OK
+                    }
+                    Err(e) => api_failure(out, e),
+                }
+            }
+            _ => out.fail(
+                "usage",
+                "give a session id, or --all (with --user NAME for someone else)",
+                None,
+            ),
+        },
     }
 }
 

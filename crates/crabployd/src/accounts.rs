@@ -619,11 +619,7 @@ pub fn remove_user(
     let keys_left = state
         .store
         .list_tokens(false)
-        .map(|v| {
-            v.iter()
-                .filter(|t| t.owner == name && !t.revoked)
-                .count()
-        })
+        .map(|v| v.iter().filter(|t| t.owner == name && !t.revoked).count())
         .unwrap_or(0);
     let keys_revoked = if revoke_keys {
         state.store.revoke_keys_of(name).unwrap_or(0)
@@ -939,10 +935,14 @@ pub async fn roll_key(
     }
     let now = state.now();
     // the same lifetime policy: the days it was made with, else what its expiry implies
-    let ttl_days = body.expires_in_days.map(i64::from).or(old.ttl_days).or_else(|| {
-        old.expires_at
-            .map(|e| ((e - old.created_at).max(86_400) + 86_399) / 86_400)
-    });
+    let ttl_days = body
+        .expires_in_days
+        .map(i64::from)
+        .or(old.ttl_days)
+        .or_else(|| {
+            old.expires_at
+                .map(|e| ((e - old.created_at).max(86_400) + 86_399) / 86_400)
+        });
     let expires = ttl_days.map(|d| now + d * 86_400);
     let key = auth::new_api_key();
     let new_id = auth::new_token_id();

@@ -186,7 +186,10 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _], _)
         | (
-            ["users", _] | ["keys", _] | ["sessions", _] | ["keys", _, "roll"]
+            ["users", _]
+            | ["keys", _]
+            | ["sessions", _]
+            | ["keys", _, "roll"]
             | ["users", _, "password" | "sessions"],
             _,
         ) => Route::MethodNotAllowed,
@@ -311,9 +314,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::WhoAmI => accounts::whoami(&who),
         Route::Users if req.method() == Method::GET => accounts::list_users(&state),
         Route::Users => accounts::add_user(state.clone(), &who, &ip, req).await,
-        Route::UserOne { name } => {
-            accounts::remove_user(&state, &who, &ip, name, query.as_deref())
-        }
+        Route::UserOne { name } => accounts::remove_user(&state, &who, &ip, name, query.as_deref()),
         Route::UserSessions { name } => {
             accounts::revoke_user_sessions(&state, &who, &ip, name, query.as_deref())
         }

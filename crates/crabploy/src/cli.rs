@@ -68,10 +68,15 @@ pub enum Command {
         #[command(subcommand)]
         action: UserAction,
     },
-    /// Manage API keys for CI (admin only).
+    /// Manage API keys for CI (admin only): add, list, revoke, roll.
     Key {
         #[command(subcommand)]
         action: KeyAction,
+    },
+    /// See and end login sessions (you can manage your own; admins anyone's).
+    Session {
+        #[command(subcommand)]
+        action: SessionAction,
     },
     /// Show who did what on this server (admin only).
     Audit {
@@ -185,8 +190,14 @@ pub enum UserAction {
         #[arg(long)]
         password_stdin: bool,
     },
-    /// Remove an account and end its sessions.
-    Rm { name: String },
+    /// Remove an account and end its sessions (its next request fails).
+    Rm {
+        name: String,
+        /// Also revoke the API keys this user created. Without it they keep working: they belong
+        /// to CI, not to a login.
+        #[arg(long)]
+        revoke_keys: bool,
+    },
     /// Change a password (yours, if no name is given). Ends that account's sessions.
     Passwd {
         name: Option<String>,
@@ -214,8 +225,58 @@ pub enum KeyAction {
         #[arg(long)]
         all: bool,
     },
-    /// Revoke a key: its next call fails.
-    Revoke { id: String },
+    /// Revoke a key: its next call fails. Name one key by id, or several with --user and/or
+    /// --label.
+    Revoke {
+        /// The key's id (see `key ls`).
+        id: Option<String>,
+        /// Revoke every live key this user created.
+        #[arg(long, conflicts_with = "id")]
+        user: Option<String>,
+        /// Revoke every live key with this label.
+        #[arg(long, conflicts_with = "id")]
+        label: Option<String>,
+    },
+    /// Roll a key: make a new secret for the same key (same label, role and expiry policy), show
+    /// it once, and end the old secret now or after a grace period.
+    Roll {
+        /// The id of the key to roll (see `key ls`).
+        id: String,
+        /// How long the old secret keeps working, like 30s, 10m, 2h or 1d (at most 30d). Default: 0,
+        /// it is revoked at once. Use it to update CI without a gap.
+        #[arg(long, value_name = "DURATION")]
+        grace: Option<String>,
+        /// A new lifetime in days or weeks, like 90d or 12w (default: the same as before).
+        #[arg(long)]
+        expires: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SessionAction {
+    /// List login sessions: yours, or (admin) anyone's with --user, or everyone's.
+    Ls {
+        /// Only this user's sessions (admin).
+        #[arg(long)]
+        user: Option<String>,
+        /// Include revoked and expired sessions.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Sign a session out (its next request fails), or a whole user out everywhere with --all.
+    Revoke {
+        /// The session id (see `session ls`).
+        id: Option<String>,
+        /// Whose sessions (default: yours). Needs --all.
+        #[arg(long, requires = "all", conflicts_with = "id")]
+        user: Option<String>,
+        /// Sign the user out everywhere.
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+        /// With --all for yourself: keep the session you are using.
+        #[arg(long, requires = "all")]
+        keep_current: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -372,6 +433,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         Command::Whoami => crate::account::whoami(&cli, &out, &store).await,
         Command::User { action } => crate::account::user(&cli, &out, &store, action).await,
         Command::Key { action } => crate::account::key(&cli, &out, &store, action).await,
+        Command::Session { action } => crate::account::session(&cli, &out, &store, action).await,
         Command::Audit { since, limit } => {
             crate::account::audit(&cli, &out, &store, since.as_deref(), *limit).await
         }
@@ -442,6 +504,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Whoami
         | Command::User { .. }
         | Command::Key { .. }
+        | Command::Session { .. }
         | Command::Audit { .. }
         | Command::Profiles
         | Command::Use { .. }
