@@ -182,6 +182,85 @@ pub struct AppSpec {
     /// Files placed in the container before it starts (config files shipped with the app).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileMount>,
+    /// The preview label (`pr-42`) when this is a preview copy of an app, else empty. Only
+    /// previews can expire, and a preview can never be protected.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
+    /// How long a preview lives after its last deploy, in seconds. 0 means the default.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub preview_ttl_secs: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A preview lives 7 days after its last deploy unless asked otherwise.
+pub const PREVIEW_DEFAULT_TTL_SECS: u64 = 7 * 24 * 3600;
+/// The longest a preview may live after one deploy.
+pub const PREVIEW_MAX_TTL_SECS: u64 = 30 * 24 * 3600;
+/// The shortest, so a typo cannot create something that vanishes before it can be looked at.
+pub const PREVIEW_MIN_TTL_SECS: u64 = 5;
+
+/// A preview label: lowercase letters, digits and dashes, 1 to 30 characters, not starting or
+/// ending with a dash.
+pub fn validate_preview_label(label: &str) -> Result<(), String> {
+    let ok = !label.is_empty()
+        && label.len() <= 30
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid preview label {label:?}: use lowercase letters, digits and dashes, 1 to 30 characters, not starting or ending with a dash"
+        ))
+    }
+}
+
+/// The name of the preview copy of an app (or of a service group): `myapp--pr-42`.
+pub fn preview_name(app: &str, label: &str) -> String {
+    format!("{app}--{label}")
+}
+
+/// The host of a preview: the label as a subdomain, `pr-42.myapp.example.com`. Internal apps
+/// (no domain) and generated domains (`auto`) are left as they are: a generated host already
+/// contains the preview's own app name.
+pub fn preview_domain(domain: &str, label: &str) -> String {
+    if domain.is_empty() || domain == AUTO_DOMAIN {
+        domain.to_owned()
+    } else {
+        format!("{label}.{domain}")
+    }
+}
+
+/// Parse a preview lifetime such as `90s`, `30m`, `12h` or `7d`.
+pub fn parse_ttl(text: &str) -> Result<u64, String> {
+    let t = text.trim();
+    let (num, unit) = t.split_at(t.len().saturating_sub(1));
+    let n: u64 = num.parse().map_err(|_| {
+        format!("invalid duration {text:?}: use a number and s, m, h or d, like 7d")
+    })?;
+    let secs = match unit {
+        "s" => n,
+        "m" => n * 60,
+        "h" => n * 3600,
+        "d" => n * 86400,
+        _ => {
+            return Err(format!(
+                "invalid duration {text:?}: use a number and s, m, h or d, like 7d"
+            ))
+        }
+    };
+    if !(PREVIEW_MIN_TTL_SECS..=PREVIEW_MAX_TTL_SECS).contains(&secs) {
+        return Err(format!(
+            "a preview lifetime must be between {PREVIEW_MIN_TTL_SECS} seconds and 30 days"
+        ));
+    }
+    Ok(secs)
 }
 
 /// One file to place inside the container: its path, its content and its mode.
@@ -351,6 +430,19 @@ impl AppSpec {
                 "kind must be \"app\" or \"database\", not {:?}",
                 self.kind
             ));
+        }
+        if !self.preview.is_empty() {
+            validate_preview_label(&self.preview)?;
+            if self.protected {
+                return Err("a preview cannot be protected: previews expire".into());
+            }
+            if self.preview_ttl_secs != 0
+                && !(PREVIEW_MIN_TTL_SECS..=PREVIEW_MAX_TTL_SECS).contains(&self.preview_ttl_secs)
+            {
+                return Err("a preview lifetime must be between 5 seconds and 30 days".into());
+            }
+        } else if self.preview_ttl_secs != 0 {
+            return Err("preview_ttl_secs is only for previews".into());
         }
         let mut total = 0usize;
         for f in &self.files {
@@ -545,6 +637,31 @@ pub struct AppStatus {
     pub service: String,
     /// RFC 3339 UTC, when the current deploy went live.
     pub since: String,
+    /// The preview label, empty for anything that is not a preview.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
+    /// RFC 3339 UTC, when a preview will be deleted. Empty for anything that is not a preview.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expires_at: String,
+}
+
+/// One preview that `cleanup` removed, or would remove with `--dry-run`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CleanupItem {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    pub preview: String,
+    /// RFC 3339 UTC.
+    pub expired_at: String,
+}
+
+/// `POST /v1/cleanup`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CleanupResponse {
+    pub dry_run: bool,
+    /// What was removed, or what would be removed.
+    pub previews: Vec<CleanupItem>,
 }
 
 /// `GET /v1/status`.
@@ -757,5 +874,67 @@ mod tests {
             j,
             r#"{"ok":false,"error":{"code":"not_found","message":"no such app"}}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn labels_follow_the_rule() {
+        for ok in ["pr-42", "a", "feature-x", &"a".repeat(30)] {
+            assert!(validate_preview_label(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "PR-1", "-a", "a-", "a b", "a.b", "a_b", &"a".repeat(31)] {
+            assert!(validate_preview_label(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn names_and_hosts_for_a_preview() {
+        assert_eq!(preview_name("myapp", "pr-42"), "myapp--pr-42");
+        assert_eq!(
+            preview_domain("myapp.example.com", "pr-42"),
+            "pr-42.myapp.example.com"
+        );
+        // internal apps stay internal, generated hosts already carry the preview's own name
+        assert_eq!(preview_domain("", "pr-42"), "");
+        assert_eq!(preview_domain(AUTO_DOMAIN, "pr-42"), AUTO_DOMAIN);
+    }
+
+    #[test]
+    fn lifetimes_parse_and_are_bounded() {
+        assert_eq!(parse_ttl("90s").unwrap(), 90);
+        assert_eq!(parse_ttl("30m").unwrap(), 1800);
+        assert_eq!(parse_ttl("12h").unwrap(), 43200);
+        assert_eq!(parse_ttl("7d").unwrap(), PREVIEW_DEFAULT_TTL_SECS);
+        for bad in ["", "7", "d", "1w", "-3d", "4s", "31d", "x1d"] {
+            assert!(parse_ttl(bad).is_err(), "{bad}");
+        }
+    }
+
+    fn spec() -> AppSpec {
+        serde_json::from_str(r#"{"name":"myapp--pr-1","image":"x","domain":"pr-1.a.example.com"}"#)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_preview_can_never_be_protected_and_only_previews_have_a_lifetime() {
+        let mut s = spec();
+        s.preview = "pr-1".into();
+        assert!(s.validate().is_ok());
+        s.protected = true;
+        assert!(s.validate().unwrap_err().contains("cannot be protected"));
+        s.protected = false;
+        s.preview_ttl_secs = 2;
+        assert!(s.validate().is_err());
+        s.preview_ttl_secs = 3600;
+        assert!(s.validate().is_ok());
+        s.preview.clear();
+        assert!(s.validate().unwrap_err().contains("only for previews"));
+        // none of it appears in the JSON of an ordinary app
+        let json = serde_json::to_string(&spec()).unwrap();
+        assert!(!json.contains("preview"), "{json}");
     }
 }

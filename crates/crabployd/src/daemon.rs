@@ -68,6 +68,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         .await
         .map_err(|e| format!("bind {}: {e}", cfg.api_listen))?;
     let api_addr = api.local_addr().map_err(|e| e.to_string())?;
+    tokio::spawn(crate::previews::scheduler(state.clone()));
     tokio::spawn(crate::api::serve(api, state.clone()));
     router.restore(&cfg.host, api_addr);
 

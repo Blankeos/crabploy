@@ -54,6 +54,32 @@ pub struct AppRow {
     pub kind: String,
     pub live_deploy: Option<String>,
     pub created_at: i64,
+    /// When a preview is deleted (unix seconds). `None` for anything that is not a preview, and
+    /// for a preview whose first deploy has not finished recording one.
+    pub expires_at: Option<i64>,
+}
+
+impl AppRow {
+    /// When this is a preview: the moment it expires. A preview with no recorded expiry (its
+    /// deploy never got as far as recording one) expires the default lifetime after it was
+    /// created, so nothing can be left behind forever.
+    pub fn preview_expiry(&self) -> Option<i64> {
+        if self.spec.preview.is_empty() {
+            return None;
+        }
+        Some(
+            self.expires_at
+                .unwrap_or(self.created_at + crabploy_types::PREVIEW_DEFAULT_TTL_SECS as i64),
+        )
+    }
+}
+
+/// The previews that are due at `now`. Only previews can ever be due: an app that is not
+/// labeled as a preview is never returned, whatever its row says.
+pub fn due_previews(rows: &[AppRow], now: i64) -> Vec<&AppRow> {
+    rows.iter()
+        .filter(|r| r.preview_expiry().is_some_and(|t| t <= now))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +137,10 @@ CREATE INDEX deploys_app ON deploys(app, created_at);
 -- The full app definition (command, volumes, strategy, ...) as JSON; the plain columns stay for
 -- older rows and for simple queries.
 ALTER TABLE apps ADD COLUMN spec_json TEXT NOT NULL DEFAULT '';
+",
+    "
+-- When a preview is deleted. Only rows whose spec carries a preview label ever have one.
+ALTER TABLE apps ADD COLUMN expires_at INTEGER;
 ",
 ];
 
@@ -175,6 +205,8 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
             service: String::new(),
             kind: "app".into(),
             files: Vec::new(),
+            preview: String::new(),
+            preview_ttl_secs: 0,
         },
     };
     Ok(AppRow {
@@ -182,11 +214,12 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
         kind: r.get(1)?,
         live_deploy: r.get(7)?,
         created_at: r.get(8)?,
+        expires_at: r.get(10)?,
     })
 }
 
 const APP_COLS: &str =
-    "name, kind, image, domain, port, health, protected, live_deploy, created_at, spec_json";
+    "name, kind, image, domain, port, health, protected, live_deploy, created_at, spec_json, expires_at";
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -310,6 +343,31 @@ impl Store {
             .query_map([], app_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Record when a preview expires. Does nothing (and says so) for an app that is not a
+    /// preview: only previews have an expiry.
+    pub fn set_preview_expiry(&self, name: &str, expires_at: i64) -> Result<bool> {
+        let Some(row) = self.get_app(name)? else {
+            return Ok(false);
+        };
+        if row.spec.preview.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE apps SET expires_at = ?1 WHERE name = ?2",
+            params![expires_at, name],
+        )? > 0)
+    }
+
+    /// Every preview (an app whose spec carries a preview label).
+    pub fn list_previews(&self) -> Result<Vec<AppRow>> {
+        Ok(self
+            .list_apps()?
+            .into_iter()
+            .filter(|a| !a.spec.preview.is_empty())
+            .collect())
     }
 
     /// Deletes the app and (by cascade) all of its deploys.
@@ -490,6 +548,8 @@ mod tests {
             service: String::new(),
             kind: "app".into(),
             files: Vec::new(),
+            preview: String::new(),
+            preview_ttl_secs: 0,
         }
     }
 
@@ -680,5 +740,52 @@ mod tests {
             "deploys go with their app"
         );
         assert!(!s.delete_app("a").unwrap());
+    }
+
+    #[test]
+    fn only_previews_have_an_expiry_and_only_they_are_ever_due() {
+        let s = Store::open_memory().unwrap();
+        s.upsert_app(&spec("prod", "prod.example.com")).unwrap();
+        let mut p = spec("prod--pr-1", "pr-1.prod.example.com");
+        p.preview = "pr-1".into();
+        s.upsert_app(&p).unwrap();
+
+        assert!(!s.set_preview_expiry("prod", 100).unwrap(), "not a preview");
+        assert!(s.set_preview_expiry("prod--pr-1", 100).unwrap());
+        assert!(!s.set_preview_expiry("nope", 100).unwrap());
+
+        let rows = s.list_apps().unwrap();
+        // far in the future relative to the expiry: the preview is due, production never is
+        let due = due_previews(&rows, 1_000_000_000_000);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].spec.name, "prod--pr-1");
+        // before the expiry nothing is due
+        assert!(due_previews(&rows, 99).is_empty());
+        assert_eq!(
+            due_previews(&rows, 100).len(),
+            1,
+            "due at the expiry second"
+        );
+    }
+
+    #[test]
+    fn a_new_deploy_moves_the_expiry_and_a_preview_without_one_still_expires() {
+        let s = Store::open_memory().unwrap();
+        let mut p = spec("a--pr-2", "pr-2.a.example.com");
+        p.preview = "pr-2".into();
+        s.upsert_app(&p).unwrap();
+        // no expiry recorded yet: falls back to created_at + the default lifetime
+        let row = s.get_app("a--pr-2").unwrap().unwrap();
+        assert_eq!(
+            row.preview_expiry(),
+            Some(row.created_at + crabploy_types::PREVIEW_DEFAULT_TTL_SECS as i64)
+        );
+        s.set_preview_expiry("a--pr-2", 500).unwrap();
+        // upserting the same app again (a new push) must not erase the recorded expiry
+        s.upsert_app(&p).unwrap();
+        assert_eq!(s.get_app("a--pr-2").unwrap().unwrap().expires_at, Some(500));
+        s.set_preview_expiry("a--pr-2", 900).unwrap();
+        assert_eq!(s.get_app("a--pr-2").unwrap().unwrap().expires_at, Some(900));
+        assert_eq!(s.list_previews().unwrap().len(), 1);
     }
 }

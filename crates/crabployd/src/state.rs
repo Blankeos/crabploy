@@ -17,6 +17,8 @@ pub struct State {
     pub router: Arc<Router>,
     pub certs: Arc<CertStore>,
     deploying: Mutex<HashSet<String>>,
+    /// Woken when a preview is created or its expiry moves, so the scheduler re-arms.
+    pub preview_wake: tokio::sync::Notify,
 }
 
 /// Held while an app is being deployed, so a second deploy of the same app is rejected (409).
@@ -46,6 +48,7 @@ impl State {
             router,
             certs,
             deploying: Mutex::new(HashSet::new()),
+            preview_wake: tokio::sync::Notify::new(),
         })
     }
 

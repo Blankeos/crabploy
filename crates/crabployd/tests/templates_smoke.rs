@@ -145,7 +145,8 @@ async fn native_templates_deploy_and_answer_http() {
     };
     names.sort();
 
-    let root = std::env::temp_dir().join(format!("crabploy-tpl-{}", crabployd::util::random_hex(4)));
+    let root =
+        std::env::temp_dir().join(format!("crabploy-tpl-{}", crabployd::util::random_hex(4)));
     let (http_port, api_port) = (free_port(), free_port());
     let config = root.join("server.toml");
     std::fs::create_dir_all(&root).unwrap();

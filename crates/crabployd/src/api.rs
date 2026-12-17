@@ -89,6 +89,7 @@ pub enum Route {
     Rollback { app: String },
     Logs { app: String },
     Destroy { app: String },
+    Cleanup,
     NotFound,
     MethodNotAllowed,
 }
@@ -116,7 +117,8 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["apps", app], &Method::DELETE) => Route::Destroy {
             app: app.to_string(),
         },
-        (["health"] | ["status"], _)
+        (["cleanup"], &Method::POST) => Route::Cleanup,
+        (["health"] | ["status"] | ["cleanup"], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _], _) => Route::MethodNotAllowed,
         _ => Route::NotFound,

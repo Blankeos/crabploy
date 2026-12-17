@@ -116,6 +116,7 @@ pub async fn dispatch(
         Route::Rollback { app } => rollback(state, &app, req).await,
         Route::Logs { app } => logs(&state, &app, req.uri().query()).await,
         Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
+        Route::Cleanup => cleanup(&state, req.uri().query()).await,
         Route::Health | Route::NotFound | Route::MethodNotAllowed => error(
             StatusCode::NOT_FOUND,
             ErrorBody::new(code::NOT_FOUND, "no such route"),
@@ -185,6 +186,8 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                     .and_then(|d| d.live_since)
                     .map(rfc3339)
                     .unwrap_or_default(),
+                preview: app.spec.preview.clone(),
+                expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
             }
         })
         .collect();
@@ -241,6 +244,32 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
     if let Err(m) = body.app.validate() {
         return error_for(ErrorBody::new(code::BAD_REQUEST, m));
     }
+    // A name belongs either to a preview or to an ordinary app, never both: deploying with a
+    // preview label over a production app (or the reverse) would turn one into the other, and
+    // only previews expire.
+    if let Ok(Some(existing)) = state.store.get_app(app) {
+        if existing.spec.preview != body.app.preview {
+            return error_for(ErrorBody::new(
+                code::CONFLICT,
+                if body.app.preview.is_empty() {
+                    format!(
+                        "{app} is a preview; deploy it with --preview {}",
+                        existing.spec.preview
+                    )
+                } else {
+                    format!("{app} is not a preview, so a preview cannot reuse its name")
+                },
+            ));
+        }
+    }
+    let preview_ttl = (!body.app.preview.is_empty()).then(|| {
+        if body.app.preview_ttl_secs == 0 {
+            crabploy_types::PREVIEW_DEFAULT_TTL_SECS
+        } else {
+            body.app.preview_ttl_secs
+        }
+    });
+    let name = body.app.name.clone();
     let input = DeployInput {
         image_ref: image_ref(&body.app.image, &body.tag),
         spec: body.app,
@@ -249,7 +278,16 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
         pull: PullMode::Always,
     };
     stream_job(state, move |state, tx| async move {
-        engine::run_deploy(&state, input, &tx).await
+        let result = engine::run_deploy(&state, input, &tx).await;
+        // Every deploy of a preview, even a failed one, moves its expiry: a failed first deploy
+        // leaves a record behind and it must still go away on time.
+        if let Some(ttl) = preview_ttl {
+            let at = crate::util::now_secs() + ttl as i64;
+            if state.store.set_preview_expiry(&name, at).unwrap_or(false) {
+                state.preview_wake.notify_one();
+            }
+        }
+        result
     })
 }
 
@@ -325,45 +363,17 @@ async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response
             format!("a deploy of {app} is running; try again when it is done"),
         ));
     };
-    if !row.spec.is_internal() {
-        state.router.remove(&row.spec.domain);
-        state.certs.remove(&row.spec.domain);
+    match crate::previews::destroy_app(state, &row).await {
+        Ok(()) => json(StatusCode::OK, &serde_json::json!({"ok": true, "app": app})),
+        Err(e) => internal(e),
     }
-    if let Ok(list) = state
-        .docker
-        .list_by_label(crate::docker::LABEL_APP, Some(app))
-        .await
-    {
-        for c in list {
-            let _ = state.docker.stop(&c.id, 5).await;
-            let _ = state.docker.remove(&c.id).await;
-        }
-    }
-    // volumes go with the app: this is the only place that removes them
-    for v in &row.spec.volumes {
-        if let Ok((name, _, _)) = crabploy_types::parse_volume(v) {
-            let _ = state
-                .docker
-                .remove_volume(&crabploy_types::volume_name(app, &name))
-                .await;
-        }
-    }
-    let deleted = state.store.delete_app(app);
-    // the last service of a multi-service app takes its private network with it
-    if !row.spec.group.is_empty()
-        && state
-            .store
-            .list_group(&row.spec.group)
-            .map(|l| l.is_empty())
-            .unwrap_or(false)
-    {
-        let _ = state
-            .docker
-            .remove_network(&crabploy_types::network_name(&row.spec.group))
-            .await;
-    }
-    match deleted {
-        Ok(_) => json(StatusCode::OK, &serde_json::json!({"ok": true, "app": app})),
+}
+
+/// `POST /v1/cleanup[?dry_run=1]`: remove the previews that are due, or list them.
+async fn cleanup(state: &Arc<State>, query: Option<&str>) -> Response<ApiBody> {
+    let dry_run = query_flag(query, "dry_run");
+    match crate::previews::cleanup(state, crate::util::now_secs(), dry_run).await {
+        Ok(r) => json(StatusCode::OK, &r),
         Err(e) => internal(e),
     }
 }
