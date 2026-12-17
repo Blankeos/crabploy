@@ -116,7 +116,7 @@ export default function Page() {
         await navigator.clipboard.writeText(text)
         if (label) label.textContent = "Copied"
       } catch {
-        // No clipboard access: select the text so a long press or Ctrl+C works.
+        // No clipboard access: select the text so it can be copied by hand.
         if (panel) {
           const r = document.createRange()
           r.selectNodeContents(panel)
@@ -124,7 +124,7 @@ export default function Page() {
           s?.removeAllRanges()
           s?.addRange(r)
         }
-        if (label) label.textContent = "Select and copy"
+        // The label stays "Copy"; the text is selected above so it can be copied by hand.
       }
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
