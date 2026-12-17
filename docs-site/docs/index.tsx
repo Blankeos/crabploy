@@ -4,363 +4,95 @@ import { withBasePath } from "@/utils/base-path"
 export const sidebar = false
 export const toc = false
 export const title = "Crabploy"
-export const description =
-  "Self-hosted deploys, CLI-first. A small deploy tool in Rust that people and agents can drive."
+export const description = "Zero-downtime deploys, rollbacks and previews from your terminal."
 
-/* ------------------------------------------------------------------ */
-/* The deploy flow: one 20 second loop, driven only by CSS keyframes.   */
-/* Each entry is a list of [percent of the loop, value] points.         */
-/* ------------------------------------------------------------------ */
-
-type Pts = [number, number][]
-
-/** Visible from a to b (percent of the loop), fading in and out over one percent. */
-const show = (a: number, b: number, level = 1): Pts => [
-  [0, 0],
-  [a - 1, 0],
-  [a, level],
-  [b, level],
-  [b + 1, 0],
-  [100, 0],
-]
-
-const OPACITY: Record<string, Pts> = {
-  // The terminal in the laptop window
-  t0: [[0, 1], [4, 1], [5, 0], [91, 0], [92, 1], [100, 1]],
-  t1: show(6, 44),
-  t1a: show(7, 21),
-  t1b: show(22, 44),
-  r1: show(46, 59),
-  r2: show(48, 59),
-  p1: show(61, 89),
-  p3: show(65, 89),
-  // Slot A (version 1)
-  aG: [[0, 1], [30, 1], [33, 0.55], [45, 0.55], [47, 1], [100, 1]],
-  aLive: [[0, 1], [27, 1], [28, 0], [46, 0], [47, 1], [100, 1]],
-  aDrain: show(29, 32),
-  aStby: show(33, 44),
-  // Slot B (version 2)
-  bG: [[0, 0], [15, 0], [17, 1], [45, 1], [47, 0.55], [88, 0.55], [91, 0], [100, 0]],
-  bStart: show(16, 22),
-  bHealth: show(23, 31),
-  bLive: show(33, 44),
-  bStop: show(47, 88),
-  bAmber: show(16, 22),
-  bGreen: [[0, 0], [22, 0], [23, 1], [88, 1], [90, 0], [100, 0]],
-  // Slot C (the preview)
-  cG: [[0, 0], [61, 0], [63, 1], [85, 1], [88, 0], [100, 0]],
-  cMeta: show(63, 78),
-  cGone: show(80, 87),
-  // Traffic and the command line
-  lA: [[0, 1], [27, 1], [29, 0], [46, 0], [48, 1], [100, 1]],
-  lB: [[0, 0], [27, 0], [29, 1], [45, 1], [46.5, 0], [100, 0]],
-  lC: [[0, 0], [62, 0], [64, 1], [85, 1], [87, 0], [100, 0]],
-  cmd: [[0, 0], [5, 0], [6, 1], [14, 1], [16, 0], [44, 0], [45.5, 1], [50, 1], [52, 0], [60, 0], [61, 1], [66, 1], [68, 0], [100, 0]],
-  // The list of steps under the diagram
-  s1: show(6, 26),
-  s2: show(27, 44),
-  s3: show(46, 59),
-  s4: show(61, 89),
+/* Icons: Lucide (ISC) for the interface, real brand marks for "Works with".
+   Sources and licences are listed in docs-site/DESIGN.md. Only the icons used are inlined. */
+const LUCIDE: Record<string, string> = {
+ "zap": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z\"/>",
+ "undo-2": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M9 14L4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/></g>",
+ "git-pull-request": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><circle cx=\"18\" cy=\"18\" r=\"3\"/><circle cx=\"6\" cy=\"6\" r=\"3\"/><path d=\"M13 6h3a2 2 0 0 1 2 2v7M6 9v12\"/></g>",
+ "key-round": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\"/><circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/></g>",
+ "database-backup": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><ellipse cx=\"12\" cy=\"5\" rx=\"9\" ry=\"3\"/><path d=\"M3 12a9 3 0 0 0 5 2.69M21 9.3V5\"/><path d=\"M3 5v14a9 3 0 0 0 6.47 2.88M12 12v4h4\"/><path d=\"M13 20a5 5 0 0 0 9-3a4.5 4.5 0 0 0-4.5-4.5c-1.33 0-2.54.54-3.41 1.41L12 16\"/></g>",
+ "package": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zm1 .27V12\"/><path d=\"M3.29 7L12 12l8.71-5M7.5 4.27l9 5.15\"/></g>",
+ "terminal": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 19h8M4 17l6-6l-6-6\"/>",
+ "server": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><path d=\"M6 6h.01M6 18h.01\"/></g>",
+ "laptop": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zm2.054 10.987H3.946\"/>",
+ "circle-check": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9l-5.5 5.5L8 12\"/></g>",
+ "minus": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 12h14\"/>",
+ "arrow-right": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 12h14m-7-7l7 7l-7 7\"/>",
+ "shield-check": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12l2 2l4-4\"/></g>",
+ "file-text": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5M10 9H8m8 4H8m8 4H8\"/></g>",
+ "rocket": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09\"/><path d=\"M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z\"/><path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05\"/></g>",
+ "boxes": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3zM7 16.5l-4.74-2.85M7 16.5l5-3m-5 3v5.17m5-8.17V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5zm5 3l-5-3m5 3l4.74-2.85M17 16.5v5.17\"/><path d=\"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3l5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0zM12 8L7.26 5.15M12 8l4.74-2.85M12 13.5V8\"/></g>",
+ "x": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 6L6 18M6 6l12 12\"/>",
+ "circle-dashed": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M10.1 2.182a10 10 0 0 1 3.8 0m0 19.636a10 10 0 0 1-3.8 0m7.509-18.097a10 10 0 0 1 2.69 2.7M2.182 13.9a10 10 0 0 1 0-3.8m18.097 7.509a10 10 0 0 1-2.7 2.69M21.818 10.1a10 10 0 0 1 0 3.8M3.721 6.391a10 10 0 0 1 2.7-2.69m-.03 16.578a10 10 0 0 1-2.69-2.7\"/>"
+}
+const BRANDS: Record<string, string> = {
+ "docker": "<path fill=\"currentColor\" d=\"M20.5 5A2.5 2.5 0 0 0 18 7.5A2.5 2.5 0 0 0 15.5 5H12v2a3 3 0 0 0 3 3h1.5v1.5H15A4.5 4.5 0 0 1 10.5 7V5H4a4 4 0 0 0-4 4v6a4 4 0 0 0 4 4h11a4 4 0 0 0 4-4v-5h2a3 3 0 0 0 3-3V5Z\"/>",
+ "postgresql": "<path fill=\"currentColor\" d=\"M23.56 14.723a.5.5 0 0 0-.057-.12q-.21-.395-1.007-.231c-1.654.34-2.294.13-2.526-.02c1.342-2.048 2.445-4.522 3.041-6.83c.272-1.05.798-3.523.122-4.73a1.6 1.6 0 0 0-.15-.236C21.693.91 19.8.025 17.51.001c-1.495-.016-2.77.346-3.116.479a10 10 0 0 0-.516-.082a8 8 0 0 0-1.312-.127c-1.182-.019-2.203.264-3.05.84C8.66.79 4.729-.534 2.296 1.19C.935 2.153.309 3.873.43 6.304c.041.818.507 3.334 1.243 5.744q.69 2.26 1.433 3.582q.83 1.493 1.714 1.79c.448.148 1.133.143 1.858-.729a56 56 0 0 1 1.945-2.206c.435.235.906.362 1.39.377v.004a11 11 0 0 0-.247.305c-.339.43-.41.52-1.5.745c-.31.064-1.134.233-1.146.811a.6.6 0 0 0 .091.327c.227.423.922.61 1.015.633c1.335.333 2.505.092 3.372-.679c-.017 2.231.077 4.418.345 5.088c.221.553.762 1.904 2.47 1.904q.375.001.829-.094c1.782-.382 2.556-1.17 2.855-2.906c.15-.87.402-2.875.539-4.101c.017-.07.036-.12.057-.136c0 0 .07-.048.427.03l.044.007l.254.022l.015.001c.847.039 1.911-.142 2.531-.43c.644-.3 1.806-1.033 1.595-1.67M2.37 11.876c-.744-2.435-1.178-4.885-1.212-5.571c-.109-2.172.417-3.683 1.562-4.493c1.837-1.299 4.84-.54 6.108-.13l-.01.01C6.795 3.734 6.843 7.226 6.85 7.44c0 .082.006.199.016.36c.034.586.1 1.68-.074 2.918c-.16 1.15.194 2.276.973 3.089q.12.126.252.237c-.347.371-1.1 1.193-1.903 2.158c-.568.682-.96.551-1.088.508c-.392-.13-.813-.587-1.239-1.322c-.48-.839-.963-2.032-1.415-3.512m6.007 5.088a1.6 1.6 0 0 1-.432-.178c.089-.039.237-.09.483-.14c1.284-.265 1.482-.451 1.915-1a8 8 0 0 1 .367-.443a.4.4 0 0 0 .074-.13c.17-.151.272-.11.436-.042c.156.065.308.26.37.475c.03.102.062.295-.045.445c-.904 1.266-2.222 1.25-3.168 1.013m2.094-3.988l-.052.14c-.133.357-.257.689-.334 1.004c-.667-.002-1.317-.288-1.81-.803c-.628-.655-.913-1.566-.783-2.5c.183-1.308.116-2.447.08-3.059l-.013-.22c.296-.262 1.666-.996 2.643-.772c.446.102.718.406.83.928c.585 2.704.078 3.83-.33 4.736a9 9 0 0 0-.23.546m7.364 4.572q-.024.266-.062.596l-.146.438a.4.4 0 0 0-.018.108c-.006.475-.054.649-.115.87a4.8 4.8 0 0 0-.18 1.057c-.11 1.414-.878 2.227-2.417 2.556c-1.515.325-1.784-.496-2.02-1.221a7 7 0 0 0-.078-.227c-.215-.586-.19-1.412-.157-2.555c.016-.561-.025-1.901-.33-2.646q.006-.44.019-.892a.4.4 0 0 0-.016-.113a2 2 0 0 0-.044-.208c-.122-.428-.42-.786-.78-.935c-.142-.059-.403-.167-.717-.087c.067-.276.183-.587.309-.925l.053-.142c.06-.16.134-.325.213-.5c.426-.948 1.01-2.246.376-5.178c-.237-1.098-1.03-1.634-2.232-1.51c-.72.075-1.38.366-1.709.532a6 6 0 0 0-.196.104c.092-1.106.439-3.174 1.736-4.482a4 4 0 0 1 .303-.276a.35.35 0 0 0 .145-.064c.752-.57 1.695-.85 2.802-.833q.616.01 1.174.081c1.94.355 3.244 1.447 4.036 2.383c.814.962 1.255 1.931 1.431 2.454c-1.323-.134-2.223.127-2.68.78c-.992 1.418.544 4.172 1.282 5.496c.135.242.252.452.289.54c.24.583.551.972.778 1.256c.07.087.138.171.189.245c-.4.116-1.12.383-1.055 1.717a35 35 0 0 1-.084.815c-.046.208-.07.46-.1.766m.89-1.621c-.04-.832.27-.919.597-1.01l.135-.041a1 1 0 0 0 .134.103c.57.376 1.583.421 3.007.134c-.202.177-.519.4-.953.601c-.41.19-1.096.333-1.747.364c-.72.034-1.086-.08-1.173-.151m.57-9.271a7 7 0 0 1-.105 1.001c-.055.358-.112.728-.127 1.177c-.014.436.04.89.093 1.33c.107.887.216 1.8-.207 2.701a4 4 0 0 1-.188-.385a8 8 0 0 0-.325-.617c-.616-1.104-2.057-3.69-1.32-4.744c.38-.543 1.342-.566 2.179-.463m.228 7.013l-.085-.107l-.035-.044c.726-1.2.584-2.387.457-3.439c-.052-.432-.1-.84-.088-1.222c.013-.407.066-.755.118-1.092c.064-.415.13-.844.111-1.35a.6.6 0 0 0 .012-.19c-.046-.486-.6-1.938-1.73-3.253a7.8 7.8 0 0 0-2.688-2.04A9.3 9.3 0 0 1 17.62.746c2.052.046 3.675.814 4.824 2.283a1 1 0 0 1 .067.1c.723 1.356-.276 6.275-2.987 10.54m-8.816-6.116c-.025.18-.31.423-.621.423l-.081-.006a.8.8 0 0 1-.506-.315c-.046-.06-.12-.178-.106-.285a.22.22 0 0 1 .093-.149c.118-.089.352-.122.61-.086c.316.044.642.193.61.418m7.93-.411c.011.08-.049.2-.153.31a.72.72 0 0 1-.408.223l-.075.005c-.293 0-.541-.234-.56-.371c-.024-.177.264-.31.56-.352c.298-.042.612.009.636.185\"/>",
+ "letsencrypt": "<path fill=\"currentColor\" d=\"M11.991 0a.883.883 0 0 0-.871.817v3.02a.883.883 0 0 0 .88.884a.883.883 0 0 0 .88-.88V.816A.883.883 0 0 0 11.991 0m7.705 3.109a.88.88 0 0 0-.521.174L16.8 5.231a.88.88 0 0 0 .559 1.563a.88.88 0 0 0 .56-.2l2.37-1.951a.88.88 0 0 0-.594-1.534M4.32 3.122a.883.883 0 0 0-.611 1.52l2.37 1.951a.88.88 0 0 0 .56.2v-.002a.88.88 0 0 0 .56-1.56L4.828 3.283a.9.9 0 0 0-.508-.16zm7.66 3.228a5.046 5.046 0 0 0-5.026 5.045v1.488H5.787a.967.967 0 0 0-.965.964v9.189a.967.967 0 0 0 .965.964h12.426a.967.967 0 0 0 .964-.964v-9.19a.967.967 0 0 0-.964-.963h-1.168v-1.488A5.046 5.046 0 0 0 11.98 6.35m.012 2.893a2.15 2.15 0 0 1 2.16 2.152v1.488H9.847v-1.488a2.15 2.15 0 0 1 2.145-2.152m7.382.503a.883.883 0 1 0 .07 1.763h3.027a.883.883 0 0 0 0-1.76h-3.027zM1.529 9.75a.883.883 0 0 0 0 1.76h2.999a.883.883 0 0 0 0-1.76zm10.46 6.774a1.28 1.28 0 0 1 .64 2.393v1.245a.63.63 0 0 1-1.259 0v-1.245a1.28 1.28 0 0 1 .619-2.393\"/>",
+ "cloudflare": "<path d=\"M16.493 17.4c.135-.52.08-.983-.161-1.338-.215-.328-.592-.519-1.05-.519l-8.663-.109a.148.148 0 01-.135-.082c-.027-.054-.027-.109-.027-.163.027-.082.108-.164.189-.164l8.744-.11c1.05-.054 2.153-.9 2.556-1.937l.511-1.31c.027-.055.027-.11.027-.164C17.92 8.91 15.66 7 12.942 7c-2.503 0-4.628 1.638-5.381 3.903a2.432 2.432 0 00-1.803-.491c-1.21.109-2.153 1.092-2.287 2.32-.027.328 0 .628.054.9C1.56 13.688 0 15.326 0 17.319c0 .19.027.355.027.545 0 .082.08.137.161.137h15.983c.08 0 .188-.055.215-.164l.107-.437\"></path><path d=\"M19.238 11.75h-.242c-.054 0-.108.054-.135.109l-.35 1.2c-.134.52-.08.983.162 1.338.215.328.592.518 1.05.518l1.855.11c.054 0 .108.027.135.082.027.054.027.109.027.163-.027.082-.108.164-.188.164l-1.91.11c-1.05.054-2.153.9-2.557 1.937l-.134.355c-.027.055.026.137.107.137h6.592c.081 0 .162-.055.162-.137.107-.41.188-.846.188-1.31-.027-2.62-2.153-4.777-4.762-4.777\"></path>",
+ "github": "<path d=\"M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z\"></path>"
 }
 
-const BAR: Pts = [[0, 0], [63, 0], [80, 1], [89, 1], [89.5, 0], [100, 0]]
-
-function frames(): string {
-  const out: string[] = []
-  for (const [name, pts] of Object.entries(OPACITY)) {
-    out.push(
-      `@keyframes cp-k-${name}{${pts.map(([p, v]) => `${p}%{opacity:${v}}`).join("")}}`,
-    )
-  }
-  out.push(`@keyframes cp-k-bar{${BAR.map(([p, v]) => `${p}%{transform:scaleX(${v})}`).join("")}}`)
-  const classes = [...Object.keys(OPACITY), "bar"].map(
-    (n) => `.cp-flow .k-${n}{animation:cp-k-${n} var(--dur) ease-in-out infinite}`,
-  )
-  return `${out.join("\n")}\n@media (prefers-reduced-motion: no-preference){\n${classes.join("\n")}\n.cp-s__hl{animation-duration:var(--dur)}\n}`
-}
-
-/* ------------------------------------------------------------------ */
-/* Two layouts of the same diagram: wide (a row) and narrow (a column). */
-/* ------------------------------------------------------------------ */
-
-type Cfg = {
-  id: string
-  vb: string
-  win: { x: number; y: number; w: number; h: number }
-  tx: number
-  ty: number[]
-  dots: { y: number }
-  cmd: string
-  proxy: { x: number; y: number; w: number; h: number }
-  lines: { a: string; b: string; c: string }
-  frame: { x: number; y: number; w: number; h: number }
-  flabel: { x: number; y: number }
-  slotX: number
-  slotW: number
-  slotH: number
-  cys: number[]
-  dotX: number
-  nameX: number
-  dyName: number
-  dySub: number
-  metaX: number
-  metaAnchor: "start" | "end"
-  dyMeta: number
-  barX: number
-  barW: number
-  dyBar: number
-}
-
-const WIDE: Cfg = {
-  id: "h",
-  vb: "0 0 1000 430",
-  win: { x: 20, y: 130, w: 270, h: 170 },
-  tx: 42,
-  ty: [196, 222, 248],
-  dots: { y: 146 },
-  cmd: "M290 222 H350",
-  proxy: { x: 350, y: 180, w: 130, h: 84 },
-  lines: {
-    a: "M480 222 C 524 222 524 112 566 112",
-    b: "M480 222 C 524 222 524 216 566 216",
-    c: "M480 222 C 524 222 524 320 566 320",
-  },
-  frame: { x: 540, y: 24, w: 440, h: 386 },
-  flabel: { x: 566, y: 54 },
-  slotX: 566,
-  slotW: 388,
-  slotH: 84,
-  cys: [112, 216, 320],
-  dotX: 594,
-  nameX: 616,
-  dyName: -5,
-  dySub: 17,
-  metaX: 930,
-  metaAnchor: "end",
-  dyMeta: -5,
-  barX: 616,
-  barW: 240,
-  dyBar: 32,
-}
-
-const NARROW: Cfg = {
-  id: "v",
-  vb: "0 0 360 710",
-  win: { x: 20, y: 10, w: 320, h: 140 },
-  tx: 40,
-  ty: [72, 98, 124],
-  dots: { y: 27 },
-  cmd: "M180 160 V196",
-  proxy: { x: 110, y: 196, w: 140, h: 84 },
-  lines: {
-    a: "M180 280 V304 H26 V398 H46",
-    b: "M180 280 V304 H26 V508 H46",
-    c: "M180 280 V304 H26 V618 H46",
-  },
-  frame: { x: 12, y: 316, w: 336, h: 380 },
-  flabel: { x: 40, y: 344 },
-  slotX: 46,
-  slotW: 290,
-  slotH: 96,
-  cys: [398, 508, 618],
-  dotX: 70,
-  nameX: 90,
-  dyName: -10,
-  dySub: 10,
-  metaX: 90,
-  metaAnchor: "start",
-  dyMeta: 32,
-  barX: 90,
-  barW: 200,
-  dyBar: 40,
-}
-
-function Packet(props: { d: string; dur?: string }) {
-  return (
-    <circle r="4.5" class="f-pk">
-      <animateMotion
-        dur={props.dur ?? "1.8s"}
-        repeatCount="indefinite"
-        path={props.d}
-        calcMode="spline"
-        keyTimes="0;1"
-        keySplines="0.45 0 0.2 1"
-      />
-    </circle>
-  )
-}
-
-function Flow(props: { c: Cfg }) {
-  const c = props.c
-  const slot = (i: number) => ({ y: c.cys[i] - c.slotH / 2, cy: c.cys[i] })
-  const A = slot(0)
-  const B = slot(1)
-  const C = slot(2)
-
-  const Slot = (p: { s: { y: number; cy: number }; cls: string; name: string; sub: string; children: any }) => (
-    <g class={`f-slot ${p.cls}`}>
-      <rect x={c.slotX} y={p.s.y} width={c.slotW} height={c.slotH} rx="14" class="f-card" />
-      <circle cx={c.dotX} cy={p.s.cy} r="6" class="f-dot-base" />
-      <text x={c.nameX} y={p.s.cy + c.dyName} class="f-name">
-        {p.name}
-      </text>
-      <text x={c.nameX} y={p.s.cy + c.dySub} class="f-sub">
-        {p.sub}
-      </text>
-      {p.children}
-    </g>
-  )
-
-  const meta = (cls: string, y: number, text: string) => (
-    <text x={c.metaX} y={y + c.dyMeta} text-anchor={c.metaAnchor} class={`f-meta k-${cls}`}>
-      {text}
-    </text>
-  )
-
+function Icon(props: { name: string; class?: string }) {
   return (
     <svg
-      class={`cp-flow__svg cp-flow__svg--${c.id}`}
-      viewBox={c.vb}
-      role="img"
-      aria-labelledby={`flow-t-${c.id} flow-d-${c.id}`}
-    >
-      <title id={`flow-t-${c.id}`}>How a Crabploy deploy goes</title>
-      <desc id={`flow-d-${c.id}`}>
-        A laptop runs crabploy deploy. The proxy on the server keeps sending traffic to version 1 while version 2 starts
-        beside it. When version 2 passes its health check, traffic switches to it with no dropped requests. A rollback
-        sends traffic back to version 1. A preview for a pull request starts on its own host, then expires and is
-        removed. The same steps are listed in the text below the diagram.
-      </desc>
+      class={`cp-i ${props.class ?? ""}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+      innerHTML={LUCIDE[props.name]}
+    />
+  )
+}
 
-      {/* the laptop's terminal */}
-      <rect x={c.win.x} y={c.win.y} width={c.win.w} height={c.win.h} rx="16" class="f-term" />
-      <circle cx={c.win.x + 20} cy={c.win.y + c.dots.y - c.win.y} r="5" class="f-tdot f-tdot--1" />
-      <circle cx={c.win.x + 38} cy={c.win.y + c.dots.y - c.win.y} r="5" class="f-tdot" />
-      <circle cx={c.win.x + 56} cy={c.win.y + c.dots.y - c.win.y} r="5" class="f-tdot" />
-      <text x={c.win.x + c.win.w - 18} y={c.dots.y + 4} text-anchor="end" class="f-tlabel">
-        your laptop
-      </text>
-      <g class="f-code">
-        <text x={c.tx} y={c.ty[0]} class="k-t0">$ crabploy status</text>
-        <text x={c.tx} y={c.ty[1]} class="f-mut k-t0">hello  v1  healthy</text>
-
-        <text x={c.tx} y={c.ty[0]} class="k-t1">$ crabploy deploy</text>
-        <text x={c.tx} y={c.ty[1]} class="f-mut k-t1a">pull · start · health</text>
-        <text x={c.tx} y={c.ty[1]} class="f-mut k-t1b">health ok · swap ok</text>
-
-        <text x={c.tx} y={c.ty[0]} class="k-r1">$ crabploy rollback hello</text>
-        <text x={c.tx} y={c.ty[1]} class="f-mut k-r2">back to v1 · swap ok</text>
-
-        <text x={c.tx} y={c.ty[0]} class="k-p1">$ crabploy deploy</text>
-        <text x={c.tx} y={c.ty[1]} class="k-p1">{"\u00a0\u00a0\u00a0\u00a0--preview pr-42"}</text>
-        <text x={c.tx} y={c.ty[2]} class="f-mut k-p3">pr-42.hello.example.com</text>
-      </g>
-
-      {/* command line from the laptop to the proxy */}
-      <path d={c.cmd} class="f-rail" />
-      <g class="k-cmd">
-        <path d={c.cmd} class="f-hot" />
-        <Packet d={c.cmd} dur="1.1s" />
-      </g>
-
-      {/* the proxy */}
-      <rect x={c.proxy.x} y={c.proxy.y} width={c.proxy.w} height={c.proxy.h} rx="16" class="f-proxy" />
-      <g transform={`translate(${c.proxy.x + c.proxy.w / 2 - 17} ${c.proxy.y + 8}) scale(0.53)`} class="f-crab">
-        <CrabPaths />
-      </g>
-      <text x={c.proxy.x + c.proxy.w / 2} y={c.proxy.y + 58} text-anchor="middle" class="f-name f-name--sm">
-        proxy
-      </text>
-      <text x={c.proxy.x + c.proxy.w / 2} y={c.proxy.y + 75} text-anchor="middle" class="f-sub f-sub--sm">
-        TLS · routes
-      </text>
-
-      {/* traffic rails */}
-      <path d={c.lines.a} class="f-rail" />
-      <path d={c.lines.b} class="f-rail" />
-      <path d={c.lines.c} class="f-rail f-rail--ghost" />
-      <g class="k-lA">
-        <path d={c.lines.a} class="f-hot" />
-        <Packet d={c.lines.a} />
-      </g>
-      <g class="k-lB">
-        <path d={c.lines.b} class="f-hot" />
-        <Packet d={c.lines.b} />
-      </g>
-      <g class="k-lC">
-        <path d={c.lines.c} class="f-hot f-hot--soft" />
-        <Packet d={c.lines.c} />
-      </g>
-
-      {/* the server */}
-      <rect x={c.frame.x} y={c.frame.y} width={c.frame.w} height={c.frame.h} rx="24" class="f-frame" />
-      <text x={c.flabel.x} y={c.flabel.y} class="f-flabel">
-        your server
-      </text>
-
-      {/* empty places, so the layout never jumps */}
-      <rect x={c.slotX} y={B.y} width={c.slotW} height={c.slotH} rx="14" class="f-empty" />
-      <rect x={c.slotX} y={C.y} width={c.slotW} height={c.slotH} rx="14" class="f-empty" />
-
-      <Slot s={A} cls="k-aG" name="hello v1" sub="traefik/whoami:v1">
-        <circle cx={c.dotX} cy={A.cy} r="6" class="f-dot f-dot--ok" />
-        {meta("aLive", A.cy, "live")}
-        {meta("aDrain", A.cy, "draining")}
-        {meta("aStby", A.cy, "standby")}
-      </Slot>
-
-      <Slot s={B} cls="k-bG" name="hello v2" sub="traefik/whoami:v2">
-        <circle cx={c.dotX} cy={B.cy} r="6" class="f-dot f-dot--amber k-bAmber" />
-        <circle cx={c.dotX} cy={B.cy} r="6" class="f-dot f-dot--ok k-bGreen" />
-        {meta("bStart", B.cy, "starting")}
-        {meta("bHealth", B.cy, "health check ok")}
-        {meta("bLive", B.cy, "live")}
-        {meta("bStop", B.cy, "stopped")}
-      </Slot>
-
-      <Slot s={C} cls="k-cG" name="hello--pr-42" sub="pr-42.hello.example.com">
-        <circle cx={c.dotX} cy={C.cy} r="6" class="f-dot f-dot--ok" />
-        <rect x={c.barX} y={C.cy + c.dyBar} width={c.barW} height="4" rx="2" class="f-bar-bg" />
-        <rect x={c.barX} y={C.cy + c.dyBar} width={c.barW} height="4" rx="2" class="f-bar k-bar" />
-        {meta("cMeta", C.cy, "expires in 7d")}
-        {meta("cGone", C.cy, "expired · removed")}
-      </Slot>
-    </svg>
+function Brand(props: { name: string }) {
+  return (
+    <svg class="cp-brand__svg" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true" innerHTML={BRANDS[props.name]} />
   )
 }
 
 const STEPS = [
-  { n: "1", t: "Deploy", b: "The new version starts beside the old one and has to pass its health check.", k: "s1" },
-  { n: "2", t: "Switch", b: "Traffic moves to the new version and the old requests drain. If the check fails, nothing changes.", k: "s2" },
-  { n: "3", t: "Roll back", b: "One command goes back to the previous version through the same health-checked switch.", k: "s3" },
-  { n: "4", t: "Preview", b: "A pull request can get its own copy on its own host. The server removes it when it expires.", k: "s4" },
+  { icon: "laptop", t: "Deploy from your laptop." },
+  { icon: "boxes", t: "New version starts beside the old." },
+  { icon: "shield-check", t: "Health check passes." },
+  { icon: "zap", t: "Traffic switches. No downtime." },
+  { icon: "undo-2", t: "Roll back in one command." },
+  { icon: "git-pull-request", t: "PR previews expire on their own." },
+]
+
+const FEATURES = [
+  { icon: "zap", t: "Zero downtime", b: "Health check first, then switch." },
+  { icon: "undo-2", t: "Rollback", b: "One command, previous version." },
+  { icon: "git-pull-request", t: "Previews", b: "One per PR. Auto-expiring." },
+  { icon: "key-round", t: "Access", b: "Roles, CI keys, audit log." },
+  { icon: "database-backup", t: "Backups", b: "Encrypted, off-server, restorable." },
+  { icon: "package", t: "Templates", b: "804 converted. 36 of 39 tested." },
 ]
 
 const COMMANDS = [
-  ["deploy", "Ship the app in crabploy.toml: pull, health check, zero-downtime swap."],
-  ["status", "What runs on the server, and any preview with its expiry."],
-  ["rollback", "Back to the previous or a chosen version, through the same health-checked swap."],
-  ["logs", "An app's logs. A multi-service app shows every service, prefixed with its name."],
-  ["cleanup", "Remove the previews that have expired. Nothing that is not a preview is ever removed."],
-  ["destroy", "Remove an app. Protected apps refuse without --force-protected."],
-  ["login", "Log in with a username and password, or an API key. Saved per server."],
-  ["key", "API keys for CI. Shown once, can expire, can be rerolled and revoked."],
+  ["deploy", "Ship the app"],
+  ["status", "What runs"],
+  ["rollback", "Previous version"],
+  ["logs", "App logs"],
+  ["cleanup", "Expired previews"],
+  ["destroy", "Remove an app"],
 ]
 
-const BUILT_IN = [
-  ["Zero-downtime swaps", "A health check decides. A new version that never gets healthy is refused and the old one keeps serving."],
-  ["Previews that expire", "Each one gets its label and expiry when it is created. A timer on the server removes it, even if your CI is gone."],
-  ["Logins and API keys", "Admin and member roles, keys for CI, a log of who did what. The server stores only hashes."],
-  ["Backups you can restore", "The server's own state and your databases go to a bucket, encrypted so the server cannot read them. A fresh VPS rebuilds from it."],
-  ["Templates", "804 Dokploy templates converted. Of the 39 deployed in tests, 36 answered a request."],
-]
+const LEFT_OUT = ["No dashboard yet.", "No clusters.", "No image builds.", "No Docker socket.", "No charts."]
 
-const NOT_HERE = [
-  "A dashboard in version 1. A small one, four screens, may come later.",
-  "Clusters or automatic failover. Recovery is a backup and a fresh server.",
-  "Building your images. You push an image; Crabploy runs it.",
-  "Mounting the Docker socket into your apps.",
-  "Charts and alerts. Link Beszel for that.",
+const WORKS_WITH = [
+  { k: "docker", n: "Docker" },
+  { k: "postgresql", n: "PostgreSQL" },
+  { k: "letsencrypt", n: "Let's Encrypt" },
+  { k: "cloudflare", n: "Cloudflare R2" },
+  { k: "github", n: "GitHub Actions" },
 ]
 
 const DRY_RUN = `{
@@ -384,55 +116,82 @@ const DRY_RUN = `{
 export default function Page() {
   return (
     <div class="cp">
-      <style>{frames()}</style>
       <style>{css}</style>
 
       <div class="cp-hero cp-wrap">
         <h1 class="cp-h1">
-          Deploy to your own server, <span class="cp-h1__alt">from the terminal.</span>
+          Deploy to <span class="cp-h1__alt">your own server.</span>
         </h1>
-        <p class="cp-lede">
-          Crabploy is a small deploy tool written in Rust. A new version starts next to the old one, has to pass its
-          health check, and only then gets traffic. If it fails, nothing changes.
-        </p>
+        <p class="cp-lede">Zero-downtime deploys, rollbacks and previews from your terminal.</p>
         <div class="cp-actions">
           <a class="cp-btn cp-btn--solid" href={withBasePath("/introduction")}>
             Read the docs
-            <IconArrow />
+            <Icon name="arrow-right" />
           </a>
           <a class="cp-btn cp-btn--line" href="https://github.com/blankeos/crabploy" target="_blank" rel="noopener noreferrer">
-            <IconGitHub />
+            <Brand name="github" />
             GitHub
             <span class="cp-sr">(opens in a new tab)</span>
           </a>
         </div>
         <p class="cp-status">
           <span class="cp-status__dot" aria-hidden="true" />
-          Built and tested in Linux with real containers. Not yet run on a public server.{" "}
-          <a href={withBasePath("/status")}>What is tested</a>
+          Tested in Linux. Not yet on a public server. <a href={withBasePath("/status")}>Details</a>
         </p>
       </div>
 
-      <section class="cp-wrap cp-flow" aria-labelledby="flow-h">
+      {/*
+        HERO SLOT. The animated deploy-flow diagram goes in <div class="cp-slot__stage">.
+        Wide screens (min-width 820px): width up to 1100px, viewBox 0 0 1000 430.
+        Phones (below 820px): width up to 420px, viewBox 0 0 360 710.
+        Replace the two placeholder SVGs; keep the section, the heading and the ordered list below
+        (the list is the text equivalent of the animation). See docs-site/DESIGN.md, "Hero slot".
+      */}
+      <section class="cp-wrap cp-slot" id="hero-flow" aria-labelledby="flow-h">
         <h2 id="flow-h" class="cp-h2">
-          The old version keeps serving until the new one is ready.
+          <Icon name="rocket" />
+          Deploy flow
         </h2>
-        <div class="cp-flow__stage">
-          <Flow c={WIDE} />
-          <Flow c={NARROW} />
+        <div class="cp-slot__stage">
+          <svg class="cp-slot__svg cp-slot__svg--wide" viewBox="0 0 1000 430" role="img" aria-label="A laptop sends a deploy to a server. Version 2 starts beside version 1.">
+            <rect x="20" y="130" width="250" height="170" rx="16" class="ph-box ph-box--dark" />
+            <text x="48" y="222" class="ph-code">$ crabploy deploy</text>
+            <path d="M270 215 H350" class="ph-line" />
+            <rect x="350" y="180" width="130" height="70" rx="14" class="ph-box" />
+            <text x="415" y="222" text-anchor="middle" class="ph-label">proxy</text>
+            <path d="M480 215 C 520 215 520 112 566 112" class="ph-line" />
+            <path d="M480 215 C 520 215 520 216 566 216" class="ph-line ph-line--hot" />
+            <rect x="540" y="30" width="440" height="370" rx="24" class="ph-frame" />
+            <rect x="566" y="70" width="388" height="84" rx="14" class="ph-box" />
+            <text x="592" y="118" class="ph-label">v1 standby</text>
+            <rect x="566" y="174" width="388" height="84" rx="14" class="ph-box" />
+            <text x="592" y="222" class="ph-label">v2 live</text>
+          </svg>
+          <svg class="cp-slot__svg cp-slot__svg--tall" viewBox="0 0 360 710" role="img" aria-label="A laptop sends a deploy to a server. Version 2 starts beside version 1.">
+            <rect x="20" y="10" width="320" height="140" rx="16" class="ph-box ph-box--dark" />
+            <text x="40" y="86" class="ph-code">$ crabploy deploy</text>
+            <path d="M180 150 V196" class="ph-line" />
+            <rect x="110" y="196" width="140" height="70" rx="14" class="ph-box" />
+            <text x="180" y="238" text-anchor="middle" class="ph-label">proxy</text>
+            <path d="M180 266 V304" class="ph-line ph-line--hot" />
+            <rect x="12" y="304" width="336" height="380" rx="20" class="ph-frame" />
+            <rect x="46" y="350" width="290" height="96" rx="14" class="ph-box" />
+            <text x="66" y="404" class="ph-label">v1 standby</text>
+            <rect x="46" y="460" width="290" height="96" rx="14" class="ph-box" />
+            <text x="66" y="514" class="ph-label">v2 live</text>
+          </svg>
         </div>
         <ol class="cp-steps">
           <For each={STEPS}>
-            {(s) => (
+            {(s, i) => (
               <li class="cp-s">
-                <span class={`cp-s__hl k-${s.k}`} aria-hidden="true" />
-                <span class="cp-s__n" aria-hidden="true">
-                  {s.n}
+                <span class="cp-s__n">
+                  <Icon name={s.icon} />
                 </span>
-                <div>
-                  <h3>{s.t}</h3>
-                  <p>{s.b}</p>
-                </div>
+                <span class="cp-s__t">
+                  <b class="cp-sr">{i() + 1}. </b>
+                  {s.t}
+                </span>
               </li>
             )}
           </For>
@@ -441,11 +200,11 @@ export default function Page() {
 
       <section class="cp-wrap cp-two">
         <div>
-          <h2 class="cp-h2">One small file.</h2>
-          <p class="cp-p">
-            Four lines are enough for one service. Several services, volumes, env and backups are more keys in the same
-            file.
-          </p>
+          <h2 class="cp-h2">
+            <Icon name="file-text" />
+            One file
+          </h2>
+          <p class="cp-p">Four lines for one service.</p>
           <figure class="cp-file">
             <figcaption>crabploy.toml</figcaption>
             <pre>
@@ -464,12 +223,14 @@ export default function Page() {
           </figure>
         </div>
         <div>
-          <h2 class="cp-h2">Made for agents too.</h2>
+          <h2 class="cp-h2">
+            <Icon name="terminal" />
+            Agents
+          </h2>
           <p class="cp-p">
-            Every command takes <code>--json</code> and prints one JSON value per line. This is the real answer from{" "}
-            <code>crabploy deploy --dry-run</code>. It checks the file and sends nothing.
+            Every command takes <code>--json</code>.
           </p>
-          <figure class="cp-file cp-file--dark">
+          <figure class="cp-file">
             <figcaption>crabploy deploy --dry-run --json</figcaption>
             <pre>
               <code>{DRY_RUN}</code>
@@ -479,13 +240,19 @@ export default function Page() {
       </section>
 
       <section class="cp-wrap">
-        <h2 class="cp-h2">What it does.</h2>
+        <h2 class="cp-h2">
+          <Icon name="circle-check" />
+          Features
+        </h2>
         <ul class="cp-list">
-          <For each={BUILT_IN}>
+          <For each={FEATURES}>
             {(x) => (
               <li>
-                <h3>{x[0]}</h3>
-                <p>{x[1]}</p>
+                <h3>
+                  <Icon name={x.icon} />
+                  {x.t}
+                </h3>
+                <p>{x.b}</p>
               </li>
             )}
           </For>
@@ -494,7 +261,10 @@ export default function Page() {
 
       <section class="cp-wrap cp-two cp-two--top">
         <div>
-          <h2 class="cp-h2">Commands you will use.</h2>
+          <h2 class="cp-h2">
+            <Icon name="terminal" />
+            Commands
+          </h2>
           <dl class="cp-cmds">
             <For each={COMMANDS}>
               {(c) => (
@@ -507,21 +277,23 @@ export default function Page() {
           </dl>
         </div>
         <div>
-          <h2 class="cp-h2">Install is one paste.</h2>
-          <p class="cp-p">
-            One line on the server, one on your laptop. Both check a checksum first and are safe to run again.{" "}
-            <code>&lt;release-url&gt;</code> is the release location, set in one place until it is published.
-          </p>
-          <figure class="cp-file cp-file--dark cp-file--wrap">
-            <figcaption>on the server, as root</figcaption>
+          <h2 class="cp-h2">
+            <Icon name="laptop" />
+            Install
+          </h2>
+          <p class="cp-p">One line on the server, one on your laptop.</p>
+          <figure class="cp-file cp-file--wrap">
+            <figcaption>
+              <Icon name="server" /> server, as root
+            </figcaption>
             <pre>
-              <code>
-                curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com
-              </code>
+              <code>curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com</code>
             </pre>
           </figure>
-          <figure class="cp-file cp-file--dark cp-file--wrap">
-            <figcaption>on your laptop</figcaption>
+          <figure class="cp-file cp-file--wrap">
+            <figcaption>
+              <Icon name="laptop" /> laptop
+            </figcaption>
             <pre>
               <code>
                 curl --proto '=https' --tlsv1.2 -LsSf &lt;release-url&gt;/crabploy-installer.sh | sh{"\n"}
@@ -530,77 +302,84 @@ export default function Page() {
             </pre>
           </figure>
           <p class="cp-small">
-            <a href={withBasePath("/install")}>Install in detail</a>
+            <code>&lt;release-url&gt;</code> is set when published. <a href={withBasePath("/install")}>Details</a>
           </p>
         </div>
       </section>
 
       <section class="cp-wrap cp-two cp-two--top">
         <div>
-          <h2 class="cp-h2">What it leaves out, on purpose.</h2>
+          <h2 class="cp-h2">
+            <Icon name="minus" />
+            Left out
+          </h2>
           <ul class="cp-no">
-            <For each={NOT_HERE}>{(t) => <li>{t}</li>}</For>
+            <For each={LEFT_OUT}>
+              {(t) => (
+                <li>
+                  <Icon name="x" />
+                  {t}
+                </li>
+              )}
+            </For>
           </ul>
         </div>
         <div>
-          <h2 class="cp-h2">Where it stands.</h2>
-          <p class="cp-p">
-            It is built and tested in Linux with real containers, a real S3 server, a real Postgres and a fresh Debian
-            machine. That includes deploys, rollbacks, previews, logins, encrypted backups and a rebuild from them.
-          </p>
-          <p class="cp-p">
-            It has not run on a public server with real DNS and a real Let's Encrypt certificate, and it has not been
-            measured against another tool's memory use on one. The docs say, item by item, which is which.
-          </p>
+          <h2 class="cp-h2">
+            <Icon name="shield-check" />
+            Status
+          </h2>
+          <ul class="cp-stat">
+            <li>
+              <Icon name="circle-check" class="cp-ok" />
+              <span>Tested: Linux, real containers, S3, Postgres.</span>
+            </li>
+            <li>
+              <Icon name="circle-dashed" class="cp-warn" />
+              <span>Not yet: public server, real DNS, Let's Encrypt.</span>
+            </li>
+          </ul>
           <p class="cp-small">
-            <a href={withBasePath("/status")}>What is tested</a> · <a href={withBasePath("/quickstart")}>Quickstart</a>
+            <a href={withBasePath("/status")}>What is tested</a>
           </p>
         </div>
+      </section>
+
+      <section class="cp-wrap">
+        <h2 class="cp-h2">Works with</h2>
+        <ul class="cp-brands">
+          <For each={WORKS_WITH}>
+            {(b) => (
+              <li>
+                <Brand name={b.k} />
+                <span>{b.n}</span>
+              </li>
+            )}
+          </For>
+        </ul>
       </section>
 
       <div class="cp-foot cp-wrap">
         <CrabMark class="cp-foot__crab" />
         <p>
-          Crabploy is open source. <a href="https://github.com/blankeos/crabploy">github.com/blankeos/crabploy</a>
+          Open source. <a href="https://github.com/blankeos/crabploy">github.com/blankeos/crabploy</a>
         </p>
       </div>
     </div>
   )
 }
 
-function CrabPaths() {
-  return (
-    <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M18 27c-5-1-8-5-7-10 4 0 8 3 9 7" />
-      <path d="M46 27c5-1 8-5 7-10-4 0-8 3-9 7" />
-      <ellipse cx="32" cy="38" rx="15" ry="10" />
-      <path d="M17 45l-4 5M24 48l-2 6M40 48l2 6M47 45l4 5" />
-      <circle cx="26" cy="33" r="1.6" fill="currentColor" stroke="none" />
-      <circle cx="38" cy="33" r="1.6" fill="currentColor" stroke="none" />
-    </g>
-  )
-}
-
 function CrabMark(props: { class?: string }) {
   return (
     <svg class={props.class} viewBox="0 0 64 64" aria-hidden="true">
-      <CrabPaths />
-    </svg>
-  )
-}
-
-function IconArrow() {
-  return (
-    <svg class="cp-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M3 8h10M9 4l4 4-4 4" />
-    </svg>
-  )
-}
-
-function IconGitHub() {
-  return (
-    <svg class="cp-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
+      <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 27c-5-1-8-5-7-10 4 0 8 3 9 7" />
+        <path d="M46 27c5-1 8-5 7-10-4 0-8 3-9 7" />
+        <ellipse cx="32" cy="38" rx="15" ry="10" />
+        <path d="M17 45l-4 5M24 48l-2 6M40 48l2 6M47 45l4 5" />
+        <circle cx="26" cy="33" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="38" cy="33" r="1.6" fill="currentColor" stroke="none" />
+      </g>
     </svg>
   )
 }
@@ -625,7 +404,6 @@ const css = `
   --term-num: #f2c879;
   --card: #fffdf8;
   --ease: cubic-bezier(0.22, 0.8, 0.2, 1);
-  --dur: 20s;
   --sans: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   width: 100%;
@@ -633,7 +411,7 @@ const css = `
   color: var(--ink2);
   font-family: var(--sans);
   font-size: 1.0625rem;
-  line-height: 1.55;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   padding-bottom: 2rem;
 }
@@ -658,135 +436,101 @@ const css = `
 .cp code { font-family: var(--mono); font-size: 0.88em; }
 .cp-wrap { width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 1.25rem; }
 .cp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cp-i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
+.cp-ok { color: var(--ok); } .cp-warn { color: var(--amber); }
 
 /* hero */
-.cp-hero { padding-top: clamp(1.6rem, 4.5vw, 3rem); padding-bottom: 0; }
-.cp-h1 {
-  margin: 0; max-width: 26ch; color: var(--ink);
-  font-size: clamp(2.6rem, 8.6vw, 4.5rem); font-weight: 750; line-height: 0.98; letter-spacing: -0.035em;
-  text-wrap: balance;
-}
+.cp-hero { padding-top: clamp(1.8rem, 5vw, 3.4rem); }
+.cp-h1 { margin: 0; max-width: 14ch; color: var(--ink); font-size: clamp(2.7rem, 9.5vw, 5.4rem); font-weight: 750; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
 .cp-h1__alt { color: var(--accent); }
-.cp-lede { max-width: 38rem; margin: 1.1rem 0 0; font-size: clamp(1.05rem, 2.2vw, 1.22rem); color: var(--ink2); }
+.cp-lede { max-width: 30rem; margin: 1.1rem 0 0; font-size: clamp(1.1rem, 2.4vw, 1.3rem); color: var(--ink2); }
 .cp-actions { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.4rem; }
-.cp-btn {
-  display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.78rem 1.15rem; border-radius: 12px;
-  font-weight: 600; font-size: 0.98rem; text-decoration: none; border: 1.5px solid transparent;
-  transition: transform 0.18s var(--ease), background-color 0.18s var(--ease), border-color 0.18s var(--ease);
-}
+.cp-btn { display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.78rem 1.15rem; border-radius: 12px; font-weight: 600; font-size: 0.98rem; text-decoration: none; border: 1.5px solid transparent; transition: transform 0.18s var(--ease), background-color 0.18s var(--ease), border-color 0.18s var(--ease); }
 .cp-btn:active { transform: translateY(1px); }
 .cp-btn--solid { background: var(--ink); color: var(--bg) !important; }
 .cp-btn--solid:hover { background: var(--accent); }
 .cp-btn--line { border-color: var(--line); color: var(--ink); background: var(--card); }
 .cp-btn--line:hover { border-color: var(--ink); }
-.cp-ico { width: 1rem; height: 1rem; flex: none; }
-.cp-status { margin: 1rem 0 0; max-width: 42rem; font-size: 0.92rem; color: var(--mute); }
+.cp-btn .cp-i, .cp-btn .cp-brand__svg { width: 1.05rem; height: 1.05rem; }
+.cp-brand__svg { width: 1.2rem; height: 1.2rem; flex: none; }
+.cp-status { margin: 1rem 0 0; font-size: 0.92rem; color: var(--mute); }
 .cp-status__dot { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.55rem; border-radius: 50%; border: 2px solid var(--amber); vertical-align: 0.04em; }
 
 /* sections */
-.cp section { padding-top: clamp(2.8rem, 7vw, 5rem); }
-.cp-h2 { margin: 0 0 0.9rem; color: var(--ink); font-size: clamp(1.55rem, 4.4vw, 2.3rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.025em; max-width: 24ch; text-wrap: balance; }
+.cp section { padding-top: clamp(2.6rem, 6vw, 4.4rem); }
+.cp-h2 { display: flex; align-items: center; gap: 0.55rem; margin: 0 0 0.9rem; color: var(--ink); font-size: clamp(1.4rem, 4vw, 1.9rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.cp-h2 .cp-i { color: var(--accent); width: 1.1em; height: 1.1em; }
 .cp-p { margin: 0 0 1rem; max-width: 34rem; }
-.cp-small { margin: 1rem 0 0; font-size: 0.95rem; color: var(--mute); }
+.cp-small { margin: 0.9rem 0 0; font-size: 0.95rem; color: var(--mute); }
 .cp-two { display: grid; gap: clamp(2rem, 5vw, 3.5rem); }
 @media (min-width: 880px) { .cp-two { grid-template-columns: 1fr 1fr; } }
+.cp-two--top { align-items: start; }
 
-/* the flow */
-.cp-flow { padding-top: clamp(1.4rem, 3vw, 2rem) !important; }
-.cp-flow__stage { margin-top: 1rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 28px; padding: 1.2rem 0.8rem; }
-@media (min-width: 820px) { .cp-flow__stage { padding: 1.6rem 1.4rem; } }
-.cp-flow__svg { display: block; width: 100%; height: auto; overflow: visible; }
-.cp-flow__svg--v { display: block; max-width: 420px; margin: 0 auto; }
-.cp-flow__svg--h { display: none; }
-@media (min-width: 820px) {
-  .cp-flow__svg--h { display: block; }
-  .cp-flow__svg--v { display: none; }
-}
-.cp-flow text { font-family: var(--sans); }
-.f-term { fill: var(--term); }
-.f-tdot { fill: #4a3c33; }
-.f-tdot--1 { fill: var(--accent); }
-.f-tlabel { font-family: var(--mono) !important; font-size: 11.5px; fill: #a99888; }
-.f-code text { font-family: var(--mono); font-size: 14.5px; fill: var(--term-ink); }
-.f-code .f-mut { fill: var(--term-mute); }
-.f-proxy { fill: var(--card); stroke: var(--line); stroke-width: 2; }
-.f-crab { color: var(--accent); }
-.f-name { font-size: 17px; font-weight: 650; fill: var(--ink); }
-.f-name--sm { font-size: 15px; }
-.f-sub { font-family: var(--mono) !important; font-size: 12.5px; fill: var(--mute); }
-.f-sub--sm { font-size: 11.5px; }
-.f-meta { font-family: var(--mono) !important; font-size: 13px; fill: var(--ink2); }
-.f-frame { fill: none; stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 9; stroke-linecap: round; }
-.f-flabel { font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; fill: var(--mute); font-weight: 600; }
-.f-card { fill: var(--card); stroke: var(--line); stroke-width: 2; }
-.f-empty { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 4 7; opacity: 0.8; }
-.f-dot-base { fill: none; }
-.f-dot--ok { fill: var(--ok); }
-.f-dot--amber { fill: var(--amber); }
-.f-rail { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.f-rail--ghost { opacity: 0.6; }
-.f-hot { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0.55; }
-.f-hot--soft { opacity: 0.35; }
-.f-pk { fill: var(--accent); }
-.f-bar-bg { fill: var(--line); }
-.f-bar { fill: var(--accent); transform-box: fill-box; transform-origin: left center; }
-
-/* static look: what a reader sees without motion */
-.cp-flow .k-t0, .cp-flow .k-t1a, .cp-flow .k-r1, .cp-flow .k-r2, .cp-flow .k-p1, .cp-flow .k-p3,
-.cp-flow .k-aLive, .cp-flow .k-aDrain, .cp-flow .k-bStart, .cp-flow .k-bHealth, .cp-flow .k-bStop,
-.cp-flow .k-bAmber, .cp-flow .k-cGone, .cp-flow .k-lA, .cp-flow .k-cmd { opacity: 0; }
-.cp-flow .k-aG { opacity: 0.6; }
-.cp-flow .k-bar { transform: scaleX(0.45); }
-.cp-s__hl { opacity: 0; }
-
-@media (prefers-reduced-motion: reduce) {
-  .f-pk { display: none; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .cp-hero > * { animation: cp-in 0.7s var(--ease) both; }
-  .cp-hero > *:nth-child(2) { animation-delay: 0.07s; }
-  .cp-hero > *:nth-child(3) { animation-delay: 0.14s; }
-  .cp-hero > *:nth-child(4) { animation-delay: 0.2s; }
-}
-@keyframes cp-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-
-/* steps under the diagram */
-.cp-steps { list-style: none; margin: 1.6rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
-@media (min-width: 820px) { .cp-steps { grid-template-columns: repeat(4, 1fr); gap: 1rem; } }
-.cp-s { position: relative; display: flex; gap: 0.8rem; padding: 0.9rem 0.9rem 0.9rem 1rem; border-radius: 14px; }
-.cp-s__hl { position: absolute; inset: 0; border-radius: 14px; background: var(--accent-soft); z-index: 0; }
-.cp-s > *:not(.cp-s__hl) { position: relative; z-index: 1; }
-.cp-s__n { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; display: grid; place-items: center; font-family: var(--mono); font-size: 0.85rem; font-weight: 600; color: var(--accent); border: 1.5px solid var(--accent); }
-.cp-s h3 { margin: 0.1rem 0 0.2rem; color: var(--ink); font-size: 1.05rem; font-weight: 700; }
-.cp-s p { margin: 0; font-size: 0.95rem; color: var(--ink2); }
+/* hero slot */
+.cp-slot { padding-top: clamp(1.8rem, 4vw, 2.6rem) !important; }
+.cp-slot__stage { margin-top: 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: 28px; padding: 1.2rem 0.8rem; color: var(--ink); }
+@media (min-width: 820px) { .cp-slot__stage { padding: 1.6rem 1.4rem; } }
+.cp-slot__svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+.cp-slot__svg--wide { display: none; max-width: 1100px; }
+.cp-slot__svg--tall { display: block; max-width: 420px; }
+@media (min-width: 820px) { .cp-slot__svg--wide { display: block; } .cp-slot__svg--tall { display: none; } }
+.cp-slot text { font-family: var(--sans); }
+.ph-box { fill: var(--card); stroke: var(--line); stroke-width: 2; }
+.ph-box--dark { fill: var(--term); stroke: none; }
+.ph-frame { fill: none; stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 9; stroke-linecap: round; }
+.ph-line { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linecap: round; }
+.ph-line--hot { stroke: var(--accent); opacity: 0.6; }
+.ph-label { font-size: 17px; font-weight: 650; fill: var(--ink); }
+.ph-code { font-family: var(--mono) !important; font-size: 14.5px; fill: var(--term-ink); }
+.cp-steps { list-style: none; margin: 1.4rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+@media (min-width: 820px) { .cp-steps { grid-template-columns: repeat(3, 1fr); gap: 0.8rem 1.4rem; } }
+.cp-s { display: flex; align-items: center; gap: 0.75rem; }
+.cp-s__n { flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%; display: grid; place-items: center; color: var(--accent); border: 1.5px solid var(--accent); }
+.cp-s__n .cp-i { width: 1.05rem; height: 1.05rem; vertical-align: 0; }
+.cp-s__t { color: var(--ink); font-weight: 550; }
 
 /* files */
 .cp-file { margin: 0 0 1rem; border-radius: 16px; background: var(--term); color: var(--term-ink); overflow: hidden; max-width: 36rem; }
-.cp-file figcaption { padding: 0.6rem 1rem; font-family: var(--mono); font-size: 0.78rem; color: var(--term-mute); border-bottom: 1px solid rgba(255,255,255,0.08); }
+.cp-file figcaption { display: flex; align-items: center; gap: 0.45rem; padding: 0.6rem 1rem; font-family: var(--mono); font-size: 0.78rem; color: var(--term-mute); border-bottom: 1px solid rgba(255,255,255,0.08); }
+.cp-file figcaption .cp-i { width: 0.95rem; height: 0.95rem; vertical-align: 0; }
 .cp-file pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--mono); font-size: 0.88rem; line-height: 1.65; -webkit-overflow-scrolling: touch; user-select: all; }
 .cp-file code { font-size: inherit; }
 .cp-file .k { color: var(--term-key); } .cp-file .s { color: var(--term-str); } .cp-file .n { color: var(--term-num); }
 .cp-file--wrap pre { white-space: pre-wrap; word-break: break-word; }
 
-/* list of what it does */
-.cp-list { list-style: none; margin: 1.4rem 0 0; padding: 0; display: grid; border-top: 1.5px solid var(--ink); }
-.cp-list li { padding: 1.1rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.25rem; }
-.cp-list h3 { margin: 0; color: var(--ink); font-size: 1.15rem; font-weight: 700; }
-.cp-list p { margin: 0; max-width: 40rem; }
-@media (min-width: 820px) { .cp-list li { grid-template-columns: 17rem 1fr; gap: 2rem; } }
+/* feature list */
+.cp-list { list-style: none; margin: 1.2rem 0 0; padding: 0; display: grid; border-top: 1.5px solid var(--ink); }
+.cp-list li { padding: 1rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.2rem; }
+.cp-list h3 { display: flex; align-items: center; gap: 0.6rem; margin: 0; color: var(--ink); font-size: 1.12rem; font-weight: 700; }
+.cp-list h3 .cp-i { color: var(--accent); }
+.cp-list p { margin: 0; padding-left: 1.75rem; }
+@media (min-width: 820px) { .cp-list li { grid-template-columns: 16rem 1fr; align-items: center; gap: 2rem; } .cp-list p { padding-left: 0; } }
 
 /* commands */
-.cp-two--top { align-items: start; }
-.cp-cmds { margin: 1.2rem 0 0; display: grid; gap: 0; border-top: 1.5px solid var(--ink); }
-.cp-cmds dt { margin: 0; padding-top: 0.85rem; font-family: var(--mono); font-size: 0.9rem; font-weight: 500; color: var(--ink); }
-.cp-cmds dd { margin: 0.15rem 0 0; padding-bottom: 0.85rem; border-bottom: 1px solid var(--line); font-size: 0.97rem; }
+.cp-cmds { margin: 1.2rem 0 0; border-top: 1.5px solid var(--ink); }
+.cp-cmds dt { margin: 0; padding-top: 0.8rem; font-family: var(--mono); font-size: 0.9rem; font-weight: 500; color: var(--ink); }
+.cp-cmds dd { margin: 0.1rem 0 0; padding-bottom: 0.8rem; border-bottom: 1px solid var(--line); }
 
-/* not here */
-.cp-no { list-style: none; margin: 1.2rem 0 0; padding: 0; border-top: 1.5px solid var(--ink); }
-.cp-no li { padding: 0.8rem 0 0.8rem 1.6rem; border-bottom: 1px solid var(--line); position: relative; }
-.cp-no li::before { content: ""; position: absolute; left: 0.1rem; top: 1.2rem; width: 0.7rem; height: 2px; background: var(--accent); }
+/* left out, status */
+.cp-no, .cp-stat { list-style: none; margin: 1.2rem 0 0; padding: 0; border-top: 1.5px solid var(--ink); }
+.cp-no li, .cp-stat li { display: flex; align-items: flex-start; gap: 0.65rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+.cp-no .cp-i { color: var(--accent); margin-top: 0.15em; }
+.cp-stat .cp-i { margin-top: 0.15em; }
 
-.cp-foot { display: flex; align-items: center; gap: 0.8rem; padding-top: 4rem; padding-bottom: 1rem; color: var(--mute); font-size: 0.95rem; }
+/* works with */
+.cp-brands { list-style: none; margin: 1rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.7rem 1.6rem; }
+.cp-brands li { display: inline-flex; align-items: center; gap: 0.55rem; color: var(--ink); font-weight: 550; }
+.cp-brands .cp-brand__svg { width: 1.5rem; height: 1.5rem; color: var(--ink2); }
+
+.cp-foot { display: flex; align-items: center; gap: 0.8rem; padding-top: 3.5rem; padding-bottom: 1rem; color: var(--mute); font-size: 0.95rem; }
 .cp-foot p { margin: 0; }
 .cp-foot__crab { width: 2.2rem; height: 2.2rem; flex: none; color: var(--accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cp-hero > * { animation: cp-in 0.6s var(--ease) both; }
+  .cp-hero > *:nth-child(2) { animation-delay: 0.06s; }
+  .cp-hero > *:nth-child(3) { animation-delay: 0.12s; }
+  .cp-hero > *:nth-child(4) { animation-delay: 0.18s; }
+}
+@keyframes cp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 `

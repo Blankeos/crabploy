@@ -1,56 +1,89 @@
 # Landing page design brief
 
-The landing page is `docs-site/docs/index.tsx`. This note records the goals, what was borrowed from other pages and why, and the rules the page follows.
+The landing page is `docs-site/docs/index.tsx`. This note records the goals, the copy rules, where the icons come from, what was learned from other pages, and the specification of the hero slot that the animated diagram will fill.
 
 ## Goals
 
-- Explain the product in one sentence and show it working before anything else.
+- Say what the product is in one line and let terminal text carry the explanation.
 - Feel like the maintainer's other projects: warm paper background, one red-orange accent, a friendly crab, plain language.
 - Look hand-made. No default "AI landing page" patterns.
-- Be honest: the status line and the last section say what has and has not been run.
+- Be honest: the status line and the Status section say what has and has not been run.
 - Work first on a phone, then on a desktop; light and dark; without JavaScript; with reduced motion.
+
+## Copy rules
+
+- Headline of at most 6 words. One supporting line under 14 words.
+- Section titles of 1 to 3 words.
+- No paragraph longer than 2 short sentences. Feature items are a title plus at most 8 words.
+- No filler adjectives, no "we" voice. The `crabploy.toml` example and the real `--dry-run --json` output do the explaining.
+- Current count: 128 words of prose on the page (code, command names and the logo row excluded). Keep it near 150 or lower when editing.
+- The docs pages keep the detail they need.
 
 ## What the page does not use
 
-- An editorial serif display headline, or any serif.
-- Gradient blobs, glass panels, a centered hero over three feature cards, emoji as decoration.
-- Invented testimonials, logos, statistics or marketing filler. Every number and command on the page comes from the built binary, the docs or the recorded test results.
-- Web fonts loaded from a third-party host. Both typefaces are self-hosted (`docs/[static]/fonts`, SIL Open Font License, licence files alongside).
+- A serif display headline, gradient blobs, glass panels, a centered hero over three feature cards, emoji as decoration.
+- Invented testimonials, logos, statistics or filler. Every number and command on the page comes from the built binary, the docs or the recorded test results.
+- Fonts loaded from a third-party host. Both typefaces are self-hosted (`docs/[static]/fonts`, SIL Open Font License, licence files next to them).
 
 ## Type and colour
 
-- Headings and text: Bricolage Grotesque (variable weight). It has the friendliness of the crab character without being childish, and it is not one of the faces that the usual generated pages use.
-- Code and terminal text: Geist Mono (variable weight).
-- Light: warm paper (`#fbf5ec`), near-black brown ink, one accent (`#c2381f`). Dark: warm black (`#17110d`), cream ink, a lighter accent (`#ff7d5b`). Terminals stay dark in both modes so the code blocks look the same everywhere.
-- Contrast is checked against the text sizes used; the accent is only used for large text, short labels and lines.
+- Text and headings: Bricolage Grotesque (variable weight). Code and terminal text: Geist Mono (variable weight).
+- Light: warm paper `#fbf5ec`, brown-black ink, accent `#c2381f`. Dark: warm black `#17110d`, cream ink, accent `#ff7d5b`. Terminals stay dark in both modes.
+- The accent is used for large text, short labels, icons and lines, not for body text.
+
+## Icons and logos
+
+One family for the interface: **Lucide** (ISC licence; Lucide Contributors, portions from Feather, MIT). Same 24 px grid, 2 px round stroke, `currentColor`, so light and dark mode work with no extra assets. Each icon is a signpost: section titles, feature rows, the six steps, the install blocks, the "left out" list and the status rows. Only the 18 icons in use are inlined in `index.tsx`; nothing is fetched at run time.
+
+How they were fetched: `iconmate iconify get lucide/<name>` for each icon, then the path data was inlined. (`iconmate add --icon lucide:<name>` returned a 404 in the installed version because it builds the Iconify URL with a colon; `iconify get` works.)
+
+Brand logos in the "Works with" row are the real marks, drawn in one colour (`currentColor`), not redrawn:
+
+| Logo | Source | Licence of the asset file |
+|---|---|---|
+| GitHub, Cloudflare | `@lobehub/icons-static-svg` 1.107.0 (the LobeHub icon set, `icons/github.svg`, `icons/cloudflare.svg`, mono variants) | MIT |
+| Docker, PostgreSQL, Let's Encrypt | Simple Icons, fetched through Iconify (`simple-icons/docker`, `simple-icons/postgresql`, `simple-icons/letsencrypt`). The LobeHub set has no Docker, PostgreSQL or Let's Encrypt marks. | CC0 1.0 |
+
+The logos remain trademarks of their owners. They are used only to say that Crabploy works with those products, and no endorsement is implied. If a trademark owner asks for a mark to be removed, remove it from the `WORKS_WITH` list.
 
 ## References and what was learned from them
 
-- **Haloy's "All you need is a Dockerfile and a config" section** (`haloy.dev`). What makes it work: three nodes read left to right (input, the config as a real window with real file contents, the resulting URL); a quiet progress bar shows that the example is cycling; the content inside the windows is real, not a picture of text. Borrowed: the idea of a loop whose frames are real commands and real file names, and a small status mark on the resulting node. Not borrowed: its artwork, layout or code. Crabploy's diagram tells a different story (a new version beside the old one, a switch, a rollback, a preview that expires) and is drawn from scratch.
+- **Haloy's "All you need is a Dockerfile and a config" section** (`haloy.dev`). What makes it work: a left-to-right story in three nodes (the framework, the config as a real window with real file contents, the resulting URL); the content in the windows is real text, not a picture of text; a thin progress bar shows that the example is cycling through frameworks; the nodes sit on a quiet dark page with plenty of space. The page uses a single idea per section and a short headline over a short line. Borrowed: real commands and file names inside the frames, a visible sense of progress, one clear end state. Not borrowed: its artwork, layout or code.
 - **The maintainer's own sites** (crabcode, gittydocs, crabenv): a warm cream page with an orange accent, a friendly crab, short sentences. Borrowed: the palette family and the crab as the one character.
-- **Restrained tool pages** (Kamal, Fly, Zed, Ghostty, Bun, uv): a plain one-line promise, real terminal output instead of screenshots of dashboards, lists separated by thin rules instead of cards. Borrowed: the structure of "promise, proof, install, what it leaves out", and the ruled lists.
+- **Restrained tool pages** (Kamal, Fly, Zed, Ghostty, Bun, uv): a plain promise, real terminal output instead of dashboard screenshots, ruled lists instead of cards. Borrowed: the order "promise, proof, install, what it leaves out" and the ruled lists.
 
-## The hero diagram
+## Hero slot
 
-An inline SVG, drawn in two layouts: a row on wide screens and a column on narrow ones. It is a 20 second loop made of CSS keyframes only (no script, no canvas, no video):
+A first animated diagram was built and replaced. It is in the git history (commit `e5d046e`, `docs-site: redesign the landing page (animated deploy diagram, ...)`) and can be used as a reference for the keyframe approach (a 20 second loop of CSS keyframes, SMIL packets along the lines, a highlighted step list, a static fallback for reduced motion). The page now ships a static placeholder in its place.
 
-1. A server runs version 1 and the proxy sends it traffic.
-2. `crabploy deploy`: version 2 starts beside version 1.
-3. Its health check passes; traffic switches; version 1 drains and becomes standby.
-4. `crabploy rollback`: traffic goes back to version 1.
-5. `crabploy deploy --preview pr-42`: a third copy starts on its own host, with an expiry bar that runs out and the preview is removed.
+**Where.** `docs-site/docs/index.tsx`, the `<section id="hero-flow" class="cp-slot">` element, directly under the hero. Inside it:
 
-Details that matter: the packets travel along the connecting lines with an ease-in-out curve (SMIL `animateMotion`); every state change fades with ease-in-out; the slots are always drawn, as empty dashed places, so nothing jumps; the crab sits inside the proxy node as the doorman.
+- `<div class="cp-slot__stage">` holds the diagram. It is a panel (paper background, 1 px border, 28 px radius).
+- Two sibling `<svg>` placeholders: `.cp-slot__svg--wide` and `.cp-slot__svg--tall`. Replace both. Only one is displayed at a time.
+- `<ol class="cp-steps">` under the stage is the text equivalent of the diagram. Keep it; it carries the information for people who cannot see or play the animation.
 
-Accessibility and fallbacks:
+**Dimensions.**
 
-- The SVG has a title and description, and the four steps are also written as an ordered list under it. The list highlights the current step during the loop. Nothing is only in the animation.
-- With `prefers-reduced-motion: reduce` the animation and the moving packets are off and the diagram shows one readable end state (version 2 live, version 1 on standby, a preview present).
-- Without JavaScript the page is complete; the animation is CSS and SMIL.
-- Colours come from the same variables as the page, so the diagram follows light and dark mode.
+| Breakpoint | Layout | `viewBox` | Width |
+|---|---|---|---|
+| 820 px and wider | Horizontal: laptop, proxy, server | `0 0 1000 430` | Fills the panel, up to 1100 px |
+| Below 820 px | Vertical: laptop above proxy above server | `0 0 360 710` | Fills the panel, up to 420 px, centered |
+
+Slots for the placeholder positions, if the new diagram keeps the same anatomy: wide layout has the laptop window at `x 20 to 290`, the proxy at `x 350 to 480`, the server frame at `x 540 to 980` with three version slots 84 px high at `y 70, 174, 278`. Tall layout has the laptop at `y 10 to 150`, the proxy at `y 196 to 266`, the server frame at `y 304 to 684` with three slots 96 px high at `y 350, 460, 570`.
+
+**What the animation must show, in this order.**
+
+1. Deploy from the laptop: `crabploy deploy` runs in a terminal and the request reaches the server.
+2. The new version starts beside the old one (two versions side by side).
+3. The health check passes on the new version.
+4. Traffic switches to the new version with zero downtime (no dropped requests; the old version drains).
+5. Rollback: one command sends traffic back to the previous version.
+6. A pull request preview starts on its own host (`pr-42.<domain>`), then expires on its own and is removed.
+
+**Requirements.** Inline SVG or CSS only (no canvas, video or heavy library). Crisp at any size. Vertical flow on narrow screens and horizontal on wide ones. No script needed. `prefers-reduced-motion: reduce` shows one readable static state. Easing is ease-out or ease-in-out, never linear; springs only subtle. Title and description on the SVG (`role="img"`). Colours come from the page's CSS variables (`--accent`, `--ok`, `--line`, `--card`, `--term`, ...) so light and dark mode follow. Friendly but not childish: one stroke style, small details such as pulses along lines and status dots, no mascot overload; the crab may appear once, for example inside the proxy node.
 
 ## Files
 
-- `docs/index.tsx`: the page, the diagram and the styles for both.
-- `docs/theme.css`: font faces and the accent colour for the whole docs site, so the docs pages use the same typefaces.
+- `docs/index.tsx`: the page, the inlined icons and the styles.
+- `docs/theme.css`: font faces and the accent colour for the whole docs site.
 - `docs/[static]/fonts/`: the two variable fonts and their licences.
