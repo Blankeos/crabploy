@@ -124,9 +124,18 @@ header a > img[alt="Crabploy"] + span {
 .prose .cmp-cols { display: grid; gap: 0.5rem; grid-template-columns: 1fr; }
 @media (min-width: 820px) { .prose .cmp-cols--3 { grid-template-columns: repeat(3, 1fr); } .prose .cmp-cols--2 { grid-template-columns: 1fr 1fr; } .prose .cmp-cols--4 { grid-template-columns: repeat(4, 1fr); } .prose .cmp-cols { gap: 0.8rem; } }
 .prose .cmp-cell { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.93rem; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
-.prose .cmp-who { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground, #666); }
-.prose .cmp-cell--us { border-left: 3px solid var(--gd-accent); padding-left: 0.6rem; margin-left: -0.1rem; }
+.prose .cmp-who { display: flex; align-items: center; gap: 0.45rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground, #666); }
+/* Tool logos on the compare page: one size, one alignment for every tool. Single-colour marks are masks so they follow the text colour; Kamal keeps its own blue. */
+.prose .cmp-logo { display: inline-block; flex: none; height: 1.15rem; aspect-ratio: var(--ar, 1); vertical-align: -0.2em; margin: 0; background: currentColor; color: var(--foreground, inherit); -webkit-mask: var(--logo) center / contain no-repeat; mask: var(--logo) center / contain no-repeat; }
+.prose h2 .cmp-logo { height: 1.1em; margin-right: 0.4rem; vertical-align: -0.12em; }
+.prose .cmp-logo--dokploy { --logo: url("/static/logos/dokploy.svg"); --ar: 1.094; }
+.prose .cmp-logo--haloy { --logo: url("/static/logos/haloy.svg"); --ar: 1.395; }
+.prose .cmp-logo--crabploy { --logo: url("/static/logos/crabploy.svg"); --ar: 1.625; background: var(--gd-accent); }
+.prose .cmp-logo--kamal { background: url("/static/logos/kamal.svg") center / contain no-repeat; -webkit-mask: none; mask: none; --ar: 1; border-radius: 3px; }
 .prose .cmp-cell--us .cmp-who { color: var(--gd-accent); }
+/* The compare page uses no vertical bars: notes and quotes stay plain. */
+.prose:has(.cmp-list) :is(blockquote, .markdown-alert) { border: 0; border-left: 0; background: none; padding: 0.1rem 0; margin: 1rem 0; border-radius: 0; }
+.prose:has(.cmp-list) .markdown-alert-title { font-size: 0.74rem; letter-spacing: 0.08em; color: var(--muted-foreground, #666); }
 .prose .cmp-cell code { font-size: 0.85em; }
 
 /* Roles matrix: a flat grid that fits a phone (no sideways scroll) */
