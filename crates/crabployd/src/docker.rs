@@ -23,6 +23,8 @@ pub const LABEL_APP: &str = "crabploy.app";
 pub const LABEL_DEPLOY: &str = "crabploy.deploy";
 pub const LABEL_KIND: &str = "crabploy.kind";
 pub const LABEL_GROUP: &str = "crabploy.group";
+/// Marks short-lived helper containers (backups and restores); they are never apps.
+pub const LABEL_HELPER: &str = "crabploy.helper";
 
 #[derive(Debug)]
 pub enum DockerError {
@@ -67,6 +69,18 @@ pub struct ContainerSpec {
     /// Extra names other containers on the network can use to reach this one.
     pub aliases: Vec<String>,
     /// The network to join (`crabploy` or `crabploy_<group>`).
+    pub network: String,
+}
+
+/// A short-lived helper container (ADR 0025): run once, then removed.
+#[derive(Debug, Clone)]
+pub struct HelperSpec {
+    pub name: String,
+    pub image: String,
+    pub env: BTreeMap<String, String>,
+    pub entrypoint: Option<Vec<String>>,
+    pub cmd: Option<Vec<String>>,
+    pub binds: Vec<String>,
     pub network: String,
 }
 
@@ -421,6 +435,146 @@ impl Docker {
             .await
         {
             Ok(_) | Err(DockerError::Api { status: 404, .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Create (do not start) a short-lived helper container: no restart policy, no published
+    /// port. Used for backups and restores (ADR 0025). Remove it with [`Docker::remove`].
+    pub async fn create_helper(&self, h: &HelperSpec) -> Result<String> {
+        let env: Vec<String> = h.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut body = json!({
+            "Image": h.image,
+            "Env": env,
+            "Labels": { LABEL_HELPER: "backup" },
+            "HostConfig": {
+                "NetworkMode": h.network,
+                "RestartPolicy": {"Name": "no"},
+                "Binds": h.binds,
+            },
+        });
+        if let Some(ep) = &h.entrypoint {
+            body["Entrypoint"] = json!(ep);
+        }
+        if let Some(cmd) = &h.cmd {
+            body["Cmd"] = json!(cmd);
+        }
+        let out = self
+            .call(
+                Method::POST,
+                &format!("/containers/create?name={}", urlencode(&h.name)),
+                Some(body),
+            )
+            .await?;
+        let v: Value =
+            serde_json::from_slice(&out).map_err(|e| DockerError::Other(e.to_string()))?;
+        v["Id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| DockerError::Other("create returned no Id".into()))
+    }
+
+    /// Block until the container exits and return its exit code.
+    pub async fn wait_exit(&self, id: &str) -> Result<i64> {
+        let out = self
+            .call(Method::POST, &format!("/containers/{id}/wait"), None)
+            .await?;
+        let v: Value =
+            serde_json::from_slice(&out).map_err(|e| DockerError::Other(e.to_string()))?;
+        Ok(v["StatusCode"].as_i64().unwrap_or(-1))
+    }
+
+    /// Copy `path` out of a container (running or not) into `dest` as a tar archive, streamed to
+    /// the file. Returns the size in bytes.
+    pub async fn get_archive_to_file(
+        &self,
+        id: &str,
+        path: &str,
+        dest: &std::path::Path,
+    ) -> Result<u64> {
+        use tokio::io::AsyncWriteExt;
+        let resp = self
+            .send(
+                Method::GET,
+                &format!("/containers/{id}/archive?path={}", urlencode(path)),
+                None,
+                &[],
+            )
+            .await?;
+        if !resp.status().is_success() {
+            let (status, body) = Self::read_all(resp).await?;
+            return Err(Self::api_error(status, &body));
+        }
+        let mut file = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| DockerError::Other(format!("{}: {e}", dest.display())))?;
+        let mut body = resp.into_body();
+        let mut total = 0u64;
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|e| DockerError::Other(e.to_string()))?;
+            if let Some(data) = frame.data_ref() {
+                total += data.len() as u64;
+                file.write_all(data)
+                    .await
+                    .map_err(|e| DockerError::Other(e.to_string()))?;
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| DockerError::Other(e.to_string()))?;
+        Ok(total)
+    }
+
+    /// Extract the tar archive in `file` into `path` inside a container, streamed from disk.
+    pub async fn put_archive_file(
+        &self,
+        id: &str,
+        path: &str,
+        file: &std::path::Path,
+    ) -> Result<()> {
+        let body = crate::body::FileBody::open(file)
+            .await
+            .map_err(|e| DockerError::Other(format!("{}: {e}", file.display())))?;
+        let stream = UnixStream::connect(&self.socket)
+            .await
+            .map_err(|e| DockerError::Unavailable(format!("{}: {e}", self.socket.display())))?;
+        let (mut sender, conn) =
+            hyper::client::conn::http1::handshake::<_, crate::body::FileBody>(TokioIo::new(stream))
+                .await
+                .map_err(|e| DockerError::Unavailable(e.to_string()))?;
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        let req = Request::builder()
+            .method(Method::PUT)
+            .uri(format!(
+                "/containers/{id}/archive?path={}&noOverwriteDirNonDir=false",
+                urlencode(path)
+            ))
+            .header("host", "docker")
+            .header("content-type", "application/x-tar")
+            .body(body)
+            .map_err(|e| DockerError::Other(e.to_string()))?;
+        let resp = sender
+            .send_request(req)
+            .await
+            .map_err(|e| DockerError::Unavailable(e.to_string()))?;
+        let (status, body) = Self::read_all(resp).await?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(Self::api_error(status, &body))
+        }
+    }
+
+    /// Does this named volume exist?
+    pub async fn volume_exists(&self, name: &str) -> Result<bool> {
+        match self
+            .call(Method::GET, &format!("/volumes/{}", urlencode(name)), None)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(DockerError::Api { status: 404, .. }) => Ok(false),
             Err(e) => Err(e),
         }
     }

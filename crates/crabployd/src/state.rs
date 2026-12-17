@@ -20,6 +20,25 @@ pub struct State {
     deploying: Mutex<HashSet<String>>,
     /// Woken when a preview is created or its expiry moves, so the scheduler re-arms.
     pub preview_wake: tokio::sync::Notify,
+    /// Woken when the backup settings change, so the backup timer re-arms.
+    pub backup_wake: tokio::sync::Notify,
+    /// One backup, verify or restore at a time.
+    pub backup_lock: tokio::sync::Mutex<()>,
+    /// The latest long-running job (a backup run, a verify or a restore).
+    pub job: Mutex<Option<JobState>>,
+}
+
+/// A long operation the client polls (`GET /v1/jobs/{id}`). The identity of a restore never
+/// appears here: only progress lines and the result.
+pub struct JobState {
+    pub id: String,
+    pub kind: String,
+    pub running: bool,
+    pub progress: Vec<String>,
+    pub error: Option<String>,
+    pub backup: Option<crabploy_types::BackupRunResponse>,
+    pub verify: Option<crabploy_types::BackupVerifyResponse>,
+    pub restore: Option<crabploy_types::RestoreResponse>,
 }
 
 /// Held while an app is being deployed, so a second deploy of the same app is rejected (409).
@@ -51,6 +70,9 @@ impl State {
             accounts: crate::accounts::Accounts::new(),
             deploying: Mutex::new(HashSet::new()),
             preview_wake: tokio::sync::Notify::new(),
+            backup_wake: tokio::sync::Notify::new(),
+            backup_lock: tokio::sync::Mutex::new(()),
+            job: Mutex::new(None),
         })
     }
 

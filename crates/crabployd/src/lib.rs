@@ -2,6 +2,7 @@
 pub mod accounts;
 pub mod api;
 pub mod auth;
+pub mod backup;
 pub mod body;
 pub mod crypto;
 pub mod config;

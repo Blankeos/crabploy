@@ -45,6 +45,7 @@ impl S3 {
         let bucket = Bucket::new(endpoint, style, cfg.bucket.clone(), cfg.region.clone())
             .map_err(|e| format!("endpoint: {e}"))?;
         let creds = Credentials::new(cfg.access_key.clone(), cfg.secret_key.clone());
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let https = HttpsConnectorBuilder::new()
             .with_provider_and_webpki_roots(provider)

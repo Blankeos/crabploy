@@ -927,6 +927,27 @@ impl Store {
         Ok(rows)
     }
 
+    /// A consistent copy of the whole database in a new file (`VACUUM INTO`), safe while the
+    /// daemon keeps writing. `dest` must not exist.
+    pub fn snapshot_to(&self, dest: &Path) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;
+        Ok(())
+    }
+
+    /// `PRAGMA integrity_check`: Ok when SQLite reports no problem.
+    pub fn integrity_check(&self) -> std::result::Result<(), String> {
+        let conn = self.conn.lock().expect("store lock");
+        let r: String = conn
+            .pragma_query_value(None, "integrity_check", |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if r == "ok" {
+            Ok(())
+        } else {
+            Err(r)
+        }
+    }
+
     pub fn meta_get(&self, key: &str) -> Result<Option<String>> {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn

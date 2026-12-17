@@ -64,8 +64,8 @@ impl BackupSpec {
     /// Extension of the backup object for this engine, before `.age`.
     pub fn extension(&self) -> &'static str {
         match self.engine.as_str() {
-            "postgres" => "pgdump",
-            _ => "tar",
+            "postgres" => "postgres.tar",
+            _ => "volume.tar",
         }
     }
 }
@@ -256,21 +256,65 @@ pub struct BackupVerifyResponse {
     pub items: Vec<VerifyItem>,
 }
 
-/// `POST /v1/apps/{app}/restore`: restore one service's data from a backup.
+/// `POST /v1/restore`: restore data from backups. The identity is held in memory for the length
+/// of the job only.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RestoreRequest {
     pub identity: String,
-    /// A specific object key (as listed by `crabploy backup ls`); default the newest.
+    /// One service's app name, or empty with `all` for every service that has a backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// Rebuild a fresh server: start every service from its stored definition (databases first),
+    /// restore each one's data, then start the rest.
+    #[serde(default)]
+    pub all: bool,
+    /// A specific object key (as listed by `crabploy backup ls`); default the newest. Only with `app`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RestoreItem {
+    pub app: String,
+    /// The backup that was used, or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RestoreResponse {
     pub ok: bool,
-    pub app: String,
-    pub key: String,
-    pub detail: String,
+    pub items: Vec<RestoreItem>,
+}
+
+/// Long operations (a backup run, a verify, a restore) run as a job: the request returns at once
+/// and the client polls `GET /v1/jobs/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobStarted {
+    pub job: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobStatus {
+    pub id: String,
+    /// `backup`, `verify` or `restore`.
+    pub kind: String,
+    pub running: bool,
+    /// Progress lines so far.
+    pub progress: Vec<String>,
+    /// Set when the job has finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupRunResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<BackupVerifyResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<RestoreResponse>,
 }
 
 /// `YYYYMMDDTHHMMSSZ`, sortable and free of characters that need escaping in an object key.
@@ -350,8 +394,8 @@ pub fn parse_backup_key(prefix: &str, key: &str, size: u64) -> Option<BackupObje
             let base = file.strip_suffix(".age")?;
             let (stamp, ext) = base.split_once('.')?;
             let engine = match ext {
-                "pgdump" => "postgres",
-                "tar" => "volume",
+                "postgres.tar" => "postgres",
+                "volume.tar" => "volume",
                 _ => return None,
             };
             Some(BackupObject {
@@ -435,7 +479,7 @@ mod tests {
         assert_eq!(k, "crabploy/main/state/20261223T042640Z.tar.age");
         let o = parse_backup_key("crabploy/main/", &k, 9).unwrap();
         assert_eq!((o.kind.as_str(), o.at, o.size), ("state", 1_798_000_000, 9));
-        let k = data_key("", "shop-db", "pgdump", 1_798_000_000);
+        let k = data_key("", "shop-db", "postgres.tar", 1_798_000_000);
         let o = parse_backup_key("", &k, 1).unwrap();
         assert_eq!((o.app.as_str(), o.engine.as_str()), ("shop-db", "postgres"));
         assert!(parse_backup_key("", "data/x/readme.txt", 1).is_none());
@@ -481,7 +525,7 @@ mod tests {
             volume: None,
         };
         assert!(pg.validate().is_ok());
-        assert_eq!(pg.extension(), "pgdump");
+        assert_eq!(pg.extension(), "postgres.tar");
         let mut bad = pg.clone();
         bad.engine = "mysql".into();
         assert!(bad.validate().unwrap_err().contains("not supported"));

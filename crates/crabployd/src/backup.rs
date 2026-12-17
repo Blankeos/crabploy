@@ -1,0 +1,1221 @@
+//! Encrypted off-server backups (ADR 0025): server state snapshots, application data backups,
+//! retention, verification, restore and the recovery of a whole server.
+//!
+//! Nothing here runs unless backups are configured. The daemon's own timer starts a run;
+//! dumps happen in short-lived helper containers that are removed afterwards. Large files are
+//! streamed through temporary files in `<data_dir>/backup-tmp`, never held in memory.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crabploy_types::{
+    backup_stamp, data_key, network_name, parse_backup_key, parse_volume, retention_deletes,
+    state_key, volume_name, AppSpec, BackupConfig, BackupList, BackupObject, BackupRunResponse,
+    BackupVerifyResponse, RestoreItem, RestoreResponse, VerifyItem,
+};
+
+use crate::crypto;
+use crate::docker::{DockerError, HelperSpec};
+use crate::engine::{self, DeployInput, PullMode};
+use crate::s3::S3;
+use crate::state::State;
+use crate::store::{AppRow, DeployRow, Store};
+use crate::util::{now_secs, random_hex};
+
+pub const META_CONFIG: &str = "backup_config";
+const META_LAST_RUN: &str = "backup_last_run";
+const META_LAST_OK: &str = "backup_last_ok";
+const META_LAST_ERROR: &str = "backup_last_error";
+
+/// A dump or restore that takes longer than this is abandoned.
+const HELPER_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
+/// After a failed run the next try is this soon, not a whole interval later.
+const RETRY_AFTER_FAILURE: i64 = 3600;
+const VOLUME_MOUNT: &str = "/crabploy-backup-volume";
+const DUMP_PATH: &str = "/tmp/crabploy.dump";
+
+pub fn load_config(store: &Store) -> Option<BackupConfig> {
+    store
+        .meta_get(META_CONFIG)
+        .ok()
+        .flatten()
+        .and_then(|t| serde_json::from_str(&t).ok())
+}
+
+pub fn save_config(store: &Store, cfg: &BackupConfig) -> Result<(), String> {
+    let text = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
+    store
+        .meta_set(META_CONFIG, &text)
+        .map_err(|e| e.to_string())
+}
+
+fn meta_i64(store: &Store, key: &str) -> Option<i64> {
+    store.meta_get(key).ok().flatten()?.parse().ok()
+}
+
+/// Temporary files of one job; they are deleted when it ends, however it ends.
+struct Tmp {
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Tmp {
+    fn new(state: &State) -> Result<Self, String> {
+        let dir = state.cfg.data_dir.join("backup-tmp");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(Self {
+            dir,
+            files: Vec::new(),
+        })
+    }
+
+    fn file(&mut self, name: &str) -> PathBuf {
+        let p = self.dir.join(format!("crabploy-bk-{}-{name}", random_hex(4)));
+        self.files.push(p.clone());
+        p
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+fn s3_for(cfg: &BackupConfig) -> Result<S3, String> {
+    S3::new(cfg)
+}
+
+/// Run blocking work (tar, age) off the async threads.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("internal error: {e}"))?
+}
+
+// ---------------------------------------------------------------------------------------------
+// the state snapshot
+
+fn add_dir_if_exists<W: std::io::Write>(
+    b: &mut tar::Builder<W>,
+    name: &str,
+    dir: &Path,
+) -> Result<(), String> {
+    if dir.is_dir() {
+        b.append_dir_all(name, dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// Write the plaintext tar of the server state: the consistent database copy, the certificates,
+/// the ACME account and the config text.
+fn write_state_tar(
+    w: &mut dyn std::io::Write,
+    db_copy: &Path,
+    data_dir: &Path,
+    config_text: &str,
+) -> Result<(), String> {
+    let mut b = tar::Builder::new(w);
+    b.append_path_with_name(db_copy, "crabploy.db")
+        .map_err(|e| format!("{}: {e}", db_copy.display()))?;
+    add_dir_if_exists(&mut b, "certs", &data_dir.join("certs"))?;
+    add_dir_if_exists(&mut b, "acme", &data_dir.join("acme"))?;
+    let mut h = tar::Header::new_gnu();
+    h.set_size(config_text.len() as u64);
+    h.set_mode(0o600);
+    h.set_mtime(now_secs() as u64);
+    h.set_cksum();
+    b.append_data(&mut h, "server.toml", config_text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    b.finish().map_err(|e| e.to_string())
+}
+
+async fn backup_state(
+    state: &Arc<State>,
+    cfg: &BackupConfig,
+    s3: &S3,
+    tmp: &mut Tmp,
+    now: i64,
+) -> Result<BackupObject, String> {
+    let db_copy = tmp.file("crabploy.db");
+    state
+        .store
+        .snapshot_to(&db_copy)
+        .map_err(|e| format!("cannot snapshot the database: {e}"))?;
+    let enc = tmp.file("state.tar.age");
+    let (data_dir, text, recipients) = (
+        state.cfg.data_dir.clone(),
+        state.cfg.to_file_text(),
+        cfg.recipients.clone(),
+    );
+    let (dc, e2) = (db_copy.clone(), enc.clone());
+    blocking(move || {
+        crypto::encrypt_with(&e2, &recipients, |w| write_state_tar(w, &dc, &data_dir, &text))
+    })
+    .await?;
+    let key = state_key(&cfg.norm_prefix(), now);
+    let size = s3.put_file(&key, &enc).await?;
+    Ok(BackupObject {
+        key,
+        kind: "state".into(),
+        app: String::new(),
+        engine: String::new(),
+        size,
+        at: now,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// application data
+
+fn host_of(spec: &AppSpec) -> String {
+    if spec.service.is_empty() {
+        spec.name.clone()
+    } else {
+        spec.service.clone()
+    }
+}
+
+fn docker_msg(e: DockerError) -> String {
+    e.to_string()
+}
+
+fn live_deploy(state: &State, row: &AppRow) -> Result<DeployRow, String> {
+    let id = row
+        .live_deploy
+        .as_ref()
+        .ok_or_else(|| format!("{} has no live deploy", row.spec.name))?;
+    state
+        .store
+        .get_deploy(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{}: live deploy record is missing", row.spec.name))
+}
+
+/// What to run `pg_dump` / `pg_restore` as, from the backup settings and the service's own env.
+struct PgTarget {
+    host: String,
+    user: String,
+    db: String,
+    password: String,
+}
+
+fn pg_target(spec: &AppSpec, env: &BTreeMap<String, String>) -> PgTarget {
+    let b = spec.backup.as_ref();
+    let user = b
+        .and_then(|b| b.user.clone())
+        .or_else(|| env.get("POSTGRES_USER").cloned())
+        .unwrap_or_else(|| "postgres".into());
+    let db = b
+        .and_then(|b| b.database.clone())
+        .or_else(|| env.get("POSTGRES_DB").cloned())
+        .unwrap_or_else(|| user.clone());
+    PgTarget {
+        host: host_of(spec),
+        user,
+        db,
+        password: env.get("POSTGRES_PASSWORD").cloned().unwrap_or_default(),
+    }
+}
+
+fn pg_env(t: &PgTarget) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("PGPASSWORD".to_owned(), t.password.clone()),
+        ("CRABPLOY_PGHOST".to_owned(), t.host.clone()),
+        ("CRABPLOY_PGUSER".to_owned(), t.user.clone()),
+        ("CRABPLOY_PGDB".to_owned(), t.db.clone()),
+    ])
+}
+
+fn helper_name() -> String {
+    format!("crabploy-backup-{}", random_hex(4))
+}
+
+/// Run `f` with a helper container and always remove it afterwards.
+async fn with_helper<T, F, Fut>(state: &Arc<State>, h: HelperSpec, f: F) -> Result<T, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let id = state.docker.create_helper(&h).await.map_err(docker_msg)?;
+    let out = f(id.clone()).await;
+    let _ = state.docker.remove(&id).await;
+    out
+}
+
+/// Start the helper, wait for it, and turn a non-zero exit into an error with its log.
+async fn run_to_end(state: &Arc<State>, id: &str, what: &str) -> Result<(), String> {
+    state.docker.start(id).await.map_err(docker_msg)?;
+    let code = tokio::time::timeout(HELPER_TIMEOUT, state.docker.wait_exit(id))
+        .await
+        .map_err(|_| format!("{what} took too long and was abandoned"))?
+        .map_err(docker_msg)?;
+    if code == 0 {
+        return Ok(());
+    }
+    let log = state
+        .docker
+        .logs_tail(id, 12)
+        .await
+        .unwrap_or_default()
+        .join("\n");
+    Err(format!("{what} failed (exit {code}): {}", log.trim()))
+}
+
+/// Make one service's data backup and return the plaintext tar in `tmp`.
+async fn dump_service(
+    state: &Arc<State>,
+    row: &AppRow,
+    dep: &DeployRow,
+    tmp: &mut Tmp,
+) -> Result<PathBuf, String> {
+    let spec = &row.spec;
+    let b = spec.backup.as_ref().ok_or("no backup is configured")?;
+    let plain = tmp.file(&format!("{}.tar", b.engine));
+    match b.engine.as_str() {
+        "postgres" => {
+            let t = pg_target(spec, &dep.env);
+            let h = HelperSpec {
+                name: helper_name(),
+                image: dep.image.clone(),
+                env: pg_env(&t),
+                entrypoint: Some(vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!(
+                        "pg_dump -Fc -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" -d \"$CRABPLOY_PGDB\" -f {DUMP_PATH}"
+                    ),
+                ]),
+                cmd: None,
+                binds: vec![],
+                network: network_name(&spec.group),
+            };
+            let st = state.clone();
+            let dest = plain.clone();
+            with_helper(state, h, move |id| async move {
+                run_to_end(&st, &id, "pg_dump").await?;
+                st.docker
+                    .get_archive_to_file(&id, DUMP_PATH, &dest)
+                    .await
+                    .map_err(docker_msg)?;
+                Ok(())
+            })
+            .await?;
+        }
+        "volume" => {
+            let vol = volume_for(spec, b.volume.as_deref())?;
+            let h = HelperSpec {
+                name: helper_name(),
+                image: dep.image.clone(),
+                env: BTreeMap::new(),
+                entrypoint: None,
+                cmd: None,
+                binds: vec![format!("{vol}:{VOLUME_MOUNT}:ro")],
+                network: "none".into(),
+            };
+            let st = state.clone();
+            let dest = plain.clone();
+            // the helper is never started: the Docker API reads straight from the mounted volume
+            with_helper(state, h, move |id| async move {
+                st.docker
+                    .get_archive_to_file(&id, VOLUME_MOUNT, &dest)
+                    .await
+                    .map_err(docker_msg)?;
+                Ok(())
+            })
+            .await?;
+        }
+        other => return Err(format!("backup engine {other:?} is not supported")),
+    }
+    Ok(plain)
+}
+
+fn volume_for(spec: &AppSpec, wanted: Option<&str>) -> Result<String, String> {
+    for v in &spec.volumes {
+        let (name, _, _) = parse_volume(v)?;
+        if wanted.is_none_or(|w| w == name) {
+            return Ok(volume_name(&spec.name, &name));
+        }
+    }
+    Err(match wanted {
+        Some(w) => format!("{} has no volume named {w}", spec.name),
+        None => format!("{} has no volume to back up", spec.name),
+    })
+}
+
+async fn backup_service(
+    state: &Arc<State>,
+    cfg: &BackupConfig,
+    s3: &S3,
+    row: &AppRow,
+    tmp: &mut Tmp,
+    now: i64,
+) -> Result<BackupObject, String> {
+    let dep = live_deploy(state, row)?;
+    let plain = dump_service(state, row, &dep, tmp).await?;
+    let enc = tmp.file("data.age");
+    let (p, e, r) = (plain.clone(), enc.clone(), cfg.recipients.clone());
+    blocking(move || crypto::encrypt_file(&p, &e, &r)).await?;
+    let engine = row.spec.backup.as_ref().map(|b| b.engine.clone()).unwrap_or_default();
+    let ext = row.spec.backup.as_ref().map(|b| b.extension()).unwrap_or("tar");
+    let key = data_key(&cfg.norm_prefix(), &row.spec.name, ext, now);
+    let size = s3.put_file(&key, &enc).await?;
+    Ok(BackupObject {
+        key,
+        kind: "data".into(),
+        app: row.spec.name.clone(),
+        engine,
+        size,
+        at: now,
+    })
+}
+
+/// The services that have a backup configured and are live (previews are never backed up).
+pub fn backup_targets(state: &State, only: Option<&str>) -> Vec<AppRow> {
+    state
+        .store
+        .list_apps()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            r.spec.backup.is_some()
+                && r.spec.preview.is_empty()
+                && r.live_deploy.is_some()
+                && only.is_none_or(|o| o == r.spec.name || o == r.spec.group)
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// listing, retention
+
+pub async fn list_objects(cfg: &BackupConfig, s3: &S3) -> Result<Vec<BackupObject>, String> {
+    let prefix = cfg.norm_prefix();
+    let mut out: Vec<BackupObject> = s3
+        .list(&prefix)
+        .await?
+        .into_iter()
+        .filter_map(|(k, size)| parse_backup_key(&prefix, &k, size))
+        .collect();
+    out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.key.cmp(&a.key)));
+    Ok(out)
+}
+
+async fn prune(cfg: &BackupConfig, s3: &S3, failures: &mut Vec<String>) -> usize {
+    let objects = match list_objects(cfg, s3).await {
+        Ok(o) => o,
+        Err(e) => {
+            failures.push(format!("retention: {e}"));
+            return 0;
+        }
+    };
+    let mut groups: BTreeMap<String, Vec<BackupObject>> = BTreeMap::new();
+    for o in objects {
+        groups
+            .entry(format!("{}/{}", o.kind, o.app))
+            .or_default()
+            .push(o);
+    }
+    let mut deleted = 0;
+    for (_, g) in groups {
+        for o in retention_deletes(&g, cfg.keep_daily, cfg.keep_weekly) {
+            match s3.delete(&o.key).await {
+                Ok(()) => deleted += 1,
+                Err(e) => failures.push(format!("retention: {e}")),
+            }
+        }
+    }
+    deleted
+}
+
+// ---------------------------------------------------------------------------------------------
+// a backup run
+
+pub struct Progress(pub Box<dyn Fn(String) + Send + Sync>);
+
+impl Progress {
+    fn say(&self, s: impl Into<String>) {
+        (self.0)(s.into())
+    }
+}
+
+/// Run a backup now. `scope` is `all`, `state` or `data`; `only_app` limits the data part.
+pub async fn run_backup(
+    state: &Arc<State>,
+    scope: &str,
+    only_app: Option<&str>,
+    progress: &Progress,
+) -> Result<BackupRunResponse, String> {
+    let _guard = state.backup_lock.lock().await;
+    let cfg = load_config(&state.store).ok_or(
+        "backups are not set up yet: run `crabploy backup init` first",
+    )?;
+    let s3 = s3_for(&cfg)?;
+    let mut tmp = Tmp::new(state)?;
+    let now = now_secs();
+    let (mut made, mut failures) = (Vec::new(), Vec::new());
+
+    if matches!(scope, "all" | "state" | "") {
+        progress.say("backing up the server state");
+        match backup_state(state, &cfg, &s3, &mut tmp, now).await {
+            Ok(o) => {
+                progress.say(format!("state: {} bytes uploaded", o.size));
+                made.push(o);
+            }
+            Err(e) => {
+                progress.say(format!("state: failed: {e}"));
+                failures.push(format!("state: {e}"));
+            }
+        }
+    }
+    if matches!(scope, "all" | "data" | "") {
+        for row in backup_targets(state, only_app) {
+            let name = row.spec.name.clone();
+            progress.say(format!("backing up {name}"));
+            match backup_service(state, &cfg, &s3, &row, &mut tmp, now).await {
+                Ok(o) => {
+                    progress.say(format!("{name}: {} bytes uploaded", o.size));
+                    made.push(o);
+                }
+                Err(e) => {
+                    progress.say(format!("{name}: failed: {e}"));
+                    failures.push(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
+    progress.say("applying the retention rule");
+    let pruned = prune(&cfg, &s3, &mut failures).await;
+    let _ = state.store.meta_set(META_LAST_RUN, &now.to_string());
+    if failures.is_empty() {
+        let _ = state.store.meta_set(META_LAST_OK, &now.to_string());
+        let _ = state.store.meta_set(META_LAST_ERROR, "");
+    } else {
+        let _ = state.store.meta_set(META_LAST_ERROR, &failures.join("; "));
+    }
+    Ok(BackupRunResponse {
+        ok: failures.is_empty(),
+        made,
+        failures,
+        pruned,
+    })
+}
+
+/// What `GET /v1/backups` shows.
+pub async fn list(state: &State) -> BackupList {
+    let cfg = load_config(&state.store);
+    let last_run = meta_i64(&state.store, META_LAST_RUN);
+    let last_error = state
+        .store
+        .meta_get(META_LAST_ERROR)
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_empty());
+    let Some(cfg) = cfg else {
+        return BackupList {
+            configured: false,
+            config: None,
+            objects: vec![],
+            last_ok: None,
+            last_error: None,
+            next_at: None,
+        };
+    };
+    let (objects, listing_error) = match s3_for(&cfg) {
+        Ok(s3) => match list_objects(&cfg, &s3).await {
+            Ok(o) => (o, None),
+            Err(e) => (vec![], Some(e)),
+        },
+        Err(e) => (vec![], Some(e)),
+    };
+    BackupList {
+        configured: true,
+        config: Some(cfg.redacted()),
+        objects,
+        last_ok: meta_i64(&state.store, META_LAST_OK),
+        last_error: listing_error.or(last_error),
+        next_at: Some(next_due(&cfg, last_run, now_secs())),
+    }
+}
+
+/// When the next scheduled run is due: an interval after the last one, or soon after the
+/// settings were saved if there has been none.
+pub fn next_due(cfg: &BackupConfig, last_run: Option<i64>, now: i64) -> i64 {
+    match last_run {
+        Some(t) => t + cfg.interval_hours as i64 * 3600,
+        None => now + 60,
+    }
+}
+
+/// The daemon's timer. It wakes when the settings change, and otherwise sleeps until the next
+/// run is due, so an idle server pays nothing for it.
+pub async fn scheduler(state: Arc<State>) {
+    loop {
+        let Some(cfg) = load_config(&state.store) else {
+            state.backup_wake.notified().await;
+            continue;
+        };
+        let last = meta_i64(&state.store, META_LAST_RUN);
+        let now = now_secs();
+        let due = next_due(&cfg, last, now);
+        let wait = Duration::from_secs((due - now).max(0) as u64);
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {
+                let p = Progress(Box::new(|_| {}));
+                match run_backup(&state, "all", None, &p).await {
+                    Ok(r) if r.ok => {}
+                    Ok(r) => {
+                        eprintln!("crabployd: backup run had failures: {}", r.failures.join("; "));
+                        retry_sooner(&state, &cfg);
+                    }
+                    Err(e) => {
+                        eprintln!("crabployd: backup run failed: {e}");
+                        retry_sooner(&state, &cfg);
+                    }
+                }
+            }
+            _ = state.backup_wake.notified() => {}
+        }
+    }
+}
+
+/// After a failure, pretend the last run was early enough that the next try is an hour away.
+fn retry_sooner(state: &State, cfg: &BackupConfig) {
+    let t = now_secs() + RETRY_AFTER_FAILURE - cfg.interval_hours as i64 * 3600;
+    let _ = state.store.meta_set(META_LAST_RUN, &t.to_string());
+}
+
+/// Check that the storage settings work: list, write, read back and delete a probe object.
+pub async fn probe(cfg: &BackupConfig) -> Result<(), String> {
+    let s3 = s3_for(cfg)?;
+    let key = format!("{}probe-{}", cfg.norm_prefix(), random_hex(4));
+    s3.list(&cfg.norm_prefix()).await?;
+    s3.put_bytes(&key, b"crabploy".to_vec()).await?;
+    let back = s3.get_bytes(&key, 1024).await?;
+    s3.delete(&key).await?;
+    if &back[..] != b"crabploy" {
+        return Err("the storage returned different bytes than were written".into());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// verify
+
+fn check_state_tar(r: &mut dyn Read) -> Result<String, String> {
+    let mut ar = tar::Archive::new(r);
+    let (mut db, mut count) = (false, 0);
+    for e in ar.entries().map_err(|e| e.to_string())? {
+        let mut e = e.map_err(|e| e.to_string())?;
+        count += 1;
+        let path = e.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        if path == "crabploy.db" {
+            let mut head = [0u8; 16];
+            e.read_exact(&mut head).map_err(|e| e.to_string())?;
+            if &head != b"SQLite format 3\0" {
+                return Err("crabploy.db is not an SQLite file".into());
+            }
+            db = true;
+        }
+        // read the rest so the whole stream is authenticated
+        std::io::copy(&mut e, &mut std::io::sink()).map_err(|e| e.to_string())?;
+    }
+    if !db {
+        return Err("the archive has no crabploy.db".into());
+    }
+    Ok(format!("{count} entries, database present"))
+}
+
+fn check_data_tar(r: &mut dyn Read, engine: &str) -> Result<String, String> {
+    let mut ar = tar::Archive::new(r);
+    let (mut count, mut bytes, mut magic_ok) = (0u64, 0u64, engine != "postgres");
+    for e in ar.entries().map_err(|e| e.to_string())? {
+        let mut e = e.map_err(|e| e.to_string())?;
+        count += 1;
+        if engine == "postgres" && !magic_ok {
+            let mut head = [0u8; 5];
+            e.read_exact(&mut head).map_err(|e| e.to_string())?;
+            if &head != b"PGDMP" {
+                return Err("the dump does not start with the pg_dump marker".into());
+            }
+            magic_ok = true;
+            bytes += 5;
+        }
+        bytes += std::io::copy(&mut e, &mut std::io::sink()).map_err(|e| e.to_string())?;
+    }
+    if count == 0 || !magic_ok {
+        return Err("the archive is empty".into());
+    }
+    Ok(format!("{count} entries, {bytes} bytes"))
+}
+
+/// Download one object and check that it decrypts completely and has the right shape.
+async fn verify_object(
+    s3: &S3,
+    tmp: &mut Tmp,
+    o: &BackupObject,
+    identity: &str,
+) -> VerifyItem {
+    let enc = tmp.file("verify.age");
+    let res = async {
+        s3.get_to_file(&o.key, &enc).await?;
+        let (e, id, kind, engine) = (enc.clone(), identity.to_owned(), o.kind.clone(), o.engine.clone());
+        blocking(move || {
+            let mut r = crypto::open_decrypted(&e, &id)?;
+            if kind == "state" {
+                check_state_tar(&mut r)
+            } else {
+                check_data_tar(&mut r, &engine)
+            }
+        })
+        .await
+    }
+    .await;
+    let _ = std::fs::remove_file(&enc);
+    match res {
+        Ok(d) => VerifyItem {
+            key: o.key.clone(),
+            ok: true,
+            detail: d,
+        },
+        Err(e) => VerifyItem {
+            key: o.key.clone(),
+            ok: false,
+            detail: e,
+        },
+    }
+}
+
+/// Verify the newest backup of the server state and of each service's data.
+pub async fn run_verify(
+    state: &Arc<State>,
+    identity: &str,
+    progress: &Progress,
+) -> Result<BackupVerifyResponse, String> {
+    let cfg = load_config(&state.store).ok_or("backups are not set up yet")?;
+    let s3 = s3_for(&cfg)?;
+    let mut tmp = Tmp::new(state)?;
+    let objects = list_objects(&cfg, &s3).await?;
+    let mut newest: BTreeMap<String, BackupObject> = BTreeMap::new();
+    for o in objects {
+        newest.entry(format!("{}/{}", o.kind, o.app)).or_insert(o);
+    }
+    if newest.is_empty() {
+        return Err("there are no backups yet: run `crabploy backup now`".into());
+    }
+    let mut items = Vec::new();
+    for (_, o) in newest {
+        progress.say(format!("checking {}", o.key));
+        let it = verify_object(&s3, &mut tmp, &o, identity).await;
+        progress.say(format!(
+            "{}: {}",
+            if it.ok { "ok" } else { "FAILED" },
+            it.detail
+        ));
+        items.push(it);
+    }
+    Ok(BackupVerifyResponse {
+        ok: items.iter().all(|i| i.ok),
+        items,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// restore of one service
+
+fn newest_for<'a>(objects: &'a [BackupObject], app: &str) -> Option<&'a BackupObject> {
+    objects
+        .iter()
+        .filter(|o| o.kind == "data" && o.app == app)
+        .max_by_key(|o| (o.at, o.key.clone()))
+}
+
+async fn download_plain(
+    s3: &S3,
+    tmp: &mut Tmp,
+    key: &str,
+    identity: &str,
+) -> Result<PathBuf, String> {
+    let enc = tmp.file("restore.age");
+    let plain = tmp.file("restore.tar");
+    s3.get_to_file(key, &enc).await?;
+    let (e, p, id) = (enc.clone(), plain.clone(), identity.to_owned());
+    blocking(move || crypto::decrypt_file(&e, &p, &id).map(|_| ())).await?;
+    let _ = std::fs::remove_file(&enc);
+    Ok(plain)
+}
+
+/// Put one service's data back from `key`.
+async fn restore_service(
+    state: &Arc<State>,
+    row: &AppRow,
+    plain: &Path,
+) -> Result<String, String> {
+    let spec = &row.spec;
+    let b = spec.backup.as_ref().ok_or("no backup is configured for this service")?;
+    let dep = live_deploy(state, row)?;
+    match b.engine.as_str() {
+        "postgres" => {
+            let t = pg_target(spec, &dep.env);
+            let h = HelperSpec {
+                name: helper_name(),
+                image: dep.image.clone(),
+                env: pg_env(&t),
+                entrypoint: Some(vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!(
+                        "pg_restore --clean --if-exists --no-owner --no-privileges -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" -d \"$CRABPLOY_PGDB\" {DUMP_PATH}"
+                    ),
+                ]),
+                cmd: None,
+                binds: vec![],
+                network: network_name(&spec.group),
+            };
+            let st = state.clone();
+            let p = plain.to_path_buf();
+            with_helper(state, h, move |id| async move {
+                // the archive holds the dump file under its own name; it lands in /tmp
+                st.docker
+                    .put_archive_file(&id, "/tmp", &p)
+                    .await
+                    .map_err(docker_msg)?;
+                run_to_end(&st, &id, "pg_restore").await
+            })
+            .await?;
+            Ok(format!("restored database {} on {}", t.db, t.host))
+        }
+        "volume" => {
+            let vol = volume_for(spec, b.volume.as_deref())?;
+            // the service must not write while its files are replaced
+            let container = dep.container.clone();
+            let was_running = match &container {
+                Some(c) => state
+                    .docker
+                    .inspect(c, &network_name(&spec.group))
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|i| i.running),
+                None => false,
+            };
+            if was_running {
+                if let Some(c) = &container {
+                    let _ = state.docker.stop(c, 20).await;
+                }
+            }
+            let h = HelperSpec {
+                name: helper_name(),
+                image: dep.image.clone(),
+                env: BTreeMap::new(),
+                entrypoint: None,
+                cmd: None,
+                binds: vec![format!("{vol}:{VOLUME_MOUNT}")],
+                network: "none".into(),
+            };
+            let st = state.clone();
+            let p = plain.to_path_buf();
+            let res = with_helper(state, h, move |id| async move {
+                st.docker
+                    .put_archive_file(&id, "/", &p)
+                    .await
+                    .map_err(docker_msg)
+            })
+            .await;
+            if was_running {
+                if let Some(c) = &container {
+                    let _ = state.docker.start(c).await;
+                }
+            }
+            res?;
+            Ok(format!("restored volume {vol}"))
+        }
+        other => Err(format!("backup engine {other:?} is not supported")),
+    }
+}
+
+/// Redeploy a service from its stored live definition, unless its container already runs.
+async fn bring_up(state: &Arc<State>, row: &AppRow) -> Result<String, String> {
+    let dep = live_deploy(state, row)?;
+    if let Some(c) = &dep.container {
+        if state
+            .docker
+            .inspect(c, &network_name(&row.spec.group))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|i| i.running)
+        {
+            return Ok("already running".into());
+        }
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let input = DeployInput {
+        spec: dep.spec.clone(),
+        image_ref: dep.image.clone(),
+        env: dep.env.clone(),
+        registry: None,
+        pull: PullMode::IfMissing,
+    };
+    engine::run_deploy(state, input, &tx)
+        .await
+        .map(|_| "started".to_owned())
+        .map_err(|e| format!("{} ({})", e.message, e.code))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn restore_one(
+    state: &Arc<State>,
+    s3: &S3,
+    tmp: &mut Tmp,
+    objects: &[BackupObject],
+    identity: &str,
+    progress: &Progress,
+    app: &str,
+    key_override: Option<&str>,
+) -> Result<(String, String), String> {
+    let row = state
+        .store
+        .get_app(app)
+        .map_err(|e| e.to_string())?
+        .ok_or(format!("no app named {app}"))?;
+    if row.spec.backup.is_none() {
+        return Err(format!(
+            "{app} has no [backup] section, so there is nothing to restore"
+        ));
+    }
+    let key = match key_override {
+        Some(k) => k.to_owned(),
+        None => newest_for(objects, app)
+            .map(|o| o.key.clone())
+            .ok_or(format!("there is no backup of {app} yet"))?,
+    };
+    progress.say(format!("restoring {app} from {key}"));
+    let plain = download_plain(s3, tmp, &key, identity).await?;
+    let detail = restore_service(state, &row, &plain).await?;
+    let _ = std::fs::remove_file(&plain);
+    Ok((key, detail))
+}
+
+/// `crabploy restore`: one service, or the whole server (`all`).
+pub async fn run_restore(
+    state: &Arc<State>,
+    req: &crabploy_types::RestoreRequest,
+    progress: &Progress,
+) -> Result<RestoreResponse, String> {
+    let _guard = state.backup_lock.lock().await;
+    let cfg = load_config(&state.store).ok_or("backups are not set up yet")?;
+    let s3 = s3_for(&cfg)?;
+    let mut tmp = Tmp::new(state)?;
+    let objects = list_objects(&cfg, &s3).await?;
+    let mut items: Vec<RestoreItem> = Vec::new();
+
+    if req.all {
+        // 1. every service that has data comes up first (databases), still empty
+        let mut rows = state
+            .store
+            .list_apps()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|r| r.spec.preview.is_empty() && r.live_deploy.is_some())
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|r| (r.spec.backup.is_none(), r.spec.name.clone()));
+        let (with_data, without): (Vec<AppRow>, Vec<AppRow>) =
+            rows.into_iter().partition(|r| r.spec.backup.is_some());
+        for r in &with_data {
+            progress.say(format!("starting {}", r.spec.name));
+            if let Err(e) = bring_up(state, r).await {
+                items.push(RestoreItem {
+                    app: r.spec.name.clone(),
+                    key: String::new(),
+                    ok: false,
+                    detail: format!("could not start: {e}"),
+                });
+            }
+        }
+        // 2. their data goes back
+        for r in &with_data {
+            let name = r.spec.name.clone();
+            if items.iter().any(|i| i.app == name && !i.ok) {
+                continue;
+            }
+            match restore_one(state, &s3, &mut tmp, &objects, &req.identity, progress, &name, None).await {
+                Ok((key, detail)) => items.push(RestoreItem {
+                    app: name,
+                    key,
+                    ok: true,
+                    detail,
+                }),
+                Err(e) => items.push(RestoreItem {
+                    app: name,
+                    key: String::new(),
+                    ok: false,
+                    detail: e,
+                }),
+            }
+        }
+        // 3. then everything else; a service whose dependency was not ready gets one more try
+        let mut retry = Vec::new();
+        for r in &without {
+            progress.say(format!("starting {}", r.spec.name));
+            match bring_up(state, r).await {
+                Ok(d) => items.push(RestoreItem {
+                    app: r.spec.name.clone(),
+                    key: String::new(),
+                    ok: true,
+                    detail: d,
+                }),
+                Err(_) => retry.push(r.clone()),
+            }
+        }
+        for r in retry {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let (ok, detail) = match bring_up(state, &r).await {
+                Ok(d) => (true, d),
+                Err(e) => (
+                    false,
+                    format!(
+                        "could not start: {e}. Images from a private registry need `crabploy deploy` from your machine, which supplies the registry login."
+                    ),
+                ),
+            };
+            items.push(RestoreItem {
+                app: r.spec.name.clone(),
+                key: String::new(),
+                ok,
+                detail,
+            });
+        }
+    } else {
+        let app = req
+            .app
+            .clone()
+            .ok_or("name the app to restore, or use --all")?;
+        match restore_one(state, &s3, &mut tmp, &objects, &req.identity, progress, &app, req.key.as_deref()).await {
+            Ok((key, detail)) => items.push(RestoreItem {
+                app,
+                key,
+                ok: true,
+                detail,
+            }),
+            Err(e) => items.push(RestoreItem {
+                app,
+                key: String::new(),
+                ok: false,
+                detail: e,
+            }),
+        }
+    }
+    Ok(RestoreResponse {
+        ok: items.iter().all(|i| i.ok),
+        items,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// rebuilding a fresh server (`crabployd restore`, offline)
+
+/// Prefixes under which state backups exist in `keys`, newest first within each.
+pub fn state_prefixes(keys: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for k in keys {
+        if let Some(i) = k.rfind("state/") {
+            let rest = &k[i + 6..];
+            if rest.ends_with(".tar.age") && !rest.contains('/') {
+                let p = k[..i].to_owned();
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Unpack a decrypted state archive into `data_dir`. An existing database and certificates are
+/// moved aside, not deleted. `server.toml` inside the archive is saved next to the data as
+/// `restored-server.toml` for reference: the new server keeps its own config.
+pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| format!("{}: {e}", data_dir.display()))?;
+    let mut notes = Vec::new();
+    let aside = data_dir.join(format!("before-restore-{}", backup_stamp(now_secs())));
+    for name in ["crabploy.db", "crabploy.db-wal", "crabploy.db-shm", "certs", "acme"] {
+        let p = data_dir.join(name);
+        if p.exists() {
+            std::fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
+            std::fs::rename(&p, aside.join(name)).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
+    if aside.exists() {
+        notes.push(format!(
+            "the previous state of this server was moved to {}",
+            aside.display()
+        ));
+    }
+    let f = std::fs::File::open(plain_tar).map_err(|e| e.to_string())?;
+    let mut ar = tar::Archive::new(f);
+    for e in ar.entries().map_err(|e| e.to_string())? {
+        let mut e = e.map_err(|e| e.to_string())?;
+        let path = e.path().map_err(|e| e.to_string())?.into_owned();
+        if path == Path::new("server.toml") {
+            e.unpack(data_dir.join("restored-server.toml"))
+                .map_err(|e| e.to_string())?;
+            continue;
+        }
+        // unpack_in refuses paths that would leave data_dir
+        let ok = e.unpack_in(data_dir).map_err(|e| e.to_string())?;
+        if !ok {
+            return Err(format!("the archive has an unsafe path: {}", path.display()));
+        }
+    }
+    let db = data_dir.join("crabploy.db");
+    if !db.exists() {
+        return Err("the archive did not contain a database".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
+    }
+    // the database must open and pass its own check
+    let store = Store::open(&db).map_err(|e| format!("the restored database does not open: {e}"))?;
+    store
+        .integrity_check()
+        .map_err(|e| format!("the restored database is damaged: {e}"))?;
+    notes.push(format!("restored {}", db.display()));
+    Ok(notes)
+}
+
+pub struct FreshRestore {
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    pub prefix: Option<String>,
+    pub access_key: String,
+    pub secret_key: String,
+    pub path_style: bool,
+    pub identity_text: String,
+    pub key: Option<String>,
+    pub data_dir: PathBuf,
+}
+
+/// `crabployd restore`: fetch a state backup, decrypt it and unpack it into the data directory.
+pub async fn restore_fresh(r: FreshRestore) -> Result<Vec<String>, String> {
+    // credentials and recipients are placeholders here: only reading is needed
+    let cfg = BackupConfig {
+        endpoint: r.endpoint.clone(),
+        region: r.region.clone(),
+        bucket: r.bucket.clone(),
+        prefix: r.prefix.clone().unwrap_or_default(),
+        access_key: r.access_key.clone(),
+        secret_key: r.secret_key.clone(),
+        recipients: vec![],
+        path_style: r.path_style,
+        interval_hours: 24,
+        keep_daily: 7,
+        keep_weekly: 4,
+    };
+    let s3 = s3_for(&cfg)?;
+    let mut notes = Vec::new();
+    let all = s3.list("").await?;
+    let keys: Vec<String> = all.iter().map(|(k, _)| k.clone()).collect();
+    let (prefix, key) = match (&r.key, &r.prefix) {
+        (Some(k), _) => (String::new(), k.clone()),
+        (None, Some(p)) => {
+            let p = if p.is_empty() || p.ends_with('/') { p.clone() } else { format!("{p}/") };
+            let best = all
+                .iter()
+                .filter_map(|(k, size)| parse_backup_key(&p, k, *size))
+                .filter(|o| o.kind == "state")
+                .max_by_key(|o| (o.at, o.key.clone()))
+                .ok_or_else(|| format!("no state backup under the prefix {p:?}"))?;
+            (p, best.key)
+        }
+        (None, None) => {
+            let prefixes = state_prefixes(&keys);
+            match prefixes.as_slice() {
+                [] => return Err("the bucket has no crabploy state backup".into()),
+                [p] => {
+                    let best = all
+                        .iter()
+                        .filter_map(|(k, size)| parse_backup_key(p, k, *size))
+                        .filter(|o| o.kind == "state")
+                        .max_by_key(|o| (o.at, o.key.clone()))
+                        .ok_or("no state backup found")?;
+                    (p.clone(), best.key)
+                }
+                many => {
+                    return Err(format!(
+                        "the bucket holds backups from several servers; pick one with --prefix: {}",
+                        many.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>().join(", ")
+                    ))
+                }
+            }
+        }
+    };
+    let _ = prefix;
+    notes.push(format!("using {key}"));
+    std::fs::create_dir_all(&r.data_dir).map_err(|e| e.to_string())?;
+    let tmp_dir = r.data_dir.join("backup-tmp");
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    let enc = tmp_dir.join(format!("crabploy-bk-{}-fresh.age", random_hex(4)));
+    let plain = tmp_dir.join(format!("crabploy-bk-{}-fresh.tar", random_hex(4)));
+    let result = async {
+        s3.get_to_file(&key, &enc).await?;
+        let (e, p, id) = (enc.clone(), plain.clone(), r.identity_text.clone());
+        blocking(move || crypto::decrypt_file(&e, &p, &id).map(|_| ())).await?;
+        let (p, d) = (plain.clone(), r.data_dir.clone());
+        blocking(move || unpack_state(&p, &d)).await
+    }
+    .await;
+    let _ = std::fs::remove_file(&enc);
+    let _ = std::fs::remove_file(&plain);
+    let _ = std::fs::remove_dir(&tmp_dir);
+    notes.extend(result?);
+    Ok(notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefixes_are_found_from_state_keys() {
+        let keys = vec![
+            "crabploy/a/state/20261218T030000Z.tar.age".to_owned(),
+            "crabploy/a/data/shop/20261218T030000Z.postgres.tar.age".to_owned(),
+            "crabploy/b/state/20261218T030000Z.tar.age".to_owned(),
+            "crabploy/a/state/20261217T030000Z.tar.age".to_owned(),
+            "state/20261218T030000Z.tar.age".to_owned(),
+        ];
+        assert_eq!(
+            state_prefixes(&keys),
+            vec!["crabploy/a/", "crabploy/b/", ""]
+        );
+    }
+
+    #[test]
+    fn next_due_is_an_interval_after_the_last_run() {
+        let cfg: BackupConfig = serde_json::from_str(
+            r#"{"endpoint":"http://x:9000","bucket":"b","access_key":"a","secret_key":"s","recipients":["age1x"]}"#,
+        )
+        .unwrap();
+        assert_eq!(next_due(&cfg, Some(1000), 5000), 1000 + 24 * 3600);
+        assert_eq!(next_due(&cfg, None, 5000), 5060);
+    }
+}
