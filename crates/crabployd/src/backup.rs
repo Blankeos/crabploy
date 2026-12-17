@@ -231,6 +231,21 @@ fn pg_target(spec: &AppSpec, env: &BTreeMap<String, String>) -> PgTarget {
     }
 }
 
+fn pg_check(t: &PgTarget) -> Result<(), String> {
+    for (what, v) in [("database", &t.db), ("user", &t.user), ("host", &t.host)] {
+        let ok = !v.is_empty()
+            && v.len() <= 63
+            && v.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if !ok {
+            return Err(format!(
+                "the {what} name {v:?} is not safe to pass to pg_dump: use letters, digits, - _ . (set it in [backup])"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn pg_env(t: &PgTarget) -> BTreeMap<String, String> {
     BTreeMap::from([
         ("PGPASSWORD".to_owned(), t.password.clone()),
@@ -288,6 +303,7 @@ async fn dump_service(
     match b.engine.as_str() {
         "postgres" => {
             let t = pg_target(spec, &dep.env);
+            pg_check(&t)?;
             let h = HelperSpec {
                 name: helper_name(),
                 image: dep.image.clone(),
@@ -770,6 +786,7 @@ async fn restore_service(
     match b.engine.as_str() {
         "postgres" => {
             let t = pg_target(spec, &dep.env);
+            pg_check(&t)?;
             let h = HelperSpec {
                 name: helper_name(),
                 image: dep.image.clone(),
@@ -777,8 +794,15 @@ async fn restore_service(
                 entrypoint: Some(vec![
                     "sh".into(),
                     "-c".into(),
+                    // check the dump first, so a bad file never costs the database; then replace
+                    // the database: end its sessions, drop it, create it again, load the dump
                     format!(
-                        "pg_restore --clean --if-exists --no-owner --no-privileges -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" -d \"$CRABPLOY_PGDB\" {DUMP_PATH}"
+                        "set -e; pg_restore --list {DUMP_PATH} > /dev/null; \
+                         psql -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" -d postgres -v ON_ERROR_STOP=1 -qAt \
+                           -c \"select pg_terminate_backend(pid) from pg_stat_activity where datname = '$CRABPLOY_PGDB' and pid <> pg_backend_pid()\" > /dev/null; \
+                         dropdb --if-exists -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" \"$CRABPLOY_PGDB\"; \
+                         createdb -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" -O \"$CRABPLOY_PGUSER\" \"$CRABPLOY_PGDB\"; \
+                         pg_restore --no-owner --no-privileges -h \"$CRABPLOY_PGHOST\" -U \"$CRABPLOY_PGUSER\" -d \"$CRABPLOY_PGDB\" {DUMP_PATH}"
                     ),
                 ]),
                 cmd: None,
