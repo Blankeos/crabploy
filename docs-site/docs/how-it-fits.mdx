@@ -29,7 +29,7 @@ One small binary with no server code in it. It reads `crabploy.toml`, talks to t
 
 ## 🧱 Several servers
 
-Each server runs its own independent daemon. The CLI can be logged in to any number of them, remembers each as a profile, and `--server`, `--profile`, `CRABPLOY_SERVER` or `server =` in the file chooses one (see [Commands](/commands)). There is no cluster, no shared state and no cross-server overview yet: that is planned for after milestone 1.
+Each server runs its own independent daemon. The CLI can be logged in to any number of them, remembers each as a profile, and `--server`, `--profile`, `CRABPLOY_SERVER` or `server =` in the file chooses one (see [Commands](/commands)). There is no cluster, no shared state and no cross-server overview yet. See [One CLI, many servers](/servers). Several machines under one login (nodes) are coming soon, and what happens when a machine is lost is on [Failover philosophy](/failover).
 
 ## 🔌 Proxy
 

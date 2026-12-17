@@ -11,6 +11,9 @@
 - If you have more machines, each is a **node**: it also runs `crabployd`, **joins** the primary once, and then you deploy an app *to* a chosen node from the same login.
 - Each node serves its own apps with its own proxy and its own certificates. The primary never carries app traffic.
 - No clustering, no scheduler, no automatic failover. You choose the node.
+- **Failover stance (section 11):** recover fast instead of failing over. If the primary is down, apps keep serving and only deploys and logins pause. A lost node or primary is replaced from backups, and the replacement is made quick and rehearsed.
+- **"One CLI, many servers" already works today** through profiles. Nodes are a different, later feature.
+- **Replicas and load balancing (section 12) are a third, separate idea.** Proposed staging: replicas on one machine first, then stateless replicas across nodes with DNS or an external load balancer. Nothing is built.
 
 ## Context
 
@@ -135,6 +138,123 @@ Footprint (0020):
 
 **Recommendation:** ship **A** as the real multi-machine story first (it is already how milestone 1 works with profiles). If shared accounts and one-login deploys to several machines become necessary, build **C**. Do not build B.
 
+### 11. 🧯 Failover and recovery: feasibility (added 2026-12-18)
+
+Two separate features are easy to mix up under "multiple machines":
+
+1. **One CLI, many servers.** Available today. `crabploy login` saves a profile per server (0018) and any command can target any of them. Each server is independent. No new design is needed.
+2. **Nodes** (sections 1 to 10 of this ADR): several machines under one primary, with a policy for what happens when a machine or the primary is lost. Not built.
+
+Section 6 already states the shape of a failure. This section tests how far that can be pushed, in two directions: **Path 1**, automatic failover like a cluster scheduler, and **Path 2**, fast recovery with a rehearsed rebuild (0007). The labels A, B and C in section 10 are about how a primary talks to nodes and are unrelated to these paths.
+
+#### 11.1 Control plane and data plane
+
+| | Control plane (the primary) | Data plane (each node, or a single server) |
+|---|---|---|
+| Does | Accounts, login, app definitions, deploy history, audit log, deploy orders | Proxy, certificates, running containers, volumes |
+| If it is down | Logins and deploys pause. Nothing else changes. | Only the apps on that machine are down. |
+| State | The SQLite store, backed up off-server (0026) | The containers and volumes of its own apps, backed up per app (0026) |
+
+The split is what makes the primary's failure survivable without any failover machinery: a dead primary stops *management*, not *traffic*. The proxy of every machine keeps serving its last known configuration, and each machine renews its own certificates (section 5). The remaining risk is that nobody can deploy or log in until the primary is restored.
+
+#### 11.2 Path 1: automatic failover (cluster-style)
+
+What it needs, piece by piece:
+
+| Piece | What it takes | Cost |
+|---|---|---|
+| A standby copy of the primary's state | Continuous replication of the SQLite store to a second machine (a Litestream-style stream) or a backup every few minutes. Data loss window is the replication lag. | Medium. Extra network, an extra always-on process or a shorter timer, and a second machine that must stay patched. |
+| **Manual** promotion of the standby | An admin runs one command on the standby, then repoints DNS or the CLI profile. | Cheap once the copy exists. |
+| **Automatic** promotion | The machines must agree on exactly one primary. That needs a quorum of three voters or an external witness. With two machines, a network split makes both believe they are primary (split-brain): two sets of accounts, two ACME accounts, diverging deploy history. | Hard. This is the leader election and consensus that 0002 and section 7 rule out, and it adds constant heartbeat traffic and RAM against 0020. |
+| Moving an app from a dead node to another node | Reliable failure detection (a slow network looks like a dead node), a decision about who restarts the app (so it never runs twice), images and secrets available on the target, and the app's data. | Stateless apps: medium. **Stateful apps: hard.** Data needs replication (per database engine, each with its own rules) or shared storage, and a crash-consistent copy is not a failover. |
+| Sending visitors to the new machine | Low-TTL DNS updated through a provider API, or an external load balancer. The new node also needs certificates for the moved domains (HTTP-01 only works after DNS points at it, or a shared certificate store, or DNS-01). | Medium, and provider-specific. |
+
+Verdict: feasible as a large, separate project. It would turn a tool with a few megabytes of idle memory into a small cluster manager and move the hard part (stateful data) onto Crabploy. **A primary that can be extended onto another machine** has three levels: a cold standby rebuilt from backups (Path 2), a warm standby promoted by hand, and an automatically elected primary. Only the first two fit the product principle (0017). The third is not planned.
+
+#### 11.3 Path 2: recover fast instead of failing over
+
+The stated philosophy: a replaceable server, a rehearsed rebuild, and no promise of zero downtime. The same stance as 0007 and as Kamal's: stateless apps are the easy case, data persistence is the hard part and gets explicit backup and restore.
+
+What exists today (0026):
+- Encrypted off-server snapshots of the server state and of the data of each service, on a timer.
+- `crabployd restore` and `crabploy restore --all` rebuild a fresh server, and `crabploy backup verify` checks that the newest backup decrypts.
+- Measured once, locally: deleting a server with six apps and restoring onto a new empty one took **56 seconds**, data included. This used a local test environment, a local object store, and images already present. It is a floor for the mechanics, not a promise for a real VPS and a real network.
+
+What the node model adds or needs (all cheap compared with Path 1):
+- **A stable primary address.** The primary is addressed by a DNS name you control with a low TTL, so a rebuilt primary on a new machine is reached by the same name. Nodes reconnect with their existing keys because the node registry (names and public keys) is inside the restored snapshot.
+- **`crabploy nodes replace <old-node> <new-node>`.** The primary already holds every app definition, so a replacement node can be given the old node's apps in one command. App data comes back from the per-app backups (0026). This is "spin up the next one" for a node.
+- **`crabploy recover`** (a guided command, not an automatic one). It walks through the runbook: install on the new machine, restore the state, repoint the profile or DNS, confirm the nodes reconnect, restore the data of each app. It prints each step so the runbook and the tool cannot drift apart.
+- **A restore drill.** A documented command or scheduled CI job that restores the newest backup onto a throwaway machine and checks that the apps answer. An untested backup is not a backup.
+
+What a user feels:
+- **A node dies:** its apps are down until the node is replaced. Apps on other nodes are unaffected.
+- **The primary dies:** every app keeps serving. Nobody can deploy or log in until the primary is restored. This is the accepted trade-off of section 6.
+
+#### 11.4 Recommendation
+
+- Adopt **Path 2 as the stated philosophy** and the default for v1 and v1.x. Document it as a philosophy section in the user docs (done: the "Failover philosophy" page).
+- Leave **Path 1 out of scope.** No consensus, no automatic promotion, no scheduler moving apps between machines.
+- Keep one small, later option open, **only if real use shows the need**: a warm standby primary with manual promotion (state replicated, one command to promote). It stays a human decision, so split-brain cannot happen by itself.
+- Build order if nodes are accepted: join and deploy-to-node first, then `nodes replace`, then `recover`, then the restore drill. Each step is useful without the next.
+
+| Piece | Cost |
+|---|---|
+| Control/data plane split, apps keep serving while the primary is down | ✅ Already the design (section 6) |
+| Encrypted backups, restore, verify | ✅ Built and tested locally (0026) |
+| Stable primary DNS name, node registry in the snapshot | 🟢 Cheap |
+| `nodes replace`, `recover`, restore drill | 🟢 Cheap to 🟡 medium |
+| Warm standby with manual promotion | 🟡 Medium (replication stream, promotion command) |
+| Automatic leader election, automatic promotion | 🔴 Hard, not planned |
+| Moving apps off a dead node automatically | 🔴 Hard, not planned |
+| Replicated data volumes for stateful apps | 🔴 Hard, not planned |
+
+### 12. ⚖️ Horizontal scaling and load balancing (added 2026-12-18)
+
+A third idea sits next to "one CLI, many servers" and "nodes": **run several copies (replicas) of one app and spread traffic across them.** It is separate from failover. Replicas answer "one copy is not enough"; failover (section 11) answers "the machine is gone". Nothing in this section is built.
+
+#### 12.1 What exists today
+
+Checked in the code (`crates/crabploy-proxy/src/router.rs`):
+- Each route of an app points at **exactly one backend** (`RouteEntry.target`). There is no list of backends per route and no balancing policy.
+- The proxy already has the parts a balancer needs for one backend: a connection per request, an in-flight request counter per backend, and graceful **draining** during a swap.
+- Health is checked **when deploying** (the new backend must be healthy before traffic moves, and a failing version is refused). There is no continuous health check that removes a backend that fails later.
+- `crabploy.toml` has no `replicas` key.
+
+#### 12.2 Layer 1: replicas on one machine
+
+Proposed: a `replicas = N` key per service in `crabploy.toml` (default 1, so nothing changes for anyone).
+
+| Piece | What it takes | Cost |
+|---|---|---|
+| Start N containers of one service | The engine already starts and names containers for a swap. N copies means N names and N published addresses. | 🟢 Cheap |
+| Spread requests across them | Give a route a list of backends. Round-robin or fewest in-flight requests (the in-flight counter already exists). | 🟢 Cheap |
+| Rolling deploys one replica at a time | Start the new copy, wait for health, add it, drain one old copy, repeat. This makes updates smoother and keeps capacity during a deploy. | 🟡 Medium (the swap code assumes one old and one new backend) |
+| Remove a failing replica | A periodic health probe per backend and passive failure detection (a few failed connections takes it out for a short time). | 🟡 Medium |
+| Sticky sessions | A cookie or client-address rule that sends a visitor to the same replica. Many apps do not need it. | 🟡 Optional, later |
+| Stateful services | Replicas of a database or of a service sharing one volume are **not** safe by default (two writers). Allowed only for services that declare they are stateless. A service with a volume or a `[backup]` section refuses `replicas > 1` unless told otherwise. | 🟢 A guard, not a feature |
+
+Honest value: one machine gives **throughput across CPU cores and smoother rolling updates**, not protection from the machine dying.
+
+#### 12.3 Layer 2: replicas across several nodes
+
+Requires nodes (sections 1 to 10), with the one-node-per-app rule (open question 3) relaxed to allow the same stateless app on several nodes.
+
+| Piece | What it takes | Cost |
+|---|---|---|
+| Choose where the copies run | `replicas` plus a node list for the app, with the primary recording which node runs which copy. | 🟡 Medium |
+| Send visitors to the right node | Options: (a) **several DNS A records** (round-robin DNS: free, no extra component, but clients cache records and a dead node keeps receiving traffic until the record is removed); (b) an **external load balancer** such as Cloudflare's, which health-checks nodes and terminates TLS for you; (c) the **primary forwarding** to node addresses, which puts the primary in the request path and makes it a single point of failure for traffic, against the design in section 5. | (a) 🟢 cheap, weak; (b) 🟡 medium, provider-specific; (c) 🔴 against the design |
+| Remove a dead node from rotation | The primary sees a node stop reporting and edits DNS through a provider API, or the external load balancer does it. | 🟡 Medium, provider-specific |
+| **TLS certificates on several nodes** | HTTP-01 validation reaches only one node when several share a name. Either each node obtains its own certificate (works when DNS answers with every node and the validation request lands on a node that holds the token, which needs care), the primary obtains one and distributes it, or DNS-01 is used so that no node needs to be reachable. | 🔴 Hard, and needs its own decision |
+| **Sessions and state** | Stateless apps work. Sessions held in one replica's memory, uploads written to a local disk and databases on one node do not, unless the app keeps them in a shared place. Crabploy cannot fix this for the app. | 🔴 Hard, and the app's responsibility |
+
+#### 12.4 Recommendation: stage it
+
+1. **Replicas on one machine first** (`replicas = N`, round-robin or fewest in-flight, rolling replacement, a guard for stateful services). Cheap, useful alone, and it reuses the proxy that exists.
+2. **Then nodes with stateless replicas**, with traffic sent by **DNS records or an external load balancer** that the user chooses. Crabploy does not put the primary in the request path.
+3. **Anything smarter only if real use needs it:** a built-in balancer across nodes, shared certificate storage, sticky sessions, autoscaling. None of it is planned.
+
+Open decisions: whether `replicas` ships before nodes (recommended), the default balancing policy (round-robin or fewest in-flight), how a service declares that it is stateless, and how certificates work across nodes (decide when layer 2 is accepted).
+
 ## Consequences
 
 - ➕ One login and one audit log for several machines.
@@ -150,4 +270,10 @@ Footprint (0020):
 2. Is shipping **A first** (independent servers, read-only overview) acceptable, with **C** only when you need one login across machines?
 3. Should an app be allowed to run on **several nodes at once** (the same app on node A and node B), or is one node per app a hard rule for now? The proposal assumes one node per app.
 4. Should a node's apps remain **manageable directly** (CLI to the node) when the primary is down, as an emergency path, or is "restore the primary first" enough?
-5. When a primary is rebuilt from backup at a **new address**, is re-joining nodes by hand acceptable, or should nodes find the new primary through a stable DNS name you control?
+5. When a primary is rebuilt from backup at a **new address**, is re-joining nodes by hand acceptable, or should nodes find the new primary through a stable DNS name you control? Section 11.3 recommends the DNS name.
+6. Is **Path 2 (recover fast, section 11)** accepted as the stated failover philosophy, with automatic failover (Path 1) out of scope for v1 and v1.x?
+7. If nodes are built, should `crabploy nodes replace` and `crabploy recover` (section 11.3) be part of the **first** nodes release, or can they follow it?
+8. Is a **warm standby primary with manual promotion** worth keeping as a "later, only if needed" option, or should it be ruled out now?
+9. Should `replicas = N` on one machine ship **before** nodes (recommended, section 12.4)?
+10. Default balancing policy for replicas: round-robin, or fewest in-flight requests?
+11. How does a service declare that it is **stateless** and safe to replicate, and should a service with a volume or a `[backup]` section refuse `replicas > 1` by default?

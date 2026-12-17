@@ -1,0 +1,92 @@
+---
+title: Failover philosophy
+description: Crabploy recovers fast instead of failing over automatically. What that means when a server dies.
+---
+
+**Keep it simple: make a server quick to replace, instead of making it impossible to break.**
+
+Crabploy does not run a cluster. It has no leader election, no scheduler that moves apps between machines, and no automatic failover. A lost server is replaced from an encrypted backup, and that replacement is meant to be fast and rehearsed. This is the same stance Kamal takes: stateless apps are the easy case, and the hard part is the data, which gets an explicit backup and restore.
+
+## 🧭 Why not automatic failover?
+
+- 🪶 **It costs memory and attention.** Automatic failover means machines that watch each other all day, agree on who is in charge, and decide when to move an app. That turns a few-megabytes tool into a small cluster manager.
+- 🧨 **It can do harm.** A slow network looks like a dead machine. If two machines both think they are in charge, or an app starts twice, you can lose data instead of saving it.
+- 🗄️ **Data is the hard part.** An app can restart anywhere in seconds. Its database cannot, unless the data is copied continuously, and every database does that differently.
+- ✅ **A rehearsed rebuild is something you can test.** You can delete a server and watch it come back.
+
+## 💥 What happens when something dies
+
+```text
+┌──────────────────────────┐
+│ primary                  │
+│ logins · apps · deploys  │
+└─────┬──────────────┬─────┘
+      │              │
+┌─────▼─────┐  ┌─────▼─────┐
+│  node A   │  │  node B   │
+│ own proxy │  │ own proxy │
+│ your apps │  │ your apps │
+└───────────┘  └───────────┘
+```
+
+- 🖥️ **A server with no nodes** (the usual setup) goes down: everything on it is down. **You:** rebuild it from the backup on a new VPS.
+- 👑 **The primary** goes down (with nodes): every app on every node keeps serving. Logins and deploys pause until it is restored. **You:** rebuild the primary from the backup.
+- 📦 **A node** goes down (with nodes): the primary and the other nodes keep working, and only the apps on that node are down. **You:** replace the node and redeploy its apps.
+
+Traffic never goes through the primary. Each machine has its own proxy and its own certificates, so a dead primary stops **management**, not **visitors**.
+
+> [!NOTE]
+> Nodes are **coming soon** and are only proposed so far (ADR 0025). Today every server stands alone, so the first case is the one that applies. The ideas below describe how recovery is meant to work with nodes too.
+
+## ⏱️ How fast can you spin up the next one?
+
+The mechanics exist today and are tested in Linux:
+
+- Encrypted backups of the server's state and of your databases, on a timer.
+- `crabployd restore` and `crabploy restore --all` rebuild a fresh server from the bucket.
+- `crabploy backup verify` checks that the newest backup can be decrypted.
+
+In one local test, a server with **six apps** was deleted and restored onto a brand new empty one in **56 seconds**, including the data typed into a database. That was a test on one machine, with a local bucket and the images already downloaded. A real server, a real network and real image downloads will take longer, and no time is promised. The real number is one of the things the first VPS run will measure.
+
+## 🧰 The recovery runbook
+
+When a server is gone:
+
+1. **Order** a new VPS (a fresh Debian or Ubuntu is enough) and point the server's name at it.
+2. **Install** Crabploy on it with the usual one-line installer.
+3. **Restore** the server state from the bucket with `crabployd restore`, using your backup identity file.
+4. **Bring the apps back** with `crabploy restore --all`, which starts the databases, puts their data back and starts everything else.
+5. **Check** with `crabploy status` and open one app.
+
+The full commands are on [Backups and recovery](/recovery).
+
+## 🧪 Rehearse it
+
+A backup you have never restored is a hope. Once in a while, restore the newest backup onto a throwaway VPS and open an app. `crabploy backup verify` is the quick check (the backup decrypts); a restore is the real one.
+
+## 🚫 What Crabploy deliberately does not do
+
+- Move an app to another machine by itself.
+- Elect a new primary when the first one disappears.
+- Keep database volumes in step across machines.
+- Promise zero downtime when a whole machine is lost.
+
+Updating an app **does** have zero downtime on a healthy server: the new version must pass its health check before visitors are switched, and a failing version is refused. That is a different problem from losing the machine.
+
+## 🔭 Where this is headed
+
+Three ideas about more than one machine are easy to mix up. Only the first exists today:
+
+| Idea | Status |
+| --- | --- |
+| One CLI, many servers | ✅ Today |
+| Replicas, load balancing | 🟡 Planned |
+| Nodes | 🟡 Coming soon |
+| Failover | 🧯 Recover fast |
+
+- **One CLI, many servers** ([read more](/servers)): log in once per server, pick one per command.
+- **Replicas** help with traffic and smoother updates. They do not protect you from a lost machine, and an app that keeps data on its own disk or in memory cannot simply be copied. Across machines, visitors would be sent to each one by DNS records or an outside load balancer that you choose.
+- **Nodes**: recovery stays fast and manual: a stable address for the primary, a command to replace a node, and a guided `crabploy recover`.
+- **Maybe later, only if real use needs it:** a standby copy of the primary that you promote **by hand**. Never an election that happens by itself.
+
+The reasoning, the costs of each piece, and the open questions are in ADR 0025.

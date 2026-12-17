@@ -21,6 +21,7 @@
         { "label": "Quickstart", "path": "/quickstart", "icon": "terminal" },
         { "label": "Install", "path": "/install", "icon": "package" },
         { "label": "How it fits together", "path": "/how-it-fits", "icon": "folder" },
+        { "label": "Failover philosophy", "path": "/failover", "icon": "hash" },
         { "label": "Crabploy vs the rest", "path": "/compare", "icon": "file" }
       ]
     },
@@ -34,6 +35,7 @@
         { "label": "Commands", "path": "/commands", "icon": "code" },
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },
         { "label": "Login and API keys", "path": "/access", "icon": "settings" },
+        { "label": "One CLI, many servers", "path": "/servers", "icon": "terminal" },
         { "label": "Preview deployments", "path": "/previews", "icon": "rocket" },
         { "label": "GitHub Actions", "path": "/github-actions", "icon": "code" },
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },

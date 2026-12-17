@@ -1,0 +1,47 @@
+---
+title: One CLI, many servers
+description: Log in to as many Crabploy servers as you like and pick one per command.
+---
+
+This works today. Each server runs its own independent `crabployd`, and one `crabploy` on your laptop (or in CI) can talk to all of them.
+
+```sh
+crabploy login deploy.example.com              # saves a profile for this server
+crabploy login staging.example.com --name stg  # a second server, with a short name
+crabploy profiles                              # list them: name, host, user, role, current
+crabploy use stg                               # make stg the current server
+crabploy deploy --profile deploy.example.com   # target one server for a single command
+```
+
+## 🔀 Which server a command uses
+
+The first rule that matches wins:
+
+1. `--server <host>` or `--profile <name>` on the command
+2. `CRABPLOY_SERVER` or `CRABPLOY_PROFILE` in the environment (for CI and agents)
+3. `server = "..."` in the app's `crabploy.toml`
+4. The current profile (the last one you logged in to, or switched to with `use`)
+
+If the file names a server you are not logged in to, the command stops before sending anything and prints the `crabploy login` to run.
+
+## 🧩 What each server keeps to itself
+
+Every server has its own accounts, API keys, apps, certificates and backups. Logging in to two servers does not connect them: there is no shared state and no cross-server overview yet.
+
+Your saved logins hold no secrets. Tokens go in the macOS keychain, or in a file only you can read.
+
+## 🧱 Three different ideas about more than one machine
+
+| Idea | Status |
+| --- | --- |
+| One CLI, many servers | ✅ Today |
+| Replicas, load balancing | 🟡 Planned |
+| Nodes | 🟡 Coming soon |
+
+- **One CLI, many servers** is this page. Accounts are separate on each server, and if a machine dies you rebuild it from its backup.
+- **Replicas** are proposed as a `replicas = N` setting, first on a single machine (the proxy would share requests between copies and update them one at a time). Across several machines it needs nodes, and it is for apps that keep no data of their own. Nothing is built yet.
+- **Nodes** add machines under one login. Accounts are shared through the primary. Proposed, not built.
+
+Losing a machine is a separate question: Crabploy recovers fast instead of failing over automatically.
+
+See [Failover philosophy](/failover) for what happens when a machine is lost.
