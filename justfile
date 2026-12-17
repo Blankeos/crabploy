@@ -22,6 +22,14 @@ test-full:
 test-linux *args:
     scripts/test-in-linux.sh {{ args }}
 
+# Build the web dashboard (ui/) and copy it to crates/crabployd/ui-dist, which the daemon embeds. Commit the result.
+ui-build:
+    cd ui && bun install --frozen-lockfile && bun run lint:spacing && bun run build
+
+# The dashboard in Chromium and WebKit (iPhone) against a real daemon in the Linux test container.
+ui-e2e:
+    scripts/dashboard-e2e.sh
+
 # Build release artifacts with cargo-dist.
 dist-build *args:
     dist build {{ args }}

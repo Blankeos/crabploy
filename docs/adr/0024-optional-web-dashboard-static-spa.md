@@ -1,6 +1,6 @@
 # 0024. Optional web dashboard: a static client-side SPA on the existing API
 
-- Status: ✅ Accepted (2026-12-17)
+- Status: ✅ Accepted (2026-12-17). The four-screen cap and the stack are superseded by [ADR 0035](0035-web-dashboard-scope-stack-and-cost.md) (2026-12-18); the rest stands.
 - Date: 2026-12-17
 
 ## Context

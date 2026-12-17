@@ -38,6 +38,14 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 | Sign in with Google: a real Google OAuth client on a real domain | 🧑 not tried (needs your Google Cloud client and a server on your own domain) |
 | Server envs: a real VPS, a real secrets manager (1Password) with varlock inside the image, a real Next.js build with `NEXT_PUBLIC_` values | 🧑 not tried (varlock was stood in for by a script) |
 
+## 📱 Dashboard
+
+| | |
+| --- | --- |
+| [Dashboard](/dashboard) v1: sign in with an `HttpOnly` `SameSite=Strict` cookie that page scripts cannot read; the apps list with what needs you; a failed deploy that quotes the app's own output; live logs showing a line the app printed while watching; roll back, restart and destroy through the confirm sheets (type the name, Escape, focus back); a Developer offered no Destroy; no console errors or CSP violations | ✅ Chromium (desktop) and WebKit (iPhone emulation) against a real daemon in Linux Docker (`scripts/dashboard-e2e.sh`) |
+| Cross-site requests refused (another site's `Origin`, no `Origin`, `Sec-Fetch-Site: cross-site`, a planted sign-in); the CLI's bearer tokens unaffected; sign out ends the session; the files served with a strict CSP and the right caching; `ui = false` serves none; logs as NDJSON, redeploy, a failed deploy keeping its last 20 output lines | ✅ API tests (`tests/dashboard.rs`), the Docker parts in Linux |
+| The bottom sheets' feel on a real phone (drag, fling, the keyboard) | 🧑 not tried on a device |
+
 ## 🔖 Preview deployments
 
 | | |
@@ -92,4 +100,4 @@ The daemon with its proxy used about 2 MB resident when idle after one deploy, a
 
 ## ⏭️ After milestone 1
 
-An overview across servers, a read-only role, a browser login, an optional small web dashboard, and more backup engines (MySQL, ClickHouse).
+An overview across servers, a read-only role, the rest of the dashboard (Activity, People, Env, Previews, Server), and more backup engines (MySQL, ClickHouse).

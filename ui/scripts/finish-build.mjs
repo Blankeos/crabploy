@@ -50,6 +50,8 @@ if (gz > BUDGET_GZ) {
   process.exit(1);
 }
 
+// `--check` (CI) leaves ui-dist alone so scripts/check-dist.mjs can compare it with this build.
+if (process.argv.includes("--check")) process.exit(0);
 rmSync(target, { recursive: true, force: true });
 mkdirSync(target, { recursive: true });
 cpSync(dist, target, { recursive: true });

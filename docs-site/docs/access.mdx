@@ -67,7 +67,8 @@ Three roles: **Owner**, **Admin** and **Developer**. The full table, inviting pe
 | --- | --- | --- | --- |
 | deploy, rollback, status, logs, previews | ✅ | ✅ | ✅ |
 | destroy a real app | ✅ | ✅ | ❌ |
-| API keys, audit log, invite Developers | ✅ | ✅ | ❌ |
+| API keys, invite Developers | ✅ | ✅ | ❌ |
+| Read the audit log (Developers without IP addresses or key ids) | ✅ | ✅ | ✅ |
 | manage Admins, change roles, backups and restore | ✅ | ❌ | ❌ |
 
 Every write is recorded in an audit log: `crabploy audit --since 1h`. Secrets never appear in it.

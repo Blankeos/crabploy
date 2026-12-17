@@ -12,7 +12,7 @@ description: "Who can do what on a Crabploy server: Owner, Admin and Developer."
 
 - 👑 **Owner.** The first account, made on the server by the install wizard (or, for automated installs, with the one-time setup code). Everything an Admin can do, plus managing Admins, changing roles, backups and restores. There is always exactly one Owner, and the role moves only by a hand-over.
 - 🛠️ **Admin.** Runs the projects: deploys, edits and reads envs, manages API keys, invites Developers, reads the audit log.
-- 🚀 **Developer.** Ships code: deploy, redeploy, rollback, logs, previews. Sees env **names**, not values.
+- 🚀 **Developer.** Ships code: deploy, redeploy, rollback, logs, previews. Sees env **names**, not values, and reads the audit log without IP addresses or key ids.
 
 ## 🧾 What each role can do
 
@@ -23,7 +23,8 @@ description: "Who can do what on a Crabploy server: Owner, Admin and Developer."
 <div className="rm-row" role="row"><span role="rowheader">See env names</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">✅</span></div>
 <div className="rm-row" role="row"><span role="rowheader">Read or edit env values</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
 <div className="rm-row" role="row"><span role="rowheader">Destroy a real app</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
-<div className="rm-row" role="row"><span role="rowheader">API keys and audit log</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
+<div className="rm-row" role="row"><span role="rowheader">Read the audit log (Developers: without IP addresses or key ids)</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">✅</span></div>
+<div className="rm-row" role="row"><span role="rowheader">API keys</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
 <div className="rm-row" role="row"><span role="rowheader">Invite Developers</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">✅</span><span role="cell" aria-label="Developer">❌</span></div>
 <div className="rm-row" role="row"><span role="rowheader">Admins, roles, backups, server</span><span role="cell" aria-label="Owner">✅</span><span role="cell" aria-label="Admin">❌</span><span role="cell" aria-label="Developer">❌</span></div>
 </div>
