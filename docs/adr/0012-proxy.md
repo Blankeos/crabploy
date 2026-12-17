@@ -66,3 +66,12 @@ The proxy runs all day, so its RAM counts toward the footprint goal (idle at or 
 | Traefik | Go (MIT) | ❌ Too heavy for this job. |
 
 Licenses checked from GitHub's license API on 2026-12-17.
+
+## 🛡️ Hardening and ACME robustness (2026-12-18)
+
+- **HTTP/2** on the TLS listener (ALPN `h2` and `http/1.1`); backends are spoken to over HTTP/1.1.
+- **Limits:** a connection cap (extra connections are refused, not queued), a header read timeout, maximum header size and count, and a backend response timeout (504). Ambiguous request framing is refused; a request with both `Content-Length` and `Transfer-Encoding` is framed by `Transfer-Encoding` only. Tests: `crates/crabploy-proxy/tests/hardening.rs` (the limit and slow-client tests were mutation-checked: removing the rule makes them fail).
+- **Forwarded headers:** the proxy sets `X-Forwarded-*` itself and does not trust values supplied by the client at the edge.
+- **ACME:** failures back off exponentially from the configured base to a six hour cap; a rate limit never retries sooner than an hour; delays carry up to 10% per-host spread. Failures are classified (rate limited, invalid contact, unreachable, other) and carry a one-line hint. A refused contact address falls back to an account without one. Per-host state is exposed through `Acme::board()`.
+- **Verified against Pebble** (`crates/crabploy-proxy/scripts/prove-acme.sh`): issue, renewal without a restart, no certificate for unknown names, redirect only once a certificate exists, and a restart that reuses the saved account.
+- **Not verified:** a real Let's Encrypt order (see `docs/spec/real-letsencrypt-order.md`).
