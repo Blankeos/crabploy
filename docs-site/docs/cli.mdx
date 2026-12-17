@@ -666,7 +666,7 @@ Encrypted off-server backups of the server state and of your databases (admin on
 crabploy backup [OPTIONS] <COMMAND>
 ```
 
-**Subcommands:** [`init`](#backup-init), [`now`](#backup-now), [`ls`](#backup-ls), [`verify`](#backup-verify)
+**Subcommands:** [`init`](#backup-init), [`now`](#backup-now), [`ls`](#backup-ls), [`verify`](#backup-verify), [`signer`](#backup-signer)
 
 ##### backup init
 
@@ -729,6 +729,18 @@ crabploy backup verify [OPTIONS] \
 **Options**
 
 - `-i, --identity <FILE>`: The identity file `crabploy backup init` wrote. Required.
+
+##### backup signer
+
+Show the key that signs this server's backups, or add it to your identity file, so restores accept only backups this server made.
+
+```sh
+crabploy backup signer [OPTIONS]
+```
+
+**Options**
+
+- `-i, --identity <FILE>`: Add the signer line to this identity file (it is kept as a comment; age ignores it).
 
 #### restore
 
