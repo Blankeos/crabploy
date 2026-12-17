@@ -154,6 +154,15 @@ if (!pw) {
   await browser.close()
 }
 
+// ---- 3. the slideshow, in WebKit with a phone's touch screen (an empty terminal while scrolling, autoplay that does not move on)
+{
+  const { spawnSync } = await import("node:child_process")
+  const here = new URL("./slideshow-test.mjs", import.meta.url).pathname
+  const r = spawnSync(process.execPath, [here, base + "/", "--quick"], { encoding: "utf8", env: process.env, timeout: 240000 })
+  process.stdout.write(r.stdout ?? "")
+  if (r.status !== 0) fail("the slideshow test failed" + (r.stderr ? ": " + r.stderr.trim().split("\n").slice(-3).join(" | ").slice(0, 300) : ""))
+}
+
 if (fails.length) {
   console.error(`\nSMOKE TEST FAILED (${fails.length}):`)
   for (const f of fails) console.error("  - " + f)

@@ -74,3 +74,9 @@ node docs-site/scripts/gen-templates.mjs --repo <crabploy-templates checkout> --
 ```
 
 See `DESIGN.md` for what the script reads and writes.
+
+## The slideshow test
+
+`node docs-site/scripts/slideshow-test.mjs [url] [--quick]` drives the landing page slideshow in WebKit with an iPhone's touch screen and in Chromium (`PLAYWRIGHT_DIR` points at a folder with `node_modules/playwright`). It checks that the idle terminal shows its prompt, that the terminal never goes empty while the page scrolls past it and resizes (the way a phone's address bar makes it resize), that autoplay moves on by itself and after a tap, and that the meter fills when the show moves on. `--quick` (WebKit, no meter) is what the smoke test after every deploy runs.
+
+A terminal that follows its newest line (the install wizard) rests on its newest *revealed* row, never on the end of its box: rows that are still to come already take room but are hidden, so the end of the box can be blank.

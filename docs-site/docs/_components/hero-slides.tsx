@@ -768,12 +768,26 @@ export function Slides() {
      * may scroll away. If the new lines outgrow the window, the end of the output is what gets cut off, never the command.
      * A slide that starts a fresh view (deploy, preview) keeps its output short enough to fit; this is the safety net.
      */
+    /**
+     * Where a following terminal rests: on its newest REVEALED row. The rows that are still to come already take room in the
+     * box (they are only hidden), so the end of the box is not the end of what is shown: scrolling to the end of the box
+     * (what a resize used to do, and the iPhone resizes the page whenever its address bar slides away while scrolling)
+     * left the terminal looking empty. With nothing revealed yet it rests at the top, on the empty prompt.
+     */
+    const followRest = (b: HTMLElement) => {
+      let last: HTMLElement | undefined
+      for (const r of b.querySelectorAll<HTMLElement>(".sl-row")) if (getComputedStyle(r).visibility !== "hidden") last = r
+      if (!last) return 0
+      const pad = parseFloat(getComputedStyle(b).paddingBottom) || 0
+      const bottom = last.getBoundingClientRect().bottom - b.getBoundingClientRect().top + b.scrollTop
+      return Math.max(0, Math.min(b.scrollHeight - b.clientHeight, bottom + pad - b.clientHeight))
+    }
     const fit = (s: HTMLElement) => {
       const b = s.querySelector<HTMLElement>("[data-fit]")
       if (!b) return
-      // A following session (the wizard) is a plain terminal: it rests on its end, the older lines (the command included) above.
+      // A following session (the wizard) is a plain terminal: it rests on its newest line, the older lines (the command included) above.
       if (b.hasAttribute("data-follow")) {
-        if (!scrollAnims.has(b)) b.scrollTop = b.scrollHeight
+        if (!scrollAnims.has(b)) b.scrollTop = followRest(b)
         markScrolled(b, b.scrollTop > 2)
         return
       }
@@ -824,14 +838,45 @@ export function Slides() {
       }
     }
 
+    // The meter: a thin line along the bottom of the window and a ring around the step's circle that fill while the show
+    // waits to move on (the rest after a finished step, or the wait that follows a tap). Both are CSS animations of the same
+    // length as the timer that moves the show on, started in the same moment; whenever the timer is dropped they go away.
+    for (const sl of slides)
+      if (sl.dataset.slide !== "done")
+        for (const f of sl.querySelectorAll<HTMLElement>(".sl-frame")) {
+          const m = document.createElement("i")
+          m.className = "sl-meter"
+          m.setAttribute("aria-hidden", "true")
+          f.appendChild(m)
+        }
+    const meterOff = () => {
+      for (const sl of slides) sl.classList.remove("is-counting")
+      for (const d of dots) d.classList.remove("is-counting")
+    }
+    const meterOn = (ms: number) => {
+      meterOff()
+      const sl = slides[idx]
+      void sl.offsetWidth // so the animation starts again from empty
+      sl.style.setProperty("--hold", `${ms}ms`)
+      sl.classList.add("is-counting")
+      dots[idx]?.style.setProperty("--hold", `${ms}ms`)
+      dots[idx]?.classList.add("is-counting")
+    }
+    /** Drops the timer that moves the show on (and the meter with it). */
+    const stopHold = () => {
+      window.clearTimeout(hold)
+      meterOff()
+    }
+
     /** Autoplay: when the current step is finished and nobody is holding it, move to the next after a short rest. */
     const schedule = () => {
-      window.clearTimeout(hold)
+      stopHold()
       if (reduced || ended || !visible || paused || document.hidden || touching || hovering) return
       if (slides[idx].classList.contains("is-playing")) return
       const sinceUser = Date.now() - lastUser
       const delay = Math.max(holdFor(slides[idx]), IDLE - sinceUser)
       hold = window.setTimeout(() => go(idx + 1), delay)
+      meterOn(delay)
     }
 
     /**
@@ -1274,7 +1319,7 @@ export function Slides() {
         lastUser = Date.now()
         started = true
       }
-      window.clearTimeout(hold)
+      stopHold()
       // A tap in the middle of a move finishes that move at once (no swallowed taps), then goes on from there.
       const wasMoving = moving
       cancelFx()
@@ -1369,21 +1414,31 @@ export function Slides() {
 
     // Autoplay never dies. It rests while a finger is down on the slideshow (a scroll that starts on it just ends in a
     // pointercancel and it carries on) or while a mouse is over it, and for a few seconds after any control is used.
+    // A finger can go down on the show and never report going up there (a scroll that takes over, a pinch, a system gesture):
+    // so the rest is also ended by the page-wide up/cancel events and, last of all, by a guard timer. A touch can never
+    // leave autoplay switched off.
+    let touchGuard: number | undefined
     stage.addEventListener("pointerdown", (e) => {
-      if (e.pointerType !== "mouse") touching = true
-      window.clearTimeout(hold)
+      if (e.pointerType !== "mouse") {
+        touching = true
+        window.clearTimeout(touchGuard)
+        touchGuard = window.setTimeout(() => release(), 2500)
+      }
+      stopHold()
     })
     const release = () => {
+      window.clearTimeout(touchGuard)
       if (!touching) return
       touching = false
       schedule()
     }
     stage.addEventListener("pointerup", release)
     stage.addEventListener("pointercancel", release)
+    for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel"]) window.addEventListener(ev, release, { passive: true })
     el.addEventListener("pointerenter", (e) => {
       if ((e as PointerEvent).pointerType !== "mouse") return
       hovering = true
-      window.clearTimeout(hold)
+      stopHold()
     })
     el.addEventListener("pointerleave", (e) => {
       if ((e as PointerEvent).pointerType !== "mouse") return
@@ -1447,7 +1502,7 @@ export function Slides() {
       if (paused) return
       paused = true
       pausedAt = Date.now()
-      window.clearTimeout(hold)
+      stopHold()
       const now = performance.now()
       for (const t of timers) {
         window.clearTimeout(t.h)
@@ -1503,20 +1558,34 @@ export function Slides() {
     }
     show(0)
     if (!reduced) idleFrame(slides[0])
+    // "In view" is judged against what a phone can show: a stage that is taller than half the screen counts as in view when
+    // 40 % of it, or half of the screen, shows; it counts as gone below 15 % of it AND below a fifth of the screen. Going
+    // out is confirmed after a moment (the address bar of a phone sliding away makes the numbers flicker), so a quick
+    // out-and-in never pauses anything, and nothing is ever hidden or cleared by it: pausing only stops the clocks.
+    let goneTimer: number | undefined
     const onScreen = (entries: IntersectionObserverEntry[]) => {
       const e = entries[entries.length - 1]
-      const ratio = e.isIntersecting ? e.intersectionRatio : 0
-      if (ratio >= 0.4) {
+      const h = e.isIntersecting ? e.intersectionRect.height : 0
+      const ratio = h / (e.boundingClientRect.height || 1)
+      if (ratio >= 0.4 || h >= window.innerHeight * 0.5) {
+        window.clearTimeout(goneTimer)
         visible = true
         if (!started && !reduced) {
           started = true
           go(0)
           return
         }
-      } else if (ratio < 0.15) visible = false
-      sync()
+        sync()
+      } else if (ratio < 0.15 && h < window.innerHeight * 0.2) {
+        if (!visible) return
+        window.clearTimeout(goneTimer)
+        goneTimer = window.setTimeout(() => {
+          visible = false
+          sync()
+        }, 350)
+      }
     }
-    const io = new IntersectionObserver(onScreen, { threshold: [0, 0.15, 0.4] })
+    const io = new IntersectionObserver(onScreen, { threshold: Array.from({ length: 21 }, (_, i) => i / 20) })
     io.observe(stage)
     document.addEventListener("visibilitychange", sync)
     window.addEventListener("resize", () => fit(slides[idx]))
@@ -1816,6 +1885,22 @@ export const slidesCss = `
 /* quick taps: no double-tap zoom on the controls, no text selection, no callout. Pinch zoom of the page is untouched. */
 .sl-nav, .sl-dot, .sl-chrome .cp-copy { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .sl-stage { touch-action: pan-y pinch-zoom; }
+
+/* the meter: a thin line along the bottom of the window and a ring around the active step, filling while the show waits to
+   move on (transform and a registered angle only: nothing here changes any size) */
+.sl-meter { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); opacity: 0; transform: scaleX(0); transform-origin: left center; pointer-events: none; z-index: 3; }
+.sl-dot__n { position: relative; }
+@property --sl-p { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@media (prefers-reduced-motion: no-preference) {
+  .sl-slide.is-counting .sl-meter { opacity: 0.55; animation: sl-meter-fill var(--hold, 1.3s) linear forwards; }
+  .sl-dot.is-counting .sl-dot__n::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none; opacity: 0.7;
+    background: conic-gradient(var(--accent) var(--sl-p), transparent 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    animation: sl-meter-ring var(--hold, 1.3s) linear forwards; }
+}
+@keyframes sl-meter-fill { to { transform: scaleX(1); } }
+@keyframes sl-meter-ring { to { --sl-p: 360deg; } }
 
 /* motion */
 @media (prefers-reduced-motion: no-preference) {
