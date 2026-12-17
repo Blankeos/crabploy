@@ -69,6 +69,8 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         .await
         .map_err(|e| format!("bind {}: {e}", cfg.api_listen))?;
     let api_addr = api.local_addr().map_err(|e| e.to_string())?;
+    // Docker can give a restarted container a new IP; keep routes and status following it.
+    tokio::spawn(crate::engine::follow_container_addresses(state.clone()));
     tokio::spawn(crate::previews::scheduler(state.clone()));
     tokio::spawn(crate::backup::scheduler(state.clone()));
     tokio::spawn(crate::api::serve(api, state.clone()));

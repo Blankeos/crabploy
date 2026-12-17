@@ -916,52 +916,158 @@ pub async fn restore_on_start(state: &Arc<State>) -> Vec<String> {
     notes
 }
 
-/// Put one live app's container back behind the proxy: start it if it stopped, find its address,
-/// restore its routes.
+/// Put one live app's container back behind the proxy at startup: start it if it stopped, find
+/// its address, restore its routes (the route table is empty when the daemon starts).
 async fn restore_one(state: &Arc<State>, app: &AppRow, notes: &mut Vec<String>) {
+    refresh_one(state, app, Refresh::Startup, notes).await;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Refresh {
+    /// Daemon start: the route table is empty; start stopped containers; put every route back.
+    Startup,
+    /// The daemon is running and Docker (re)started a container: only follow its address.
+    Running,
+}
+
+/// Find the live container's address now and make the store and the proxy agree with it.
+/// Docker can give a restarted container a different IP (crash and restart policy, a Docker
+/// restart, a host reboot), so a remembered address is never trusted on its own.
+async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mut Vec<String>) {
     let Some(id) = &app.live_deploy else { return };
     let Ok(Some(d)) = state.store.get_deploy(id) else {
         return;
     };
     let Some(name) = &d.container else { return };
     let net = network_name(&app.spec.group);
-    match state.docker.inspect(name, &net).await {
-        Ok(Some(mut info)) => {
-            if !info.running && !info.restarting {
-                let _ = state.docker.start(name).await;
-                if let Ok(Some(i)) = state.docker.inspect(name, &net).await {
-                    info = i;
+    let mut info = match state.docker.inspect(name, &net).await {
+        Ok(Some(i)) => i,
+        Ok(None) => {
+            if mode == Refresh::Startup {
+                notes.push(format!(
+                    "app {}: its container {name} is gone; redeploy it",
+                    app.spec.name
+                ));
+            }
+            return;
+        }
+        Err(_) => return,
+    };
+    if mode == Refresh::Startup && !info.running && !info.restarting {
+        let _ = state.docker.start(name).await;
+        if let Ok(Some(i)) = state.docker.inspect(name, &net).await {
+            info = i;
+        }
+    }
+    let Some(addr) = info
+        .ip
+        .and_then(|ip| format!("{ip}:{}", app.spec.port).parse::<SocketAddr>().ok())
+    else {
+        if mode == Refresh::Startup {
+            notes.push(format!(
+                "app {} has a container but no address yet",
+                app.spec.name
+            ));
+        }
+        return;
+    };
+    let old: Option<SocketAddr> = d.upstream.as_deref().and_then(|u| u.parse().ok());
+    if mode == Refresh::Running && old == Some(addr) {
+        return;
+    }
+    let _ = state.store.set_deploy_upstream(id, &addr.to_string());
+    if app.spec.is_internal() {
+        if mode == Refresh::Startup {
+            notes.push(format!("restored internal app {} at {addr}", app.spec.name));
+        }
+        return;
+    }
+    for c in app.spec.claims() {
+        match (mode, old) {
+            // While running, only routes that still point at the old address move; a deploy that
+            // has already switched the host to its new container is never undone.
+            (Refresh::Running, Some(old)) => {
+                if state.router.retarget(&c.host, old.ip(), addr.ip()) > 0 {
+                    notes.push(format!(
+                        "{}{}: container moved {} -> {}",
+                        c.host,
+                        c.prefix,
+                        old.ip(),
+                        addr.ip()
+                    ));
                 }
             }
-            match info
-                .ip
-                .and_then(|ip| format!("{ip}:{}", app.spec.port).parse::<SocketAddr>().ok())
-            {
-                Some(addr) => {
-                    let _ = state.store.set_deploy_upstream(id, &addr.to_string());
-                    if app.spec.is_internal() {
-                        notes.push(format!("restored internal app {} at {addr}", app.spec.name));
-                    } else {
-                        for c in app.spec.claims() {
-                            let route = crabploy_proxy::router::RouteSpec {
-                                prefix: c.prefix.clone(),
-                                strip_prefix: c.strip_prefix,
-                                addr: SocketAddr::new(addr.ip(), c.port),
-                            };
-                            let _ = state.router.restore_route(&c.host, &route);
-                            notes.push(format!("restored {}{} -> {addr}", c.host, c.prefix));
-                        }
-                    }
-                }
-                None => notes.push(format!(
-                    "app {} has a container but no address yet",
-                    app.spec.name
-                )),
+            _ => {
+                let route = crabploy_proxy::router::RouteSpec {
+                    prefix: c.prefix.clone(),
+                    strip_prefix: c.strip_prefix,
+                    addr: SocketAddr::new(addr.ip(), c.port),
+                };
+                let _ = state.router.restore_route(&c.host, &route);
+                notes.push(format!("restored {}{} -> {addr}", c.host, c.prefix));
             }
         }
-        _ => notes.push(format!(
-            "app {}: its container {name} is gone; redeploy it",
-            app.spec.name
-        )),
+    }
+}
+
+/// Follow container addresses while the daemon runs. Docker reports every container start; when
+/// one of ours starts, its app's address is checked again. When the event stream breaks (Docker
+/// restarted) every app is checked once the stream is back, and once a minute as a safety net.
+/// Cheap: one idle connection to Docker, and one container list a minute.
+pub async fn follow_container_addresses(state: Arc<State>) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        // Subscribe first, then check everything: a start that happens in between is not lost.
+        match state.docker.container_starts(LABEL_KIND, "app").await {
+            Ok(mut starts) => {
+                backoff = Duration::from_secs(1);
+                refresh_all_running(&state).await;
+                let mut tick = tokio::time::interval(Duration::from_secs(60));
+                tick.tick().await;
+                loop {
+                    tokio::select! {
+                        ev = starts.recv() => match ev {
+                            Some(container) => refresh_container(&state, &container).await,
+                            None => break,
+                        },
+                        _ = tick.tick() => refresh_all_running(&state).await,
+                    }
+                }
+            }
+            Err(_) => {
+                // Docker is not reachable (it may be restarting): wait a little longer each time.
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(30));
+            }
+        }
+    }
+}
+
+async fn refresh_all_running(state: &Arc<State>) {
+    let mut notes = Vec::new();
+    for app in state.store.list_apps().unwrap_or_default() {
+        refresh_one(state, &app, Refresh::Running, &mut notes).await;
+    }
+    for n in notes {
+        eprintln!("crabployd: {n}");
+    }
+}
+
+/// `container` is the name Docker reported starting.
+async fn refresh_container(state: &Arc<State>, container: &str) {
+    let mut notes = Vec::new();
+    for app in state.store.list_apps().unwrap_or_default() {
+        let owns = app
+            .live_deploy
+            .as_ref()
+            .and_then(|id| state.store.get_deploy(id).ok().flatten())
+            .and_then(|d| d.container)
+            .is_some_and(|c| c == container);
+        if owns {
+            refresh_one(state, &app, Refresh::Running, &mut notes).await;
+        }
+    }
+    for n in notes {
+        eprintln!("crabployd: {n}");
     }
 }

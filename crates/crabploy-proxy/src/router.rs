@@ -534,6 +534,43 @@ impl Router {
         self.set_route(host, spec).map(|_| ())
     }
 
+    /// A backend came back on a new IP (Docker restarted its container): every route of `host`
+    /// that still sends to `from` now sends to `to`, same port, in one atomic step. Routes that
+    /// point anywhere else (a deploy already switched them) are left alone, so this can never
+    /// undo a deploy. Returns how many routes changed.
+    pub fn retarget(&self, host: &str, from: std::net::IpAddr, to: std::net::IpAddr) -> usize {
+        let host = host.to_ascii_lowercase();
+        let mut changed = 0;
+        self.routes.rcu(|current| {
+            changed = 0;
+            let Some(hr) = current.get(&host) else {
+                return HashMap::clone(current);
+            };
+            let entries: Vec<RouteEntry> = hr
+                .entries
+                .iter()
+                .map(|e| {
+                    if e.target.addr.ip() == from {
+                        changed += 1;
+                        RouteEntry {
+                            prefix: e.prefix.clone(),
+                            strip: e.strip,
+                            target: Target::new(SocketAddr::new(to, e.target.addr.port())),
+                        }
+                    } else {
+                        e.clone()
+                    }
+                })
+                .collect();
+            let mut next = HashMap::clone(current);
+            if changed > 0 {
+                next.insert(host.clone(), Arc::new(HostRoutes { entries }));
+            }
+            next
+        });
+        changed
+    }
+
     /// Take one route away. When it was the host's last route the host goes too. Returns true
     /// when the host has no routes left.
     pub fn unset_route(&self, host: &str, prefix: &str) -> bool {
@@ -861,6 +898,52 @@ mod tests {
         assert!(!drain.is_finished(), "drain must wait for the held slot");
         drop(held);
         assert_eq!(drain.await.unwrap(), 0);
+    }
+
+    // A container came back on a new IP. Routes that still use the old one follow it; a route a
+    // deploy already switched elsewhere must not be pulled back.
+    #[test]
+    fn retarget_moves_only_routes_that_still_use_the_old_address() {
+        let r = Router::new();
+        let route = |prefix: &str, addr: &str| RouteSpec {
+            prefix: prefix.into(),
+            strip_prefix: false,
+            addr: addr.parse().unwrap(),
+        };
+        r.restore_route("app.test", &route("/", "10.0.0.5:3000"))
+            .unwrap();
+        r.restore_route("app.test", &route("/api", "10.0.0.5:4000"))
+            .unwrap();
+        r.restore_route("other.test", &route("/", "10.0.0.9:3000"))
+            .unwrap();
+
+        let from = "10.0.0.5".parse().unwrap();
+        assert_eq!(r.retarget("app.test", from, "10.0.0.7".parse().unwrap()), 2);
+        let addrs = |host: &str| -> Vec<String> {
+            r.routes_snapshot()
+                .into_iter()
+                .find(|(h, _)| h == host)
+                .unwrap()
+                .1
+                .into_iter()
+                .map(|s| format!("{}{}", s.addr, s.prefix))
+                .collect()
+        };
+        let mut app = addrs("app.test");
+        app.sort();
+        assert_eq!(
+            app,
+            ["10.0.0.7:3000/", "10.0.0.7:4000/api"],
+            "ports are kept"
+        );
+        assert_eq!(addrs("other.test"), ["10.0.0.9:3000/"]);
+
+        // Already moved (a deploy switched it): nothing to do, and nothing is undone.
+        assert_eq!(r.retarget("app.test", from, "10.0.0.8".parse().unwrap()), 0);
+        assert_eq!(
+            r.retarget("missing.test", from, "10.0.0.8".parse().unwrap()),
+            0
+        );
     }
 
     #[test]

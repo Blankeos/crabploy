@@ -19,6 +19,7 @@ Where each part of milestone 1 stands, and what is left to check on a real serve
 | Rollback | ✅ | Same tests: rollback under a curl loop, 0 failed requests, old env restored |
 | `status`, `logs`, `destroy`, protected apps | ✅ | Engine and CLI tests; protected apps refuse without `--force-protected` |
 | Restart safety | ✅ | A real `kill -9` of the daemon mid-deploy: old version serves again, half-deployed container removed, deploy marked interrupted |
+| Containers that come back on a new IP | ✅ in Linux Docker | Docker can give a restarted container a new IP (crash and restart policy, Docker restart, host reboot). The daemon follows Docker's container-start events (and re-checks every minute, and when the event stream reconnects), so routes and `status` move to the new address; on start-up it reads every live container's address before serving. Tests: `tests/address_refresh.rs` (a container forced onto a new IP while the daemon runs, and while it is down). 🧑 A real VPS reboot is item 13 of the checklist below |
 | Proxy: routing, forwarding, WebSockets, limits, HTTP/2, several routes per host | ✅ | Proxy crate tests, including h2 and path routes |
 | TLS and ACME, certificates saved and reused after a crash | ✅ against Pebble (Let's Encrypt's test server) | `tests/tls_pebble.rs` |
 | A real Let's Encrypt order | 🧑 | Steps: `docs/spec/real-letsencrypt-order.md` |
@@ -81,3 +82,4 @@ Do these in order on a fresh Debian or Ubuntu VPS with Docker access, a DNS name
 10. **Real Let's Encrypt.** Follow `docs/spec/real-letsencrypt-order.md` (staging first, then production). Check the certificate for the app host and for the preview host from step 9.
 11. **A generated domain** (no DNS needed): an app with `domain = "auto"`; open it over HTTP, then check whether HTTPS is issued (task N9).
 12. **Idle RAM against Haloy.** On the same VPS, after at least 10 minutes idle with one small app: `grep -E 'VmRSS|VmHWM' /proc/$(pidof crabployd)/status`, and the same for Haloy's daemon and proxy before you switch (`ps -o rss= -p <pid>`). The bar is at or below Haloy's number (ADR 0020).
+13. **Reboot the server.** With the app from step 3 and the preview from step 9 still up, run `sudo reboot`. When the VPS is back (no command from you): `crabploy status` shows them healthy and `curl https://app.example.com/` returns 200. Docker may give the containers new IP addresses; the proxy must follow them.

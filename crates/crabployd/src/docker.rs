@@ -834,6 +834,47 @@ impl Docker {
 
     /// Stream log lines as they come (`follow`), after the last `tail` ones.
     /// The channel closes when the container stops or the receiver is dropped.
+    /// The names of containers labelled `key=value` as Docker starts them (a restart policy
+    /// bringing one back, `docker start`, a Docker or host restart). The channel closes when
+    /// the event stream ends, for example when Docker itself restarts.
+    pub async fn container_starts(&self, key: &str, value: &str) -> Result<mpsc::Receiver<String>> {
+        let filters = json!({
+            "type": ["container"],
+            "event": ["start"],
+            "label": [format!("{key}={value}")],
+        })
+        .to_string();
+        let path = format!("/events?filters={}", urlencode(&filters));
+        let resp = self.send(Method::GET, &path, None, &[]).await?;
+        if !resp.status().is_success() {
+            let (status, body) = Self::read_all(resp).await?;
+            return Err(Self::api_error(status, &body));
+        }
+        let (tx, rx) = mpsc::channel(64);
+        tokio::spawn(async move {
+            let mut body = resp.into_body();
+            let mut buf: Vec<u8> = Vec::new();
+            while let Some(Ok(frame)) = body.frame().await {
+                let Some(data) = frame.data_ref() else {
+                    continue;
+                };
+                buf.extend_from_slice(data);
+                while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=nl).collect();
+                    let Ok(v) = serde_json::from_slice::<Value>(&line) else {
+                        continue;
+                    };
+                    if let Some(name) = v["Actor"]["Attributes"]["name"].as_str() {
+                        if tx.send(name.to_owned()).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        Ok(rx)
+    }
+
     pub async fn logs_stream(
         &self,
         id: &str,

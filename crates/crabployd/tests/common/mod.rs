@@ -297,6 +297,8 @@ pub async fn start_daemon_with(cfg: Config, store: Store) -> Daemon {
         certs.clone(),
     );
     let api = start_api(state.clone()).await;
+    // As in `crabployd run`: routes and status follow a container that Docker restarts.
+    tokio::spawn(crabployd::engine::follow_container_addresses(state.clone()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = listener.local_addr().unwrap();
     let opts = Arc::new(crabploy_proxy::server::HttpOpts {
