@@ -130,3 +130,128 @@ async fn the_server_stores_only_ciphertext_and_the_identity_reads_it_back() {
     assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&plain).unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A state with an in-memory store, backups configured against `srv`, and no apps.
+async fn state_with_backups(
+    srv: &S3Server,
+    bucket: &str,
+    keep_daily: u32,
+    keep_weekly: u32,
+) -> (std::sync::Arc<crabployd::state::State>, String) {
+    let (identity, public) = crabployd::crypto::new_identity();
+    let mut cfg = srv.config(bucket, vec![public]);
+    cfg.keep_daily = keep_daily;
+    cfg.keep_weekly = keep_weekly;
+    cfg.interval_hours = 1;
+    S3::new(&cfg).unwrap().create_bucket().await.unwrap();
+    let state = test_state(test_config(18090));
+    backup::save_config(&state.store, &cfg).unwrap();
+    (state, identity)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_backs_up_the_state_and_retention_deletes_only_old_backups_of_ours() {
+    let Some(srv) = server().await else { return };
+    let (state, identity) = state_with_backups(&srv, "retention", 3, 0).await;
+    let cfg = backup::load_config(&state.store).unwrap();
+    let s3 = S3::new(&cfg).unwrap();
+    let day = 86_400;
+    let now = crabployd::util::now_secs();
+    // 8 older state backups on 8 different days, plus things that are not ours to delete
+    for i in 1..=8 {
+        let key = crabploy_types::state_key(&cfg.norm_prefix(), now - i * day);
+        s3.put_bytes(&key, b"old".to_vec()).await.unwrap();
+    }
+    s3.put_bytes("crabploy/test/notes.txt", b"mine".to_vec()).await.unwrap();
+    s3.put_bytes("crabploy/other/state/20200101T000000Z.tar.age", b"other".to_vec()).await.unwrap();
+
+    let progress = backup::Progress(Box::new(|_| {}));
+    let r = backup::run_backup(&state, "all", None, &progress).await.unwrap();
+    assert!(r.ok, "{:?}", r.failures);
+    assert_eq!(r.made.len(), 1, "one state backup, no data (no apps)");
+    assert_eq!(r.pruned, 6, "8 old + 1 new, keeping the newest 3 days");
+
+    let keys: Vec<String> = s3.list("crabploy/").await.unwrap().into_iter().map(|(k, _)| k).collect();
+    let ours: Vec<&String> = keys.iter().filter(|k| k.starts_with("crabploy/test/state/")).collect();
+    assert_eq!(ours.len(), 3, "{keys:?}");
+    assert!(ours.iter().any(|k| **k == r.made[0].key), "the new backup is kept");
+    assert!(keys.contains(&"crabploy/test/notes.txt".to_owned()), "a file we did not make is untouched");
+    assert!(
+        keys.contains(&"crabploy/other/state/20200101T000000Z.tar.age".to_owned()),
+        "another prefix is untouched"
+    );
+    // and the backup we just made reads back with the identity and holds the database
+    let verify = backup::run_verify(&state, &identity, &progress).await.unwrap();
+    assert!(verify.ok, "{:?}", verify.items);
+    assert_eq!(verify.items.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_timer_runs_a_backup_when_it_is_due_and_not_before() {
+    let Some(srv) = server().await else { return };
+    let (state, _) = state_with_backups(&srv, "timer", 7, 4).await;
+    let cfg = backup::load_config(&state.store).unwrap();
+    let s3 = S3::new(&cfg).unwrap();
+    async fn count(s3: &S3, prefix: &str) -> usize {
+        s3.list(&format!("{prefix}state/")).await.unwrap().len()
+    }
+    let prefix = cfg.norm_prefix();
+
+    // the last run was just now: the next is an hour away, so nothing happens
+    state
+        .store
+        .meta_set("backup_last_run", &crabployd::util::now_secs().to_string())
+        .unwrap();
+    let timer = tokio::spawn(backup::scheduler(state.clone()));
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(count(&s3, &prefix).await, 0, "not due yet");
+    timer.abort();
+
+    // the last run was an hour and a bit ago: it is due, and the timer runs it by itself
+    state
+        .store
+        .meta_set("backup_last_run", &(crabployd::util::now_secs() - 3600 + 2).to_string())
+        .unwrap();
+    let timer = tokio::spawn(backup::scheduler(state.clone()));
+    let mut n = 0;
+    for _ in 0..40 {
+        n = count(&s3, &prefix).await;
+        if n == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert_eq!(n, 1, "the timer made a backup");
+    let l = backup::list(&state).await;
+    assert!(l.last_ok.is_some() && l.last_error.is_none());
+    assert!(l.next_at.unwrap() > crabployd::util::now_secs() + 3000, "the next run is about an hour away");
+    timer.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_scheduled_run_is_retried_within_the_hour_not_after_a_whole_interval() {
+    let Some(srv) = server().await else { return };
+    let (state, _) = state_with_backups(&srv, "failing", 7, 4).await;
+    // storage that does not exist any more: the run fails
+    let mut cfg = backup::load_config(&state.store).unwrap();
+    cfg.interval_hours = 24;
+    cfg.bucket = "gone".into();
+    backup::save_config(&state.store, &cfg).unwrap();
+    state
+        .store
+        .meta_set("backup_last_run", &(crabployd::util::now_secs() - 24 * 3600 + 1).to_string())
+        .unwrap();
+    let timer = tokio::spawn(backup::scheduler(state.clone()));
+    let mut next = 0;
+    for _ in 0..40 {
+        let l = backup::list(&state).await;
+        if l.last_error.is_some() {
+            next = l.next_at.unwrap_or(0);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    timer.abort();
+    let now = crabployd::util::now_secs();
+    assert!(next > now && next <= now + 3700, "retry within about an hour, got {} s", next - now);
+}
