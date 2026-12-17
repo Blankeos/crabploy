@@ -27,13 +27,13 @@
   --color-ground-2: #f5ecdf;
   --color-ink: #2a1f17;
   --color-ink-2: #6e6158;
-  --color-ink-3: #8a7d73;
+  --color-ink-3: #746961; /* doop's #8a7d73, darkened to 4.5:1 on ground-2 (WCAG AA) */
   --color-line: rgba(42, 31, 23, 0.1);
   --color-line-2: rgba(42, 31, 23, 0.18);
   --color-brand: #c2381f;
   --color-ok: #2f7a3f;
   --color-ok-bg: #e6f0e3;
-  --color-warn: #9a6400;
+  --color-warn: #946000; /* doop's #9a6400, darkened to 4.5:1 on warn-bg */
   --color-warn-bg: #f8edd2;
   --color-off: #7d736b;
   --color-off-bg: #ece5dc;
@@ -128,7 +128,7 @@
     --color-ground-2: #211913;
     --color-ink: #f2e8dc;
     --color-ink-2: #b6a89b;
-    --color-ink-3: #85786d;
+    --color-ink-3: #8c8076; /* doop's #85786d, lightened to 4.5:1 on ground-2 */
     --color-line: rgba(242, 232, 220, 0.1);
     --color-line-2: rgba(242, 232, 220, 0.18);
     --color-brand: #ff7d5b;
@@ -156,7 +156,7 @@
   --color-ground-2: #211913;
   --color-ink: #f2e8dc;
   --color-ink-2: #b6a89b;
-  --color-ink-3: #85786d;
+  --color-ink-3: #8c8076; /* doop's #85786d, lightened to 4.5:1 on ground-2 */
   --color-line: rgba(242, 232, 220, 0.1);
   --color-line-2: rgba(242, 232, 220, 0.18);
   --color-brand: #ff7d5b;

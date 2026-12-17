@@ -86,7 +86,9 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                 return (
                   <li key={u.username}>
                     {mayManage(u) ? (
-                      <button type="button" className="row row-button" aria-label={`Manage ${u.username}, ${ROLE[u.role]}`} onClick={() => setOpen({ kind: "manage", user: u })}>
+                      <button type="button" className="row row-button" onClick={() => setOpen({ kind: "manage", user: u })}>
+                        {/* the name is the row's own text, so it says what a sighted person sees */}
+                        <span className="sr-only">Manage </span>
                         {body}
                       </button>
                     ) : (

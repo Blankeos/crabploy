@@ -1,12 +1,12 @@
 ---
 title: Dashboard
-description: See what is running, read logs, roll back, restart, redeploy and destroy from a phone or a browser.
+description: See what is running, read logs, roll back, restart, manage env values, previews and people from a phone or a browser.
 ---
 
 **The dashboard is for when you are away from your laptop and something needs you.** Open your server's API address in a browser, sign in, and you can see every app, read its live logs, roll back, restart, redeploy or destroy it. It is made for a phone first and works on a desktop too.
 
 > [!NOTE]
-> ✅ **Built and tested (v1):** sign in, the apps list, an app's overview and live logs, in Chromium and in WebKit as an iPhone against a real server in Linux Docker. 🟡 **Not yet:** Activity, People, Env, Previews and Server show "coming in the next update". 🧑 Not yet tried on a real phone against a real server.
+> ✅ **Built and tested:** sign in (password, or Google when it is set up), the apps list, an app's overview, live logs, env values, previews, the activity feed and people, keys and sessions, in Chromium and in WebKit as an iPhone against a real server in Linux Docker, with an accessibility scan (axe) of every screen. 🟡 **Not yet:** the Server screen shows "coming in the next update". 🧑 Not yet tried on a real phone against a real server.
 
 ## 🌐 Open it
 
@@ -16,13 +16,18 @@ The dashboard lives at the same address you give `crabploy login`:
 https://deploy.example.com
 ```
 
-Sign in with the same username and password as the CLI. Your role decides what you can do, exactly as in the CLI: see [Roles and access](/roles). The dashboard can never do more than the CLI.
+Sign in with the same username and password as the CLI, or with **Continue with Google** when the Owner has set up [Google sign-in](/access) (the button only shows then). Your role decides what you can do, exactly as in the CLI: see [Roles and access](/roles). The dashboard can never do more than the CLI.
 
 ## 📱 What you can do
 
 - **Apps.** Every app with its state, address or ports, and who deployed it and when. A banner says how many apps need you (a failed deploy, an app that is down, a restart or rebuild needed); tap **Review** to see only those. Search by name, filter by **Needs you** or **Previews**.
 - **An app's overview.** Its status, **Restart** and **Redeploy**, the deploy history with **Roll back** on any earlier version, the details (image, address, ports, the running deploy), and **Destroy**, which removes the app with its volumes and their data (you type the app's name to confirm; Developers can destroy previews only; a protected app is refused).
 - **Logs.** A live tail with timestamps. The last 200 lines load first, new lines appear as they come, error lines are highlighted, search marks matches, and **Follow** keeps you at the bottom (scroll up and it stops; tap it again to return). If the connection drops it reconnects on its own. An app with several services has a switcher.
+
+- **Env.** The app's [server envs](/server-envs) for **Production** and **Preview**: names, whether each is read at build or at run time, and who changed it when. Admins and the Owner tap the eye to see one value (each look is in the audit log), and add, change or delete values. When a change has not reached the running app, a banner says so: **Apply** restarts it with the new values (a build value needs a new `crabploy deploy`). Developers see names only: the server never sends them a value.
+- **Previews.** Each preview with its address, version, who deployed it and when it expires, and **Delete**. Recently removed previews are listed from the activity feed.
+- **Activity.** The audit log in plain words, newest first, by day: who deployed, rolled back, changed env values, signed in or was refused. Filter by **Deploys** or **Access**, or by one app or one person; more loads as you scroll. Developers read it too, without IP addresses.
+- **People.** Everyone with access and their role. Admins invite people (by email for Google sign-in, or with a username and a password you pass on) and remove them; the Owner changes roles. **API keys** for CI: make one (shown once), **Roll** it (a new secret, the old one stops working) or **Delete** it (it stops working at once). **Signed in**: every session, and **Sign out** for any of them (Developers see their own).
 
 Every action asks first in a sheet at the bottom of the screen, shows its progress, and is written to the audit log like the same action from the CLI.
 

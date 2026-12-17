@@ -117,7 +117,8 @@ for (const [browserType, opts, label, b] of [
 ]) {
   const shop = `shop-${b}`;
   const scratch = `scratch-${b}`;
-  const row = (name) => page.getByRole("link", { name: new RegExp(`^${name}\\b`) });
+  // an app's row (its name is followed by a space: "shop-ios Running ...", not "shop-ios--pr-7")
+  const row = (name) => page.getByRole("link", { name: new RegExp(`^${name} `) });
   const s = await session(browserType, opts, label);
   const { page, context } = s;
   // caret: "initial" so the screenshot does not insert its own caret-hiding style (a CSP report)
@@ -306,10 +307,10 @@ for (const [browserType, opts, label, b] of [
     await dialog.getByRole("button", { name: "Done" }).click();
     expect(password.length >= 12, `password ${password}`);
     expect(!!(await login(sam, undefined, password)), "the invited account cannot sign in with the password shown");
-    await page.getByRole("button", { name: `Manage ${sam}, Developer` }).click();
+    await page.getByRole("button", { name: new RegExp(`^Manage ${sam} .*Developer$`) }).click();
     await dialog.getByLabel("Role").selectOption("admin");
     await dialog.getByRole("button", { name: "Save role" }).click();
-    await page.getByRole("button", { name: `Manage ${sam}, Admin` }).waitFor();
+    await page.getByRole("button", { name: new RegExp(`^Manage ${sam} .*Admin$`) }).waitFor();
     await axe(page, "people (owner)");
     await shot("people");
   });
