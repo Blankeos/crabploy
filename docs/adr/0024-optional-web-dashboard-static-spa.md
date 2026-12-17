@@ -54,6 +54,8 @@ If a capability does not fit the four screens above, it stays a CLI-only feature
 ### 🧰 UI stack
 The stack is intentionally left to the maintainer. Selection criteria, in order: small built size and no runtime dependencies beyond the framework; static output with no server runtime; strong CSP compatibility (no inline script, no `eval`); a mature ecosystem for tables, forms and log views; tests that run without a browser farm; and low upgrade churn.
 
+- 🎨 **Design prototype (2026-12-18):** a phone-first clickable prototype and design note are in [`../design/dashboard.md`](../design/dashboard.md). It explores the phone-only use case and goes beyond this ADR's four-screen cap (Env, Activity, a Server screen, restart and redeploy); those extras need a superseding ADR before any of them is built.
+
 ## Consequences
 - ➕ Teammates and clients get a window into the server without any server-side cost: no extra process, no render work, almost no RAM.
 - ➕ The CLI and the UI stay equal clients of one API, so the API has to be good, which also helps agents.
