@@ -29,7 +29,7 @@ jobs:
       # actionlint checks the YAML, the expressions and the shell of every workflow, including
       # the samples users copy. A pinned version, built from source by the Go toolchain.
       - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - run: '"$(go env GOPATH)"/bin/actionlint -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/preview.yml examples/ci/template.yml'
+      - run: '"$(go env GOPATH)"/bin/actionlint -color .github/workflows/action-e2e.yml examples/ci/push-to-deploy.yml examples/ci/push-to-deploy-build.yml examples/ci/preview.yml examples/ci/template.yml'
 
   e2e:
     runs-on: ubuntu-latest

@@ -125,6 +125,9 @@ pub enum Command {
         follow: bool,
         #[arg(long, default_value_t = 100)]
         lines: usize,
+        /// Show the log of the app's last build on the server instead of its running logs.
+        #[arg(long, conflicts_with = "follow")]
+        build: bool,
     },
     /// Prepare the environment a crabploy.toml needs (the `.env` next to it).
     Env {
@@ -403,6 +406,9 @@ pub struct DeployArgs {
     /// How long a preview lives after its last deploy: 90s, 30m, 12h or 7d (default 7d).
     #[arg(long, value_name = "DURATION", requires = "preview")]
     pub ttl: Option<String>,
+    /// For a service that builds on the server: build without the layer cache.
+    #[arg(long)]
+    pub no_cache: bool,
 }
 
 /// Parse `args` (including the program name) and run. Returns the process exit code.
@@ -486,7 +492,8 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             service,
             follow,
             lines,
-        } => logs(out, &api, app, service.as_deref(), *follow, *lines).await,
+            build,
+        } => logs(out, &api, app, service.as_deref(), *follow, *lines, *build).await,
         Command::Destroy {
             app,
             force_protected,
@@ -694,6 +701,19 @@ fn describe_spec(spec: &crabploy_types::AppSpec) -> serde_json::Value {
     v
 }
 
+/// What `deploy --dry-run` shows about a build: the folder, the Dockerfile and the NAMES of the
+/// build arguments, never their values.
+fn describe_build(svc: &crate::appfile::PlannedService) -> serde_json::Value {
+    match &svc.build {
+        Some(b) => serde_json::json!({
+            "context": b.context.display().to_string(),
+            "dockerfile": b.dockerfile,
+            "args": b.args.keys().collect::<Vec<_>>(),
+        }),
+        None => serde_json::Value::Null,
+    }
+}
+
 fn fail_missing(out: &Out, file: &std::path::Path, names: &[String]) -> i32 {
     out.fail(
         "usage",
@@ -748,6 +768,90 @@ fn plan_for(out: &Out, a: &DeployArgs, file: &AppFile) -> Result<Plan, i32> {
     Ok(plan)
 }
 
+/// Pack a service's build directory and upload it in pieces. Returns the id the deploy refers
+/// to, or the exit code to stop with.
+async fn upload_context(
+    out: &Out,
+    api: &Api,
+    app: &str,
+    plan: &crate::appfile::BuildPlan,
+) -> Result<String, i32> {
+    use std::io::Read;
+    let (dir, dockerfile) = (plan.context.clone(), plan.dockerfile.clone());
+    let packed = tokio::task::spawn_blocking(move || crate::context::pack(&dir, &dockerfile))
+        .await
+        .map_err(|e| out.fail("unexpected", e.to_string(), None))?
+        .map_err(|m| {
+            out.fail(
+                "usage",
+                m,
+                Some("`build` in crabploy.toml is the folder with your Dockerfile, relative to the file."),
+            )
+        })?;
+    let id: String = random_bytes(16)
+        .map_err(|e| out.fail("unexpected", format!("no random numbers: {e}"), None))?
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let size = |b: u64| {
+        if b >= 1024 * 1024 {
+            format!("{:.1} MB", b as f64 / 1024.0 / 1024.0)
+        } else {
+            format!("{} KB", b.div_ceil(1024).max(1))
+        }
+    };
+    if out.json {
+        out.json_value(&serde_json::json!({
+            "event": "upload", "status": "started", "bytes": packed.bytes, "files": packed.files,
+        }));
+    } else {
+        println!(
+            "-> uploading the build context for {app} ({}, {} files)",
+            size(packed.bytes),
+            packed.files
+        );
+    }
+    let mut file = std::fs::File::open(&packed.path).map_err(|e| {
+        out.fail(
+            "unexpected",
+            format!("cannot read the packed context: {e}"),
+            None,
+        )
+    })?;
+    let mut offset = 0u64;
+    loop {
+        let mut buf = vec![0u8; crabploy_types::CONTEXT_PART_MAX / 2];
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = file.read(&mut buf[filled..]).map_err(|e| {
+                out.fail(
+                    "unexpected",
+                    format!("cannot read the packed context: {e}"),
+                    None,
+                )
+            })?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        buf.truncate(filled);
+        let last = offset + filled as u64 >= packed.bytes;
+        let path = format!(
+            "/v1/apps/{app}/context/{id}?offset={offset}{}",
+            if last { "&last=1" } else { "" }
+        );
+        api.put_bytes(&path, buf)
+            .await
+            .map_err(|e| api_failure(out, e))?;
+        offset += filled as u64;
+        if last {
+            break;
+        }
+    }
+    Ok(id)
+}
+
 async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
     let plan = match plan_for(out, a, &file) {
         Ok(p) => p,
@@ -789,6 +893,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 "env_names": svc.env.keys().collect::<Vec<_>>(),
                 "env_not_set": svc.env_not_set,
                 "registry_auth": registry.is_some(),
+                "build": describe_build(svc),
             }));
         } else {
             let services: Vec<_> = plan
@@ -801,6 +906,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                         "tag": tag_for(svc),
                         "env_names": svc.env.keys().collect::<Vec<_>>(),
                         "env_not_set": svc.env_not_set,
+                        "build": describe_build(svc),
                     })
                 })
                 .collect();
@@ -827,11 +933,25 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 println!("[{}/{total}] service {}", i + 1, svc.key);
             }
         }
+        // A service that builds on the server: pack its directory, upload it, then deploy
+        // with the id of the upload.
+        let build = match &svc.build {
+            Some(plan) => match upload_context(out, api, &svc.spec.name, plan).await {
+                Ok(id) => Some(crabploy_types::BuildRequest {
+                    context: id,
+                    args: plan.args.clone(),
+                    no_cache: a.no_cache,
+                }),
+                Err(code) => return code,
+            },
+            None => None,
+        };
         let req = DeployRequest {
             app: svc.spec.clone(),
             tag: tag_for(svc),
             env: svc.env.clone(),
             registry: registry.clone(),
+            build,
         };
         let (code, ok) = run_stream(
             out,
@@ -979,6 +1099,16 @@ async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> 
             a.image,
             if a.protected { "  (protected)" } else { "" }
         );
+        if !a.build.is_empty() {
+            println!(
+                "{indent}  {} an image on the server",
+                if a.build == "queued" {
+                    "waiting to build"
+                } else {
+                    "building"
+                }
+            );
+        }
         if !a.ports.is_empty() {
             println!("{indent}  ports {}", a.ports.join(", "));
         }
@@ -1008,6 +1138,7 @@ async fn logs(
     service: Option<&str>,
     follow: bool,
     lines: usize,
+    build: bool,
 ) -> i32 {
     let st = fetch_status(api).await.ok();
     let members = st.map(|s| group_members(&s, app)).unwrap_or_default();
@@ -1040,10 +1171,14 @@ async fn logs(
         );
     }
     for (name, label) in &targets {
-        let path = format!(
-            "/v1/apps/{name}/logs?lines={lines}{}",
-            if follow { "&follow=true" } else { "" }
-        );
+        let path = if build {
+            format!("/v1/apps/{name}/logs?build=1")
+        } else {
+            format!(
+                "/v1/apps/{name}/logs?lines={lines}{}",
+                if follow { "&follow=true" } else { "" }
+            )
+        };
         let r = api
             .stream_lines(Method::GET, &path, None::<&()>, |l| {
                 if label.is_empty() {

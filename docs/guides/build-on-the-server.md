@@ -1,0 +1,94 @@
+# Build on the server
+
+The user guide for `build = "."` (ADR 0028). The same text is on the docs site as "Build on the server".
+
+Have a Dockerfile? You do not need a registry. Put `build` in the file and `crabploy deploy` sends your folder to the server, which builds the image there and swaps it in.
+
+```toml
+name   = "shop"
+build  = "."
+port   = 3000
+domain = "shop.example.com"
+```
+
+```bash
+crabploy deploy
+# -> uploading the build context for shop (1.2 MB, 84 files)
+# -> building the image on the server
+#    | #5 [2/5] RUN npm ci
+#    | ...
+# -> built the image
+# -> started the new version
+# -> healthy
+# -> traffic switched to the new version
+# done: shop is live at https://shop.example.com
+```
+
+The rest is the same as any deploy: the new version starts next to the old one, passes its health check, then takes the traffic. A build that fails never touches the running version.
+
+## 🪜 What happens
+
+1. **Pack.** Your folder becomes one `.tar.gz`. `.dockerignore` is honoured the way Docker does it, and `.git` is left out unless you write `!.git`. The Dockerfile is always kept.
+2. **Upload.** It goes to the server in small pieces, so a slow connection still works.
+3. **Build.** The server runs `docker build` (BuildKit) and streams the log to your terminal. Layers are cached between deploys.
+4. **Swap.** Health check, switch, drain: the normal zero-downtime deploy.
+
+## ⚙️ The keys
+
+| Key | Meaning |
+| --- | --- |
+| `build` | The folder to build from, relative to `crabploy.toml`. `"."` is the folder the file is in. Use it instead of `image`, never together. |
+| `dockerfile` | The Dockerfile inside that folder. Default `Dockerfile`. |
+| `build_args` | Build arguments, like `NODE_ENV = "production"`. `${VAR}` is filled in from the environment of the deploy. |
+
+```toml
+name  = "shop"
+build = "web"
+dockerfile = "docker/Dockerfile.prod"
+
+[build_args]
+NPM_TOKEN = "${NPM_TOKEN}"
+```
+
+In a multi-service app each service chooses: `[services.web]` can use `build` while `[services.db]` uses `image`.
+
+`crabploy deploy --no-cache` builds without the layer cache.
+
+## 📜 Build logs and status
+
+- The build log streams during the deploy, and with `--json` every line is an event: `{"event":"build","status":"log","message":"..."}`.
+- `crabploy logs shop --build` shows the log of the last build, also after it failed.
+- `crabploy status` shows `building` or `queued` next to a service whose image is being built.
+
+## 🚦 One build at a time
+
+The server builds one image at a time. A second deploy that needs a build waits and says so. A build that takes more than 15 minutes is stopped. If you press Ctrl-C while it builds, the build is cancelled on the server and the running version carries on untouched.
+
+## 🔐 Build arguments are not secrets
+
+Crabploy keeps the values of `build_args` out of its own records: they are not stored with the app, not in the audit log (which lists only the names), and any exact occurrence in the build output is replaced with `***`. Docker itself still writes build arguments into the image history, so do not use them for secrets that must stay inside the image's reach. Pass real secrets with `env` at run time.
+
+## 🧹 Disk
+
+The server keeps the last **3** builds of each app, so a rollback is instant and needs no rebuild. Older ones are removed after a deploy. Destroying an app (or an expired preview deployment) removes all of its images and its build log.
+
+If a build is bigger than the limit (**256 MB** compressed), the upload is refused and says what to add to `.dockerignore`. `build_max_context_mb`, `build_timeout_secs` and `build_keep_images` in `server.toml` change the limits.
+
+## ⚖️ Build here or build in CI?
+
+Building on the server is the simple way: no registry, no extra account, one command. It uses the server's CPU and memory while it runs, and a big build on a small server slows the apps for a while. If that matters, build in CI, push the image and keep `image = "..."`. Both work, and an app can mix them.
+
+## 🧱 What you need
+
+- The Docker command and its **buildx** plugin on the server. The server installer's Docker install includes both.
+- A base image that is public. For a private base image, run `docker login` once for the daemon's Docker settings (`<data dir>/.docker`). Crabploy does not pass registry credentials to builds yet.
+
+## 🔁 In CI
+
+[`examples/ci/push-to-deploy-build.yml`](../../examples/ci/push-to-deploy-build.yml) deploys on every push to `main` with no registry: the runner uploads the repository to the server and the server builds it. The image-based sample is [`push-to-deploy.yml`](../../examples/ci/push-to-deploy.yml).
+
+## 🔬 For maintainers
+
+- Code: `crates/crabployd/src/build.rs` (upload, queue, `docker build`, pruning), `crates/crabploy/src/context.rs` (packing and `.dockerignore`), the build step in `crates/crabployd/src/engine.rs`.
+- Test: `crates/crabployd/tests/build.rs` runs the whole story against real Docker: `scripts/test-in-linux.sh -p crabployd --test build -- --nocapture`. It prints `MEASURED:` lines.
+- The Linux test image carries the buildx plugin (`scripts/linux-test.Dockerfile`).

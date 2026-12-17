@@ -5,6 +5,7 @@ pub mod auth;
 pub mod backup;
 pub mod backup_routes;
 pub mod body;
+pub mod build;
 pub mod config;
 pub mod crypto;
 pub mod daemon;

@@ -117,6 +117,7 @@ async fn kill_9_mid_deploy_leaves_the_old_version_serving_and_nothing_orphaned()
                 tag: tag.into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             };
             call(
                 api,

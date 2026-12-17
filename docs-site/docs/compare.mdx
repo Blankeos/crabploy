@@ -97,13 +97,13 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <h4>Building images</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><span className="cmp-who">Kamal</span><span>✅ Builds your Dockerfile, pushes it, and pulls it onto the servers. <b>Better than Crabploy here.</b></span></div>
-<div className="cmp-cell cmp-cell--us"><span className="cmp-who">Crabploy</span><span>Not built. You build and push the image; Crabploy deploys it.</span></div>
+<div className="cmp-cell cmp-cell--us"><span className="cmp-who">Crabploy</span><span>✅ <code>build = "."</code> uploads your folder and builds the Dockerfile <a href="/build-on-the-server">on the server</a>, one build at a time. Or deploy an image you built in CI. No buildpacks yet.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Registry</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><span className="cmp-who">Kamal</span><span>Docker Hub by default. Since 2.8.0 it can start a local registry when the server name starts with <code>localhost</code>. A claim that Rails 8.1.2 removes the registry entirely: <b>unverified</b>, not found in the docs or release notes.</span></div>
-<div className="cmp-cell cmp-cell--us"><span className="cmp-who">Crabploy</span><span>A registry the server can pull from (private ones through environment variables). Building and uploading from your laptop is not built.</span></div>
+<div className="cmp-cell cmp-cell--us"><span className="cmp-who">Crabploy</span><span>A registry the server can pull from (private ones through environment variables). With <code>build</code> there is no registry at all: the folder goes straight to the server.</span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Several servers</h4>

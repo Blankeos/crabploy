@@ -26,8 +26,20 @@ impl Default for EnvField {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceFile {
-    /// Image, with its tag if it has one: `postgres:17-alpine`.
+    /// Image, with its tag if it has one: `postgres:17-alpine`. Leave it out when the service
+    /// uses `build`.
+    #[serde(default)]
     pub image: String,
+    /// Build the image on the server from a Dockerfile: the directory to build from, relative to
+    /// this file (`.` for the folder it is in). Instead of `image`.
+    #[serde(default)]
+    pub build: Option<String>,
+    /// The Dockerfile inside the build directory (default `Dockerfile`).
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    /// `--build-arg` values; they may reference the environment as `${VAR}`.
+    #[serde(default)]
+    pub build_args: BTreeMap<String, String>,
     /// Public hostname. Leave it out for a service only the other services talk to.
     #[serde(default)]
     pub domain: String,
@@ -96,6 +108,16 @@ pub struct AppFile {
     /// either this or `[services.*]` tables, not both.
     #[serde(default)]
     pub image: Option<String>,
+    /// The one-service form of `build`: build the image on the server from this directory's
+    /// Dockerfile instead of pulling `image` (ADR 0028).
+    #[serde(default)]
+    pub build: Option<String>,
+    /// The Dockerfile inside the build directory (default `Dockerfile`).
+    #[serde(default)]
+    pub dockerfile: Option<String>,
+    /// `--build-arg` values; they may reference the environment as `${VAR}`.
+    #[serde(default)]
+    pub build_args: BTreeMap<String, String>,
     /// Public hostname. Leave it out for an internal app (a database, a worker).
     #[serde(default)]
     pub domain: String,
@@ -284,6 +306,19 @@ pub struct PlannedService {
     pub env: BTreeMap<String, String>,
     /// Names listed in the schema file but not set: skipped.
     pub env_not_set: Vec<String>,
+    /// Set when the service builds on the server: what to pack and upload (ADR 0028).
+    pub build: Option<BuildPlan>,
+}
+
+/// What `crabploy deploy` needs to build one service on the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildPlan {
+    /// The directory to pack: the `build` path next to `crabploy.toml`.
+    pub context: std::path::PathBuf,
+    /// The Dockerfile inside the context.
+    pub dockerfile: String,
+    /// Build arguments, values expanded. Sent for the build only.
+    pub args: BTreeMap<String, String>,
 }
 
 /// Everything `crabploy deploy` will do, in the order it will do it.
@@ -339,18 +374,25 @@ impl AppFile {
 
     /// The services as written: the `[services.*]` tables, or the one-service shorthand.
     fn services_as_written(&self) -> Result<Vec<(String, ServiceFile)>, String> {
-        match (&self.image, self.services.is_empty()) {
-            (Some(_), false) => Err(
-                "use either `image` at the top level (one service) or [services.*] tables, not both"
+        let shorthand = self.image.is_some() || self.build.is_some();
+        if self.image.is_some() && self.build.is_some() {
+            return Err("use `image` or `build`, not both: with `build` the server builds the image from your Dockerfile".into());
+        }
+        match (shorthand, self.services.is_empty()) {
+            (true, false) => Err(
+                "use either `image` or `build` at the top level (one service) or [services.*] tables, not both"
                     .into(),
             ),
-            (None, true) => {
-                Err("nothing to deploy: add `image = \"...\"` or a [services.<name>] table".into())
-            }
-            (Some(image), true) => Ok(vec![(
+            (false, true) => Err(
+                "nothing to deploy: add `image = \"...\"`, `build = \".\"`, or a [services.<name>] table".into(),
+            ),
+            (true, true) => Ok(vec![(
                 self.name.clone(),
                 ServiceFile {
-                    image: image.clone(),
+                    image: self.image.clone().unwrap_or_default(),
+                    build: self.build.clone(),
+                    dockerfile: self.dockerfile.clone(),
+                    build_args: self.build_args.clone(),
                     domain: self.domain.clone(),
                     port: self.port,
                     health: self.health.clone(),
@@ -368,7 +410,7 @@ impl AppFile {
                     backup: self.backup.clone(),
                 },
             )]),
-            (None, false) => Ok(self
+            (false, false) => Ok(self
                 .services
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
@@ -412,7 +454,7 @@ impl AppFile {
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Plan, String> {
         let written = self.services_as_written()?;
-        let grouped = self.image.is_none();
+        let grouped = self.image.is_none() && self.build.is_none();
         let declared = self.declared_names(base);
         let mut missing = Vec::new();
         let mut planned: Vec<(String, Vec<String>, PlannedService)> = Vec::new();
@@ -520,8 +562,45 @@ fn plan_service(
 ) -> Result<PlannedService, String> {
     let mut miss = Vec::new();
     let mut ex = |t: &str| interpolate(t, lookup, &mut miss);
-    let image_full = ex(&sf.image)?;
-    let (image, tag) = split_image_tag(&image_full);
+    // `image` pulls, `build` builds on the server; a service has exactly one of them.
+    let (image, tag, build_spec, build_plan) = match &sf.build {
+        Some(dir) => {
+            if !sf.image.trim().is_empty() {
+                return Err("use `image` or `build`, not both: with `build` the server builds the image from your Dockerfile".into());
+            }
+            let dir = ex(dir)?;
+            let dockerfile = ex(sf.dockerfile.as_deref().unwrap_or("Dockerfile"))?;
+            crabploy_types::validate_dockerfile_path(&dockerfile)?;
+            let mut args = BTreeMap::new();
+            for (k, v) in &sf.build_args {
+                crabploy_types::validate_build_arg_name(k)?;
+                args.insert(k.clone(), ex(v)?);
+            }
+            (
+                String::new(),
+                String::new(),
+                Some(crabploy_types::BuildSpec {
+                    dockerfile: dockerfile.clone(),
+                }),
+                Some(BuildPlan {
+                    context: base.join(dir),
+                    dockerfile,
+                    args,
+                }),
+            )
+        }
+        None => {
+            if sf.dockerfile.is_some() || !sf.build_args.is_empty() {
+                return Err("`dockerfile` and `build_args` only go with `build`".into());
+            }
+            if sf.image.trim().is_empty() {
+                return Err("add `image = \"...\"` or `build = \".\"`".into());
+            }
+            let image_full = ex(&sf.image)?;
+            let (image, tag) = split_image_tag(&image_full);
+            (image, tag, None, None)
+        }
+    };
     let domain = ex(&sf.domain)?;
     let mut routes = Vec::new();
     for r in &sf.routes {
@@ -611,6 +690,7 @@ fn plan_service(
         backup: sf.backup.clone(),
         routes,
         ports,
+        build: build_spec,
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
     if missing.is_empty() {
@@ -622,6 +702,7 @@ fn plan_service(
         tag,
         env: values,
         env_not_set: optional,
+        build: build_plan,
     })
 }
 
@@ -1384,5 +1465,95 @@ volumes = ["data:/var/lib/postgresql/data"]
         .unwrap();
         assert!(pv.services[0].spec.ports.is_empty());
         assert_eq!(pv.services[0].spec.preview, "pr-3");
+    }
+
+    #[test]
+    fn a_service_that_builds_is_four_lines_and_has_no_image() {
+        let p = plan_of(
+            "name = \"shop\"\nbuild = \".\"\nport = 3000\ndomain = \"shop.example.com\"",
+            &|_| None,
+        )
+        .unwrap();
+        let svc = &p.services[0];
+        assert_eq!(svc.spec.image, "", "the server names the image it builds");
+        assert_eq!(
+            svc.spec.build,
+            Some(crabploy_types::BuildSpec {
+                dockerfile: "Dockerfile".into()
+            })
+        );
+        let b = svc.build.as_ref().expect("a build plan");
+        assert_eq!(b.dockerfile, "Dockerfile");
+        assert!(b.context.ends_with("."));
+        assert!(b.args.is_empty());
+        assert_eq!(svc.tag, "");
+    }
+
+    #[test]
+    fn image_and_build_are_mutually_exclusive_with_a_clear_message() {
+        let both = parse("name = \"a\"\nimage = \"i\"\nbuild = \".\"").unwrap();
+        let e = both.plan(Path::new("."), &|_| None).err().unwrap();
+        assert!(e.contains("`image` or `build`"), "{e}");
+        let e = both.services_as_written().err().unwrap();
+        assert!(e.contains("`image` or `build`"), "{e}");
+        let e = plan_of("name = \"a\"\ndockerfile = \"x\"\nimage = \"i\"", &|_| None)
+            .err()
+            .unwrap();
+        assert!(e.contains("only go with `build`"), "{e}");
+        let e = plan_of("name = \"a\"\nport = 80", &|_| None).err().unwrap();
+        assert!(e.contains("nothing to deploy"), "{e}");
+    }
+
+    #[test]
+    fn build_args_expand_variables_and_never_reach_the_stored_definition() {
+        let p = plan_of(
+            "name = \"a\"\nbuild = \"web\"\ndockerfile = \"docker/Dockerfile.prod\"\n[build_args]\nNPM_TOKEN = \"${NPM_TOKEN}\"\nMODE = \"${MODE:-prod}\"",
+            &lookup_from(&[("NPM_TOKEN", "s3cret-value")]),
+        )
+        .unwrap();
+        let b = p.services[0].build.as_ref().unwrap();
+        assert_eq!(b.args["NPM_TOKEN"], "s3cret-value");
+        assert_eq!(b.args["MODE"], "prod");
+        assert!(b.context.ends_with("web"));
+        let stored = serde_json::to_string(&p.services[0].spec).unwrap();
+        assert!(
+            !stored.contains("s3cret-value"),
+            "the definition never holds a build arg value: {stored}"
+        );
+        // a missing variable is reported like any other
+        let p = plan_of(
+            "name = \"a\"\nbuild = \".\"\n[build_args]\nNPM_TOKEN = \"${NPM_TOKEN}\"",
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(p.missing, ["NPM_TOKEN"]);
+    }
+
+    #[test]
+    fn bad_build_settings_are_refused_before_anything_is_sent() {
+        for (extra, what) in [
+            ("dockerfile = \"/etc/passwd\"", "dockerfile"),
+            ("dockerfile = \"../Dockerfile\"", "dockerfile"),
+            ("[build_args]\nPATH = \"x\"", "not allowed"),
+            ("[build_args]\n1BAD = \"x\"", "build argument"),
+            ("[build_args]\nDOCKER_HOST = \"x\"", "not allowed"),
+        ] {
+            let text = format!("name = \"a\"\nbuild = \".\"\n{extra}");
+            let e = plan_of(&text, &|_| None).err().unwrap_or_default();
+            assert!(e.contains(what), "{extra}: {e}");
+        }
+    }
+
+    #[test]
+    fn services_can_build_and_pull_side_by_side() {
+        let p = plan_of(
+            "name = \"shop\"\n[services.web]\nbuild = \"web\"\ndomain = \"shop.example.com\"\n[services.db]\nimage = \"postgres:17\"\nkind = \"database\"",
+            &|_| None,
+        )
+        .unwrap();
+        let web = p.services.iter().find(|s| s.key == "web").unwrap();
+        let db = p.services.iter().find(|s| s.key == "db").unwrap();
+        assert!(web.build.is_some() && web.spec.image.is_empty());
+        assert!(db.build.is_none() && db.spec.image == "postgres");
     }
 }

@@ -36,6 +36,8 @@ pub async fn destroy_app(state: &Arc<State>, row: &AppRow) -> Result<(), String>
             let _ = state.docker.remove(&c.id).await;
         }
     }
+    // the images the server built for it, and the log of its last build
+    crate::build::remove_all(state, app).await;
     // volumes go with the app: this and `cleanup` are the only places that remove them
     for v in &row.spec.volumes {
         if let Ok((name, _, _)) = parse_volume(v) {

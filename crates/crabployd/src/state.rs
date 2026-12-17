@@ -27,6 +27,11 @@ pub struct State {
     /// Seconds added to the system clock. Always 0 in production; tests move it to check expiry
     /// and grace periods without waiting.
     clock_offset: std::sync::atomic::AtomicI64,
+    /// One image build at a time on the whole server (ADR 0028): a build must not starve the
+    /// apps that are serving. Deploys that need a build wait here, in the order they came.
+    pub build_slot: tokio::sync::Semaphore,
+    /// Which apps are building or waiting for the build slot (`building`, `queued`).
+    pub build_state: Mutex<std::collections::BTreeMap<String, &'static str>>,
     /// The latest long-running job (a backup run, a verify or a restore).
     pub job: Mutex<Option<JobState>>,
 }
@@ -76,6 +81,8 @@ impl State {
             backup_wake: tokio::sync::Notify::new(),
             backup_lock: tokio::sync::Mutex::new(()),
             job: Mutex::new(None),
+            build_slot: tokio::sync::Semaphore::new(1),
+            build_state: Mutex::new(std::collections::BTreeMap::new()),
             clock_offset: std::sync::atomic::AtomicI64::new(0),
         })
     }

@@ -238,6 +238,7 @@ async fn a_second_deploy_of_the_same_app_is_rejected_with_409() {
                 tag: "slow".into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             };
             call(
                 api,
@@ -255,6 +256,7 @@ async fn a_second_deploy_of_the_same_app_is_rejected_with_409() {
         tag: "v1".into(),
         env: Default::default(),
         registry: None,
+        build: None,
     };
     let second = call(
         d.api,
@@ -523,6 +525,7 @@ async fn deploy_requests_are_validated_before_anything_runs() {
                 tag: "v1".into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             })
             .unwrap(),
         ),
@@ -542,6 +545,7 @@ async fn deploy_requests_are_validated_before_anything_runs() {
                 tag: "v1".into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             })
             .unwrap(),
         ),
@@ -562,6 +566,7 @@ async fn deploy_requests_are_validated_before_anything_runs() {
                 tag: "v1".into(),
                 env: bad_env,
                 registry: None,
+                build: None,
             })
             .unwrap(),
         ),
@@ -582,6 +587,7 @@ async fn deploy_requests_are_validated_before_anything_runs() {
                 tag: "v1".into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             })
             .unwrap(),
         ),

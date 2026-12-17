@@ -8,6 +8,7 @@ pub mod appfile;
 pub mod backup_cmd;
 pub mod cfg;
 pub mod cli;
+pub mod context;
 #[cfg(test)]
 mod expansion_tests;
 pub mod http;

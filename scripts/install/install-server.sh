@@ -125,6 +125,11 @@ main() {
     fi
   fi
   ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo is running)"
+  # Building an app's Dockerfile on the server (`build = "."`) needs the buildx plugin; deploying
+  # an image does not, so a missing plugin is a warning and not a stop.
+  if ! docker buildx version >/dev/null 2>&1; then
+    warn "Docker's buildx plugin is not installed: deploys of ready-made images work, but \`build = \".\"\` will not. Install it with: apt-get install -y docker-buildx-plugin  (or your distro's equivalent)"
+  fi
 
   # ports 80 and 443
   for p in 80 443; do

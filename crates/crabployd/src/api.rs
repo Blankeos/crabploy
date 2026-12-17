@@ -48,7 +48,8 @@ pub fn status_for(code_str: &str) -> StatusCode {
         code::RATE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
         code::DOCKER_UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
         // A rejected deploy is not a server fault: the request was valid, the new version was bad.
-        code::PULL_FAILED | code::HEALTH_CHECK_FAILED | code::START_FAILED => {
+        code::TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+        code::PULL_FAILED | code::HEALTH_CHECK_FAILED | code::START_FAILED | code::BUILD_FAILED => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
         _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -88,6 +89,7 @@ pub enum Route {
     Deploys { app: String },
     Deploy { app: String },
     Rollback { app: String },
+    Context { app: String, id: String },
     Logs { app: String },
     Destroy { app: String },
     Cleanup,
@@ -131,6 +133,10 @@ pub fn route(method: &Method, path: &str) -> Route {
         },
         (["apps", app, "rollback"], &Method::POST) => Route::Rollback {
             app: app.to_string(),
+        },
+        (["apps", app, "context", id], &Method::PUT) => Route::Context {
+            app: app.to_string(),
+            id: id.to_string(),
         },
         (["apps", app, "logs"], &Method::GET) => Route::Logs {
             app: app.to_string(),
@@ -184,6 +190,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         )
         | (["jobs", _], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
+        | (["apps", _, "context", _], _)
         | (["apps", _], _)
         | (
             ["users", _]

@@ -910,6 +910,8 @@ async fn bring_up(state: &Arc<State>, row: &AppRow) -> Result<String, String> {
         env: dep.env.clone(),
         registry: None,
         pull: PullMode::IfMissing,
+        build: None,
+        cancel: None,
     };
     engine::run_deploy(state, input, &tx)
         .await

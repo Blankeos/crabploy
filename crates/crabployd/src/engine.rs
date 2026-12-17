@@ -41,6 +41,12 @@ pub struct DeployInput {
     pub env: BTreeMap<String, String>,
     pub registry: Option<RegistryAuth>,
     pub pull: PullMode,
+    /// Build the image on the server instead of pulling it (ADR 0028). `None` for a rollback,
+    /// which reuses the image a former build left behind.
+    pub build: Option<crabploy_types::BuildRequest>,
+    /// Flips to true when the client leaves. Only a build in progress listens: a deploy past
+    /// its build finishes whether or not anyone is watching.
+    pub cancel: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 fn docker_err(e: DockerError) -> ErrorBody {
@@ -102,9 +108,24 @@ pub async fn run_deploy(
             }
         }
     }
+    let id = new_deploy_id();
+    // A build names its own image after the deploy, so every build is kept apart.
+    if input.build.is_some() {
+        input.image_ref = crabploy_types::build_image_ref(&input.spec.name, &id);
+    }
     let spec = &input.spec;
     spec.validate()
         .map_err(|m| ErrorBody::new(code::BAD_REQUEST, m))?;
+    if spec.build.is_some() != input.build.is_some() && input.pull == PullMode::Always {
+        return Err(ErrorBody::new(
+            code::BAD_REQUEST,
+            if spec.build.is_some() {
+                "this app builds on the server, but no build context came with the deploy"
+            } else {
+                "a build context came with an app that has no `build`"
+            },
+        ));
+    }
     if spec.claims().iter().any(|c| c.host == state.cfg.host) {
         return Err(ErrorBody::new(
             code::BAD_REQUEST,
@@ -141,7 +162,6 @@ pub async fn run_deploy(
     check_host_ports(state, spec).await?;
 
     state.store.upsert_app(spec).map_err(store_err)?;
-    let id = new_deploy_id();
     state
         .store
         .create_deploy(&id, spec, &input.image_ref, &input.env)
@@ -150,7 +170,12 @@ pub async fn run_deploy(
     let mut container: Option<String> = None;
     let mut parked: Option<String> = None;
     match attempt(state, &input, &id, tx, &mut container, &mut parked).await {
-        Ok(ok) => Ok(ok),
+        Ok(ok) => {
+            if input.spec.build.is_some() {
+                crate::build::prune(state, &input.spec.name).await;
+            }
+            Ok(ok)
+        }
         Err(mut err) => {
             // Nothing was switched: take the new container away and record why.
             if let Some(c) = &container {
@@ -330,28 +355,65 @@ async fn attempt(
 ) -> Result<DeployOk, ErrorBody> {
     let spec = &input.spec;
 
-    // 1. pull
-    let need_pull = match input.pull {
-        PullMode::Always => true,
-        PullMode::IfMissing => !state
-            .docker
-            .image_exists(&input.image_ref)
-            .await
-            .unwrap_or(false),
-    };
-    if need_pull {
-        emit(tx, Event::new("pull", "started").message(&input.image_ref));
-        state.docker.pull(&input.image_ref, input.registry.as_ref()).await.map_err(|e| match e {
-            DockerError::Unavailable(_) => docker_err(e),
-            other => ErrorBody::new(code::PULL_FAILED, format!("could not pull {}: {other}", input.image_ref))
-                .hint("Check the image name and tag, and registry access (CRABPLOY_REGISTRY_USER / _PASSWORD). The previous version is still serving."),
-        })?;
-        emit(tx, Event::new("pull", "ok"));
-    } else {
-        emit(
+    // 1. get the image: build it on the server, or pull it
+    if let Some(req) = &input.build {
+        let dockerfile = spec
+            .build
+            .as_ref()
+            .map(|b| b.dockerfile.clone())
+            .unwrap_or_else(crabploy_types::default_dockerfile);
+        let (_keep_open, cancel) = match &input.cancel {
+            Some(rx) => (None, rx.clone()),
+            None => {
+                let (t, r) = tokio::sync::watch::channel(false);
+                (Some(t), r)
+            }
+        };
+        crate::build::run(
+            state,
+            &crate::build::BuildJob {
+                app: &spec.name,
+                deploy_id: id,
+                dockerfile: &dockerfile,
+                request: req,
+            },
             tx,
-            Event::new("pull", "skipped").message("image already on the server"),
-        );
+            cancel,
+        )
+        .await?;
+    } else {
+        let built_here = input
+            .image_ref
+            .starts_with(&format!("{}/", crabploy_types::BUILD_IMAGE_REPO));
+        let need_pull = match input.pull {
+            PullMode::Always => true,
+            PullMode::IfMissing => !state
+                .docker
+                .image_exists(&input.image_ref)
+                .await
+                .unwrap_or(false),
+        };
+        if need_pull && built_here {
+            return Err(ErrorBody::new(
+                code::PULL_FAILED,
+                format!("the image {} is no longer on this server", input.image_ref),
+            )
+            .hint("Crabploy keeps the last few builds of an app and removes older ones. Deploy again to build it anew. The current version is still serving."));
+        }
+        if need_pull {
+            emit(tx, Event::new("pull", "started").message(&input.image_ref));
+            state.docker.pull(&input.image_ref, input.registry.as_ref()).await.map_err(|e| match e {
+                DockerError::Unavailable(_) => docker_err(e),
+                other => ErrorBody::new(code::PULL_FAILED, format!("could not pull {}: {other}", input.image_ref))
+                    .hint("Check the image name and tag, and registry access (CRABPLOY_REGISTRY_USER / _PASSWORD). The previous version is still serving."),
+            })?;
+            emit(tx, Event::new("pull", "ok"));
+        } else {
+            emit(
+                tx,
+                Event::new("pull", "skipped").message("image already on the server"),
+            );
+        }
     }
 
     // 2a. recreate: an app that owns a volume cannot run two copies, so the old one goes first
@@ -685,6 +747,8 @@ pub async fn run_rollback(
             env: target.env,
             registry,
             pull: PullMode::IfMissing,
+            build: None,
+            cancel: None,
         },
         tx,
     )

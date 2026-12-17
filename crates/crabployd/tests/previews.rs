@@ -249,6 +249,7 @@ async fn a_name_is_either_a_preview_or_an_ordinary_app_never_both() {
                 tag: "x".into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             })
             .unwrap(),
         ),
@@ -280,6 +281,7 @@ async fn a_name_is_either_a_preview_or_an_ordinary_app_never_both() {
                 tag: "x".into(),
                 env: Default::default(),
                 registry: None,
+                build: None,
             })
             .unwrap(),
         ),

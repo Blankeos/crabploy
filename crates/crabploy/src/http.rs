@@ -143,6 +143,39 @@ impl Api {
             })?
     }
 
+    /// Send raw bytes (one piece of a build context) and wait for the server to accept them.
+    /// Each piece gets its own generous limit: it is one request, and the proxy gives a request
+    /// about a minute.
+    pub async fn put_bytes(&self, path: &str, body: Vec<u8>) -> Result<(), ApiError> {
+        let fut = async {
+            let req = Request::builder()
+                .method(Method::PUT)
+                .uri(format!("{}{path}", self.base))
+                .header("authorization", format!("Bearer {}", self.token))
+                .header("content-type", "application/gzip")
+                .header(
+                    "user-agent",
+                    concat!("crabploy/", env!("CARGO_PKG_VERSION")),
+                )
+                .body(Full::new(Bytes::from(body)))
+                .map_err(|e| ApiError::Other(format!("bad request: {e}")))?;
+            let resp = self
+                .client
+                .request(req)
+                .await
+                .map_err(|e| ApiError::Unreachable(error_chain(&e)))?;
+            if !resp.status().is_success() {
+                return Err(Self::error_from(resp).await);
+            }
+            Ok(())
+        };
+        tokio::time::timeout(Duration::from_secs(120), fut)
+            .await
+            .map_err(|_| {
+                ApiError::Unreachable("the upload stalled: no answer within 2 minutes".into())
+            })?
+    }
+
     /// A request whose answer is a stream of lines (deploy progress, logs). `on_line` gets each
     /// complete line, without the newline. Ends when the server closes the stream.
     pub async fn stream_lines(

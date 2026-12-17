@@ -43,10 +43,18 @@ pub mod code {
     pub const ALREADY_EXISTS: &str = "already_exists";
     /// The request is fine but not possible in the current state, e.g. removing the last admin (409).
     pub const STATE_CONFLICT: &str = "conflict";
+    /// The build on the server failed (a Dockerfile step failed, it timed out, or it was
+    /// cancelled). The previous version is still serving (HTTP 422, CLI exit 4).
+    pub const BUILD_FAILED: &str = "build_failed";
+    /// An uploaded build context is bigger than the server allows (HTTP 413).
+    pub const TOO_LARGE: &str = "too_large";
 
     /// Codes that mean "your deploy was rejected, the old version still serves" (exit 4).
     pub fn is_deploy_rejection(c: &str) -> bool {
-        matches!(c, PULL_FAILED | HEALTH_CHECK_FAILED | START_FAILED)
+        matches!(
+            c,
+            PULL_FAILED | HEALTH_CHECK_FAILED | START_FAILED | BUILD_FAILED
+        )
     }
 }
 
@@ -214,7 +222,119 @@ pub struct AppSpec {
     /// `strategy = "recreate"` because one host port has one owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    /// Build the image on the server from the app's Dockerfile instead of pulling `image`
+    /// (ADR 0028). A service has `image` or `build`, never both; with `build` the `image` is
+    /// empty and the server names the image it builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildSpec>,
 }
+
+/// What the server needs to know about a build; the context itself is uploaded separately
+/// and the build arguments travel in the deploy request, never in the stored definition.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BuildSpec {
+    /// The Dockerfile inside the build context. Default `Dockerfile`.
+    #[serde(default = "default_dockerfile")]
+    pub dockerfile: String,
+}
+
+pub fn default_dockerfile() -> String {
+    "Dockerfile".into()
+}
+
+/// The build part of a deploy request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BuildRequest {
+    /// The id of the uploaded build context (`PUT /v1/apps/{name}/context/{id}`).
+    pub context: String,
+    /// `--build-arg` values. Used for the build only: never stored, never in the audit log, and
+    /// removed from the build log.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub args: BTreeMap<String, String>,
+    /// Build without the layer cache.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_cache: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Names a build argument may not have: they would change how the Docker CLI itself runs.
+const BUILD_ARG_DENIED_PREFIXES: [&str; 5] = ["DOCKER_", "BUILDKIT_", "BUILDX_", "LD_", "DYLD_"];
+const BUILD_ARG_DENIED: [&str; 8] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "SHELL",
+    "TMPDIR",
+    "PWD",
+    "XDG_CONFIG_HOME",
+    "HTTP_PROXY",
+];
+
+/// A build argument name: letters, digits and `_`, not starting with a digit, and not one that
+/// changes how the Docker CLI runs (the daemon hands the values to it through its environment,
+/// so they never appear on a command line).
+pub fn validate_build_arg_name(name: &str) -> Result<(), String> {
+    let mut chars = name.chars();
+    let ok = matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.len() <= 128;
+    if !ok {
+        return Err(format!(
+            "build argument {name:?}: use letters, digits and _, not starting with a digit"
+        ));
+    }
+    let up = name.to_ascii_uppercase();
+    if BUILD_ARG_DENIED.contains(&up.as_str())
+        || BUILD_ARG_DENIED_PREFIXES.iter().any(|p| up.starts_with(p))
+    {
+        return Err(format!(
+            "build argument {name:?} is not allowed: it would change how the build tool runs. Pick another name"
+        ));
+    }
+    Ok(())
+}
+
+/// A build context id: 16 to 64 lowercase hex digits, chosen by the client.
+pub fn validate_context_id(id: &str) -> Result<(), String> {
+    if (16..=64).contains(&id.len()) && id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+        Ok(())
+    } else {
+        Err("a build context id is 16 to 64 lowercase hex digits".into())
+    }
+}
+
+/// The path of a Dockerfile inside the build context: relative, no `..`.
+pub fn validate_dockerfile_path(p: &str) -> Result<(), String> {
+    let bad = p.is_empty()
+        || p.len() > 200
+        || p.starts_with('/')
+        || p.contains('\0')
+        || p.split('/').any(|c| c == "..");
+    if bad {
+        return Err(format!(
+            "dockerfile {p:?} must be a path inside the build context (no leading /, no ..)"
+        ));
+    }
+    Ok(())
+}
+
+/// The image name the server gives a build of `app`, tagged with the deploy id.
+pub fn build_image_ref(app: &str, deploy_id: &str) -> String {
+    format!("{BUILD_IMAGE_REPO}/{app}:{deploy_id}")
+}
+
+/// Every image the server builds lives under this name, so it is easy to list and prune.
+pub const BUILD_IMAGE_REPO: &str = "crabploy-build";
+
+/// One piece of a build context upload is at most this big (the proxy answers a request that
+/// takes longer than a minute with a 504, and a part is one request).
+pub const CONTEXT_PART_MAX: usize = 8 * 1024 * 1024;
+
+/// The server's default limit for a whole build context, compressed, in megabytes.
+pub const CONTEXT_MAX_MB_DEFAULT: u64 = 256;
 
 /// One extra public route of a service, as written under `[[services.<name>.routes]]`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -524,8 +644,21 @@ impl AppSpec {
             }
             seen.push(key);
         }
-        if self.image.trim().is_empty() || self.image.contains(char::is_whitespace) {
-            return Err("image must be a non-empty image name".into());
+        match &self.build {
+            Some(b) => {
+                if !self.image.is_empty() {
+                    return Err(
+                        "a service has `image` or `build`, not both: with `build` the server builds the image from your Dockerfile"
+                            .into(),
+                    );
+                }
+                validate_dockerfile_path(&b.dockerfile)?;
+            }
+            None => {
+                if self.image.trim().is_empty() || self.image.contains(char::is_whitespace) {
+                    return Err("image must be a non-empty image name".into());
+                }
+            }
         }
         if self.port == 0 {
             return Err("port must be 1 to 65535".into());
@@ -691,6 +824,9 @@ pub struct DeployRequest {
     /// Used for the pull only. Never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<RegistryAuth>,
+    /// Present when the app has `build`: the uploaded context and the build arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildRequest>,
 }
 
 pub fn default_tag() -> String {
@@ -797,6 +933,9 @@ pub struct AppStatus {
     /// Raw TCP/UDP ports the service publishes on the server (`8809/udp`). Empty for web apps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    /// `building` or `queued` while the server builds this service's image (ADR 0028).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub build: String,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.
@@ -1431,5 +1570,61 @@ mod preview_tests {
         assert!(s.validate().is_err());
         // an ordinary app's JSON does not carry the key, and an old record without it still loads
         assert!(!serde_json::to_string(&spec()).unwrap().contains("ports"));
+    }
+
+    #[test]
+    fn a_service_has_an_image_or_a_build_never_both() {
+        let mut s = spec();
+        assert!(s.build.is_none());
+        s.build = Some(BuildSpec {
+            dockerfile: "Dockerfile".into(),
+        });
+        assert!(s.validate().unwrap_err().contains("`image` or `build`"));
+        s.image.clear();
+        assert!(s.validate().is_ok(), "{:?}", s.validate());
+        s.build = Some(BuildSpec {
+            dockerfile: "../escape".into(),
+        });
+        assert!(s.validate().unwrap_err().contains("dockerfile"));
+        s.build = None;
+        assert!(s.validate().unwrap_err().contains("image"));
+        // an ordinary app's JSON does not carry the key, and an old record still loads
+        assert!(!serde_json::to_string(&spec()).unwrap().contains("build"));
+    }
+
+    #[test]
+    fn build_names_and_ids_are_checked() {
+        for ok in ["NPM_TOKEN", "_x", "A1", "api_key"] {
+            assert!(validate_build_arg_name(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "1A",
+            "A-B",
+            "A B",
+            "PATH",
+            "path",
+            "DOCKER_HOST",
+            "BUILDKIT_X",
+            "LD_PRELOAD",
+            "HOME",
+        ] {
+            assert!(validate_build_arg_name(bad).is_err(), "{bad}");
+        }
+        assert!(validate_context_id("0123456789abcdef").is_ok());
+        for bad in [
+            "short",
+            "0123456789ABCDEF",
+            "../../etc/passwd0000",
+            "0123456789abcdeg",
+        ] {
+            assert!(validate_context_id(bad).is_err(), "{bad}");
+        }
+        assert!(validate_dockerfile_path("docker/Dockerfile.prod").is_ok());
+        for bad in ["", "/etc/x", "a/../b", "x\0y"] {
+            assert!(validate_dockerfile_path(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(build_image_ref("shop", "d1"), "crabploy-build/shop:d1");
+        assert!(code::is_deploy_rejection(code::BUILD_FAILED));
     }
 }

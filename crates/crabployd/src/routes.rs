@@ -63,9 +63,24 @@ where
     F: FnOnce(Arc<State>, engine::Events) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<DeployOk, ErrorBody>> + Send + 'static,
 {
+    stream_job_cancel(state, move |state, tx, _left| work(state, tx))
+}
+
+/// Like [`stream_job`], and the work also gets a flag that flips to true when the client
+/// leaves: a build in progress stops then (Ctrl-C on the laptop cancels the build). A deploy
+/// that is past its build ignores it and finishes.
+fn stream_job_cancel<F, Fut>(state: Arc<State>, work: F) -> Response<ApiBody>
+where
+    F: FnOnce(Arc<State>, engine::Events, tokio::sync::watch::Receiver<bool>) -> Fut
+        + Send
+        + 'static,
+    Fut: std::future::Future<Output = Result<DeployOk, ErrorBody>> + Send + 'static,
+{
     let (out_tx, out_rx) = mpsc::unbounded_channel::<Bytes>();
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<StreamLine>();
+    let (left_tx, left_rx) = tokio::sync::watch::channel(false);
     let forward = out_tx.clone();
+    let watcher_tx = out_tx.clone();
     tokio::spawn(async move {
         // The forwarder ends when the job drops its event sender, so by the time we have
         // awaited it every progress line is queued ahead of the final result line.
@@ -74,8 +89,13 @@ where
                 let _ = forward.send(line(&l));
             }
         });
-        let result = work(state, ev_tx).await;
+        let watcher = tokio::spawn(async move {
+            watcher_tx.closed().await;
+            let _ = left_tx.send(true);
+        });
+        let result = work(state, ev_tx, left_rx).await;
         let _ = fwd.await;
+        watcher.abort();
         let last = match result {
             Ok(ok) => line(&ok),
             Err(e) => line(&ErrorResponse::new(e)),
@@ -114,6 +134,10 @@ pub async fn dispatch(
         Route::Deploys { app } => deploys(&state, &app),
         Route::Deploy { app } => deploy(state, &app, req).await,
         Route::Rollback { app } => rollback(state, &app, req).await,
+        Route::Context { app, id } => {
+            let q = req.uri().query().map(str::to_owned);
+            crate::build::upload_part(&state, &app, &id, q.as_deref(), req).await
+        }
         Route::Logs { app } => logs(&state, &app, req.uri().query()).await,
         Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
         Route::Cleanup => cleanup(&state, req.uri().query()).await,
@@ -169,6 +193,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
         results.push(r);
     }
     results.sort_by_key(|r| r.0);
+    let building = state.build_state.lock().expect("lock").clone();
     let out = results
         .into_iter()
         .map(|(i, deploy, health)| {
@@ -190,6 +215,10 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 preview: app.spec.preview.clone(),
                 expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
                 ports: app.spec.ports.clone(),
+                build: building
+                    .get(&app.spec.name)
+                    .map(|s| (*s).to_owned())
+                    .unwrap_or_default(),
             }
         })
         .collect();
@@ -222,6 +251,12 @@ fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {
 }
 
 async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
+    let who = req.extensions().get::<crate::accounts::Identity>().cloned();
+    let ip = req
+        .extensions()
+        .get::<crate::accounts::PeerIp>()
+        .cloned()
+        .unwrap_or_default();
     let body: DeployRequest = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -240,6 +275,44 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
     }
     if body.tag.is_empty() || body.tag.contains(char::is_whitespace) {
         return error_for(ErrorBody::new(code::BAD_REQUEST, "invalid tag"));
+    }
+    // An app that builds needs its uploaded context and valid build arguments; one that pulls
+    // must not come with either.
+    match (&body.app.build, &body.build) {
+        (Some(_), Some(b)) => {
+            if let Err(m) = crabploy_types::validate_context_id(&b.context) {
+                return error_for(ErrorBody::new(code::BAD_REQUEST, m));
+            }
+            if let Some(m) = b
+                .args
+                .keys()
+                .find_map(|k| crabploy_types::validate_build_arg_name(k).err())
+            {
+                return error_for(ErrorBody::new(code::BAD_REQUEST, m));
+            }
+            if !crate::build::context_file(&state, app, &b.context).is_file() {
+                return error_for(
+                    ErrorBody::new(
+                        code::BAD_REQUEST,
+                        "the build context was not uploaded, or it expired",
+                    )
+                    .hint("Run the deploy again: `crabploy deploy` uploads it first."),
+                );
+            }
+        }
+        (Some(_), None) => {
+            return error_for(ErrorBody::new(
+                code::BAD_REQUEST,
+                "this app builds on the server, but no build context came with the deploy",
+            ))
+        }
+        (None, Some(_)) => {
+            return error_for(ErrorBody::new(
+                code::BAD_REQUEST,
+                "a build context came with an app that has no `build`",
+            ))
+        }
+        (None, None) => {}
     }
     // Validate and refuse a concurrent deploy before streaming starts, so these are plain
     // HTTP errors instead of a 200 stream that ends in an error line.
@@ -270,15 +343,42 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
         body.app.preview_ttl_secs
     });
     let name = body.app.name.clone();
+    let build_args: Vec<String> = body
+        .build
+        .as_ref()
+        .map(|b| b.args.keys().cloned().collect())
+        .unwrap_or_default();
+    let builds = body.build.is_some();
     let input = DeployInput {
         image_ref: image_ref(&body.app.image, &body.tag),
         spec: body.app,
         env: body.env,
         registry: body.registry,
         pull: PullMode::Always,
+        build: body.build,
+        cancel: None,
     };
-    stream_job(state, move |state, tx| async move {
+    stream_job_cancel(state, move |state, tx, left| async move {
+        let mut input = input;
+        input.cancel = Some(left);
         let result = engine::run_deploy(&state, input, &tx).await;
+        // The audit log says that a build ran and which argument NAMES it had: never a value.
+        if builds {
+            let detail = if build_args.is_empty() {
+                "built on the server".to_owned()
+            } else {
+                format!("built on the server; build args: {}", build_args.join(", "))
+            };
+            crate::accounts::record(
+                &state,
+                who.as_ref(),
+                &ip,
+                "build",
+                &name,
+                if result.is_ok() { "ok" } else { "failed" },
+                &detail,
+            );
+        }
         // Every deploy of a preview, even a failed one, moves its expiry: a failed first deploy
         // leaves a record behind and it must still go away on time.
         if let Some(ttl) = preview_ttl {
@@ -313,6 +413,20 @@ async fn logs(state: &Arc<State>, app: &str, query: Option<&str>) -> Response<Ap
         Ok(None) => return not_found(app),
         Err(e) => return internal(e),
     };
+    // `?build=1`: the log of the last build of this app instead of the running container.
+    if query_flag(query, "build") {
+        return match tokio::fs::read(crate::build::log_file(state, app)).await {
+            Ok(bytes) => Response::builder()
+                .status(StatusCode::OK)
+                .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                .body(http_body_util::Full::new(Bytes::from(bytes)).boxed())
+                .expect("response"),
+            Err(_) => error_for(
+                ErrorBody::new(code::NOT_FOUND, format!("{app} has no build log"))
+                    .hint("The server keeps the log of the last build of each app that builds on the server."),
+            ),
+        };
+    }
     let container = row
         .live_deploy
         .as_ref()

@@ -45,6 +45,15 @@ pub struct Config {
     /// The server's public IPv4 address. Needed only for generated domains (`domain = "auto"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_ip: Option<std::net::IpAddr>,
+    /// The most a build context may weigh once compressed, in megabytes (ADR 0028).
+    #[serde(default = "d_build_max_mb")]
+    pub build_max_context_mb: u64,
+    /// Seconds a build may run before it is stopped.
+    #[serde(default = "d_build_timeout")]
+    pub build_timeout_secs: u64,
+    /// How many built images of each app are kept for rollbacks; older ones are removed.
+    #[serde(default = "d_build_keep")]
+    pub build_keep_images: usize,
     /// `sha256:<hex>` of the bootstrap admin key (slice 1 auth; replaced by logins in slice 2).
     pub bootstrap_key_hash: String,
     /// `sha256:<hex>` of the one-time setup code that creates the first admin. Absent once the
@@ -80,6 +89,15 @@ fn d_health_deadline() -> u64 {
 fn d_health_interval() -> u64 {
     2000
 }
+fn d_build_max_mb() -> u64 {
+    crabploy_types::CONTEXT_MAX_MB_DEFAULT
+}
+fn d_build_timeout() -> u64 {
+    15 * 60
+}
+fn d_build_keep() -> usize {
+    3
+}
 fn d_acme_dir() -> String {
     "https://acme-v02.api.letsencrypt.org/directory".into()
 }
@@ -110,6 +128,9 @@ impl Config {
         if let Some(ip) = self.public_ip {
             crate::wildcard_dns::check_public_ip(ip).map_err(|e| format!("public_ip: {e}"))?;
         }
+        if self.build_max_context_mb == 0 || self.build_keep_images == 0 {
+            return Err("build_max_context_mb and build_keep_images must be at least 1".into());
+        }
         if !self.api_listen.ip().is_loopback() {
             return Err("api_listen must be a loopback address: the API is only reachable through the proxy".into());
         }
@@ -118,6 +139,11 @@ impl Config {
 
     pub fn db_path(&self) -> PathBuf {
         self.data_dir.join("crabploy.db")
+    }
+
+    /// Where uploaded build contexts, their working copies and the build logs live.
+    pub fn builds_dir(&self) -> PathBuf {
+        self.data_dir.join("builds")
     }
 
     pub fn certs_dir(&self) -> PathBuf {

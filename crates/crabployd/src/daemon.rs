@@ -59,6 +59,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     }
 
     // Put the apps that were live before a restart back behind the proxy, and clean up after a crash.
+    crate::build::clean_on_start(&state);
     for note in crate::engine::restore_on_start(&state).await {
         eprintln!("crabployd: {note}");
     }

@@ -196,6 +196,7 @@ async fn certificates_are_issued_served_redirected_and_reused_after_a_crash() {
         tag: "v1".into(),
         env: Default::default(),
         registry: None,
+        build: None,
     };
     let r = call(
         api,

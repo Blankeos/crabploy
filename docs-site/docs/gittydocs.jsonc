@@ -32,6 +32,7 @@
       "items": [
         { "label": "Deploy your first app", "path": "/first-app", "icon": "rocket" },
         { "label": "Templates", "path": "/templates", "icon": "folder" },
+        { "label": "Build on the server", "path": "/build-on-the-server", "icon": "package" },
         { "label": "crabploy.toml reference", "path": "/config", "icon": "file" },
         { "label": "Commands", "path": "/commands", "icon": "code" },
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },

@@ -17,7 +17,11 @@ pub fn exit_code_for(code_str: &str) -> i32 {
         }
         c if code::is_deploy_rejection(c) => exit::DEPLOY_REJECTED,
         code::CONFLICT => exit::DEPLOY_REJECTED,
-        code::BAD_REQUEST | code::ALREADY_EXISTS | code::STATE_CONFLICT | "usage" => exit::USAGE,
+        code::BAD_REQUEST
+        | code::ALREADY_EXISTS
+        | code::STATE_CONFLICT
+        | code::TOO_LARGE
+        | "usage" => exit::USAGE,
         _ => exit::UNEXPECTED,
     }
 }
@@ -69,6 +73,10 @@ impl Out {
         }
         let msg = e.message.as_deref().unwrap_or("");
         let line = match (e.event.as_str(), e.status.as_str()) {
+            ("build", "queued") => format!("-> {msg}"),
+            ("build", "started") => "-> building the image on the server".to_owned(),
+            ("build", "log") => format!("   | {msg}"),
+            ("build", "ok") => "-> built the image".to_owned(),
             ("pull", "started") => format!("-> pulling {msg}"),
             ("pull", "skipped") => "-> image already on the server".to_owned(),
             ("start", "ok") => "-> started the new version".to_owned(),

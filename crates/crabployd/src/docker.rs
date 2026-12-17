@@ -334,6 +334,52 @@ impl Docker {
         Ok(())
     }
 
+    /// The images the server built for `app` (ADR 0028), newest first: `(reference, created)`.
+    pub async fn list_build_images(&self, app: &str) -> Result<Vec<(String, i64)>> {
+        let filters = json!({"reference": [format!("{}/{app}", crabploy_types::BUILD_IMAGE_REPO)]});
+        let path = format!("/images/json?filters={}", urlencode(&filters.to_string()));
+        let raw = self.call(Method::GET, &path, None).await?;
+        let list: Vec<Value> = serde_json::from_slice(&raw)
+            .map_err(|e| DockerError::Other(format!("unreadable image list: {e}")))?;
+        let prefix = format!("{}/{app}:", crabploy_types::BUILD_IMAGE_REPO);
+        let mut out: Vec<(String, i64)> = Vec::new();
+        for img in list {
+            let created = img.get("Created").and_then(Value::as_i64).unwrap_or(0);
+            for tag in img
+                .get("RepoTags")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if tag.starts_with(&prefix) {
+                    out.push((tag.to_owned(), created));
+                }
+            }
+        }
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        Ok(out)
+    }
+
+    /// Remove an image by reference. An image a container still uses stays (Docker refuses),
+    /// which is what we want: the call returns `false` instead of an error.
+    pub async fn remove_image(&self, image_ref: &str) -> Result<bool> {
+        match self
+            .call(
+                Method::DELETE,
+                &format!("/images/{}?noprune=false", urlencode(image_ref)),
+                None,
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(DockerError::Api {
+                status: 404 | 409, ..
+            }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Is this image reference already on the machine?
     pub async fn image_exists(&self, image_ref: &str) -> Result<bool> {
         match self

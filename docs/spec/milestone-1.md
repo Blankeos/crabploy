@@ -107,7 +107,7 @@ Defaults that are not in the file: health timeout 60 s (2 consecutive successes,
 
 ❓ **Choice 1: where does the image come from?**
 - **A. A registry only (recommended).** CI or you build and push the image; the server pulls it. Simple, and it is how CI works anyway. Private registries via `CRABPLOY_REGISTRY_USER` / `_PASSWORD` in the deploy environment.
-- **B. Also build locally and upload** the image straight to the server (no registry). Nicer for solo hacking, but we write and test an image-upload path. Can be added later without changing anything else.
+- **B. Also build locally and upload** the image straight to the server (no registry). Nicer for solo hacking, but we write and test an image-upload path. Can be added later without changing anything else. *Update: not built as written. [ADR 0028](../adr/0028-build-on-the-server.md) added a different no-registry path, `build = "."`: the folder is uploaded and the server builds the Dockerfile.*
 
 ### 1.2 Commands (slice 1)
 

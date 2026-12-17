@@ -1,0 +1,54 @@
+# Push to deploy, like Vercel, with no registry: every push to main uploads the repository to
+# your server, which builds the Dockerfile and deploys it. Copy to .github/workflows/deploy.yml.
+#
+# Before the first run:
+#   1. The Crabploy server is installed once, beforehand (the server installer, on your VPS).
+#      This workflow installs only the `crabploy` client on the runner.
+#   2. Make an API key on your machine and store it as secrets in this repository:
+#        crabploy key add --label github-deploy --expires 90d        # shown once
+#      Repository secrets: CRABPLOY_SERVER (https://deploy.example.com) and CRABPLOY_TOKEN (the key).
+#   3. crabploy.toml in this repository builds from the Dockerfile:
+#        name   = "myapp"
+#        build  = "."
+#        domain = "myapp.example.com"
+#
+# The build runs on your server, so it uses the server's CPU and memory while it runs. For a big
+# app on a small server, build in CI instead (examples/ci/push-to-deploy.yml).
+# A build or a health check that fails is rejected, the previous version keeps serving, and this
+# job fails. To go back to an older version by hand: `crabploy rollback <app>`.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# one deploy at a time; a new push waits for the running deploy instead of cutting it off
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Installs the crabploy client (not the server) and checks the key works.
+      # Pin a commit SHA (or the v1 tag, once there is one) instead of main for repeatable runs.
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+          # version: v0.1.0            # pin the CLI version too
+          # github-token: ${{ secrets.CRABPLOY_RELEASES_TOKEN }}   # only while the repository is private
+
+      - name: Deploy (uploads the repository, builds on the server)
+        run: crabploy deploy --yes
+        # build arguments named in `build_args` of crabploy.toml come from the environment:
+        # env:
+        #   NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

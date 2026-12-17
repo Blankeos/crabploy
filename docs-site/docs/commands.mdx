@@ -18,10 +18,10 @@ description: Every command of the crabploy CLI.
 | `logout [<name>]`, `whoami` | End a session on the server and remove that saved login; show who you are and your role. |
 | `profiles` (or `servers`) | List the servers you are logged in to: name, host, user, role, and which is current. |
 | `use <name>` | Make a saved login the current one. |
-| `deploy` | Ship the app in `crabploy.toml`. `--tag`, `-f <file>`, `--dry-run`, `--preview <label>`, `--ttl <duration>`. |
+| `deploy` | Ship the app in `crabploy.toml`. `--tag`, `-f <file>`, `--dry-run`, `--preview <label>`, `--ttl <duration>`, `--no-cache` (for a service that [builds on the server](/build-on-the-server)). |
 | `status [app]` | What runs, its health, and any preview with its expiry. |
 | `rollback <app> [--to <deploy-id>]` | Back to the previous or a chosen version, through the same health-checked swap. |
-| `logs <app> [-s service] [-f] [--lines N]` | An app's logs; a multi-service app shows every service, prefixed. |
+| `logs <app> [-s service] [-f] [--lines N] [--build]` | An app's logs; a multi-service app shows every service, prefixed. `--build` shows the log of its last build on the server. |
 | `env init` | Write a local `.env` from a template's `vars.toml`: your inputs plus generated secrets. (`env set`, `ls`, `edit` for values kept on the server are planned: see [Environment variables](/env).) |
 | `destroy <app> [--preview <label>] [--force-protected]` | Remove an app, its containers and volumes. |
 | `cleanup [--dry-run]` | Remove expired previews now. |

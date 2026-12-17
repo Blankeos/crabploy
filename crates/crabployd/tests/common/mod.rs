@@ -342,6 +342,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         backup: None,
         routes: vec![],
         ports: vec![],
+        build: None,
     }
 }
 
@@ -367,6 +368,7 @@ pub async fn deploy(
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
         registry: None,
+        build: None,
     };
     let r = call(
         d.api,
