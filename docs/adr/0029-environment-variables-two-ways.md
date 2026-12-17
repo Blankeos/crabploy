@@ -1,14 +1,17 @@
-# 0029. Environment variables: two recommended ways, static vs runtime, server envs
+# 0029. Environment variables: three ways (secrets manager recommended), static vs runtime, server envs
 
 - Status: 🟡 Proposed (2026-12-17). Extends [ADR 0011](0011-env-integration.md); nothing in the "Decision" section is built yet.
 - Date: 2026-12-17
 
 ## Context
-Apps need configuration and secrets. There are many ways to supply them (a `.env` file in the repo, CI secrets, a secrets manager, a dashboard on the server). Too many ways make the docs hard to follow and each one needs its own explanation, so the docs should recommend **two** and say clearly when to pick which.
+Apps need configuration and secrets. There are many ways to supply them (a `.env` file in the repo, CI secrets, a secrets manager, a dashboard on the server). Too many ways make the docs hard to follow and each one needs its own explanation, so the docs name a small number of ways, say clearly when to pick which, and recommend one.
 
 Two things are easy to confuse and need names:
 - **Static (build-time) variables** are read while the image is built. They end up inside the image. Frameworks that inline public values into client code, such as `NEXT_PUBLIC_*`, `VITE_*` and `PUBLIC_*`, are the usual case.
 - **Runtime variables** are read when the container starts. Most backend settings are runtime: `DATABASE_URL`, API keys, feature flags.
+
+## Update (2026-12-17): the local `.env` is a way of its own
+The first version of this ADR recommended two ways and left the `.env` next to `crabploy.toml` as an unlisted fallback. On request, the `.env` is now documented as its own way, so the docs describe **three** ways with pros and cons for each and state one recommendation: the **secrets manager**. The "Decision" section below keeps its original structure; read "two recommended ways" there as "ways 1 and 3 of the three". Nothing about the mechanics changed: the `.env` already works today.
 
 ## Current state (what exists today)
 - ✅ **Names in `crabploy.toml`.** `env = ["A", "B"]` (names only), `env_names_from = ".env.schema"` (names read from a varlock schema), or an `[env]` table with values that may use `${VAR}`. Per service in a multi-service file.
@@ -20,19 +23,20 @@ Two things are easy to confuse and need names:
 
 ## Decision (proposed)
 
-### 1. Two recommended ways, with short names
-| | Name in the docs | What it means |
-| --- | --- | --- |
-| 1 | **Secrets manager (varlock)** | Values live in a secrets manager such as 1Password. varlock resolves them. Crabploy stores no secret except, at most, the manager's access token. |
-| 2 | **Server envs** | Values live on your Crabploy server and are edited with `crabploy env`. Similar to the environment screen in Dokploy, from the terminal. |
+### 1. Three ways, with short names; one is recommended
+| | Name in the docs | What it means | Status |
+| --- | --- | --- | --- |
+| 1 | **Secrets manager (varlock)** (recommended) | Values live in a secrets manager such as 1Password. varlock resolves them. Crabploy stores no secret except, at most, the manager's access token. | Works today |
+| 2 | **Local `.env`** | A `.env` file next to `crabploy.toml`, read at deploy time and sent with the deploy. Zero setup; plaintext on the deployer's disk; keep it out of git. `crabploy env init` can generate one for a template. | Works today |
+| 3 | **Server envs** | Values live on your Crabploy server and are edited with `crabploy env`. Similar to the environment screen in Dokploy, from the terminal. | Planned |
 
-"Server envs" is the shortest plain name for way 2 and is used in the CLI help too. Other methods (a committed `.env`, plain CI secrets) keep working and are not removed, but the docs describe only these two as recommended.
+"Server envs" is the shortest plain name for way 2 and is used in the CLI help too. Plain CI secrets keep working (export them for the `crabploy deploy` step) and are described under "What to do today" rather than as a separate way. The docs list pros and cons for each of the three ways and recommend the secrets manager.
 
 ### 2. How way 1 can work (both are documented)
 - **(i) Resolve at deploy time.** `varlock run -- crabploy deploy` on the laptop or in CI. Nothing secret needs to be set up on the server beforehand; the resolved values are sent with the deploy and stored with it (as today). Choose this when the deployer can reach the secrets manager and you accept that the values are stored on the server.
 - **(ii) Resolve at runtime inside the container.** The app starts through varlock, and the only server env is the secrets-manager token (for 1Password: a service account token such as `OP_SERVICE_ACCOUNT_TOKEN`). The values never sit on the server. Choose this when you want the secrets manager to stay the single place where secrets live. The image must contain varlock and the app must start through it.
 
-Way 1 and way 2 combine: server envs hold the one token for (ii).
+Ways 1 and 3 combine: server envs hold the one token for (ii).
 
 ### 3. Each variable has a scope: runtime or build
 - `runtime` (default). Injected when the container starts. Changing it needs a restart, not a rebuild.
@@ -64,7 +68,7 @@ crabploy env push < .env             # bulk write
 - Backups: the existing archive is age-encrypted. The master key file is included in the archive so a restore can decrypt, so protecting the backup passphrase protects the values. This is stated in the backup guide.
 
 ## Consequences
-- ➕ The docs can recommend two clear ways and one rule (runtime vs build).
+- ➕ The docs show three clear ways with pros and cons, one recommendation, and one rule (runtime vs build).
 - ➕ A server-held environment means a teammate or an agent can change a value without the secrets manager or a laptop with the right `.env`.
 - ➕ Rollback keeps working because the environment stays attached to each deploy.
 - ➖ A server holds secrets, so the at-rest encryption and role checks are required before this ships, not optional.

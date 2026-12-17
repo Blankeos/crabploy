@@ -136,3 +136,22 @@ header a > img[alt="Crabploy"] + span {
 .prose .rm-row > span:not(:first-child) { text-align: center; }
 .prose .rm-head { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.02em; color: var(--muted-foreground, #666); padding-top: 0.2rem; border-top: 0; }
 @media (min-width: 640px) { .prose .rm-row { grid-template-columns: minmax(0, 1fr) repeat(3, 5rem); } }
+
+/* Environment variables: the three ways, flat list with pros and cons */
+.prose .ev-head { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); grid-template-areas: "n title" ". chip"; column-gap: 0.6rem; row-gap: 0.1rem; align-items: center; padding: 0.8rem 0 0.2rem; }
+.prose .ev-head .fp-n { grid-area: n; }
+.prose .ev-head .fp-title { grid-area: title; font-weight: 600; }
+.prose .ev-head .fp-chip { grid-area: chip; }
+.prose .fp-item--start .ev-head .fp-title { font-weight: 700; }
+.prose .ev-body { padding: 0 0 0.9rem 2.2rem; }
+.prose .ev-pc { display: grid; gap: 0.35rem 1.5rem; }
+.prose .ev-pc ul { list-style: none; margin: 0; padding: 0; }
+.prose .ev-pc li { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr); column-gap: 0.4rem; margin: 0.25rem 0; font-size: 0.95rem; line-height: 1.5; }
+.prose .ev-pc li::before { content: none; }
+.prose .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (min-width: 820px) {
+  .prose .ev-head { grid-template-columns: 1.6rem minmax(0, 1fr) auto; grid-template-areas: "n title chip"; column-gap: 0.8rem; }
+  .prose .ev-head .fp-chip { justify-self: end; }
+  .prose .ev-pc { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 819px) { .prose .ev-body { padding-left: 0; } }
