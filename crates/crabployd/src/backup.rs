@@ -1242,4 +1242,116 @@ mod tests {
         assert_eq!(next_due(&cfg, Some(1000), 5000), 1000 + 24 * 3600);
         assert_eq!(next_due(&cfg, None, 5000), 5060);
     }
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("crabploy-bkunit-{tag}-{}", random_hex(4)));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_state_tar_unpacks_back_into_a_working_database_and_moves_the_old_one_aside() {
+        let dir = tmpdir("state");
+        let data = dir.join("data");
+        std::fs::create_dir_all(data.join("certs")).unwrap();
+        std::fs::write(data.join("certs/a.example.com.pem"), "CERT").unwrap();
+        // a real database with one row
+        let store = Store::open(&data.join("crabploy.db")).unwrap();
+        store.meta_set("marker", "kept").unwrap();
+        let snap = dir.join("snap.db");
+        store.snapshot_to(&snap).unwrap();
+        let plain = dir.join("state.tar");
+        let mut f = std::fs::File::create(&plain).unwrap();
+        write_state_tar(&mut f, &snap, &data, "host = \"old.example.com\"\n").unwrap();
+        drop(f);
+
+        // the target already holds a different state: it is moved aside, not destroyed
+        let target = dir.join("fresh");
+        std::fs::create_dir_all(&target).unwrap();
+        let old = Store::open(&target.join("crabploy.db")).unwrap();
+        old.meta_set("marker", "fresh-install").unwrap();
+        drop(old);
+        let notes = unpack_state(&plain, &target).unwrap();
+        assert!(notes.iter().any(|n| n.contains("moved to")), "{notes:?}");
+        let restored = Store::open(&target.join("crabploy.db")).unwrap();
+        assert_eq!(restored.meta_get("marker").unwrap().as_deref(), Some("kept"));
+        assert_eq!(std::fs::read_to_string(target.join("certs/a.example.com.pem")).unwrap(), "CERT");
+        // the archive's server.toml is kept for reference and never replaces the live one
+        assert!(std::fs::read_to_string(target.join("restored-server.toml")).unwrap().contains("old.example.com"));
+        assert!(!target.join("server.toml").exists());
+        let aside: Vec<_> = std::fs::read_dir(&target)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("before-restore-"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        let moved = Store::open(&aside[0].path().join("crabploy.db")).unwrap();
+        assert_eq!(moved.meta_get("marker").unwrap().as_deref(), Some("fresh-install"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_archive_that_tries_to_leave_the_data_directory_is_refused() {
+        let dir = tmpdir("evil");
+        let plain = dir.join("evil.tar");
+        // a tar entry named ../escape, which the tar writer API refuses to create, so write the
+        // header bytes directly
+        let mut h = tar::Header::new_gnu();
+        let name = b"../escape";
+        h.as_old_mut().name[..name.len()].copy_from_slice(name);
+        h.set_size(4);
+        h.set_mode(0o644);
+        h.set_cksum();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(h.as_bytes());
+        bytes.extend_from_slice(b"evil");
+        bytes.extend_from_slice(&[0u8; 508]);
+        bytes.extend_from_slice(&[0u8; 1024]);
+        std::fs::write(&plain, bytes).unwrap();
+        let target = dir.join("data");
+        let err = unpack_state(&plain, &target).unwrap_err();
+        assert!(err.contains("unsafe path") || err.contains("database"), "{err}");
+        assert!(!dir.join("escape").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn postgres_targets_default_from_the_service_env_and_refuse_unsafe_names() {
+        let spec: AppSpec = serde_json::from_str(
+            r#"{"name":"shop-db","image":"postgres","group":"shop","service":"db",
+                "backup":{"engine":"postgres"}}"#,
+        )
+        .unwrap();
+        let env: BTreeMap<String, String> = [
+            ("POSTGRES_USER".to_owned(), "app".to_owned()),
+            ("POSTGRES_DB".to_owned(), "shop".to_owned()),
+            ("POSTGRES_PASSWORD".to_owned(), "pw".to_owned()),
+        ]
+        .into();
+        let t = pg_target(&spec, &env);
+        assert_eq!((t.host.as_str(), t.user.as_str(), t.db.as_str()), ("db", "app", "shop"));
+        assert!(pg_check(&t).is_ok());
+        // explicit settings win; with nothing at all the user is postgres and the db its name
+        let mut s2 = spec.clone();
+        s2.backup.as_mut().unwrap().database = Some("other".into());
+        assert_eq!(pg_target(&s2, &env).db, "other");
+        let t = pg_target(&spec, &BTreeMap::new());
+        assert_eq!((t.user.as_str(), t.db.as_str()), ("postgres", "postgres"));
+        let bad = PgTarget { host: "db".into(), user: "a".into(), db: "x'; drop".into(), password: String::new() };
+        assert!(pg_check(&bad).is_err());
+    }
+
+    #[test]
+    fn the_volume_to_back_up_is_the_named_one_or_the_first() {
+        let spec: AppSpec = serde_json::from_str(
+            r#"{"name":"files","image":"x","strategy":"recreate",
+                "volumes":["uploads:/srv/uploads","cache:/srv/cache:ro"]}"#,
+        )
+        .unwrap();
+        assert_eq!(volume_for(&spec, None).unwrap(), "crabploy_files_uploads");
+        assert_eq!(volume_for(&spec, Some("cache")).unwrap(), "crabploy_files_cache");
+        assert!(volume_for(&spec, Some("nope")).is_err());
+        let none: AppSpec = serde_json::from_str(r#"{"name":"f","image":"x"}"#).unwrap();
+        assert!(volume_for(&none, None).is_err());
+    }
 }
