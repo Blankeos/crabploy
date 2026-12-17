@@ -44,7 +44,12 @@ for (const [type, opts, label] of [
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     await as({ sub: "g-x", email: "stranger@example.com" });
     await page.getByRole("link", { name: "Continue with Google" }).click();
-    await page.getByText("That Google account has no access to this server").waitFor();
+    await page
+      .getByText("That Google account has no access to this server")
+      .waitFor({ timeout: 10000 })
+      .catch(async (e) => {
+        throw new Error(`${e.message.split("\n")[0]}; at ${page.url()} the page says: ${(await page.locator("main").innerText()).slice(0, 300)}`);
+      });
     if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("signed in anyway");
   });
   await browser.close();
