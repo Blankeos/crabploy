@@ -15,7 +15,6 @@ import { DrawnCheck, Icon } from "./icons"
 export const RELEASE_URL = "https://github.com/Blankeos/crabploy/releases/latest/download"
 
 const INSTALL = `curl --proto '=https' --tlsv1.2 -LsSf ${RELEASE_URL}/crabploy-installer.sh | sh`
-const DEPLOY_ID = "d_01a283b87020c55b1a7b"
 
 type Slide = {
   id: string
@@ -151,15 +150,14 @@ function Term(props: { title: string; copy: string; children: JSX.Element }) {
  */
 const DEPLOY_LINES = (url: string, app: string, past = false, cached = false) => (
   <>
-    <Out past={past} text={`-> uploading the build context for ${app} (${cached ? "26" : "24"} KB, 11 files)`} />
+    <Out past={past} text={`-> uploading build context (${cached ? "26" : "24"} KB)`} />
     <Out past={past} text="-> building the image on the server" />
-    <Out past={past} text="   | #4 [1/4] FROM docker.io/library/node:22-alpine" />
+    <Out past={past} text="   | #4 [1/4] FROM node:22-alpine" />
     <Out past={past} text={cached ? "   | #6 [3/4] RUN npm ci  CACHED" : "   | #6 [3/4] RUN npm ci"} />
     <Out past={past} text="-> built the image" />
-    <Out past={past} text="-> started the new version" />
     <Out past={past} text="-> healthy" />
-    <Out past={past} text="-> traffic switched to the new version" />
-    <Done past={past} text={`done: ${app} is live at ${url} (deploy ${DEPLOY_ID})`} />
+    <Out past={past} text="-> traffic switched" />
+    <Done past={past} text={`done: ${app} is live`} />
     <Result past={past} url={url.replace("https://", "")} />
   </>
 )
@@ -193,14 +191,6 @@ const afterCd = () => (
     <Past text={CD_CMD} />
   </>
 )
-const afterDeploy = () => (
-  <>
-    {afterCd()}
-    <Past text={DEPLOY_CMD} />
-    {DEPLOY_LINES("https://my-app.example.com", "my-app", true)}
-  </>
-)
-
 const SLIDES: Slide[] = [
   {
     id: "install",
@@ -315,11 +305,10 @@ const SLIDES: Slide[] = [
     title: "Deploy",
     line: "One command. No downtime.",
     body: () => (
-      <Term title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${DEPLOY_CMD}`}>
-        {afterCd()}
+      <Term title="my-app" copy={DEPLOY_CMD}>
+        {/* A fresh view (the title bar already names the folder): the command is the first thing you see. */}
         <CmdRow text={DEPLOY_CMD} />
         {DEPLOY_LINES("https://my-app.example.com", "my-app")}
-        <Idle />
       </Term>
     ),
   },
@@ -359,11 +348,9 @@ const SLIDES: Slide[] = [
     title: "A preview for every PR",
     line: "Its own address. It cleans itself up.",
     body: () => (
-      <Term title="my-app" copy={`${CLONE_CMD}\n${CD_CMD}\n${DEPLOY_CMD}\n${PREVIEW_CMD}`}>
-        {afterDeploy()}
+      <Term title="my-app" copy={PREVIEW_CMD}>
         <CmdRow text={PREVIEW_CMD} />
         {DEPLOY_LINES("https://pr-42.my-app.example.com", "my-app--pr-42", false, true)}
-        <Idle />
       </Term>
     ),
   },
@@ -584,11 +571,24 @@ export function Slides() {
         tick = window.setTimeout(r, ms)
       })
 
-    /** A terminal that has grown past its box shows its newest lines: the older ones scroll off the top. */
+    /**
+     * A terminal that has grown past its box shows its newest lines: the older ones scroll off the top.
+     * RULE for every terminal slide (clone, cd, nano, deploy, preview, and any slide added later): the slide's OWN command
+     * (its last command row) is always in view, while typing and when finished. Only older output, from earlier commands,
+     * may scroll away. If the new lines outgrow the window, the end of the output is what gets cut off, never the command.
+     * A slide that starts a fresh view (deploy, preview) keeps its output short enough to fit; this is the safety net.
+     */
     const fit = (s: HTMLElement) => {
       const b = s.querySelector<HTMLElement>("[data-fit]")
       if (!b) return
       b.scrollTop = b.scrollHeight
+      if (b.scrollTop > 0) {
+        const cmd = Array.from(b.querySelectorAll<HTMLElement>(".sl-cmdrow")).pop()
+        if (cmd) {
+          const inContent = cmd.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop
+          if (inContent < b.scrollTop + 6) b.scrollTop = Math.max(0, inContent - 6)
+        }
+      }
       b.classList.toggle("is-scrolled", b.scrollTop > 2)
     }
 
@@ -769,9 +769,37 @@ export function Slides() {
       return true
     }
 
+    /**
+     * The numbered circles (the step buttons and the badge in the caption) twist in when their step becomes the current one:
+     * from small and turned, to full size and upright, with a soft overshoot. The circle turns by 180 degrees, the number
+     * inside turns back by 90, so it twists visibly but stays readable and ends upright. Only transforms and opacity
+     * move, so nothing shifts. (The step that was current settles back from its larger size by a CSS transition.)
+     * Reduced motion: no twist, the state just changes.
+     */
+    let marked = -1
+    const twist = (circle: Element | null, to: string) => {
+      if (reduced || !circle) return
+      const ease = "cubic-bezier(0.2, 0.9, 0.25, 1.15)"
+      circle.animate(
+        [
+          { transform: "scale(0.4) rotate(-180deg)", opacity: 0 },
+          { transform: `scale(${to}) rotate(0deg)`, opacity: 1 },
+        ],
+        { duration: 420, easing: ease },
+      )
+      circle.firstElementChild?.animate([{ transform: "rotate(90deg)" }, { transform: "rotate(0deg)" }], { duration: 420, easing: ease })
+    }
     const mark = (i: number) => {
       dots.forEach((d, j) => (j === i ? d.setAttribute("aria-current", "step") : d.removeAttribute("aria-current")))
       if (live) live.textContent = `Step ${i + 1} of ${slides.length}: ${SLIDES[i].title}`
+      if (marked !== i) {
+        const first = marked < 0
+        marked = i
+        if (!first) {
+          twist(dots[i].querySelector(".sl-dot__n"), "1.1")
+          twist(slides[i].querySelector(".sl-n"), "1")
+        }
+      }
     }
 
     const show = (i: number) => {
@@ -1087,7 +1115,7 @@ export function Slides() {
               <div class={`sl-slide ${i() === 0 ? "is-active" : ""}`} data-slide={s.id} aria-hidden={i() === 0 ? "false" : "true"}>
                 <div class="sl-cap">
                   <span class="sl-n" aria-hidden="true">
-                    {i() + 1}
+                    <b class="sl-n__t">{i() + 1}</b>
                   </span>
                   <h3>{s.title}</h3>
                   <p>{s.line}</p>
@@ -1114,7 +1142,9 @@ export function Slides() {
                     aria-label={`Step ${i() + 1} of ${SLIDES.length}: ${s.label}`}
                     aria-current={i() === 0 ? "step" : undefined}
                   >
-                    <span class="sl-dot__n">{i() + 1}</span>
+                    <span class="sl-dot__n">
+                      <b class="sl-dot__nt">{i() + 1}</b>
+                    </span>
                     <span class="sl-dot__t">{s.label}</span>
                   </button>
                 </li>
@@ -1160,6 +1190,7 @@ export const slidesCss = `
 .sl-slide { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
 .sl-slide.is-active { visibility: visible; }
 .sl-cap { display: grid; grid-template-columns: auto 1fr; column-gap: 0.7rem; align-items: center; margin: 0 auto 0.9rem; max-width: 46rem; text-align: left; }
+.sl-n__t, .sl-dot__nt { display: block; font: inherit; line-height: 1; }
 .sl-n { grid-row: 1 / span 2; width: 2.1rem; height: 2.1rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; font-family: var(--mono); font-size: 0.95rem; font-weight: 600; }
 :is(.dark) .sl-n { color: #1a0f0a; }
 .sl-cap h3 { margin: 0; color: var(--ink); font-size: 1.2rem; font-weight: 700; line-height: 1.2; }
@@ -1167,7 +1198,7 @@ export const slidesCss = `
 
 /* frames */
 .sl-stage { --sl-h: 24.5rem; }
-@media (min-width: 640px) { .sl-stage { --sl-h: 20.5rem; } }
+@media (min-width: 640px) { .sl-stage { --sl-h: 23rem; } }
 .sl-frame { position: relative; max-width: 46rem; margin: 0 auto; border-radius: 18px; overflow: hidden; background: var(--term); color: var(--term-ink); text-align: left; box-shadow: 0 18px 40px -26px rgba(36, 26, 19, 0.55); height: var(--sl-h); }
 .sl-frame--term { display: flex; flex-direction: column; }
 .sl-frame--term .sl-body { flex: 1; min-height: 0; overflow: hidden; }
@@ -1326,6 +1357,8 @@ export const slidesCss = `
 
 /* motion */
 @media (prefers-reduced-motion: no-preference) {
+  .sl-dot__n { transition: background-color 0.18s var(--ease), color 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.24s var(--ease); }
+  .sl-dot[aria-current="step"] .sl-dot__n { transform: scale(1.1); }
   .sl-slot::after { animation: sl-blink 1.1s steps(2, start) infinite; }
   .sl-toast.is-in { animation: sl-pop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.35) both; }
   .sl-toast.is-in .cp-check path { animation: sl-draw 0.28s ease-out 0.1s both; }
