@@ -930,6 +930,93 @@ impl Docker {
     }
 }
 
+impl Docker {
+    /// Like [`Docker::logs_stream`], with Docker's timestamp on every line and which stream
+    /// (`1` stdout, `2` stderr) it came from: for the dashboard's log view (ADR 0033).
+    pub async fn logs_stream_tagged(
+        &self,
+        id: &str,
+        tail: usize,
+        follow: bool,
+    ) -> Result<mpsc::Receiver<(u8, String)>> {
+        let path = format!(
+            "/containers/{id}/logs?stdout=true&stderr=true&timestamps=true&tail={tail}&follow={follow}"
+        );
+        let resp = self.send(Method::GET, &path, None, &[]).await?;
+        if !resp.status().is_success() {
+            let (status, body) = Self::read_all(resp).await?;
+            return Err(Self::api_error(status, &body));
+        }
+        let (tx, rx) = mpsc::channel(256);
+        tokio::spawn(async move {
+            let mut body = resp.into_body();
+            let mut demux = TaggedDemux::default();
+            while let Some(Ok(frame)) = body.frame().await {
+                if let Some(data) = frame.data_ref() {
+                    for line in demux.push(data) {
+                        if tx.send(line).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+            for line in demux.finish() {
+                let _ = tx.send(line).await;
+            }
+        });
+        Ok(rx)
+    }
+}
+
+/// Like [`LogDemux`], but keeps which stream each line came from (`1` stdout, `2` stderr), with a
+/// separate partial line per stream so interleaved frames never glue two streams together.
+#[derive(Default)]
+pub struct TaggedDemux {
+    raw: Vec<u8>,
+    pending: [Vec<u8>; 3],
+}
+
+impl TaggedDemux {
+    pub fn push(&mut self, data: &[u8]) -> Vec<(u8, String)> {
+        self.raw.extend_from_slice(data);
+        let mut lines = Vec::new();
+        while self.raw.len() >= 8 {
+            let stream = self.raw[0].min(2);
+            let len =
+                u32::from_be_bytes([self.raw[4], self.raw[5], self.raw[6], self.raw[7]]) as usize;
+            if self.raw.len() < 8 + len {
+                break;
+            }
+            let payload: Vec<u8> = self.raw[8..8 + len].to_vec();
+            self.raw.drain(..8 + len);
+            let pending = &mut self.pending[stream as usize];
+            pending.extend_from_slice(&payload);
+            while let Some(pos) = pending.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=pos).collect();
+                lines.push((
+                    stream,
+                    String::from_utf8_lossy(&line[..line.len() - 1])
+                        .trim_end_matches('\r')
+                        .to_owned(),
+                ));
+            }
+        }
+        lines
+    }
+
+    /// Flush last lines that had no trailing newline.
+    pub fn finish(&mut self) -> Vec<(u8, String)> {
+        let mut out = Vec::new();
+        for (i, pending) in self.pending.iter_mut().enumerate() {
+            if !pending.is_empty() {
+                let bytes = std::mem::take(pending);
+                out.push((i as u8, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
+        out
+    }
+}
+
 /// Docker multiplexes stdout and stderr in 8-byte-header frames (for containers without a TTY).
 /// This turns the byte stream back into text lines, even when frames or lines are split
 /// across reads.
@@ -1073,6 +1160,29 @@ pub fn tar_archive(files: &[(String, u32, Vec<u8>)]) -> std::result::Result<Vec<
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tagged_demux_keeps_each_stream_and_its_partial_lines_apart() {
+        let mut bytes = frame(1, b"out one\nout tw");
+        bytes.extend(frame(2, b"err one\n"));
+        bytes.extend(frame(1, b"o\n"));
+        bytes.extend(frame(2, b"tail without newline"));
+        // split mid-header and mid-payload, as a network read would
+        let mut d = TaggedDemux::default();
+        let mut got = d.push(&bytes[..5]);
+        got.extend(d.push(&bytes[5..19]));
+        got.extend(d.push(&bytes[19..]));
+        got.extend(d.finish());
+        assert_eq!(
+            got,
+            vec![
+                (1, "out one".to_owned()),
+                (2, "err one".to_owned()),
+                (1, "out two".to_owned()),
+                (2, "tail without newline".to_owned()),
+            ]
+        );
+    }
     use super::*;
 
     #[test]

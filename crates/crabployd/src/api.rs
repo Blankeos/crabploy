@@ -87,43 +87,89 @@ pub async fn read_json<T: DeserializeOwned>(
 pub enum Route {
     Health,
     Status,
-    Deploys { app: String },
-    Deploy { app: String },
-    Rollback { app: String },
-    Restart { app: String },
-    EnvList { app: String },
-    EnvChange { app: String },
-    EnvOne { app: String, key: String },
-    Context { app: String, id: String },
+    Deploys {
+        app: String,
+    },
+    Deploy {
+        app: String,
+    },
+    Rollback {
+        app: String,
+    },
+    Restart {
+        app: String,
+    },
+    Redeploy {
+        app: String,
+    },
+    EnvList {
+        app: String,
+    },
+    EnvChange {
+        app: String,
+    },
+    EnvOne {
+        app: String,
+        key: String,
+    },
+    Context {
+        app: String,
+        id: String,
+    },
     BuildPlatform,
-    Logs { app: String },
-    Destroy { app: String },
+    Logs {
+        app: String,
+    },
+    Destroy {
+        app: String,
+    },
     Cleanup,
     Login,
+    /// The dashboard's cookie login and sign-out (ADR 0035).
+    SessionLogin,
+    SessionLogout,
     LoginDevice,
     LoginDevicePoll,
     Logout,
     WhoAmI,
     Users,
-    UserOne { name: String },
-    UserPassword { name: String },
-    UserRole { name: String },
-    UserEmail { name: String },
+    UserOne {
+        name: String,
+    },
+    UserPassword {
+        name: String,
+    },
+    UserRole {
+        name: String,
+    },
+    UserEmail {
+        name: String,
+    },
     OwnerTransfer,
     Keys,
-    KeyOne { id: String },
-    KeyRoll { id: String },
+    KeyOne {
+        id: String,
+    },
+    KeyRoll {
+        id: String,
+    },
     KeysRevoke,
     Sessions,
-    SessionOne { id: String },
-    UserSessions { name: String },
+    SessionOne {
+        id: String,
+    },
+    UserSessions {
+        name: String,
+    },
     Audit,
     BackupsList,
     BackupsConfig,
     BackupsRun,
     BackupsVerify,
     Restore,
-    Job { id: String },
+    Job {
+        id: String,
+    },
     NotFound,
     MethodNotAllowed,
 }
@@ -143,6 +189,9 @@ pub fn route(method: &Method, path: &str) -> Route {
             app: app.to_string(),
         },
         (["apps", app, "rollback"], &Method::POST) => Route::Rollback {
+            app: app.to_string(),
+        },
+        (["apps", app, "redeploy"], &Method::POST) => Route::Redeploy {
             app: app.to_string(),
         },
         (["apps", app, "restart"], &Method::POST) => Route::Restart {
@@ -174,7 +223,9 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["login", "device"], &Method::POST) => Route::LoginDevice,
         (["login", "device", "poll"], &Method::POST) => Route::LoginDevicePoll,
         (["logout"], &Method::POST) => Route::Logout,
-        (["whoami"], &Method::GET) => Route::WhoAmI,
+        (["whoami"] | ["me"], &Method::GET) => Route::WhoAmI,
+        (["session"], &Method::POST) => Route::SessionLogin,
+        (["session"], &Method::DELETE) => Route::SessionLogout,
         (["users"], &Method::GET | &Method::POST) => Route::Users,
         (["users", name], &Method::DELETE) => Route::UserOne {
             name: name.to_string(),
@@ -229,7 +280,8 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["jobs", _], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _, "context", _], _)
-        | (["apps", _, "restart" | "envs"], _)
+        | (["apps", _, "restart" | "redeploy" | "envs"], _)
+        | (["session" | "me"], _)
         | (["apps", _, "envs", _], _)
         | (["apps", _], _)
         | (
@@ -252,7 +304,7 @@ fn action_for(route: &Route) -> Option<Action> {
         Route::Status | Route::Deploys { .. } => Some(Action::Status),
         Route::Deploy { .. } | Route::Context { .. } | Route::BuildPlatform => Some(Action::Deploy),
         Route::Rollback { .. } => Some(Action::Rollback),
-        Route::Restart { .. } => Some(Action::Deploy),
+        Route::Restart { .. } | Route::Redeploy { .. } => Some(Action::Deploy),
         // names and scope for everyone; the handler asks for more when values are requested
         Route::EnvList { .. } => Some(Action::EnvNames),
         Route::EnvChange { .. } => Some(Action::EnvEdit),
@@ -278,6 +330,8 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::LoginDevicePoll
         | Route::UserEmail { .. }
         | Route::Logout
+        | Route::SessionLogin
+        | Route::SessionLogout
         | Route::WhoAmI
         | Route::UserPassword { .. }
         | Route::Sessions
@@ -294,6 +348,7 @@ fn audit_action(route: &Route) -> Option<(&'static str, String)> {
         Route::Deploy { app } => Some(("deploy", app.clone())),
         Route::Rollback { app } => Some(("rollback", app.clone())),
         Route::Restart { app } => Some(("restart", app.clone())),
+        Route::Redeploy { app } => Some(("redeploy", app.clone())),
         Route::Destroy { app } => Some(("destroy", app.clone())),
         Route::BackupsRun => Some(("backup-run", String::new())),
         Route::BackupsVerify => Some(("backup-verify", String::new())),
@@ -314,6 +369,10 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     // the Google sign-in pages (ADR 0032): HTML for a browser, no token
     if crate::oidc::is_web_path(req.uri().path()) {
         return crate::oidc::web(state, req).await;
+    }
+    // Everything outside `/v1/` on the API host is the dashboard (ADR 0033), when it is on.
+    if let Some(page) = crate::ui::serve(&state, req.method(), req.uri().path(), req.headers()) {
+        return page;
     }
     let route_ = route(req.method(), req.uri().path());
     match route_ {
@@ -336,17 +395,33 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::Login => return accounts::login(state, req).await,
         Route::LoginDevice => return crate::oidc::device_start(state, req).await,
         Route::LoginDevicePoll => return crate::oidc::device_poll(state, req).await,
+        Route::SessionLogin => return crate::ui::login(state, req).await,
         _ => {}
     }
     // Everything else needs a valid token. Check it before even saying "wrong method".
+    // The CLI and CI send a bearer token; the dashboard's browser sends its session cookie
+    // instead (ADR 0033), and a cookie request that changes anything must come from this host's
+    // own pages.
     let header = req
         .headers()
         .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    let who = match accounts::authenticate(&state, header) {
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let cookie = if header.is_none() {
+        crate::ui::cookie_token(req.headers())
+    } else {
+        None
+    };
+    let header = header.or_else(|| cookie.as_ref().map(|t| format!("Bearer {t}")));
+    let who = match accounts::authenticate(&state, header.as_deref()) {
         Ok(w) => w,
         Err(e) => return error(StatusCode::UNAUTHORIZED, e),
     };
+    if cookie.is_some() {
+        if let Some(why) = crate::ui::cross_site(state.cfg.tls, req.method(), req.headers()) {
+            return crate::ui::forbidden(why);
+        }
+    }
     let ip = req
         .extensions()
         .get::<PeerIp>()
@@ -385,6 +460,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     let query = req.uri().query().map(str::to_owned);
     let resp = match &route_ {
         Route::Logout => accounts::logout(&state, &who),
+        Route::SessionLogout => crate::ui::logout(&state, &who),
         Route::WhoAmI => accounts::whoami(&who),
         Route::Users if req.method() == Method::GET => accounts::list_users(&state),
         Route::Users => accounts::add_user(state.clone(), &who, &ip, req).await,
@@ -408,7 +484,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::Keys if req.method() == Method::GET => accounts::list_keys(&state, query.as_deref()),
         Route::Keys => accounts::add_key(state.clone(), &who, &ip, req).await,
         Route::KeyOne { id } => accounts::revoke_key(&state, &who, &ip, id),
-        Route::Audit => accounts::audit(&state, query.as_deref()),
+        Route::Audit => accounts::audit(&state, &who, query.as_deref()),
         Route::BackupsList => crate::backup_routes::list(&state).await,
         Route::BackupsConfig => {
             crate::backup_routes::put_config(state.clone(), &who, &ip, req).await

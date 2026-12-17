@@ -326,6 +326,11 @@ ALTER TABLE users ADD COLUMN oidc_sub TEXT;
 CREATE UNIQUE INDEX users_email ON users (lower(email)) WHERE email IS NOT NULL;
 CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL;
 ",
+    "
+-- The app's own last output lines when a deploy failed (JSON list), shown verbatim by the
+-- dashboard next to Crabploy's reason (ADR 0033).
+ALTER TABLE deploys ADD COLUMN last_logs TEXT NOT NULL DEFAULT '';
+",
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -751,6 +756,37 @@ impl Store {
             "interrupted",
             Some("the daemon restarted while this deploy was running"),
         )
+    }
+
+    /// Keep the app's last output lines of a failed deploy (at most 20, each at most 500
+    /// characters), for the dashboard to quote as the app's own words.
+    pub fn set_last_logs(&self, id: &str, lines: &[String]) -> Result<()> {
+        let kept: Vec<String> = lines
+            .iter()
+            .rev()
+            .take(20)
+            .rev()
+            .map(|l| l.chars().take(500).collect())
+            .collect();
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE deploys SET last_logs = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(&kept).unwrap_or_default()],
+        )?;
+        Ok(())
+    }
+
+    /// The lines [`Store::set_last_logs`] kept, oldest first. Empty when there are none.
+    pub fn last_logs(&self, id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().expect("store lock");
+        let raw: Option<String> = conn
+            .query_row("SELECT last_logs FROM deploys WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(raw
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or_default())
     }
 
     fn set_status(&self, id: &str, status: &str, error: Option<&str>) -> Result<()> {
@@ -2496,6 +2532,22 @@ mod tests {
         deploy(&s, "d_3", &sp, &[]);
         s.mark_live("d_3").unwrap();
         assert_eq!(s.previous_deploy("a").unwrap().unwrap().id, "d_1");
+    }
+
+    #[test]
+    fn a_failed_deploy_keeps_its_last_twenty_output_lines() {
+        let s = Store::open_memory().unwrap();
+        let sp = spec("a", "a.test");
+        s.upsert_app(&sp).unwrap();
+        deploy(&s, "d_1", &sp, &[]);
+        assert!(s.last_logs("d_1").unwrap().is_empty());
+        let lines: Vec<String> = (1..=25).map(|i| format!("line {i}")).collect();
+        s.mark_failed("d_1", "never healthy").unwrap();
+        s.set_last_logs("d_1", &lines).unwrap();
+        let kept = s.last_logs("d_1").unwrap();
+        assert_eq!(kept.len(), 20);
+        assert_eq!(kept.first().unwrap(), "line 6");
+        assert_eq!(kept.last().unwrap(), "line 25");
     }
 
     #[test]

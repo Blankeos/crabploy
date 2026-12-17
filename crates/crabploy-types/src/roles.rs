@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 /// - **Owner**: the first account (made with the setup code). Everything an Admin can do, plus
 ///   managing Admins and roles, backups, restores and server settings. There is always one.
 /// - **Admin**: runs the projects: destroy apps, read and edit env values, API keys, invite and
-///   manage Developers, read the audit log.
-/// - **Developer**: ships code: deploy, rollback, logs, status, previews. Sees env names, not values.
+///   manage Developers, read the full audit log.
+/// - **Developer**: ships code: deploy, rollback, logs, status, previews. Sees env names, not values,
+///   and the activity feed without IP addresses (ADR 0033).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -108,10 +109,10 @@ impl Action {
     pub fn min_role(self) -> Role {
         use Action::*;
         match self {
-            Deploy | Rollback | Logs | Status | Previews | EnvNames => Role::Developer,
-            EnvRead | EnvEdit | DestroyApp | ManageKeys | ReadAudit | ManageDevelopers => {
-                Role::Admin
-            }
+            // ReadAudit: everyone reads the activity feed (ADR 0033); Developers get it without
+            // the IP addresses and token ids (see `crabployd::accounts::audit`).
+            Deploy | Rollback | Logs | Status | Previews | EnvNames | ReadAudit => Role::Developer,
+            EnvRead | EnvEdit | DestroyApp | ManageKeys | ManageDevelopers => Role::Admin,
             ManageAdmins | ServerAdmin => Role::Owner,
         }
     }
@@ -202,7 +203,7 @@ mod tests {
         (Action::EnvEdit, true, true, false),
         (Action::DestroyApp, true, true, false),
         (Action::ManageKeys, true, true, false),
-        (Action::ReadAudit, true, true, false),
+        (Action::ReadAudit, true, true, true),
         (Action::ManageDevelopers, true, true, false),
         (Action::ManageAdmins, true, false, false),
         (Action::ServerAdmin, true, false, false),

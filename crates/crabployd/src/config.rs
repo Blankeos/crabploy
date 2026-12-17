@@ -65,6 +65,10 @@ pub struct Config {
     /// How many built images of each app are kept for rollbacks; older ones are removed.
     #[serde(default = "d_build_keep")]
     pub build_keep_images: usize,
+    /// Serve the web dashboard on `host` (ADR 0033). `false` removes its routes: the API host
+    /// then answers only `/v1/`, exactly as before the dashboard existed.
+    #[serde(default = "d_true")]
+    pub ui: bool,
     /// `sha256:<hex>` of the bootstrap admin key (slice 1 auth; replaced by logins in slice 2).
     pub bootstrap_key_hash: String,
     /// `sha256:<hex>` of the one-time setup code that creates the first admin. Absent once the

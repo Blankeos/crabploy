@@ -240,7 +240,7 @@ struct Origin<'a> {
     user_agent: Option<&'a str>,
 }
 
-fn user_agent_of<T>(req: &Request<T>) -> Option<String> {
+pub fn user_agent_of<T>(req: &Request<T>) -> Option<String> {
     req.headers()
         .get(hyper::header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -322,6 +322,18 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
         Ok(b) => b,
         Err(r) => return r,
     };
+    login_with(state, body, ip, ua).await
+}
+
+/// The login itself, for a request already read: the CLI's `POST /v1/login` and the dashboard's
+/// cookie login `POST /v1/session` (ADR 0033) share it, so both get the same checks, rate limits
+/// and audit records.
+pub async fn login_with(
+    state: Arc<State>,
+    body: LoginRequest,
+    ip: PeerIp,
+    ua: Option<String>,
+) -> Response<ApiBody> {
     let now = state.now();
     if body.code.is_some() {
         return first_admin(state, body, ip, ua, now).await;
@@ -1548,7 +1560,9 @@ pub fn revoke_user_sessions(
 // ---- audit ----------------------------------------------------------------------------------
 
 /// `GET /v1/audit?since=<seconds ago>&limit=<n>`.
-pub fn audit(state: &State, query: Option<&str>) -> Response<ApiBody> {
+pub fn audit(state: &State, who: &Identity, query: Option<&str>) -> Response<ApiBody> {
+    // Developers read the activity feed too (ADR 0033), without where people signed in from.
+    let full = who.role >= Role::Admin;
     let num = |name: &str| -> Option<i64> {
         query?
             .split('&')
@@ -1567,12 +1581,12 @@ pub fn audit(state: &State, query: Option<&str>) -> Response<ApiBody> {
                         id: r.id,
                         at: rfc3339(r.at),
                         actor: r.actor,
-                        token_id: r.token_id,
+                        token_id: if full { r.token_id } else { None },
                         action: r.action,
                         target: r.target,
                         result: r.result,
                         detail: r.detail,
-                        ip: r.ip,
+                        ip: if full { r.ip } else { None },
                     })
                     .collect(),
             },

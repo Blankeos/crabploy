@@ -1068,6 +1068,18 @@ pub struct DeployInfo {
     /// `live`, `superseded`, `failed`, `interrupted` or `deploying`.
     pub status: String,
     pub created_at: String,
+    /// Who made it (a username). Empty for deploys from before it was recorded.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub created_by: String,
+    /// RFC 3339, when it started taking traffic. Empty if it never did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub live_since: String,
+    /// Why it never got traffic (failed deploys only), in Crabploy's words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    /// The app's own last output lines when it failed, verbatim (failed deploys only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_logs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

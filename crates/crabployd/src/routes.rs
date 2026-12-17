@@ -135,6 +135,7 @@ pub async fn dispatch(
         Route::Deploy { app } => deploy(state, &app, req).await,
         Route::Rollback { app } => rollback(state, &app, req).await,
         Route::Restart { app } => restart(state, &app, &req).await,
+        Route::Redeploy { app } => redeploy(state, &app, &req).await,
         Route::Context { app, id } => {
             let q = req.uri().query().map(str::to_owned);
             crate::build::upload_part(&state, &app, &id, q.as_deref(), req).await
@@ -272,10 +273,18 @@ fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {
                 deploys: rows
                     .into_iter()
                     .map(|d| DeployInfo {
+                        last_logs: if d.status == "failed" {
+                            state.store.last_logs(&d.id).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        },
                         deploy_id: d.id,
                         image: d.image,
                         status: d.status,
                         created_at: rfc3339(d.created_at),
+                        created_by: d.created_by,
+                        live_since: d.live_since.map(rfc3339).unwrap_or_default(),
+                        error: d.error.unwrap_or_default(),
                     })
                     .collect(),
             },
@@ -467,6 +476,23 @@ async fn restart(state: Arc<State>, app: &str, req: &Request<Incoming>) -> Respo
     })
 }
 
+async fn redeploy(state: Arc<State>, app: &str, req: &Request<Incoming>) -> Response<ApiBody> {
+    let who = req.extensions().get::<crate::accounts::Identity>().cloned();
+    match state.store.get_app(app) {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    }
+    let app = app.to_owned();
+    stream_job(state, move |state, tx| async move {
+        let result = engine::run_redeploy(&state, &app, &tx).await;
+        if let (Ok(ok), Some(w)) = (&result, who.as_ref()) {
+            let _ = state.store.set_deploy_by(&ok.deploy_id, &w.username);
+        }
+        result
+    })
+}
+
 async fn rollback(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
     let who = req.extensions().get::<crate::accounts::Identity>().cloned();
     let body: RollbackRequest = match read_json(req).await {
@@ -521,6 +547,28 @@ async fn logs(state: &Arc<State>, app: &str, query: Option<&str>) -> Response<Ap
     };
     let lines = query_num(query, "lines").unwrap_or(100).min(10_000);
     let follow = query_flag(query, "follow");
+    // `?format=ndjson`: one JSON object per line with Docker's timestamp and the stream, for the
+    // dashboard's log view (ADR 0033). The plain-text form below is unchanged for the CLI.
+    if query.is_some_and(|q| q.split('&').any(|kv| kv == "format=ndjson")) {
+        return match state
+            .docker
+            .logs_stream_tagged(&container, lines, follow)
+            .await
+        {
+            Ok(mut rx) => {
+                let (tx, out) = mpsc::unbounded_channel::<Bytes>();
+                tokio::spawn(async move {
+                    while let Some((stream, raw)) = rx.recv().await {
+                        if tx.send(line(&log_line(stream, &raw))).is_err() {
+                            break;
+                        }
+                    }
+                });
+                stream_response(out, "application/x-ndjson")
+            }
+            Err(e) => error_for(ErrorBody::new(code::DOCKER_UNAVAILABLE, e.to_string())),
+        };
+    }
     match state.docker.logs_stream(&container, lines, follow).await {
         Ok(mut rx) => {
             let (tx, out) = mpsc::unbounded_channel::<Bytes>();
@@ -534,6 +582,30 @@ async fn logs(state: &Arc<State>, app: &str, query: Option<&str>) -> Response<Ap
             stream_response(out, "text/plain; charset=utf-8")
         }
         Err(e) => error_for(ErrorBody::new(code::DOCKER_UNAVAILABLE, e.to_string())),
+    }
+}
+
+/// One log line for the dashboard: Docker's timestamp split off the text.
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
+struct LogLine<'a> {
+    /// RFC 3339 with nanoseconds, as Docker writes it. Empty if the line had none.
+    ts: &'a str,
+    /// `stdout` or `stderr`.
+    stream: &'static str,
+    line: &'a str,
+}
+
+fn log_line(stream: u8, raw: &str) -> LogLine<'_> {
+    let (ts, text) = match raw.split_once(' ') {
+        Some((ts, rest)) if ts.len() >= 20 && ts.ends_with('Z') && ts.as_bytes()[4] == b'-' => {
+            (ts, rest)
+        }
+        _ => ("", raw),
+    };
+    LogLine {
+        ts,
+        stream: if stream == 2 { "stderr" } else { "stdout" },
+        line: text,
     }
 }
 
@@ -570,5 +642,31 @@ async fn cleanup(state: &Arc<State>, query: Option<&str>) -> Response<ApiBody> {
     match crate::previews::cleanup(state, crate::util::now_secs(), dry_run).await {
         Ok(r) => json(StatusCode::OK, &r),
         Err(e) => internal(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_lines_split_dockers_timestamp_from_the_text() {
+        assert_eq!(
+            log_line(2, "2026-12-18T01:02:03.456789012Z boom: it broke"),
+            LogLine {
+                ts: "2026-12-18T01:02:03.456789012Z",
+                stream: "stderr",
+                line: "boom: it broke",
+            }
+        );
+        // a line without a timestamp (should not happen with timestamps=true) stays whole
+        assert_eq!(
+            log_line(1, "plain words here"),
+            LogLine {
+                ts: "",
+                stream: "stdout",
+                line: "plain words here",
+            }
+        );
     }
 }

@@ -1,0 +1,321 @@
+//! The web dashboard (ADR 0033, building on ADR 0024): the static files of the single-page app,
+//! embedded in this binary at build time, and the browser's cookie session.
+//!
+//! - Files: served on the API host for every path outside `/v1/`, with a fallback to
+//!   `index.html` so the app's own routes work on reload. Hashed assets are cached forever,
+//!   `index.html` never, and a precompressed `.gz` is sent as is when the browser accepts gzip,
+//!   so the daemon does no work per request beyond a lookup.
+//! - Session: `POST /v1/session` logs in exactly like `POST /v1/login` (same checks, rate limits
+//!   and audit) but puts the session token in an `HttpOnly`, `SameSite=Strict` cookie that page
+//!   scripts cannot read. `DELETE /v1/session` signs it out and clears the cookie.
+//! - Cross-site safety: a request authenticated by the cookie that changes anything must come
+//!   from this host's own pages (`Origin` equal to the host, `Sec-Fetch-Site: same-origin` when
+//!   the browser sends it). The API sends no CORS headers.
+
+use bytes::Bytes;
+use crabploy_types::{code, ErrorBody, LoginRequest, LoginResponse};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::header::{
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST, ORIGIN,
+    SET_COOKIE, VARY,
+};
+use hyper::{HeaderMap, Method, Request, Response, StatusCode};
+use serde::Serialize;
+use std::sync::Arc;
+
+use crate::accounts::{self, Identity, PeerIp};
+use crate::api::{error, json, read_json, ApiBody};
+use crate::state::State;
+
+include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
+
+/// The browser session cookie.
+pub const COOKIE_NAME: &str = "crabploy_session";
+
+/// The dashboard's Content-Security-Policy: everything from this host only, no inline scripts,
+/// no `eval`, no third-party anything, and never inside a frame.
+pub const CSP: &str =
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
+frame-ancestors 'none'";
+
+fn file(path: &str) -> Option<&'static [u8]> {
+    UI_FILES
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, bytes)| *bytes)
+}
+
+fn mime(path: &str) -> &'static str {
+    match path.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("json") | Some("webmanifest") => "application/manifest+json",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Whether the dashboard is built into this binary (a build from a checkout without `ui-dist/`
+/// has none, and then serves none).
+pub fn available() -> bool {
+    file("index.html").is_some()
+}
+
+/// Answer a request for a dashboard file, or `None` when this path is not the dashboard's (the
+/// API's `/v1/`, or the dashboard turned off, or not built in).
+pub fn serve(
+    state: &State,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> Option<Response<ApiBody>> {
+    if !state.cfg.ui || path.starts_with("/v1/") || path == "/v1" || !available() {
+        return None;
+    }
+    if method != Method::GET && method != Method::HEAD {
+        return None;
+    }
+    let rel = path.trim_start_matches('/');
+    // A path that names a file (has an extension) must exist; anything else is an app route
+    // and gets the app shell, so reloading `/apps/shop` works.
+    let (name, bytes) = match file(rel).filter(|_| !rel.is_empty()) {
+        Some(b) => (rel, b),
+        None if rel
+            .rsplit('/')
+            .next()
+            .is_some_and(|last| last.contains('.')) =>
+        {
+            return Some(error(
+                StatusCode::NOT_FOUND,
+                ErrorBody::new(code::NOT_FOUND, "no such file"),
+            ))
+        }
+        None => ("index.html", file("index.html")?),
+    };
+    let gzip_ok = headers
+        .get(ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
+    let gz = gzip_ok.then(|| file(&format!("{name}.gz"))).flatten();
+    let immutable = name.starts_with("assets/");
+    let mut b = Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, mime(name))
+        .header(
+            CACHE_CONTROL,
+            if immutable {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            },
+        )
+        .header(VARY, "Accept-Encoding")
+        .header("content-security-policy", CSP)
+        .header("x-content-type-options", "nosniff")
+        .header("x-frame-options", "DENY")
+        .header("referrer-policy", "no-referrer")
+        .header("cross-origin-opener-policy", "same-origin");
+    if gz.is_some() {
+        b = b.header(CONTENT_ENCODING, "gzip");
+    }
+    let body = if method == Method::HEAD {
+        Bytes::new()
+    } else {
+        Bytes::from_static(gz.unwrap_or(bytes))
+    };
+    Some(b.body(Full::new(body).boxed()).expect("response"))
+}
+
+/// The session token from the `crabploy_session` cookie, if the request carries one.
+pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| {
+            let (k, v) = kv.trim().split_once('=')?;
+            (k == COOKIE_NAME && !v.is_empty()).then(|| v.to_owned())
+        })
+}
+
+/// A cookie-authenticated request that changes something must come from this host's own pages.
+/// `None` when it may go on; otherwise why not.
+pub fn cross_site(cfg_tls: bool, method: &Method, headers: &HeaderMap) -> Option<&'static str> {
+    if method == Method::GET || method == Method::HEAD || method == Method::OPTIONS {
+        return None;
+    }
+    if headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v != "same-origin")
+    {
+        return Some("this request came from another site");
+    }
+    let Some(host) = headers.get(HOST).and_then(|v| v.to_str().ok()) else {
+        return Some("a browser request must name the host");
+    };
+    let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
+    let expected = format!("{}://{host}", if cfg_tls { "https" } else { "http" });
+    match origin {
+        Some(o) if o.eq_ignore_ascii_case(&expected) => None,
+        Some(_) => Some("this request came from another site"),
+        None => Some("a browser request that changes something must say where it came from"),
+    }
+}
+
+fn set_cookie(token: &str, max_age: i64, secure: bool) -> String {
+    format!(
+        "{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+#[derive(Serialize)]
+struct SessionOk {
+    ok: bool,
+    username: String,
+    role: crabploy_types::Role,
+    expires_at: String,
+}
+
+/// `POST /v1/session`: log in from the dashboard. The answer carries no token: it is in the
+/// cookie, where page scripts cannot read it.
+pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
+    if let Some(why) = cross_site(state.cfg.tls, req.method(), req.headers()) {
+        return forbidden(why);
+    }
+    let ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .cloned()
+        .unwrap_or_default();
+    let ua = accounts::user_agent_of(&req);
+    let mut body: LoginRequest = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    // The setup code makes the first account; the dashboard never does that.
+    body.code = None;
+    body.label = Some("browser".into());
+    let resp = accounts::login_with(state.clone(), body, ip, ua).await;
+    if resp.status() != StatusCode::OK {
+        return resp;
+    }
+    let bytes = match resp.into_body().collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(never) => match never {},
+    };
+    let Ok(login) = serde_json::from_slice::<LoginResponse>(&bytes) else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorBody::new(code::INTERNAL, "unexpected login answer"),
+        );
+    };
+    let mut r = json(
+        StatusCode::OK,
+        &SessionOk {
+            ok: true,
+            username: login.username,
+            role: login.role,
+            expires_at: login.expires_at,
+        },
+    );
+    r.headers_mut().insert(
+        SET_COOKIE,
+        set_cookie(&login.token, accounts::SESSION_SECS, state.cfg.tls)
+            .parse()
+            .expect("cookie header"),
+    );
+    r
+}
+
+/// `DELETE /v1/session`: sign this browser out (the session is revoked) and clear the cookie.
+pub fn logout(state: &State, who: &Identity) -> Response<ApiBody> {
+    let mut r = accounts::logout(state, who);
+    r.headers_mut().insert(
+        SET_COOKIE,
+        set_cookie("", 0, state.cfg.tls)
+            .parse()
+            .expect("cookie header"),
+    );
+    r
+}
+
+pub fn forbidden(why: &str) -> Response<ApiBody> {
+    error(
+        StatusCode::FORBIDDEN,
+        ErrorBody::new(code::FORBIDDEN, why)
+            .hint("Use the dashboard on this server's own address."),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(*k, v.parse().unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn the_session_cookie_is_found_among_others() {
+        let h = headers(&[("cookie", "a=1; crabploy_session=cbs_abc; b=2")]);
+        assert_eq!(cookie_token(&h).as_deref(), Some("cbs_abc"));
+        assert_eq!(
+            cookie_token(&headers(&[("cookie", "crabploy_session=")])),
+            None
+        );
+        assert_eq!(cookie_token(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn changes_must_come_from_the_hosts_own_pages() {
+        let post = Method::POST;
+        let same = headers(&[
+            ("host", "deploy.example.com"),
+            ("origin", "https://deploy.example.com"),
+        ]);
+        assert_eq!(cross_site(true, &post, &same), None);
+        // reads are always fine
+        assert_eq!(cross_site(true, &Method::GET, &HeaderMap::new()), None);
+        let other = headers(&[
+            ("host", "deploy.example.com"),
+            ("origin", "https://evil.example"),
+        ]);
+        assert!(cross_site(true, &post, &other).is_some());
+        // plain http origin against an https host is another origin
+        let downgraded = headers(&[
+            ("host", "deploy.example.com"),
+            ("origin", "http://deploy.example.com"),
+        ]);
+        assert!(cross_site(true, &post, &downgraded).is_some());
+        let no_origin = headers(&[("host", "deploy.example.com")]);
+        assert!(cross_site(true, &post, &no_origin).is_some());
+        let fetch_meta = headers(&[
+            ("host", "deploy.example.com"),
+            ("origin", "https://deploy.example.com"),
+            ("sec-fetch-site", "cross-site"),
+        ]);
+        assert!(cross_site(true, &post, &fetch_meta).is_some());
+    }
+
+    #[test]
+    fn the_cookie_is_httponly_strict_and_secure_over_https() {
+        let c = set_cookie("cbs_x", 60, true);
+        assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict") && c.ends_with("; Secure"));
+        assert!(!set_cookie("cbs_x", 60, false).contains("Secure"));
+    }
+}

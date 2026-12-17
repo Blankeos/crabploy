@@ -19,5 +19,6 @@ pub mod routes;
 pub mod s3;
 pub mod state;
 pub mod store;
+pub mod ui;
 pub mod util;
 pub mod wildcard_dns;

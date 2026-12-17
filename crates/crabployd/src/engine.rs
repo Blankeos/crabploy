@@ -260,6 +260,7 @@ pub async fn run_deploy(
                 }
             }
             let _ = state.store.mark_failed(&id, &err.message);
+            let _ = state.store.set_last_logs(&id, &err.last_logs);
             Err(err)
         }
     }
@@ -843,6 +844,26 @@ pub async fn run_restart(
     app: &str,
     tx: &Events,
 ) -> Result<DeployOk, ErrorBody> {
+    restart_with(state, app, tx, false).await
+}
+
+/// `POST /v1/apps/{app}/redeploy` (the dashboard's Redeploy, ADR 0033): run the running version's
+/// definition again, pulling its image tag afresh so a moved tag such as `latest` is picked up.
+/// An image built on this server or uploaded to it cannot be pulled, so it is reused as is.
+pub async fn run_redeploy(
+    state: &Arc<State>,
+    app: &str,
+    tx: &Events,
+) -> Result<DeployOk, ErrorBody> {
+    restart_with(state, app, tx, true).await
+}
+
+async fn restart_with(
+    state: &Arc<State>,
+    app: &str,
+    tx: &Events,
+    redeploy: bool,
+) -> Result<DeployOk, ErrorBody> {
     let row = state
         .store
         .get_app(app)
@@ -860,9 +881,18 @@ pub async fn run_restart(
             .hint("Deploy it first with `crabploy deploy`.")
         })?;
     let merged = merge_envs(state, &live.spec, live.sent_env.clone())?;
+    let pullable = redeploy && !live.image.starts_with("crabploy-build/");
     emit(
         tx,
-        Event::new("restart", "started").message("the same image, with the current server envs"),
+        if redeploy {
+            Event::new("redeploy", "started").message(if pullable {
+                "the same definition, pulling the image again"
+            } else {
+                "the same definition and image (built on this server)"
+            })
+        } else {
+            Event::new("restart", "started").message("the same image, with the current server envs")
+        },
     );
     let mut spec = live.spec.clone();
     spec.protected = row.spec.protected;
@@ -877,7 +907,11 @@ pub async fn run_restart(
             build_rev: live.build_rev,
             server_build_env: BTreeMap::new(),
             registry: None,
-            pull: PullMode::IfMissing,
+            pull: if pullable {
+                PullMode::Always
+            } else {
+                PullMode::IfMissing
+            },
             build: None,
             cancel: None,
         },
