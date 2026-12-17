@@ -1,4 +1,5 @@
-# Push to deploy: every push to main builds the image, pushes it to GHCR, and deploys it.
+# Push to deploy, like Vercel: every push to main builds the image, pushes it to GHCR, and
+# deploys it to your own server.
 # Copy to .github/workflows/deploy.yml in the app's repository.
 #
 # Before the first run:
