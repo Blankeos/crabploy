@@ -179,7 +179,7 @@ async fn http_redirects_to_https_only_once_a_cert_exists() {
     assert_eq!(resp.headers()["location"], "https://a.test:8443/x?y=1");
 }
 
-// Hardening: the daemon's API host carries passwords and tokens. With
+// the daemon's API host carries passwords and tokens. With
 // TLS on it is never forwarded over plain HTTP, not even before its certificate exists (an app
 // host still is, so a first deploy works before ACME finishes), and its HTTPS answers tell
 // browsers to stay on HTTPS.

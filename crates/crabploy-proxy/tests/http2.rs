@@ -359,7 +359,7 @@ async fn concurrent_http2_streams_survive_a_swap_with_zero_failures() {
     );
 }
 
-// Hardening: over HTTP/2 a browser sends each cookie as its own
+// over HTTP/2 a browser sends each cookie as its own
 // `cookie` field. An HTTP/1.1 backend expects one header joined with "; " (RFC 9113 8.2.3);
 // several `Cookie:` lines get joined with "," by some servers, which breaks sessions.
 #[tokio::test]
@@ -379,7 +379,7 @@ async fn http2_cookie_fields_reach_the_backend_as_one_cookie_header() {
     assert_eq!(echoed.matches("cookie:").count(), 1, "{echoed}");
 }
 
-// Hardening: an HTTP/2 connection that sends nothing used to stay open
+// an HTTP/2 connection that sends nothing used to stay open
 // forever (any client answers the keep-alive pings), so idle connections could take every slot.
 // After the idle timeout the proxy closes it.
 #[tokio::test]

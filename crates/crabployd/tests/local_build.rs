@@ -91,7 +91,7 @@ async fn put_at(
 }
 
 /// The first piece decides whether an upload is a build context or an image: a context cannot
-/// switch to the larger image limit halfway (hardening, finding C-M2).
+/// switch to the larger image limit halfway.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_keeps_the_kind_of_its_first_piece() {
     let state = test_state(config(

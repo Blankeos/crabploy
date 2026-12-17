@@ -1,33 +1,29 @@
 ---
 title: Security
-description: "How to report a problem, what Crabploy protects and what it trusts, and how to harden a server."
+description: "How to report a problem privately, what Crabploy trusts on purpose, and how to harden a server."
 ---
 
-**Crabploy runs your code on your server.** This page says what it protects, what it trusts on purpose, and what you can do to make a server harder to break into.
+**Crabploy runs your code on your server.** This page says how to report a security problem, what Crabploy trusts on purpose, and what you can do to make a server harder to break into.
 
-## 📮 Report a problem
+## 📮 Report a problem privately
 
-Found a security issue? Please don't post it publicly. Send it privately to the maintainer ([Blankeos on GitHub](https://github.com/Blankeos)), with the steps to reproduce it and the versions (`crabploy --version`, `crabployd --version`). You'll get an answer within a few days, and credit in the release notes once a fix ships, unless you'd rather not.
+Found a security issue? **Please don't open a public issue or post it anywhere public.** Send it privately to the maintainer ([Blankeos on GitHub](https://github.com/Blankeos)); once the repository is public, use GitHub's private vulnerability reporting on it. Include the steps to reproduce it and the versions (`crabploy --version`, `crabployd --version`). You'll get an answer within a few days, and credit in the release notes once a fix ships, unless you'd rather not.
 
 ## 🧭 The trust model, in plain words
 
-- 🚀 **Deploying means running code on the server.** Anyone who can deploy (a Developer, or a CI key) can run any program in a container, and that program sees its app's env values. Roles stop a Developer from *reading* values with the CLI or destroying real apps. They don't stop a Developer from shipping code that prints its own environment. Only give deploy rights to people and CI you trust with the apps' secrets.
-- 🧱 **Containers, not the host.** A deploy can't reach the server's files: build uploads are unpacked inside a private folder, links that point outside it are refused, and an uploaded image can only carry its own tag.
-- 🔑 **The server never keeps a usable secret.** Passwords, session tokens and API keys are stored only as hashes. Env values, the Google client secret and the backup bucket's secret key are encrypted with the server's master key (`master.key`, readable only by the daemon).
-- 👑 **Roles are enforced on every API route**, from one permission table, and a test checks that no route skips it. An API key acts with its own role, never as the account that made it: a CI key can't change its creator's password, email or sessions.
-- 🧑‍💻 **The daemon is as powerful as root.** It talks to Docker, and anything that can talk to Docker can take over the machine. That's true of every Docker-based deploy tool. So the API is only reachable through the proxy (it listens on `127.0.0.1`), and the server-only commands (`create-owner`, `reset-admin`, `auth google set`) need a shell on the server.
-- 🗄️ **Backups are encrypted, not signed.** They are encrypted with [age](https://age-encryption.org) to keys you hold. Anyone who can *write* to the bucket and knows your public key could plant a fake backup, so `crabployd restore` shows which backup it's about to use and asks first. Keep the bucket's write access to the server alone.
+- 🚀 **Deploying means running code on the server.** Anyone who can deploy (a Developer, or a CI key) can run any program in a container, and that program sees its app's env values. Roles stop a Developer from *reading* values with the CLI or destroying real apps; they don't stop someone from shipping code that prints its own environment. Only give deploy rights to people and CI you trust with the apps' secrets.
+- 🧑‍💻 **The daemon is as powerful as root.** It talks to Docker, and anything that can talk to Docker can take over the machine. That's true of every Docker-based deploy tool. So the API is only reachable through the proxy, and the server-only commands (`create-owner`, `reset-admin`, `auth google set`) need a shell on the server.
+- 🔑 **Secrets are stored as hashes or encrypted.** Passwords, session tokens and API keys are kept only as hashes. Env values and other secrets are encrypted with the server's master key, which only the daemon can read.
+- 👑 **Roles apply to every action**, from one permission table. An API key acts with its own role, never as the account that made it.
+- 💾 **Backups are encrypted** with [age](https://age-encryption.org) to keys you hold, off the server. `crabployd restore` always shows which backup it's about to use and asks first.
 
 ## 🛡️ Hardening a server
 
 - 🔥 **Open only 80, 443 and SSH.** The installer turns on `ufw` with just those. The API is never published on its own port.
-- 🔒 **Use a real domain** for the server, so the API gets an HTTPS certificate. Over plain HTTP, passwords and tokens travel unencrypted. In CI, the token in `CRABPLOY_TOKEN` only goes to a server you named (`CRABPLOY_SERVER`, `--server` or a saved profile), never to one a repo's `crabploy.toml` names on its own.
+- 🔒 **Use a real domain** for the server, so the API gets an HTTPS certificate. In CI, set `CRABPLOY_SERVER` (or `--server`) yourself, so the token only goes to the server you named.
 - 👥 **Give out the smallest role.** Developers for people who ship, Admins for people who run projects, one Owner. CI gets a Developer key with an expiry, rolled now and then (`crabploy key roll`).
-- 🔐 **Turn on Google sign-in** (`sudo crabployd auth google set`) if your team uses Google: no shared passwords, and leaving the company ends access.
+- 🔐 **Turn on Google sign-in** (`sudo crabployd auth google set`) if your team uses Google: no shared passwords, and removing someone ends their access.
 - 🧾 **Read the audit log** (`crabploy audit`) after anything odd. Every sign-in, deploy, env read and refused attempt is there, with the address it came from.
-- 🛟 **After a break-in**, on the server: `sudo crabployd reset-admin --username <you> --revoke-keys`. That makes you the only Owner with a new password, unlinks Google from your account (check the email it prints), and ends every API key. Then roll your env secrets.
-- 💾 **Back up** to a bucket the server can write to but not delete from (object lock or versioning), and keep the age identity off the server.
+- 🛟 **If you think the server was broken into**, on the server run `sudo crabployd reset-admin --username <you> --revoke-keys`, then roll your env secrets.
+- 💾 **Keep backups in a bucket only the server can write to**, ideally with object lock or versioning, and keep the age identity off the server.
 - 📦 **Install from releases.** The installers download over HTTPS only and check each file's SHA-256 before installing.
-
-## 🔎 Reviews
-

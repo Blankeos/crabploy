@@ -135,7 +135,7 @@ pub async fn probe_mode(addr: SocketAddr, health: &str, timeout: Duration) -> Re
 mod tests {
     use super::*;
 
-    // Hardening: a health path that is not a valid request target
+    // a health path that is not a valid request target
     // (a space, a control character) is a failed check. It used to `expect`, and the daemon
     // builds with panic = "abort", so a bad path would have stopped the whole proxy.
     #[tokio::test]

@@ -695,7 +695,7 @@ mod tests {
             ("env", "https://ci.example.com", "tci")
         );
         // ...but never to a host that only the repo's crabploy.toml names: a branch could point
-        // it anywhere (hardening)
+        // it anywhere
         let planted = Selection {
             app_server: Some("http://evil.example".into()),
             env_token: Some("tci".into()),

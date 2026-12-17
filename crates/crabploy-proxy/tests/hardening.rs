@@ -1,4 +1,4 @@
-//! Hardening of the proxy surface: slow clients, oversized heads, connection limits,
+//! Proxy hardening behaviour: slow clients, oversized heads, connection limits,
 //! malformed framing, header hygiene and backend timeouts. Each test names the attack it
 //! stands for; none of them needs a real network.
 
@@ -293,7 +293,7 @@ async fn a_dead_backend_is_a_502_quickly() {
     assert_eq!(status, hyper::StatusCode::BAD_GATEWAY);
 }
 
-// ---- hardening -------------------------------------------------------------
+// ---- more hardening behaviour ----------------------------------------------------------------
 
 // Proxy #1: a request target near the URI length limit used to panic while building the
 // backend URI, and the daemon builds with panic = "abort": one request stopped every app. A long

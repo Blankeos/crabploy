@@ -84,7 +84,8 @@ async fn echo_headers_with(router_opts: crabploy_proxy::router::RouterOpts) -> S
         .header("x-forwarded-host", "evil.test")
         .header("x-real-ip", "203.0.113.9")
         .header("forwarded", "for=203.0.113.9")
-        // claims about the original request that apps and frameworks believe
+        // claims about the original request that apps and frameworks believe (
+        // 2026-12, proxy #7)
         .header("x-forwarded-port", "8443")
         .header("x-forwarded-ssl", "on")
         .header("x-forwarded-scheme", "https")

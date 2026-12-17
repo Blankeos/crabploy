@@ -364,7 +364,7 @@ async fn a_replayed_or_unknown_callback_is_refused() {
     );
 }
 
-/// Hardening: a link straight to Google (sent by someone who started a
+/// a link straight to Google (sent by someone who started a
 /// sign-in and wants the victim to approve it) lands on the approval page, which names where the
 /// request came from; only the approval page's own form, with its cookie, goes on to Google.
 #[tokio::test]

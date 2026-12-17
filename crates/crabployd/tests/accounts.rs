@@ -148,7 +148,7 @@ async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are
     assert_eq!(login(addr, "nobody", "x").await.status, 401);
 }
 
-/// Hardening: guessing at the Owner's name from elsewhere does not lock the
+/// guessing at the Owner's name from elsewhere does not lock the
 /// Owner out; the lockout is per account and address.
 #[tokio::test]
 async fn failed_logins_from_one_address_do_not_lock_the_account_out_elsewhere() {
@@ -175,7 +175,7 @@ async fn failed_logins_from_one_address_do_not_lock_the_account_out_elsewhere() 
     );
 }
 
-/// Hardening: a login name that cannot be an account is never written to the
+/// a login name that cannot be an account is never written to the
 /// audit log (it could be huge or carry terminal escapes), and refused rate-limited tries add no
 /// rows, so a flood cannot push the real records out.
 #[tokio::test]

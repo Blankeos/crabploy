@@ -850,8 +850,7 @@ async fn an_api_key_never_has_more_power_than_the_account_that_made_it() {
 
 /// A key carries the name of the account that made it but is not that account: a Developer CI
 /// key the Owner made must not change the Owner's email (then sign in with Google as the Owner),
-/// password or sessions.
-#[tokio::test]
+/// password or sessions. #[tokio::test]
 async fn a_key_made_by_the_owner_cannot_act_on_the_owners_own_account() {
     let r = rig().await;
     let k = call_as(
