@@ -53,6 +53,24 @@ crabploy user transfer-owner ada       # asks for your password again
 
 It needs a login session (not an API key) and the Owner's password, and the swap is one step: there is no moment with no Owner. If the Owner's password is lost, `crabployd reset-admin --username <name>` on the server makes that account the Owner (any other Owner becomes an Admin).
 
+## 🔑 Sign in with Google
+
+<span className="fp-chip fp-chip--planned">Planned</span>
+
+**Easy, and passwordless if you want it.** Once the Owner connects their own Google OAuth client, invited people sign in with Google and never set a password:
+
+```bash
+crabploy auth google set                         # Owner, once: prints the redirect URL, asks for the client ID and secret
+crabploy user add dev@example.com --role developer   # invite by email: nothing is sent, no password is asked for
+crabploy login https://deploy.example.com        # opens the browser, pick your Google account, done
+```
+
+- 🔒 **Invite-only.** A Google account works only if its verified email was invited. An optional allowed-domain setting can let a whole Google Workspace domain in as Developers.
+- 🧭 **Same roles, same sessions.** Google only replaces the password step; roles, sessions and API keys for CI do not change.
+- 🛟 **No lock-out.** If Google is down or misconfigured, `crabployd reset-admin --username <name>` on the server always gets the Owner back in.
+
+The design is written up in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md). Nothing here is built yet.
+
 ## 🚫 When a role is not enough
 
 A refused command says which role it needed, which permission, and who to ask:

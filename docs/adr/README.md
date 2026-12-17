@@ -58,6 +58,11 @@ What we didn't pick, and why.
 | 0025 | A primary server and extra nodes (several machines, one login; single machine unchanged) | 🟡 Proposed |
 | 0026 | Encrypted off-server backups: server state snapshots and application data (age, S3-compatible storage) | ✅ |
 | 0027 | Published TCP and UDP ports (game servers and other non-HTTP services) | ✅ |
+| 0028 | Build on the server from the app's Dockerfile | ✅ |
+| 0029 | Environment variables: three ways, production and preview | ✅ |
+| 0030 | Roles: Owner, Admin, Developer | ✅ |
+| 0031 | Build locally or in CI and upload the image (no registry) | ✅ |
+| 0032 | Sign in with Google (OpenID Connect, bring your own client; easy and passwordless) | 🟡 Proposed |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 
