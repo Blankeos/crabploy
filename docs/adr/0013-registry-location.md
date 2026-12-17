@@ -1,6 +1,7 @@
 # 0013. Where the registry lives
 
 - Status: ⚪ Dropped for now (superseded 2026-12-18 by the server being the source of truth, 0003, and by encrypted state backups, 0026)
+- Note (2026-12-18): a cross-machine overview, if needed, comes from a primary that knows its nodes (proposal 0025), not from a file.
 - Date: 2026-12-17 (accepted), 2026-12-18 (dropped)
 
 ## Context

@@ -1,6 +1,7 @@
 # 0003. Source of truth
 
-- Status: ✅ Accepted; revised 2026-12-18 (the separate git registry was dropped, see 0013)
+- Status: ✅ Accepted; revised 2026-12-18 (the separate git registry was dropped, see 0013; backups are 0026)
+- Note (2026-12-18): see also proposal 0025 for several machines (a primary that knows its nodes).
 - Date: 2026-12-17
 
 ## Context
