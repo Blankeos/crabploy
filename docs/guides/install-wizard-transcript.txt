@@ -1,0 +1,62 @@
+# What the install wizard looks like. A real run in a throwaway Debian machine (scripts/test-install-wizard.sh),
+# answers typed at each question: Docker yes, generated address, admin on the laptop, no backup hint, install.
+# The version and the setup code are from a test build; the address is a documentation IP.
+
+🦀 Crabploy server setup
+   A few questions, then it is installed. Press Enter to accept the answer in [brackets].
+
+▸ Checking this machine
+  ✓ Linux arm64 with systemd, running as root
+  ✗ Docker is not installed (or not running)
+  Install Docker now with get.docker.com? [Y/n] y
+Installing Docker with get.docker.com (this takes a minute) ...
+  ✓ Docker 29.10.2
+  ✓ ports 80 and 443 are free, or already held by crabployd
+  ✓ this server's public address is 203.0.113.10
+
+▸ Where will your server live?
+  This is the address of Crabploy itself. Each app can still get its own domain later.
+
+  1) A free generated address            no domain or DNS needed, good to start and to try it out
+  2) My own domain                       like deploy.example.com, you point it at this server
+
+  Choose [1] 1
+  ✓ generated address: the name is made from 203.0.113.10, so no DNS record is needed
+
+▸ Your first admin
+  1) Create it on your laptop        you choose the name and password there, with a one-time code
+  2) Create it here, now             I make the account and show you a random password once
+
+  Choose [1] 1
+
+▸ Backups
+  Crabploy can send an encrypted daily copy of this server's state to S3-compatible storage
+  (Cloudflare R2, Backblaze B2, AWS S3, MinIO). It is set up from your laptop after you log in.
+  Show me how, at the end? [Y/n] n
+
+▸ Ready to install
+  • Server address: a free generated one for 203.0.113.10
+  • First admin: created from your laptop with a one-time code
+  • Crabploy runs as a systemd service; apps and the proxy run in Docker
+  Install now? [Y/n] y
+
+▸ Installing
+  ✓ downloaded and checked crabployd 0.0.1 (checksum matches)
+  ✓ installed crabployd 0.0.1
+  ✓ the API will be served at deploy.203-0-113-10.sslip.io
+  ✓ user, directories, config and systemd unit are in place
+
+▸ Starting Crabploy
+  ✓ crabployd is answering
+
+▸ Done
+  ✓ crabployd 0.0.1 is running at https://deploy.203-0-113-10.sslip.io
+
+Paste this on your laptop. It creates the first admin: you choose the username and password.
+The setup code works once.
+
+  curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh && "${CARGO_HOME:-$HOME/.cargo}/bin/crabploy" login https://deploy.203-0-113-10.sslip.io --code 9YMJB-859DV
+
+Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>
+
+No domain for an app yet? Put  domain = "auto"  in its crabploy.toml: it gets a generated name for 203.0.113.10 (no DNS needed).

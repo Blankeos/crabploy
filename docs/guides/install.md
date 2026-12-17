@@ -7,7 +7,26 @@ Two one-paste installers: one for the server, one for the client (a laptop, a CI
 
 > **Where the commands come from.** The URLs below are the GitHub release of this repository. If the installers move to a domain later, only the base URL changes: `CRABPLOY_BASE_URL` overrides it for the server installer, and the client installer's address is the first part of the line.
 
-## 🖥️ Server (a fresh Linux VPS with Docker, as root)
+## 🖥️ Server (a fresh Linux VPS, as root)
+
+```sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh
+```
+
+In a terminal this is a **wizard**: a few plain questions, each with the answer in `[brackets]` that Enter accepts. The questions go to the terminal (`/dev/tty`), so it works through `curl | sudo sh`.
+
+1. **Check this machine.** Linux, systemd, Docker (if it is missing it offers to install it), ports 80 and 443, the public address.
+2. **Where will your server live?** A free generated address (needs no domain and no DNS, uses the public IP) or your own domain (it asks for the domain, and an optional email for certificate notices, then checks where the name points).
+3. **Your first admin.** Create it on your laptop (you choose the name and password there with a one-time setup code, the default), or create it here now (you pick a username and it shows a random password once).
+4. **Backups.** A short explanation and a yes or no to print the `crabploy backup init` pointer on the last screen. Backups need a login, so they are set up from the laptop.
+5. **Install.** A summary of what will happen, a confirmation, then download (checksum checked), install, start and a health check. Output is short; use `--verbose` to see the Docker install.
+6. **The last screen** has the exact line to paste on your laptop, with the one-time code or the admin's username and password.
+
+A recorded run is in [`install-wizard-transcript.txt`](install-wizard-transcript.txt).
+
+Run it again on an installed server and it offers the upgrade (one question). Answer no and nothing changes.
+
+**It never asks when nobody is there to answer**: with `--host`, with `--yes` or `--non-interactive`, or without a terminal (CI, an agent). Then it behaves exactly as it did before the wizard existed:
 
 ```sh
 curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh \
@@ -21,13 +40,16 @@ curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install
   | sudo sh -s -- --host auto
 ```
 
-At the end it prints the exact line to paste on your laptop, with a one-time setup code.
+At the end it prints the exact line to paste on your laptop, with a one-time key.
 
 | Flag | What it does |
 |---|---|
-| `--host HOST` | The API hostname. Needed the first time; later runs read it from the config. `auto` generates one from the server IP. |
+| `--host HOST` | The API hostname. Given, the installer asks nothing. Without the wizard it is needed the first time; later runs read it from the config. `auto` generates one from the server IP. |
 | `--public-ip IP` | The server's public IPv4, if detection fails (private, loopback and carrier-grade-NAT addresses are refused). |
 | `--email EMAIL` | Contact address for Let's Encrypt. |
+| `--admin NAME` | Create the first admin on the server with a random password shown once (the default is a one-time setup code to use on your laptop). Only on a first setup. |
+| `--yes`, `-y` / `--non-interactive` | Never ask. A missing `--host` is then an error. |
+| `--verbose` | Show the output of the steps (the Docker install). |
 | `--version vX.Y.Z` | Pin a release instead of `latest`. |
 | `--install-docker` | Install Docker with get.docker.com if it is missing (without this flag the installer stops and prints the fix). |
 | `--new-key` | Make a new bootstrap key (replaces the old one). |
@@ -43,7 +65,7 @@ curl -fsSL .../install-server.sh | sudo sh -s -- uninstall
 
 Add `--purge` to delete data, config, containers and the network as well (it asks first; `--yes` skips the question).
 
-What the installer checks, in order: it runs as root on Linux (amd64 or arm64) with systemd, Docker is present and running (or `--install-docker`), ports 80 and 443 are free, then it installs, starts the service, and waits for TLS. A failed check prints the next step and installs nothing. DNS not pointing at the server yet only warns.
+What the installer checks, in order (the wizard shows each as a ✓ or ✗ line): it runs as root on Linux (amd64 or arm64) with systemd, Docker is present and running (or `--install-docker`), ports 80 and 443 are free, then it installs, starts the service, and waits for TLS. A failed check prints the next step and installs nothing. DNS not pointing at the server yet only warns.
 
 ## 💻 Client (laptop or CI)
 
@@ -92,3 +114,5 @@ Built by cargo-dist from a `v*` tag (see `docs/guides/releasing.md`):
 ## ✅ What is verified
 
 See the status in `docs/spec/milestone-1-tasks.md` (task Z2). In short: the release workflow builds every target on GitHub runners, and `scripts/test-installers.sh` tests both installers locally, including a throwaway Debian machine for the server. The real one-liners against a real published release are not yet verified.
+
+The wizard has its own test, `scripts/test-install-wizard.sh DIST`. It types answers into a real terminal (a pty, through `expect`) in a throwaway Debian machine and checks the questions, wrong answers, Ctrl-D, the upgrade question, an admin created on the server (and a login with the password it printed), and the paths that must never ask (`--host`, `--yes`, no terminal). Not verified: a real VPS, a real release download, and the real Docker install on other distributions.

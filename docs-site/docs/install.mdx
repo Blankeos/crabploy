@@ -15,16 +15,34 @@ The two installers: one for the server, one for the client (a laptop, a CI runne
 On a fresh Linux VPS with systemd, as root:
 
 ```bash
-curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com
+curl -fsSL <release-url>/install-server.sh | sudo sh
 ```
 
-It checks, in order: root and Linux (amd64 or arm64), Docker present and running, ports 80 and 443 free. Then it installs the daemon, starts the service and waits for the certificate. At the end it prints the exact line to paste on your laptop.
+In a terminal this is a short wizard. Press Enter to accept the answer in [brackets].
+
+1. **Check this machine.** Linux, Docker (it offers to install it), ports 80 and 443.
+2. **Where will your server live?** A free generated address (no domain, no DNS) or your own domain.
+3. **Your first admin.** Create it on your laptop with a one-time code, or here with a random password shown once.
+4. **Backups.** A pointer to set up encrypted off-server backups after you log in.
+5. **Install.** A summary, then it installs, starts the service and waits for the certificate.
+6. **The last screen** has the exact line to paste on your laptop.
+
+Run it again later and it offers the upgrade instead. Your data and keys are kept.
+
+**For scripts and agents:** with `--host`, with `--yes`, or when there is no terminal, it never asks anything and works like before:
+
+```bash
+curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com --email you@example.com
+```
 
 | Flag | What it does |
 | --- | --- |
-| `--host HOST` | The API hostname. Needed the first time. `auto` makes a [generated name](/domains) from the server IP. |
+| `--host HOST` | The API hostname. Given, the installer asks nothing. `auto` makes a [generated name](/domains) from the server IP. |
 | `--public-ip IP` | The server's public IPv4, if detection fails. |
 | `--email EMAIL` | Contact address for Let's Encrypt. |
+| `--admin NAME` | Create the first admin on the server, with a random password shown once. |
+| `--yes`, `--non-interactive` | Never ask. This is also the case when there is no terminal. |
+| `--verbose` | Show the output of the steps (the Docker install, for example). |
 | `--version vX.Y.Z` | Pin a release instead of the latest. |
 | `--install-docker` | Install Docker if it is missing. Without this flag the installer stops and prints the fix. |
 | `--new-key` | Make a new bootstrap key. |

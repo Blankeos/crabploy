@@ -1,55 +1,87 @@
 #!/bin/sh
-# Crabploy server installer. One paste, as root, on a fresh Linux VPS with Docker:
-#   curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com
-# It checks the machine, installs `crabployd`, starts it under systemd, waits for TLS and prints
-# the exact line to paste on your laptop. Safe to re-run: re-running is the upgrade.
-#
-# Flags:   --host HOST      the API hostname (needed the first time)
-#          --email EMAIL    contact address for Let's Encrypt (optional)
-#          --version vX.Y   pin a release (default: latest)
-#          --install-docker install Docker with get.docker.com if it is missing
-#          --new-key        make a new bootstrap key (replaces the old one)
-#          --public-ip IP   this server's public IPv4 address, for generated domains
-#                           (domain = "auto"); detected when possible
-#          --no-tls-wait    do not wait for the certificate before finishing
-# Remove:  ... | sudo sh -s -- uninstall            (keeps your data and config)
-#          ... | sudo sh -s -- uninstall --purge     (deletes data, containers and the network)
-# Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
-#              CRABPLOY_DOWNLOAD_TOKEN (a GitHub token, only while the repository is private)
+# Crabploy server installer. One paste, as root, on a fresh Linux VPS:
+#   curl -fsSL <release-url>/install-server.sh | sudo sh
+# In a terminal it walks you through a few questions (a wizard), then installs `crabployd`, starts
+# it under systemd and prints the exact line to paste on your laptop. With flags (--host ...), with
+# --yes, or without a terminal (CI, an agent) it never asks anything. Safe to re-run: re-running is
+# the upgrade.
+
+usage() {
+  cat <<'HELP'
+Crabploy server installer
+
+  curl -fsSL <release-url>/install-server.sh | sudo sh                       (the wizard, in a terminal)
+  curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host HOST     (no questions)
+
+Flags:   --host HOST        the server's address. 'auto' makes a free generated one (no DNS needed).
+                            Given, the installer never asks anything (needed the first time without the wizard).
+         --email EMAIL      contact address for Let's Encrypt (optional)
+         --admin NAME       create the first admin here, with a random password printed once
+                            (default: a one-time setup code to use on your laptop)
+         --version vX.Y     pin a release (default: latest)
+         --install-docker   install Docker with get.docker.com if it is missing
+         --new-key          make a new bootstrap key and setup code (replaces the old ones)
+         --public-ip IP     this server's public IPv4 address, for generated domains
+                            (domain = "auto"); detected when possible
+         --no-tls-wait      do not wait for the certificate before finishing
+         --yes, -y          answer yes to questions, never ask
+         --non-interactive  never ask (this is also the case when there is no terminal)
+         --verbose          show the output of the steps (Docker install, systemd)
+Remove:  ... | sudo sh -s -- uninstall            (keeps your data and config)
+         ... | sudo sh -s -- uninstall --purge     (deletes data, containers and the network)
+Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
+             CRABPLOY_DOWNLOAD_TOKEN (a GitHub token, only while the repository is private)
+             NO_COLOR (no colours)
+HELP
+}
 
 main() {
   set -eu
   repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
   host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0 public_ip=""
+  admin="" never_ask=0 verbose=0 wiz=0 want_backups=0
   bin=/usr/local/bin/crabployd
   conf=/etc/crabploy/server.toml
   data=/var/lib/crabploy
   unit=/etc/systemd/system/crabployd.service
 
-  say() { printf '%s\n' "$*"; }
-  step() { printf '\n== %s\n' "$*"; }
-  warn() { printf 'warning: %s\n' "$*" >&2; }
-  fail() { printf 'error: %s\n' "$1" >&2; [ -n "${2:-}" ] && printf 'next: %s\n' "$2" >&2; exit 1; }
-
   while [ $# -gt 0 ]; do
     case "$1" in
       --host) host="${2:-}"; shift 2 ;;
       --email) email="${2:-}"; shift 2 ;;
+      --admin) admin="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
       --install-docker) install_docker=1; shift ;;
       --no-tls-wait) tls_wait=0; shift ;;
       --new-key) new_key=1; shift ;;
       --public-ip) public_ip="${2:-}"; shift 2 ;;
       --yes|-y) yes=1; shift ;;
+      --non-interactive) never_ask=1; shift ;;
+      --verbose) verbose=1; shift ;;
       --purge) purge=1; shift ;;
       uninstall) action="uninstall"; shift ;;
-      -h|--help) sed -n '2,19p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
-      *) fail "unknown option: $1" "Run with --help." ;;
+      -h|--help) usage; exit 0 ;;
+      *) pre_fail "unknown option: $1" "Run with --help." ;;
     esac
   done
+  setup_output
+
+  # The wizard asks questions only when a person is there to answer them: a terminal can be opened
+  # (stdin is the script itself when it is piped from curl, so questions go to /dev/tty), nothing
+  # said "do not ask", and no --host was given (a given host means the whole command is spelled out).
+  if [ "$action" = "install" ] && [ "$yes" = 0 ] && [ "$never_ask" = 0 ] && [ -z "$host" ] && tty_ok; then
+    wiz=1
+  fi
+
+  tmp="$(mktemp -d /tmp/crabploy-install.XXXXXX)"
+  trap 'rm -rf "$tmp"' EXIT INT TERM
+
+  if [ "$wiz" = 1 ]; then
+    banner
+  fi
 
   # --- 1. the machine -----------------------------------------------------------------------
-  step "1/8 Checking this machine"
+  step "Checking this machine"
   [ "$(uname -s)" = "Linux" ] || fail "this installer is for Linux servers (this is $(uname -s))" "Use a Linux VPS."
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
@@ -58,18 +90,50 @@ main() {
   esac
   [ "$(id -u)" = "0" ] || fail "run this as root" "Put sudo before 'sh', exactly as in the pasted line."
   [ -d /run/systemd/system ] || fail "systemd was not found" "Crabploy runs as a systemd service. Use a systemd-based distro (Debian, Ubuntu, Fedora, ...)."
-  say "ok: Linux $arch with systemd, running as root"
+  ok "Linux $arch with systemd, running as root"
 
   if [ "$action" = "uninstall" ]; then
     uninstall_all
     exit 0
   fi
 
-  # first run needs --host; later runs read it from the config
-  if [ -z "$host" ] && [ -f "$conf" ]; then
-    host="$(sed -n 's/^host *= *"\(.*\)"/\1/p' "$conf" | head -n1)"
+  # without the wizard the host must be known before anything else is touched
+  if [ "$wiz" = 0 ] && [ -z "$host" ] && ! [ -f "$conf" ]; then
+    fail "no host was given" "Run it in a terminal for the wizard, or: ... | sudo sh -s -- --host deploy.example.com   (or --host auto for a generated name, no DNS needed)"
   fi
-  [ -n "$host" ] || fail "--host is needed the first time" "Example: ... | sudo sh -s -- --host deploy.example.com   (or --host auto to use a generated name, no DNS needed)"
+
+  installed_before=0
+  [ -f "$conf" ] && [ -x "$bin" ] && installed_before=1
+  fresh=1 # a first setup (or --new-key): the questions about the admin and backups apply
+  [ -f "$conf" ] && [ "$new_key" = 0 ] && fresh=0
+
+  # Docker
+  if ! docker_ok; then
+    if [ "$install_docker" = 0 ] && [ "$wiz" = 1 ]; then
+      bad "Docker is not installed (or not running)"
+      if ask_yn "Install Docker now with get.docker.com?" y; then install_docker=1; fi
+    fi
+    if [ "$install_docker" = 1 ]; then
+      say "Installing Docker with get.docker.com (this takes a minute) ..."
+      command -v curl >/dev/null 2>&1 || fail "curl is needed" "apt-get install -y curl  (or your distro's equivalent)"
+      run_quiet "$tmp/docker-install.log" sh -c 'curl -fsSL https://get.docker.com | sh' \
+        || fail "installing Docker failed" "Install Docker yourself (https://docs.docker.com/engine/install/) and run this again."
+      systemctl enable --now docker >/dev/null 2>&1 || true
+      docker_ok || fail "Docker was installed but is not answering" "Check: systemctl status docker"
+    else
+      fail "Docker is missing or not running" "Install it with: curl -fsSL https://get.docker.com | sh   (or add --install-docker to this command)"
+    fi
+  fi
+  ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo is running)"
+
+  # ports 80 and 443
+  for p in 80 443; do
+    owner="$(port_owner "$p")"
+    if [ -n "$owner" ] && [ "$owner" != "crabployd" ]; then
+      fail "port $p is already used by: $owner" "Stop it (for example: systemctl disable --now $owner) and run this again."
+    fi
+  done
+  ok "ports 80 and 443 are free, or already held by crabployd"
 
   # the public address, for generated domains (domain = "auto"); --host auto needs it
   ip_val="$public_ip"
@@ -78,58 +142,104 @@ main() {
     [ -z "$public_ip" ] || fail "--public-ip $public_ip is not a public IPv4 address" "Use this server's public address."
     ip_val=""
   fi
+  if [ -n "$ip_val" ]; then ok "this server's public address is $ip_val"
+  else note "could not work out a public IPv4 address (generated addresses need one)"; fi
+
+  # --- 2. the server's address --------------------------------------------------------------
+  if [ -f "$conf" ] && [ -z "$host" ]; then
+    host="$(sed -n 's/^host *= *"\(.*\)"/\1/p' "$conf" | head -n1)"
+  fi
+  if [ "$wiz" = 1 ] && [ "$installed_before" = 1 ] && [ "$new_key" = 0 ]; then
+    # --- already installed: offer the upgrade, ask nothing else
+    step "Crabploy is already installed here"
+    note "version $("$bin" --version 2>/dev/null | awk '{print $2}'), reachable at https://$host"
+    ask_yn "Check for a newer release and upgrade? (your data and key are kept)" y || { say "Nothing changed."; exit 0; }
+  elif [ -z "$host" ] && [ "$wiz" = 1 ]; then
+    step "Where will your server live?"
+    say "  This is the address of Crabploy itself. Each app can still get its own domain later."
+    say ""
+    if [ -n "$ip_val" ]; then
+      say "  1) A free generated address            no domain or DNS needed, good to start and to try it out"
+      say "  2) My own domain                       like deploy.example.com, you point it at this server"
+      choose 1 2
+    else
+      note "no public address was found, so the generated address is not available here"
+      say "  2) My own domain                       like deploy.example.com, you point it at this server"
+      choose 2 2
+    fi
+    if [ "$REPLY" = 1 ]; then
+      host="auto"
+    else
+      n=0
+      while [ -z "$host" ]; do
+        n=$((n+1)); [ "$n" -le 3 ] || fail "no valid domain was given" "Run this again with: ... | sudo sh -s -- --host deploy.example.com"
+        ask "Your domain" "deploy.example.com"
+        if valid_hostname "$REPLY"; then host="$REPLY"; else bad "'$REPLY' does not look like a domain name"; fi
+      done
+      [ -n "$email" ] || { ask "Email for certificate notices (optional)" "skip"; [ "$REPLY" = "skip" ] || email="$REPLY"; }
+    fi
+  fi
+  [ -n "$host" ] || fail "no host was given" "Run it in a terminal for the wizard, or: ... | sudo sh -s -- --host deploy.example.com   (or --host auto for a generated name, no DNS needed)"
   auto_host=0
   if [ "$host" = "auto" ]; then
     [ -n "$ip_val" ] || fail "cannot work out this server's public IPv4 address, which --host auto needs" "Add --public-ip <address>, or use a real hostname with --host."
     auto_host=1
   fi
-
-  # --- 2. Docker ----------------------------------------------------------------------------
-  step "2/8 Docker"
-  if ! docker_ok; then
-    if [ "$install_docker" = 1 ]; then
-      say "Installing Docker with get.docker.com ..."
-      command -v curl >/dev/null 2>&1 || fail "curl is needed" "apt-get install -y curl  (or your distro's equivalent)"
-      curl -fsSL https://get.docker.com | sh || fail "installing Docker failed" "Install Docker yourself (https://docs.docker.com/engine/install/) and run this again."
-      systemctl enable --now docker >/dev/null 2>&1 || true
-      docker_ok || fail "Docker was installed but is not answering" "Check: systemctl status docker"
+  if [ "$auto_host" = 1 ]; then
+    ok "generated address: the name is made from $ip_val, so no DNS record is needed"
+  elif [ "$wiz" = 1 ] && [ "$fresh" = 0 ]; then
+    : # an upgrade through the wizard: the address already works, no need to check it again
+  else
+    resolved="$(getent hosts "$host" 2>/dev/null | awk '{print $1}' | head -n1 || true)"
+    if [ -z "$resolved" ]; then
+      warn "$host does not resolve yet. TLS will be issued as soon as it points at this machine; re-run this command then (it is safe)."
+    elif have_local_ip "$resolved"; then
+      ok "$host points at this machine ($resolved)"
     else
-      fail "Docker is missing or not running" "Install it with: curl -fsSL https://get.docker.com | sh   (or add --install-docker to this command)"
+      warn "$host -> $resolved, which is not an address of this machine. Cloud servers often hide their public address, so this may be fine. If TLS does not become ready, point the DNS record at this server."
     fi
   fi
-  say "ok: Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo is running)"
 
-  # --- 3. ports -----------------------------------------------------------------------------
-  step "3/8 Ports 80 and 443"
-  for p in 80 443; do
-    owner="$(port_owner "$p")"
-    if [ -n "$owner" ] && [ "$owner" != "crabployd" ]; then
-      fail "port $p is already used by: $owner" "Stop it (for example: systemctl disable --now $owner) and run this again."
+  # --- 3. the first admin and backups (first install only) ---------------------------------------
+  if [ "$wiz" = 1 ] && [ "$fresh" = 1 ] && [ -z "$admin" ]; then
+    step "Your first admin"
+    say "  1) Create it on your laptop        you choose the name and password there, with a one-time code"
+    say "  2) Create it here, now             I make the account and show you a random password once"
+    choose 1 2
+    if [ "$REPLY" = 2 ]; then
+      n=0
+      while [ -z "$admin" ]; do
+        n=$((n+1)); [ "$n" -le 3 ] || fail "no valid username was given" "Run this again with --admin NAME, or choose the laptop option."
+        ask "Admin username" "admin"
+        if valid_username "$REPLY"; then admin="$REPLY"; else bad "a username uses lowercase letters, digits, dashes, underscores and dots (1 to 32)"; fi
+      done
     fi
-  done
-  say "ok: free, or already held by crabployd"
+  fi
+  if [ -n "$admin" ] && ! valid_username "$admin"; then
+    fail "--admin $admin is not a valid username" "Use lowercase letters, digits, dashes, underscores and dots (1 to 32)."
+  fi
+  if [ "$wiz" = 1 ] && [ "$fresh" = 1 ]; then
+    step "Backups"
+    say "  Crabploy can send an encrypted daily copy of this server's state to S3-compatible storage"
+    say "  (Cloudflare R2, Backblaze B2, AWS S3, MinIO). It is set up from your laptop after you log in."
+    if ask_yn "Show me how, at the end?" y; then want_backups=1; fi
+  fi
 
-  # --- 4. DNS -------------------------------------------------------------------------------
-  step "4/8 DNS for $host"
-  resolved="$(getent hosts "$host" 2>/dev/null | awk '{print $1}' | head -n1 || true)"
-  if [ "$auto_host" = 1 ]; then
-    say "ok: --host auto: the name is generated from $ip_val, so no DNS record is needed"
-  elif [ -z "$resolved" ]; then
-    warn "$host does not resolve yet. TLS will be issued as soon as it points at this machine; re-run this command then (it is safe)."
-  elif have_local_ip "$resolved"; then
-    say "ok: $host -> $resolved, which is an address of this machine"
-  else
-    warn "$host -> $resolved, which is not an address of this machine. Cloud servers often hide their public address, so this may be fine. If TLS does not become ready, point the DNS record at this server."
+  # --- 4. summary and go ------------------------------------------------------------------------
+  if [ "$wiz" = 1 ] && [ "$fresh" = 1 ]; then
+    step "Ready to install"
+    if [ "$auto_host" = 1 ]; then say "  • Server address: a free generated one for $ip_val"; else say "  • Server address: https://$host (your domain)"; fi
+    if [ -n "$admin" ]; then say "  • First admin: $admin, created here with a random password"; else say "  • First admin: created from your laptop with a one-time code"; fi
+    say "  • Crabploy runs as a systemd service; apps and the proxy run in Docker"
+    ask_yn "Install now?" y || { say "Nothing was installed."; exit 0; }
   fi
 
   # --- 5. the binary ------------------------------------------------------------------------
-  step "5/8 Downloading crabployd"
+  step "Installing"
   command -v curl >/dev/null 2>&1 || fail "curl is needed" "apt-get install -y curl"
   if [ -n "${CRABPLOY_BASE_URL:-}" ]; then base="${CRABPLOY_BASE_URL%/}"
   elif [ -n "$version" ]; then base="https://github.com/$repo/releases/download/$version"
   else base="https://github.com/$repo/releases/latest/download"; fi
-  tmp="$(mktemp -d /tmp/crabploy-install.XXXXXX)"
-  trap 'rm -rf "$tmp"' EXIT INT TERM
   case "$arch" in amd64) triple=x86_64-unknown-linux-musl ;; arm64) triple=aarch64-unknown-linux-musl ;; esac
   # cargo-dist names the archive crabployd-<target>.tar.gz and ships a .sha256 file next to it.
   asset="crabployd-$triple.tar.gz"
@@ -146,18 +256,18 @@ main() {
   old="$("$bin" --version 2>/dev/null || true)"
   new="$("$newbin" --version 2>/dev/null || true)"
   [ -n "$new" ] || fail "the downloaded binary does not run on this machine" "Check the CPU architecture ($arch)."
-  if [ -n "$old" ] && [ "$old" = "$new" ]; then say "ok: $new is already installed"
+  ok "downloaded and checked $new (checksum matches)"
+  if [ -n "$old" ] && [ "$old" = "$new" ]; then ok "$new is already installed"
   else
     install -m 0755 "$newbin" "$bin.new" && mv -f "$bin.new" "$bin"
-    if [ -n "$old" ]; then say "ok: upgraded $old -> $new"; else say "ok: installed $new"; fi
+    if [ -n "$old" ]; then ok "upgraded $old -> $new"; else ok "installed $new"; fi
   fi
   if [ "$auto_host" = 1 ]; then
     host="$("$bin" generated-host deploy "$ip_val")" || fail "could not generate a hostname for $ip_val"
-    say "ok: the API will be served at $host"
+    ok "the API will be served at $host"
   fi
 
   # --- 6. user, directories, config, service ------------------------------------------------
-  step "6/8 Setting up the service"
   getent group docker >/dev/null 2>&1 || groupadd --system docker
   if ! id crabploy >/dev/null 2>&1; then
     useradd --system --home-dir "$data" --shell /usr/sbin/nologin --groups docker crabploy
@@ -166,9 +276,9 @@ main() {
   fi
   install -d -m 0700 -o crabploy -g crabploy "$data"
   install -d -m 0755 /etc/crabploy
-  key="" code=""
+  key="" code="" admin_pw=""
   if [ -f "$conf" ] && [ "$new_key" = 0 ]; then
-    say "ok: $conf already exists (this server was set up before; the key is kept)"
+    ok "$conf already exists (this server was set up before; the key is kept)"
   else
     set -- init --host "$host" --config "$conf" --data-dir "$data"
     [ -n "$email" ] && set -- "$@" --email "$email"
@@ -214,13 +324,25 @@ WantedBy=multi-user.target
 UNIT
   mv -f "$unit.new" "$unit"
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-    ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && say "ok: opened ports 80 and 443 in ufw (it was active)"
+    ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ok "opened ports 80 and 443 in ufw (it was active)"
   fi
   systemctl daemon-reload
-  say "ok: user, directories, config and systemd unit are in place"
+  ok "user, directories, config and systemd unit are in place"
+
+  # the first admin, made here, before the daemon starts (as the service user, so the data files
+  # belong to it). The bootstrap key and the setup code stop working once an admin exists.
+  if [ -n "$admin" ] && [ -n "$key" ]; then
+    admin_out="$(as_crabploy "$bin" reset-admin --username "$admin" --config "$conf" 2>&1)" \
+      || fail "could not create the admin $admin" "Try by hand: $bin reset-admin --username $admin   ($admin_out)"
+    admin_pw="$(printf '%s\n' "$admin_out" | sed -n 's/.*after logging in): \(.*\)$/\1/p' | head -n1)"
+    [ -n "$admin_pw" ] || fail "the admin was created but its password could not be read" "Set a new one: $bin reset-admin --username $admin"
+    ok "created the admin $admin"
+  elif [ -n "$admin" ]; then
+    note "--admin only applies to a first setup (or with --new-key); this server already has its accounts"
+  fi
 
   # --- 7. start and wait ---------------------------------------------------------------------
-  step "7/8 Starting crabployd"
+  step "Starting Crabploy"
   systemctl enable crabployd >/dev/null 2>&1 || true
   systemctl restart crabployd
   api_port="$(sed -n 's/^api_listen *= *"[^"]*:\([0-9]*\)"/\1/p' "$conf" | head -n1)"
@@ -231,7 +353,7 @@ UNIT
     [ "$i" -le 30 ] || fail "crabployd did not start" "See why: journalctl -u crabployd -n 50 --no-pager"
     sleep 1
   done
-  say "ok: crabployd is answering"
+  ok "crabployd is answering"
   tls_ready=0
   if [ "$tls_wait" = 1 ]; then
     say "Waiting for the TLS certificate for $host (up to 2 minutes) ..."
@@ -240,17 +362,27 @@ UNIT
       if curl -fsS --max-time 3 "https://$host/v1/health" >/dev/null 2>&1; then tls_ready=1; break; fi
       i=$((i+1)); sleep 2
     done
-    if [ "$tls_ready" = 1 ]; then say "ok: https://$host is serving with a valid certificate"
+    if [ "$tls_ready" = 1 ]; then ok "https://$host is serving with a valid certificate"
     else warn "no valid certificate for $host yet. The most common reason is that its DNS record does not point at this server yet. Crabploy keeps trying; re-run this command when DNS is ready (it is safe), or check: journalctl -u crabployd -n 50 --no-pager"; fi
   fi
 
   # --- 8. the result ------------------------------------------------------------------------
-  step "8/8 Done"
-  say "crabployd $("$bin" --version 2>/dev/null | awk '{print $2}') is running at https://$host"
-  if [ -n "$key" ]; then
+  step "Done"
+  ok "crabployd $("$bin" --version 2>/dev/null | awk '{print $2}') is running at https://$host"
+  inst_line="curl --proto '=https' --tlsv1.2 -LsSf $base/crabploy-installer.sh | sh"
+  cli="\"\${CARGO_HOME:-\$HOME/.cargo}/bin/crabploy\""
+  if [ -n "$admin_pw" ]; then
     say ""
-    inst_line="curl --proto '=https' --tlsv1.2 -LsSf $base/crabploy-installer.sh | sh"
-    cli="\"\${CARGO_HOME:-\$HOME/.cargo}/bin/crabploy\""
+    say "Your admin account (the password is shown once, change it after logging in):"
+    say ""
+    say "  username  $admin"
+    say "  password  $admin_pw"
+    say ""
+    say "On your laptop, install the client and log in (it asks for the username and password):"
+    say ""
+    say "  $inst_line && $cli login https://$host"
+  elif [ -n "$key" ]; then
+    say ""
     if [ -n "$code" ]; then
       say "Paste this on your laptop. It creates the first admin: you choose the username and password."
       say "The setup code works once."
@@ -261,8 +393,6 @@ UNIT
       say ""
       say "  $inst_line && $cli login https://$host --token $key"
     fi
-    say ""
-    say "Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>"
   else
     say ""
     say "The setup code and key were shown when this server was first set up and are not printed again."
@@ -270,13 +400,121 @@ UNIT
     say "No admin yet and lost the code? Make a new one: re-run this command with --new-key (the old key and code stop working)."
     say "Lost the admin password? On this server: crabployd reset-admin --username <name>"
   fi
+  if [ -n "$key" ]; then
+    say ""
+    say "Logging in saves this server on your laptop. You can log in to other servers the same way and switch with: crabploy profiles, crabploy use <name>"
+  fi
+  if [ "$want_backups" = 1 ]; then
+    say ""
+    say "Backups, once you are logged in (an S3-compatible bucket, for example Cloudflare R2):"
+    say ""
+    say "  crabploy backup init --endpoint https://<account>.r2.cloudflarestorage.com --bucket my-backups"
+    say ""
+    say "The steps are in docs/guides/backups.md (Blankeos/crabploy)."
+  fi
   if [ -n "$ip_val" ]; then
+    say ""
     say "No domain for an app yet? Put  domain = \"auto\"  in its crabploy.toml: it gets a generated name for $ip_val (no DNS needed)."
   fi
 }
 
-# --- helpers (defined as functions so main stays readable) -------------------------------------
+# --- output (colours and icons only on a terminal) ---------------------------------------------
+setup_output() {
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    esc="$(printf '\033')"
+    c_green="${esc}[32m" c_red="${esc}[31m" c_yellow="${esc}[33m" c_dim="${esc}[2m" c_bold="${esc}[1m" c_off="${esc}[0m"
+  else
+    c_green="" c_red="" c_yellow="" c_dim="" c_bold="" c_off=""
+  fi
+  if [ -t 1 ]; then mark_ok="✓" mark_bad="✗" mark_warn="!" mark_step="▸" mark_dot="·"
+  else mark_ok="ok:" mark_bad="error:" mark_warn="warning:" mark_step="==" mark_dot="-"; fi
+}
+say() { printf '%s\n' "$*"; }
+step() { printf '\n%s%s %s%s\n' "$c_bold" "$mark_step" "$*" "$c_off"; }
+ok() { printf '  %s%s%s %s\n' "$c_green" "$mark_ok" "$c_off" "$*"; }
+note() { printf '  %s%s %s%s\n' "$c_dim" "$mark_dot" "$*" "$c_off"; }
+bad() { printf '  %s%s%s %s\n' "$c_red" "$mark_bad" "$c_off" "$*"; }
+warn() { printf '  %s%s%s %s\n' "$c_yellow" "$mark_warn" "$c_off" "$*" >&2; }
+fail() { printf '\n  %s%s%s %s\n' "$c_red" "$mark_bad" "$c_off" "$1" >&2; [ -z "${2:-}" ] || printf '    next: %s\n' "$2" >&2; exit 1; }
+pre_fail() { printf 'error: %s\n' "$1" >&2; [ -z "${2:-}" ] || printf 'next: %s\n' "$2" >&2; exit 1; }
+
+banner() {
+  printf '\n%s🦀 Crabploy server setup%s\n' "$c_bold" "$c_off"
+  printf '%s   A few questions, then it is installed. Press Enter to accept the answer in [brackets].%s\n' "$c_dim" "$c_off"
+}
+
+# --- questions (read from the terminal: stdin is the script itself when it is piped from curl) ---
+tty_ok() { ( : </dev/tty ) 2>/dev/null && ( : >/dev/tty ) 2>/dev/null; }
+
+read_line() { # sets REPLY; Ctrl-D (end of input) cancels
+  if ! IFS= read -r REPLY </dev/tty; then
+    printf '\n' >/dev/tty
+    fail "cancelled (no more input)" "Run it again when you are ready."
+  fi
+}
+
+ask() { # ask QUESTION DEFAULT -> REPLY
+  printf '  %s%s%s [%s] ' "$c_bold" "$1" "$c_off" "$2" >/dev/tty
+  read_line
+  [ -n "$REPLY" ] || REPLY="$2"
+}
+
+ask_yn() { # ask_yn QUESTION y|n -> exit status 0 for yes
+  d="$2"; hint="Y/n"; [ "$d" = n ] && hint="y/N"
+  tries=0
+  while [ "$tries" -lt 3 ]; do
+    tries=$((tries+1))
+    printf '  %s%s%s [%s] ' "$c_bold" "$1" "$c_off" "$hint" >/dev/tty
+    read_line
+    case "${REPLY:-$d}" in y|Y|yes|YES|Yes) return 0 ;; n|N|no|NO|No) return 1 ;; esac
+  done
+  [ "$d" = y ]
+}
+
+choose() { # choose DEFAULT MAX -> REPLY is a number from 1 to MAX
+  tries=0
+  while [ "$tries" -lt 3 ]; do
+    tries=$((tries+1))
+    printf '\n  %sChoose%s [%s] ' "$c_bold" "$c_off" "$1" >/dev/tty
+    read_line
+    [ -n "$REPLY" ] || REPLY="$1"
+    case "$REPLY" in
+      [1-9]) [ "$REPLY" -le "$2" ] && return 0 ;;
+    esac
+    bad "type a number from 1 to $2"
+  done
+  REPLY="$1"
+}
+
+valid_hostname() { # a DNS name with at least one dot (not 'auto', not an IP address)
+  printf '%s' "$1" | awk '
+    length($0) > 253 || length($0) < 4 { exit 1 }
+    $0 !~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/ { exit 1 }
+    $0 ~ /^[0-9.]+$/ { exit 1 }
+    { exit 0 }'
+}
+
+valid_username() { # the same rule as the server: lowercase letters, digits, - _ . ; 1 to 32
+  [ "${#1}" -ge 1 ] && [ "${#1}" -le 32 ] && printf '%s' "$1" | grep -Eq '^[a-z0-9._-]+$'
+}
+
+# --- helpers --------------------------------------------------------------------------------
 docker_ok() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
+
+# run a command; its output goes to a log file and is shown only when it fails (or with --verbose)
+run_quiet() { # run_quiet LOGFILE command...
+  log="$1"; shift
+  if [ "$verbose" = 1 ]; then "$@"; return $?; fi
+  if "$@" >"$log" 2>&1; then return 0; fi
+  tail -n 15 "$log" >&2 || true
+  return 1
+}
+
+# run a command as the crabploy service user
+as_crabploy() {
+  if command -v runuser >/dev/null 2>&1; then runuser -u crabploy -- "$@"
+  else su -s /bin/sh crabploy -c "$(printf '%s ' "$@")"; fi
+}
 
 # the process name listening on TCP port $1, or nothing
 port_owner() {
@@ -312,7 +550,7 @@ have_local_ip() {
 
 confirm() { # $1 = prompt; reads from the terminal because stdin is the script itself
   [ "$yes" = 1 ] && return 0
-  if [ -r /dev/tty ]; then
+  if tty_ok; then
     printf '%s [y/N] ' "$1" > /dev/tty
     read -r a < /dev/tty
     case "$a" in y|Y|yes) return 0 ;; esac
@@ -325,7 +563,7 @@ uninstall_all() {
   systemctl disable --now crabployd >/dev/null 2>&1 || true
   rm -f "$unit" "$bin"
   systemctl daemon-reload || true
-  say "ok: stopped and removed the service and the binary"
+  ok "stopped and removed the service and the binary"
   if [ "$purge" = 1 ]; then
     confirm "This deletes ALL Crabploy data, config, apps (containers) and the network. Continue?" \
       || fail "not confirmed, nothing more was removed" "Add --yes to skip the question."
@@ -335,7 +573,7 @@ uninstall_all() {
     fi
     rm -rf /etc/crabploy "$data"
     userdel crabploy >/dev/null 2>&1 || true
-    say "ok: data, config, containers, network and user removed"
+    ok "data, config, containers, network and user removed"
   else
     say "Your data ($data), config (/etc/crabploy) and app containers are kept."
     say "App containers keep running, but nothing proxies to them until crabployd is installed again."

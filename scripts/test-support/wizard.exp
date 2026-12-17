@@ -1,0 +1,25 @@
+#!/usr/bin/expect -f
+# Drives the server installer's wizard through a real terminal (a pty) inside the test machine.
+#   wizard.exp MACHINE BASE_URL LOGFILE "INSTALLER ARGS" -- ANSWER...
+# Each ANSWER is typed at the next question. The word EOF sends Ctrl-D instead. Exit code: the
+# installer's. The whole session is written to LOGFILE (with colours; strip them to read it).
+set timeout 420
+set machine [lindex $argv 0]
+set base [lindex $argv 1]
+set log [lindex $argv 2]
+set args [lindex $argv 3]
+set answers [lrange $argv 5 end]
+log_file -noappend $log
+set cmd "curl -fsSL \$CRABPLOY_BASE_URL/install-server.sh | sh -s -- $args"
+spawn orb -m $machine -u root env CRABPLOY_BASE_URL=$base TERM=xterm-256color sh -c $cmd
+foreach a $answers {
+  expect {
+    -re {\] $} {}
+    -re {: $} {}
+    eof { break }
+  }
+  if {$a eq "EOF"} { send "\004" } else { send -- "$a\r" }
+}
+expect eof
+catch wait result
+exit [lindex $result 3]

@@ -70,7 +70,7 @@ const STEPS = [
 ]
 
 const STRIP = [
-  { icon: "server", t: "Server", cmd: "curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com" },
+  { icon: "server", t: "Server", cmd: "curl -fsSL <release-url>/install-server.sh | sudo sh" },
   { icon: "laptop", t: "Laptop or CI", cmd: "curl --proto '=https' --tlsv1.2 -LsSf <release-url>/crabploy-installer.sh | sh" },
   { icon: "key-round", t: "Log in", cmd: "crabploy login https://deploy.example.com" },
   { icon: "rocket", t: "Deploy", cmd: "crabploy deploy" },
@@ -190,8 +190,8 @@ export default function Page() {
                 <p class="cp-cmd__label">Server</p>
                 <pre>
                   <code>
-                    curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh -s -- --host deploy.example.com{"\n"}
-                    <span class="mut"># prints your login line:</span>{"\n"}
+                    curl -fsSL &lt;release-url&gt;/install-server.sh | sudo sh{"\n"}
+                    <span class="mut"># asks a few questions, then prints your login line:</span>{"\n"}
                     crabploy login https://deploy.example.com --code &lt;setup-code&gt;
                   </code>
                 </pre>
