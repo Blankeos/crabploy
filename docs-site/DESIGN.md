@@ -81,38 +81,45 @@ Centered. The headline, one supporting line, the install command and the buttons
 - **Secondary links.** Docs and GitHub are outlined buttons under the command box, after a small "Install guide" link.
 - **Framing pieces.** On screens of 1120 px and wider, a terminal fragment floats at the left and three status chips (`v2 live`, `v1 standby`, `pr-42 · 7d`) float at the right, on a faint dotted grid that fades toward the edges. They are decoration (`aria-hidden`) and are static. On narrower screens they are hidden, and the flow section below carries the story.
 
-## Hero slot
+## Hero flow
 
-A first animated diagram was built and replaced. It is in the git history (commit `e5d046e`, `docs-site: redesign the landing page (animated deploy diagram, ...)`) and can be used as a reference for the keyframe approach (a 20 second loop of CSS keyframes, SMIL packets along the lines, a highlighted step list, a static fallback for reduced motion). The page now ships a static placeholder in its place.
+The animated deploy flow frames the centered hero. It is `docs/_components/hero-flow.tsx` (the drawing, the timeline and its CSS), used by `docs/index.tsx`.
 
-**Where.** `docs-site/docs/index.tsx`, the `<section id="hero-flow" class="cp-slot">` element, directly under the centered hero. The framing pieces (`.cp-art` inside `.cp-hero`) are static placeholders too: if the animation is better as part of the hero background or the sides, build it there (an absolutely positioned layer behind or beside the centered column, as `.cp-art` is) and keep this section for the text steps, or keep both. Either way the centered column must stay uncluttered and legible. Inside it:
+**Placement.**
+- 1160 px and wider: the drawing sits behind and around the hero content (`.cp-flowbg`, a layer in the same grid cell as the text, `viewBox 0 0 1200 720`, up to 1440 px wide). The text column keeps a calm area in the middle; the drawing uses only the left, right, top and bottom edges. The command box is capped at 34 rem and the headline at `clamp(3.4rem, 5.6vw, 5.4rem)` so they never touch the lines.
+- Below 1160 px: the hero is the centered text and the command box, and a vertical flow (`viewBox 0 0 360 690`, up to 420 px) sits right under it in the "Deploy flow" section, with the six steps as text below it (highlighted in step with the loop).
+- At 1160 px and wider the steps list stays in the page for assistive technology and is visually hidden.
 
-- `<div class="cp-slot__stage">` holds the diagram. It is a panel (paper background, 1 px border, 28 px radius).
-- Two sibling `<svg>` placeholders: `.cp-slot__svg--wide` and `.cp-slot__svg--tall`. Replace both. Only one is displayed at a time.
-- `<ol class="cp-steps">` under the stage is the text equivalent of the diagram. Keep it; it carries the information for people who cannot see or play the animation.
+**Layout grid (wide, 1200 by 720).** Laptop at the left (`x 28 to 280, y 252 to 402`). A top rail runs from the laptop up to `y 48` and across to the proxy at `x 760 to 890`. A trunk drops from the proxy to the server frame on the right (`x 930 to 1174`) with three slots 100 high at `y 140, 270, 400`. The pull request node is at the bottom left (`x 28 to 218, y 580 to 640`); its rail runs along the bottom (`y 684`) and up into the third slot. Tall layout: laptop, proxy, server frame with three slots, pull request node at the bottom.
 
-**Dimensions.**
+**Beats (14 s loop, 1 % is 0.14 s).**
 
-| Breakpoint | Layout | `viewBox` | Width |
-|---|---|---|---|
-| 820 px and wider | Horizontal: laptop, proxy, server | `0 0 1000 430` | Fills the panel, up to 1100 px |
-| Below 820 px | Vertical: laptop above proxy above server | `0 0 360 710` | Fills the panel, up to 420 px, centered |
+| Percent | Beat | What moves |
+|---|---|---|
+| 0-8 | Rest | `v1` live, pulses travel from the proxy to `v1` |
+| 8-20 | Deploy | The terminal types `crabploy deploy`; a pulse runs along the top rail to the proxy |
+| 20-34 | New version starts | `v2` fades in beside `v1`, amber dot, "starting"; a pulse runs down the stub to it |
+| 34-44 | Health check | The dot turns green, a check icon appears, "healthy"; traffic is still on `v1` |
+| 44-54 | Switch | The lit rail moves from `v1` to `v2`; `v1` dims to standby; pulses now go to `v2` |
+| 54-66 | Rollback | `crabploy rollback`; a rollback marker appears on the trunk; traffic returns to `v1`; `v2` dims to stopped |
+| 66-90 | Preview | The pull request node lights; a pulse runs along the bottom rail; `pr-42` appears with an expiry ring that fills, then "removed" and it fades out |
+| 91-100 | Rest | Back to the first state |
 
-Slots for the placeholder positions, if the new diagram keeps the same anatomy: wide layout has the laptop window at `x 20 to 290`, the proxy at `x 350 to 480`, the server frame at `x 540 to 980` with three version slots 84 px high at `y 70, 174, 278`. Tall layout has the laptop at `y 10 to 150`, the proxy at `y 196 to 266`, the server frame at `y 304 to 684` with three slots 96 px high at `y 350, 460, 570`.
+**Colour roles.** All from the page variables, so light and dark follow: `--line` for rails and outlines, `--accent` for lit traffic, pulses, the rollback marker and the pull request node, `--ok` for healthy dots and the check, `--amber` for starting and the expiry ring, `--card` for nodes, `--term` for the laptop, `--ink` and `--mute` for labels. Labels are one to three words; the terminal uses the page's mono font and the node labels use the page's sans font (`--mono`, `--sans`).
 
-**What the animation must show, in this order.**
+**Motion.** Opacity and stroke-dash keyframes only, with ease-in-out between all states and for the pulses (a pulse is a short dash that travels along a path of `pathLength="100"`, so it follows any rail). No script and no animation library. The animations run only under `prefers-reduced-motion: no-preference`. Hovering the drawing, or tapping it on a phone, pauses the loop.
 
-1. Deploy from the laptop: `crabploy deploy` runs in a terminal and the request reaches the server.
-2. The new version starts beside the old one (two versions side by side).
-3. The health check passes on the new version.
-4. Traffic switches to the new version with zero downtime (no dropped requests; the old version drains).
-5. Rollback: one command sends traffic back to the previous version.
-6. A pull request preview starts on its own host (`pr-42.<domain>`), then expires on its own and is removed.
+**Reduced motion.** No animation and no pulses. One complete still: `v1` standby, `v2` live with its check, `pr-42` with a partly filled expiry ring, the rollback marker, the pull request node lit, and `crabploy deploy` in the terminal.
 
-**Requirements.** Inline SVG or CSS only (no canvas, video or heavy library). Crisp at any size. Vertical flow on narrow screens and horizontal on wide ones. No script needed. `prefers-reduced-motion: reduce` shows one readable static state. Easing is ease-out or ease-in-out, never linear; springs only subtle. Title and description on the SVG (`role="img"`). Colours come from the page's CSS variables (`--accent`, `--ok`, `--line`, `--card`, `--term`, ...) so light and dark mode follow. Friendly but not childish: one stroke style, small details such as pulses along lines and status dots, no mascot overload; the crab may appear once, for example inside the proxy node.
+**Accessibility.** The SVG has a title and a description (`role="img"`), and the markup comes after the headline and the command box in the document, so the description is not read first. Only one of the two layouts is displayed at a time, so it is read once. The animated pieces inside are not exposed individually. The same six steps are written as a list, and nothing is only in the animation.
+
+**Icons and logos.** Lucide (laptop base is drawn, the rest are icons for check, rollback, pull request, timer, server and close), fetched with `iconmate iconify get lucide/<name>` and inlined with `currentColor`. The small crab in the proxy node is the same mark as the site logo, drawn with the same stroke. No brand logos are used in the drawing.
+
+**Lessons from the haloy.dev section.** A story told left to right, real text inside the frames, a clear end state, and a visible sense of progress. Here the progress is the lit rail and the pulses, and the story is longer: switch, rollback and preview.
 
 ## Files
 
 - `docs/index.tsx`: the page, the inlined icons and the styles.
+- `docs/_components/hero-flow.tsx`: the deploy-flow drawing, its timeline and its CSS (private component, a folder starting with `_` is not a page).
 - `docs/theme.css`: font faces and the accent colour for the whole docs site.
 - `docs/[static]/fonts/`: the two variable fonts and their licences.

@@ -1,6 +1,7 @@
 import { For, onMount } from "solid-js"
 import { withBasePath } from "@/utils/base-path"
 import featured from "./_data/featured"
+import { FlowSvg, flowCss } from "./_components/hero-flow"
 
 export const sidebar = false
 export const toc = false
@@ -135,25 +136,9 @@ export default function Page() {
   return (
     <div class="cp" ref={root}>
       <style>{css}</style>
+      <style>{flowCss}</style>
 
       <div class="cp-hero">
-        {/* Framing pieces. Static placeholders; the animated diagram may take their place. See DESIGN.md. */}
-        <div class="cp-art" aria-hidden="true">
-          <div class="cp-art__term">
-            <span class="cp-art__bar"><i /><i /><i /></span>
-            <code>
-              $ crabploy deploy{"\n"}
-              <span class="mut">health ok</span>{"\n"}
-              <span class="mut">swap ok</span>
-            </code>
-          </div>
-          <div class="cp-art__chips">
-            <span class="cp-chip cp-chip--ok"><i />v2 live</span>
-            <span class="cp-chip"><i />v1 standby</span>
-            <span class="cp-chip cp-chip--warn"><Icon name="timer" />pr-42 · 7d</span>
-          </div>
-        </div>
-
         <div class="cp-wrap cp-hero__inner">
           <h1 class="cp-h1">
             Deploy to <span class="cp-h1__alt">your own server.</span>
@@ -203,7 +188,45 @@ export default function Page() {
             </a>
           </div>
         </div>
+        <div class="cp-flowbg">
+          <FlowSvg layout="wide" />
+        </div>
       </div>
+
+      {/*
+        The deploy-flow animation. On screens of 1160px and wider it is drawn in the hero around the centered
+        text (see <FlowSvg layout="wide" /> above). Below that width it is shown here as a vertical flow.
+        The ordered list below is the text version of the animation and is always shown.
+        Component and notes: _components/hero-flow.tsx and docs-site/DESIGN.md, "Hero flow".
+      */}
+      <section class="cp-wrap cp-slot" id="hero-flow" aria-labelledby="flow-h">
+        <h2 id="flow-h" class="cp-h2">
+          <Icon name="rocket" />
+          Deploy flow
+        </h2>
+        <div class="cp-flowtall-wrap">
+          <div class="cp-slot__stage">
+            <div class="cp-flowtall">
+              <FlowSvg layout="tall" />
+            </div>
+          </div>
+        </div>
+        <ol class="cp-steps">
+          <For each={STEPS}>
+            {(s, i) => (
+              <li class="cp-s">
+                <span class="cp-s__n">
+                  <Icon name={s.icon} />
+                </span>
+                <span class="cp-s__t">
+                  <b class="cp-sr">{i() + 1}. </b>
+                  {s.t}
+                </span>
+              </li>
+            )}
+          </For>
+        </ol>
+      </section>
 
       <section class="cp-wrap cp-three" aria-labelledby="three-h">
         <h2 id="three-h" class="cp-h2">
@@ -279,64 +302,6 @@ export default function Page() {
             <Icon name="arrow-right" />
           </a>
         </div>
-      </section>
-
-      {/*
-        HERO SLOT. The animated deploy-flow diagram goes in <div class="cp-slot__stage">.
-        Wide screens (min-width 820px): width up to 1100px, viewBox 0 0 1000 430.
-        Phones (below 820px): width up to 420px, viewBox 0 0 360 710.
-        Replace the two placeholder SVGs; keep the section, the heading and the ordered list below
-        (the list is the text equivalent of the animation). See docs-site/DESIGN.md, "Hero slot".
-      */}
-      <section class="cp-wrap cp-slot" id="hero-flow" aria-labelledby="flow-h">
-        <h2 id="flow-h" class="cp-h2">
-          <Icon name="rocket" />
-          Deploy flow
-        </h2>
-        <div class="cp-slot__stage">
-          <svg class="cp-slot__svg cp-slot__svg--wide" viewBox="0 0 1000 430" role="img" aria-label="A laptop sends a deploy to a server. Version 2 starts beside version 1.">
-            <rect x="20" y="130" width="250" height="170" rx="16" class="ph-box ph-box--dark" />
-            <text x="48" y="222" class="ph-code">$ crabploy deploy</text>
-            <path d="M270 215 H350" class="ph-line" />
-            <rect x="350" y="180" width="130" height="70" rx="14" class="ph-box" />
-            <text x="415" y="222" text-anchor="middle" class="ph-label">proxy</text>
-            <path d="M480 215 C 520 215 520 112 566 112" class="ph-line" />
-            <path d="M480 215 C 520 215 520 216 566 216" class="ph-line ph-line--hot" />
-            <rect x="540" y="30" width="440" height="370" rx="24" class="ph-frame" />
-            <rect x="566" y="70" width="388" height="84" rx="14" class="ph-box" />
-            <text x="592" y="118" class="ph-label">v1 standby</text>
-            <rect x="566" y="174" width="388" height="84" rx="14" class="ph-box" />
-            <text x="592" y="222" class="ph-label">v2 live</text>
-          </svg>
-          <svg class="cp-slot__svg cp-slot__svg--tall" viewBox="0 0 360 710" role="img" aria-label="A laptop sends a deploy to a server. Version 2 starts beside version 1.">
-            <rect x="20" y="10" width="320" height="140" rx="16" class="ph-box ph-box--dark" />
-            <text x="40" y="86" class="ph-code">$ crabploy deploy</text>
-            <path d="M180 150 V196" class="ph-line" />
-            <rect x="110" y="196" width="140" height="70" rx="14" class="ph-box" />
-            <text x="180" y="238" text-anchor="middle" class="ph-label">proxy</text>
-            <path d="M180 266 V304" class="ph-line ph-line--hot" />
-            <rect x="12" y="304" width="336" height="380" rx="20" class="ph-frame" />
-            <rect x="46" y="350" width="290" height="96" rx="14" class="ph-box" />
-            <text x="66" y="404" class="ph-label">v1 standby</text>
-            <rect x="46" y="460" width="290" height="96" rx="14" class="ph-box" />
-            <text x="66" y="514" class="ph-label">v2 live</text>
-          </svg>
-        </div>
-        <ol class="cp-steps">
-          <For each={STEPS}>
-            {(s, i) => (
-              <li class="cp-s">
-                <span class="cp-s__n">
-                  <Icon name={s.icon} />
-                </span>
-                <span class="cp-s__t">
-                  <b class="cp-sr">{i() + 1}. </b>
-                  {s.t}
-                </span>
-              </li>
-            )}
-          </For>
-        </ol>
       </section>
 
       <section class="cp-wrap cp-two">
@@ -522,23 +487,6 @@ const css = `
 .cp-status { margin: 1rem 0 0; font-size: 0.92rem; color: var(--mute); }
 .cp-status__dot { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.55rem; border-radius: 50%; border: 2px solid var(--amber); vertical-align: 0.04em; }
 
-/* framing pieces: only on wide screens, the phone layout shows the flow below instead */
-.cp-art { display: none; }
-@media (min-width: 1120px) {
-  .cp-art { display: block; position: absolute; inset: 0; pointer-events: none; }
-  .cp-art__term { position: absolute; left: max(1.5rem, calc(50% - 560px)); top: 26%; width: 13.5rem; padding: 0.7rem 0.9rem 0.9rem; border-radius: 14px; background: var(--term); color: var(--term-ink); text-align: left; transform: rotate(-2.2deg); box-shadow: 0 16px 34px -20px rgba(36,26,19,0.5); }
-  .cp-art__term code { display: block; margin-top: 0.55rem; white-space: pre; font-size: 0.82rem; line-height: 1.6; }
-  .cp-art__term .mut { color: var(--term-mute); }
-  .cp-art__bar { display: flex; gap: 0.3rem; } .cp-art__bar i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #4a3c33; } .cp-art__bar i:first-child { background: var(--accent); }
-  .cp-art__chips { position: absolute; right: max(1.5rem, calc(50% - 560px)); top: 24%; display: grid; gap: 0.8rem; justify-items: end; }
-  .cp-chip { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.9rem; border-radius: 999px; background: var(--card); border: 1.5px solid var(--line); color: var(--ink); font-size: 0.92rem; font-weight: 600; box-shadow: 0 10px 24px -18px rgba(36,26,19,0.6); }
-  .cp-chip i { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--mute); }
-  .cp-chip--ok i { background: var(--ok); }
-  .cp-chip--warn { color: var(--amber); }
-  .cp-chip--warn .cp-i { width: 1rem; height: 1rem; vertical-align: 0; }
-  .cp-chip:nth-child(2) { transform: translateX(-2.2rem); } .cp-chip:nth-child(3) { transform: translateX(0.4rem) rotate(1.5deg); }
-}
-
 /* sections */
 .cp section { padding-top: clamp(2.6rem, 6vw, 4.4rem); }
 .cp-h2 { display: flex; align-items: center; gap: 0.55rem; margin: 0 0 0.9rem; color: var(--ink); font-size: clamp(1.4rem, 4vw, 1.9rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
@@ -554,18 +502,6 @@ const css = `
 .cp-slot { padding-top: clamp(1.8rem, 4vw, 2.6rem) !important; }
 .cp-slot__stage { margin-top: 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: 28px; padding: 1.2rem 0.8rem; color: var(--ink); }
 @media (min-width: 820px) { .cp-slot__stage { padding: 1.6rem 1.4rem; } }
-.cp-slot__svg { display: block; width: 100%; height: auto; margin: 0 auto; }
-.cp-slot__svg--wide { display: none; max-width: 1100px; }
-.cp-slot__svg--tall { display: block; max-width: 420px; }
-@media (min-width: 820px) { .cp-slot__svg--wide { display: block; } .cp-slot__svg--tall { display: none; } }
-.cp-slot text { font-family: var(--sans); }
-.ph-box { fill: var(--card); stroke: var(--line); stroke-width: 2; }
-.ph-box--dark { fill: var(--term); stroke: none; }
-.ph-frame { fill: none; stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 9; stroke-linecap: round; }
-.ph-line { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linecap: round; }
-.ph-line--hot { stroke: var(--accent); opacity: 0.6; }
-.ph-label { font-size: 17px; font-weight: 650; fill: var(--ink); }
-.ph-code { font-family: var(--mono) !important; font-size: 14.5px; fill: var(--term-ink); }
 .cp-steps { list-style: none; margin: 1.4rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
 @media (min-width: 820px) { .cp-steps { grid-template-columns: repeat(3, 1fr); gap: 0.8rem 1.4rem; } }
 .cp-s { display: flex; align-items: center; gap: 0.75rem; }
