@@ -12,6 +12,8 @@ github-build-setup = "../dist-build-setup.yml"
 # The installers to generate for each app. Only the client gets one: the daemon is installed by
 # scripts/install/install-server.sh, which also sets up systemd and the first admin key.
 installers = ["shell"]
+# TEMPORARY, for the dry run: build and upload artifacts on pull requests.
+pr-run-mode = "upload"
 # Same archive format as the other CLIs.
 unix-archive = ".tar.gz"
 windows-archive = ".zip"
