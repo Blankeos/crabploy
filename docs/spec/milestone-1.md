@@ -97,7 +97,7 @@ image  = "ghcr.io/blankeos/myapp"         # required: image name; the tag is cho
 domain = "myapp.example.com"              # required: where it is served over HTTPS
 port   = 3000                             # optional, default 3000: the port inside the container
 health = "/up"                            # optional, default "/up": must return 2xx when ready
-# server = "prod"                         # optional: client context name (see 1.5); default = current context
+# server = "prod"                         # optional: a saved profile name or a host (see 1.5); default = the current profile
 # protected = true                        # optional: refuses destroy without --force-protected (0006)
 # env = ["DATABASE_URL", "SECRET_KEY"]    # ❓ see 1.4, or use env_names_from
 # env_names_from = ".env.schema"          # ❓ see 1.4
@@ -113,15 +113,15 @@ Defaults that are not in the file: health timeout 60 s (2 consecutive successes,
 
 | Command | Where | What it does |
 |---|---|---|
-| `crabploy login <url> [--name <ctx>] --token <key>` | client | Saves a server (a *context*) and its token. Slice 1 takes the bootstrap key via `--token`; slice 2 adds username and password and `--code`. The client installer can run this for you. |
-| `crabploy context ls / use <name>` | client | List or switch servers. |
+| `crabploy login <host> [--name <profile>] --token <key>` | client | Logs in and saves the server as a *profile* (there is no separate add step) with its token. Slice 1 takes the bootstrap key via `--token`; slice 2 adds username and password and `--code`. The client installer can run this for you. |
+| `crabploy profiles` (alias `servers`), `crabploy use <name>`, `crabploy logout [<name>]` | client | List the servers you are logged in to, switch the current one, or remove one. The old `context ls / use` still work. |
 | `crabploy deploy [--tag <tag>] [--yes] [--json]` | client | The deploy described above. Default tag `latest`. |
 | `crabploy status [<app>] [--json]` | client | What runs on the server: apps, versions, health. |
 | `crabploy rollback <app> [--to <deploy-id>] [--json]` | client | Re-deploys the previous (or chosen) version through the same health-checked swap. |
 | `crabploy logs <app> [--follow] [--lines N]` | client | App container logs through the API. |
 | `crabploy destroy <app> [--force-protected] [--yes]` | client | Removes an app. Protected apps refuse without the flag (0006). Admin only (slice 2). |
 
-Global flags: `--context/-c <name>`, `--json`, `--yes`, `--no-color`.
+Global flags: `--server <host>`, `--profile/-p <name>` (`--context`, `-c` still work), `--json`, `--yes`, `--no-color`.
 
 ### 1.3 Output and exit codes (so agents can rely on them)
 
@@ -165,10 +165,13 @@ Secrets are sent only over the TLS API and stored in the daemon's store with `06
 
 ```toml
 current = "prod"
-[contexts.prod]
+[profiles.prod]
 server = "https://deploy.example.com"
+username = "carlo"   # shown by `crabploy profiles`; not a secret
+role = "admin"
 ```
-Tokens are **not** in this file: they go to the OS keychain, or if there is none, to `~/.config/crabploy/tokens` with `0600` (ADR 0010). `CRABPLOY_TOKEN` and `CRABPLOY_SERVER` override everything (CI).
+A profile is created by `crabploy login`; files written before the rename (`[contexts.*]`) are read as profiles and rewritten on first use.
+Tokens are **not** in this file: they go to the OS keychain, or if there is none, to `~/.config/crabploy/tokens` with `0600` (ADR 0010). Which server a command uses, first match wins: `--server <host>` or `--profile <name>`; `CRABPLOY_SERVER` or `CRABPLOY_PROFILE`; the app file's `server = "..."`; the current profile. `CRABPLOY_TOKEN` replaces the saved token (and with a host needs no profile: CI).
 
 ### 1.6 Server layout
 ```
@@ -231,7 +234,7 @@ Every routine CLI action maps to one of these (ADR 0018: no SSH for routine work
 
 ## 2️⃣ Slice 2: login and API keys (ADR 0010)
 
-- **`crabploy login <server-url>`** asks for username and password once, saves a session token (keychain, else owner-only file). `logout`, `whoami`.
+- **`crabploy login <host>`** asks for username and password once, saves a session token (keychain, else owner-only file). `logout`, `whoami`.
 - **Accounts:** `crabploy user add <name> --role admin|member`, `user ls`, `user rm`, `user passwd`. Passwords hashed with Argon2id, failed logins rate limited per account and per IP.
 - **API keys for CI:** `crabploy key add --label github-ci [--role member] [--expires 90d]` prints the key once. `key ls`, `key revoke`. CI sets `CRABPLOY_TOKEN`.
 - **Roles:** admin and member as defined in 0010.

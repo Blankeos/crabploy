@@ -267,7 +267,10 @@ pub enum ResolveError {
     /// A server is known but there is no token for it.
     NoToken(String),
     /// A server was named (flag, environment or `crabploy.toml`) that has no profile.
-    NoProfileForServer { host: String, from_app: bool },
+    NoProfileForServer {
+        host: String,
+        from_app: bool,
+    },
     Other(String),
 }
 
@@ -359,7 +362,11 @@ pub fn resolve(store: &Store, sel: &Selection) -> Result<Target, ResolveError> {
     };
     let by_server = |host: &str, from_app: bool| -> Result<Target, ResolveError> {
         let want = authority(host);
-        if let Some((name, p)) = cfg.profiles.iter().find(|(_, p)| authority(&p.server) == want) {
+        if let Some((name, p)) = cfg
+            .profiles
+            .iter()
+            .find(|(_, p)| authority(&p.server) == want)
+        {
             return Ok(Target {
                 name: name.clone(),
                 server: trim_url(&p.server),
@@ -454,8 +461,10 @@ mod tests {
     /// Two saved servers with tokens, `prod` current.
     fn two(s: &Store) {
         let mut cfg = Config::default();
-        cfg.profiles.insert("prod".into(), profile("https://prod.example.com/"));
-        cfg.profiles.insert("stage".into(), profile("http://stage.example.com:8080"));
+        cfg.profiles
+            .insert("prod".into(), profile("https://prod.example.com/"));
+        cfg.profiles
+            .insert("stage".into(), profile("http://stage.example.com:8080"));
         cfg.current = Some("prod".into());
         s.save(&cfg).unwrap();
         s.set_token("prod", "tp").unwrap();
@@ -486,7 +495,10 @@ mod tests {
             "deploy.example.com"
         );
         // two servers on one machine get two names
-        assert_eq!(default_profile_name("http://127.0.0.1:8080"), "127.0.0.1:8080");
+        assert_eq!(
+            default_profile_name("http://127.0.0.1:8080"),
+            "127.0.0.1:8080"
+        );
         assert_ne!(
             default_profile_name("http://127.0.0.1:8080"),
             default_profile_name("http://127.0.0.1:9090")
@@ -545,7 +557,10 @@ mod tests {
         assert_eq!(cfg.profiles.len(), 2);
         // rewritten in the new form, tokens untouched
         let text = std::fs::read_to_string(s.dir.join("config.toml")).unwrap();
-        assert!(text.contains("[profiles.prod]") && !text.contains("contexts"), "{text}");
+        assert!(
+            text.contains("[profiles.prod]") && !text.contains("contexts"),
+            "{text}"
+        );
         assert_eq!(resolve(&s, &sel()).unwrap().token, "tp");
     }
 
@@ -559,41 +574,106 @@ mod tests {
             ("prod", "https://prod.example.com", "tp")
         );
         // the app's crabploy.toml names a profile, or a host
-        let app = |a: &str| Selection { app_server: Some(a.into()), ..sel() };
+        let app = |a: &str| Selection {
+            app_server: Some(a.into()),
+            ..sel()
+        };
         assert_eq!(resolve(&s, &app("stage")).unwrap().name, "stage");
-        assert_eq!(resolve(&s, &app("stage.example.com:8080")).unwrap().name, "stage");
+        assert_eq!(
+            resolve(&s, &app("stage.example.com:8080")).unwrap().name,
+            "stage"
+        );
         // environment beats the app file; flags beat the environment
-        let env_profile = Selection { env_profile: Some("stage".into()), app_server: Some("prod".into()), ..sel() };
+        let env_profile = Selection {
+            env_profile: Some("stage".into()),
+            app_server: Some("prod".into()),
+            ..sel()
+        };
         assert_eq!(resolve(&s, &env_profile).unwrap().name, "stage");
-        let env_server = Selection { env_server: Some("stage.example.com:8080".into()), env_profile: Some("prod".into()), ..sel() };
-        assert_eq!(resolve(&s, &env_server).unwrap().name, "stage", "CRABPLOY_SERVER beats CRABPLOY_PROFILE");
-        let flag = Selection { profile_flag: Some("prod".into()), env_server: Some("stage.example.com:8080".into()), ..sel() };
+        let env_server = Selection {
+            env_server: Some("stage.example.com:8080".into()),
+            env_profile: Some("prod".into()),
+            ..sel()
+        };
+        assert_eq!(
+            resolve(&s, &env_server).unwrap().name,
+            "stage",
+            "CRABPLOY_SERVER beats CRABPLOY_PROFILE"
+        );
+        let flag = Selection {
+            profile_flag: Some("prod".into()),
+            env_server: Some("stage.example.com:8080".into()),
+            ..sel()
+        };
         assert_eq!(resolve(&s, &flag).unwrap().name, "prod");
-        let both = Selection { server_flag: Some("https://stage.example.com:8080".into()), profile_flag: Some("prod".into()), ..sel() };
-        assert_eq!(resolve(&s, &both).unwrap().name, "stage", "--server beats --profile");
+        let both = Selection {
+            server_flag: Some("https://stage.example.com:8080".into()),
+            profile_flag: Some("prod".into()),
+            ..sel()
+        };
+        assert_eq!(
+            resolve(&s, &both).unwrap().name,
+            "stage",
+            "--server beats --profile"
+        );
     }
 
     #[test]
     fn a_server_with_no_profile_says_how_to_log_in_and_ci_can_use_a_host_and_a_token() {
         let s = tmp();
         two(&s);
-        let from_app = Selection { app_server: Some("new.example.com".into()), ..sel() };
+        let from_app = Selection {
+            app_server: Some("new.example.com".into()),
+            ..sel()
+        };
         let e = resolve(&s, &from_app).unwrap_err();
-        assert_eq!(e, ResolveError::NoProfileForServer { host: "new.example.com".into(), from_app: true });
-        assert!(e.to_string().contains("crabploy login new.example.com"), "{e}");
+        assert_eq!(
+            e,
+            ResolveError::NoProfileForServer {
+                host: "new.example.com".into(),
+                from_app: true
+            }
+        );
+        assert!(
+            e.to_string().contains("crabploy login new.example.com"),
+            "{e}"
+        );
         assert!(e.to_string().contains("crabploy.toml"), "{e}");
-        let from_flag = Selection { server_flag: Some("new.example.com".into()), ..sel() };
-        assert!(!resolve(&s, &from_flag).unwrap_err().to_string().contains("crabploy.toml"));
+        let from_flag = Selection {
+            server_flag: Some("new.example.com".into()),
+            ..sel()
+        };
+        assert!(!resolve(&s, &from_flag)
+            .unwrap_err()
+            .to_string()
+            .contains("crabploy.toml"));
         // CI: a host and CRABPLOY_TOKEN need no profile
-        let ci = Selection { env_server: Some("https://ci.example.com".into()), env_token: Some("tci".into()), ..sel() };
+        let ci = Selection {
+            env_server: Some("https://ci.example.com".into()),
+            env_token: Some("tci".into()),
+            ..sel()
+        };
         let t = resolve(&s, &ci).unwrap();
-        assert_eq!((t.name.as_str(), t.server.as_str(), t.token.as_str()), ("env", "https://ci.example.com", "tci"));
+        assert_eq!(
+            (t.name.as_str(), t.server.as_str(), t.token.as_str()),
+            ("env", "https://ci.example.com", "tci")
+        );
         // CRABPLOY_TOKEN replaces the saved token of whichever profile is chosen
-        let tok = Selection { env_token: Some("tenv".into()), profile_flag: Some("stage".into()), ..sel() };
+        let tok = Selection {
+            env_token: Some("tenv".into()),
+            profile_flag: Some("stage".into()),
+            ..sel()
+        };
         let t = resolve(&s, &tok).unwrap();
         assert_eq!((t.name.as_str(), t.token.as_str()), ("stage", "tenv"));
         assert_eq!(
-            resolve(&s, &Selection { profile_flag: Some("nope".into()), ..sel() }),
+            resolve(
+                &s,
+                &Selection {
+                    profile_flag: Some("nope".into()),
+                    ..sel()
+                }
+            ),
             Err(ResolveError::UnknownProfile("nope".into()))
         );
     }

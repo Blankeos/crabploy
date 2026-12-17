@@ -451,7 +451,7 @@ async fn env_forwarding_sends_only_the_named_variables() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn login_checks_the_key_then_saves_the_context_and_context_commands_work() {
+async fn login_checks_the_key_then_saves_the_profile_and_the_profile_commands_work() {
     let (addr, _) = mock(Arc::new(|_, path| {
         if path == "/v1/whoami" {
             (
@@ -523,23 +523,288 @@ async fn login_checks_the_key_then_saves_the_context_and_context_commands_work()
         "a failed login must not save anything"
     );
 
-    // context ls / use
-    let d4 = dir.clone();
-    let r = tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_crabploy"))
-            .env_clear()
-            .env("CRABPLOY_CONFIG_DIR", d4.join("cfg"))
-            .args(["context", "ls", "--json"])
-            .output()
-            .unwrap()
+    // the profile list, under both its names, and the old command name still works
+    for args in [
+        vec!["profiles", "--json"],
+        vec!["servers", "--json"],
+        vec!["context", "ls", "--json"],
+    ] {
+        let d4 = dir.clone();
+        let a2 = args.clone();
+        let r = tokio::task::spawn_blocking(move || {
+            Command::new(env!("CARGO_BIN_EXE_crabploy"))
+                .env_clear()
+                .env("CRABPLOY_CONFIG_DIR", d4.join("cfg"))
+                .args(a2)
+                .output()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&r.stdout).unwrap();
+        assert_eq!(
+            (
+                v["current"].as_str(),
+                v["profiles"][0]["name"].as_str(),
+                v["profiles"][0]["username"].as_str(),
+                v["profiles"][0]["role"].as_str()
+            ),
+            (Some("prod"), Some("prod"), Some("carlo"), Some("admin")),
+            "{args:?}: {v}"
+        );
+    }
+    // the profile list holds no secret
+    assert!(!std::fs::read_to_string(dir.join("cfg/config.toml"))
+        .unwrap()
+        .contains("cb_saved"));
+}
+
+/// A mock server that answers `whoami` as `user` and everything else with a good deploy.
+async fn named_server(user: &str, role: &str) -> (SocketAddr, Seen) {
+    let who = format!(
+        "{{\"ok\":true,\"username\":\"{user}\",\"role\":\"{role}\",\"kind\":\"api_key\",\"token_id\":\"t_1\"}}"
+    );
+    mock(Arc::new(move |_, path| {
+        if path == "/v1/whoami" {
+            (200, who.clone())
+        } else if path == "/v1/logout" {
+            (200, "{\"ok\":true}".into())
+        } else {
+            (200, OK_STREAM.into())
+        }
+    }))
+    .await
+}
+
+fn cli(dir: &std::path::Path, envs: &[(&str, &str)], args: &[&str]) -> Run {
+    run_with(dir, envs, "", args)
+}
+
+fn json_of(r: &Run) -> serde_json::Value {
+    serde_json::from_str(r.stdout.lines().last().unwrap_or("{}"))
+        .unwrap_or_else(|e| panic!("not JSON ({e}): {}", r.stdout))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_servers_are_remembered_switched_and_chosen_per_command() {
+    let (a, seen_a) = named_server("alice", "admin").await;
+    let (b, seen_b) = named_server("bob", "member").await;
+    let dir = workdir("profiles");
+    let (url_a, url_b) = (format!("http://{a}"), format!("http://{b}"));
+    let (name_a, host_b) = (
+        format!("127.0.0.1:{}", a.port()),
+        format!("127.0.0.1:{}", b.port()),
+    );
+    let (d, name_a1) = (dir.clone(), name_a.clone());
+    tokio::task::spawn_blocking(move || {
+        // logging in IS adding the server: two logins, two profiles; the default name is the host
+        let r = cli(&d, &[], &["login", &url_a, "--token", "ka", "--json"]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!(json_of(&r)["profile"], name_a1.as_str());
+        let r = cli(
+            &d,
+            &[],
+            &[
+                "login", &url_b, "--token", "kb", "--name", "second", "--json",
+            ],
+        );
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!(json_of(&r)["profile"], "second");
+
+        // the last login is current; the list shows host, user, role and which is current
+        let v = json_of(&cli(&d, &[], &["profiles", "--json"]));
+        assert_eq!(v["current"], "second");
+        let list = v["profiles"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        let get = |n: &str| list.iter().find(|p| p["name"] == n).unwrap().clone();
+        assert_eq!(
+            (
+                get("second")["username"].as_str(),
+                get("second")["role"].as_str(),
+                get("second")["current"].as_bool()
+            ),
+            (Some("bob"), Some("member"), Some(true))
+        );
+        assert_eq!(
+            (
+                get(&name_a1)["username"].as_str(),
+                get(&name_a1)["current"].as_bool()
+            ),
+            (Some("alice"), Some(false))
+        );
+
+        // no flag: the current profile. A flag or the environment picks another for one command
+        let who = |envs: &[(&str, &str)], args: &[&str]| -> String {
+            let mut a = vec!["whoami", "--json"];
+            a.extend_from_slice(args);
+            let r = cli(&d, envs, &a);
+            assert_eq!(r.code, 0, "{args:?} {envs:?}: {}{}", r.stdout, r.stderr);
+            json_of(&r)["username"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(who(&[], &[]), "bob");
+        assert_eq!(who(&[], &["--profile", &name_a1]), "alice");
+        assert_eq!(
+            who(&[], &["--context", &name_a1]),
+            "alice",
+            "the old flag still works"
+        );
+        assert_eq!(
+            who(&[], &["--server", &name_a1]),
+            "alice",
+            "a host picks the profile of that server"
+        );
+        assert_eq!(who(&[("CRABPLOY_PROFILE", &name_a1)], &[]), "alice");
+        assert_eq!(
+            who(&[("CRABPLOY_CONTEXT", &name_a1)], &[]),
+            "alice",
+            "the old variable still works"
+        );
+        assert_eq!(who(&[("CRABPLOY_SERVER", &name_a1)], &[]), "alice");
+        assert_eq!(
+            who(&[("CRABPLOY_SERVER", &name_a1)], &["--profile", "second"]),
+            "bob",
+            "a flag beats the environment"
+        );
+
+        // a host with no profile says how to log in; CI may bring a token instead
+        let r = cli(
+            &d,
+            &[],
+            &["whoami", "--server", "new.example.com", "--json"],
+        );
+        assert_eq!(r.code, 3, "{}", r.stdout);
+        assert!(
+            r.stdout.contains("crabploy login new.example.com"),
+            "{}",
+            r.stdout
+        );
+        let r = cli(&d, &[], &["whoami", "--profile", "nope", "--json"]);
+        assert_eq!(r.code, 3);
+        assert!(r.stdout.contains("crabploy profiles"), "{}", r.stdout);
+
+        // `use` switches the current profile (and the old spelling still works)
+        let r = cli(&d, &[], &["use", &name_a1, "--json"]);
+        assert_eq!(r.code, 0);
+        assert_eq!(who(&[], &[]), "alice");
+        assert_eq!(cli(&d, &[], &["context", "use", "second"]).code, 0);
+        assert_eq!(who(&[], &[]), "bob");
+        assert_eq!(cli(&d, &[], &["use", "nope"]).code, 2);
+        // a name already used for another server is not overwritten by accident
+        let r = cli(
+            &d,
+            &[],
+            &[
+                "login",
+                &format!("http://{}", host_b.replace(&b.port().to_string(), "1")),
+                "--token",
+                "kx",
+                "--name",
+                "second",
+                "--json",
+            ],
+        );
+        assert_ne!(r.code, 0);
     })
     .await
     .unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&r.stdout).unwrap();
-    assert_eq!(
-        (v["current"].as_str(), v["contexts"][0]["name"].as_str()),
-        (Some("prod"), Some("prod"))
-    );
+
+    // a deploy goes to the server the app file names, or the one a flag names, else the current one
+    let (name_a2, d) = (name_a.clone(), dir.clone());
+    tokio::task::spawn_blocking(move || {
+        let count = |s: &Seen| s.requests.lock().unwrap().iter().filter(|r| r.1 == "/v1/apps/myapp/deploys").count();
+        assert_eq!((count(&seen_a), count(&seen_b)), (0, 0));
+        let r = cli(&d, &[], &["deploy", "--json"]); // current profile is "second" = server B
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        assert_eq!((count(&seen_a), count(&seen_b)), (0, 1));
+        let r = cli(&d, &[], &["deploy", "--server", &name_a2, "--json"]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        assert_eq!((count(&seen_a), count(&seen_b)), (1, 1));
+        // the credentials of each server went to that server only
+        assert!(seen_a.requests.lock().unwrap().iter().all(|r| r.2 == "Bearer ka"));
+        assert!(seen_b.requests.lock().unwrap().iter().all(|r| r.2 == "Bearer kb"));
+        // crabploy.toml names a profile, then a host
+        let file = |server: &str| std::fs::write(d.join("crabploy.toml"), format!("name = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\nserver = \"{server}\"\n")).unwrap();
+        file(&name_a2);
+        assert_eq!(cli(&d, &[], &["deploy", "--json"]).code, 0);
+        assert_eq!((count(&seen_a), count(&seen_b)), (2, 1), "the app file named server A by its host");
+        file("second");
+        assert_eq!(cli(&d, &[], &["deploy", "--json"]).code, 0);
+        assert_eq!((count(&seen_a), count(&seen_b)), (2, 2), "and server B by its profile name");
+        // a flag beats the app file
+        assert_eq!(cli(&d, &[], &["deploy", "--server", &name_a2, "--json"]).code, 0);
+        assert_eq!((count(&seen_a), count(&seen_b)), (3, 2));
+        // an app file naming a server we hold no profile for says so and shows the command
+        file("other.example.com");
+        let r = cli(&d, &[], &["deploy", "--json"]);
+        assert_eq!(r.code, 3, "{}", r.stdout);
+        assert!(r.stdout.contains("crabploy.toml names the server other.example.com"), "{}", r.stdout);
+        assert!(r.stdout.contains("crabploy login other.example.com"), "{}", r.stdout);
+        assert_eq!((count(&seen_a), count(&seen_b)), (3, 2), "nothing was sent anywhere");
+    })
+    .await
+    .unwrap();
+
+    // logout removes one profile; with exactly one left it becomes current
+    let d = dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let r = cli(&d, &[], &["logout", "second", "--json"]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let v = json_of(&r);
+        assert_eq!(
+            (v["profile"].as_str(), v["revoked_on_server"].as_bool()),
+            (Some("second"), Some(true))
+        );
+        let v = json_of(&cli(&d, &[], &["profiles", "--json"]));
+        assert_eq!(v["profiles"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            v["current"].as_str(),
+            Some(name_a.as_str()),
+            "the only one left is current"
+        );
+        let tokens = std::fs::read_to_string(d.join("cfg/tokens.toml")).unwrap();
+        assert!(!tokens.contains("kb") && tokens.contains("ka"), "{tokens}");
+        // logging out of the last one leaves none
+        assert_eq!(cli(&d, &[], &["logout", "--json"]).code, 0);
+        let v = json_of(&cli(&d, &[], &["profiles", "--json"]));
+        assert_eq!(
+            (
+                v["profiles"].as_array().unwrap().len(),
+                v["current"].is_null()
+            ),
+            (0, true)
+        );
+        assert_eq!(cli(&d, &[], &["whoami", "--json"]).code, 3);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_from_an_earlier_version_keeps_its_logins() {
+    let (a, _) = named_server("alice", "admin").await;
+    let dir = workdir("migrate");
+    std::fs::create_dir_all(dir.join("cfg")).unwrap();
+    std::fs::write(
+        dir.join("cfg/config.toml"),
+        format!("current = \"old\"\n\n[contexts.old]\nserver = \"http://{a}\"\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("cfg/tokens.toml"), "[tokens]\nold = \"ktoken\"\n").unwrap();
+    let d = dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let r = cli(&d, &[], &["whoami", "--json"]);
+        assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+        assert_eq!(json_of(&r)["profile"], "old");
+        let v = json_of(&cli(&d, &[], &["profiles", "--json"]));
+        assert_eq!(v["profiles"][0]["name"], "old");
+        let text = std::fs::read_to_string(d.join("cfg/config.toml")).unwrap();
+        assert!(
+            text.contains("[profiles.old]") && !text.contains("contexts"),
+            "{text}"
+        );
+    })
+    .await
+    .unwrap();
 }
 
 // ---- slice 2: accounts, keys, audit ----------------------------------------------------------

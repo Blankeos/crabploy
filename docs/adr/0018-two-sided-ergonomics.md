@@ -31,8 +31,12 @@ Neither side carries the other's code, so each stays small (fits 0020), and the 
 
 ### 💻 Client side (any machine)
 - **One paste, no sudo:** installs `crabploy` into the user's bin directory, then logs in if the pasted line includes the server details (the server installer prints that line).
-- A small **client config file** lists the servers (contexts); pick one by name or a flag.
-- **Multiple servers/contexts** work from one machine (0002). In milestone 1 there is no cross-server overview (0013).
+- **The CLI can be logged in to any number of servers, and remembers them locally as profiles** (decided 2026-12-18). A small client config file lists the profiles: a name, a server, and the user and role shown by `crabploy profiles`. It holds no secrets; tokens stay in the OS keychain, or an owner-only file where there is none (0010).
+- **Logging in is adding.** `crabploy login <host>` (or the one-time setup-code form) creates the profile. There is no separate "add server" step. The name defaults to the host (with the port when there is one) and `--name` overrides it. Logging in to a server that already has a profile updates it.
+- **One current profile.** The most recent login becomes current. `crabploy use <name>` switches, `crabploy profiles` (alias `servers`) lists them with `--json`, and `crabploy logout [<name>]` ends that session and removes the profile.
+- **Which server a command uses**, first match wins: `--server <host>` or `--profile <name>`; then `CRABPLOY_SERVER` or `CRABPLOY_PROFILE` (for CI and agents; `CRABPLOY_TOKEN` still replaces the saved token, and with a host it needs no profile at all); then the app's `server = "..."` key in `crabploy.toml` (a profile name or a host); then the current profile. A host with no profile stops with the exact `crabploy login <host>` to run, and nothing is sent.
+- **Compatibility.** The earlier name was "context". `crabploy context ls|use`, `--context`, `-c` and `CRABPLOY_CONTEXT` still work, and a config file with `[contexts.*]` is read as profiles and rewritten the first time it is loaded, so existing logins keep working.
+- Several servers on one machine are independent. Cross-server overviews and nodes are a separate question (0025).
 - 🔑 **Routine work never needs SSH into the server**: deploy, logs, status, rollback, previews, users and CI keys all go through the CLI/API.
 
 ### 🔓 First admin on a new server

@@ -19,7 +19,7 @@ One static binary. It is the **daemon** and the **proxy** in one process: it ter
 
 ## 💻 Client: `crabploy`
 
-One small binary with no server code in it. It reads `crabploy.toml`, talks to the daemon's HTTPS API, and keeps your saved servers (contexts) in `~/.config/crabploy`.
+One small binary with no server code in it. It reads `crabploy.toml`, talks to the daemon's HTTPS API, and keeps the servers you are logged in to (profiles) in `~/.config/crabploy`.
 
 ## 🗺️ Where the truth lives
 
@@ -29,7 +29,7 @@ One small binary with no server code in it. It reads `crabploy.toml`, talks to t
 
 ## 🧱 Several servers
 
-Each server runs its own independent daemon. The CLI keeps several contexts and `--context` (or `server =` in the file) chooses one. There is no cluster, no shared state and no cross-server overview yet: that is planned for after milestone 1.
+Each server runs its own independent daemon. The CLI can be logged in to any number of them, remembers each as a profile, and `--server`, `--profile`, `CRABPLOY_SERVER` or `server =` in the file chooses one (see [Commands](/commands)). There is no cluster, no shared state and no cross-server overview yet: that is planned for after milestone 1.
 
 ## 🔌 Proxy
 

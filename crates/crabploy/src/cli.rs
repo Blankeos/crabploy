@@ -487,7 +487,9 @@ fn profiles(out: &Out, store: &Store) -> i32 {
                 })
             })
             .collect();
-        out.json_value(&serde_json::json!({"ok": true, "current": config.current, "profiles": list}));
+        out.json_value(
+            &serde_json::json!({"ok": true, "current": config.current, "profiles": list}),
+        );
     } else if config.profiles.is_empty() {
         println!("Not logged in to any server. Run `crabploy login <host>`.");
     } else {

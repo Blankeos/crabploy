@@ -8,15 +8,16 @@ description: Every command of the crabploy CLI.
 - **`--json`** prints one JSON value per line and nothing else on stdout.
 - **`--yes`** answers every confirmation, so nothing blocks a script or an agent.
 - **Exit codes:** 0 ok, 2 usage, 3 not allowed, 4 deploy rejected, 5 server unreachable.
-- **`--context <name>`** picks a saved server for one command.
+- **`--server <host>`** or **`--profile <name>`** picks a server for one command (see below). `--context` still works.
 
 ## 📋 The commands
 
 | Command | What it does |
 | --- | --- |
-| `login <url>` | Log in with a username and password, an API key (`--token`), or a one-time setup code (`--code`) for the first admin. |
-| `logout`, `whoami` | End this session on the server; show who you are and your role. |
-| `context ls`, `context use <name>` | List or switch saved servers. |
+| `login <host>` | Log in with a username and password, an API key (`--token`), or a one-time setup code (`--code`) for the first admin. **Logging in saves the server** as a profile (named after its host; `--name` changes it) and makes it current. |
+| `logout [<name>]`, `whoami` | End a session on the server and remove that saved login; show who you are and your role. |
+| `profiles` (or `servers`) | List the servers you are logged in to: name, host, user, role, and which is current. |
+| `use <name>` | Make a saved login the current one. |
 | `deploy` | Ship the app in `crabploy.toml`. `--tag`, `-f <file>`, `--dry-run`, `--preview <label>`, `--ttl <duration>`. |
 | `status [app]` | What runs, its health, and any preview with its expiry. |
 | `rollback <app> [--to <deploy-id>]` | Back to the previous or a chosen version, through the same health-checked swap. |
@@ -29,6 +30,17 @@ description: Every command of the crabploy CLI.
 | `audit [--since 1d] [--limit N]` | Who did what (admin). |
 | `backup init \| now \| ls \| verify` | Encrypted off-server backups of the server state and your databases (admin). See [Backups and recovery](/recovery). |
 | `restore <app> -i <identity> [--key <backup>]`, `restore --all -i <identity>` | Put a service's data back from a backup, or rebuild a whole server. |
+
+## 🔀 Which server a command uses
+
+You can be logged in to as many servers as you like. The first rule that matches wins:
+
+1. `--server <host>` or `--profile <name>` on the command
+2. `CRABPLOY_SERVER` or `CRABPLOY_PROFILE` in the environment (for CI and agents; `CRABPLOY_TOKEN` still supplies the token, and with a host it needs no saved login)
+3. `server = "..."` in the app's `crabploy.toml` (a profile name or a host)
+4. the current profile (the one you logged in to last, or switched to with `use`)
+
+If `crabploy.toml` names a server you are not logged in to, the command stops, sends nothing, and prints the `crabploy login <host>` to run. The list of saved logins holds no secrets: tokens are in the macOS keychain, or in a file only you can read.
 
 On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), `crabployd reset-admin --username <name>` recovers a lost admin password, and `crabployd restore` rebuilds a fresh server's state from a backup.
 

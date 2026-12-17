@@ -119,10 +119,7 @@ fn save_login(
         if cfg::authority(&other.server) != cfg::authority(server) {
             return out.fail(
                 "usage",
-                format!(
-                    "the profile {name:?} is already used for {}",
-                    other.server
-                ),
+                format!("the profile {name:?} is already used for {}", other.server),
                 Some("Pick another name with --name, or run `crabploy logout <name>` first."),
             );
         }
