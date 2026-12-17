@@ -48,6 +48,10 @@ pub struct Config {
     /// The most a build context may weigh once compressed, in megabytes (ADR 0028).
     #[serde(default = "d_build_max_mb")]
     pub build_max_context_mb: u64,
+    /// The most an image built elsewhere (`crabploy deploy --build local`) may weigh once
+    /// compressed, in megabytes (ADR 0031).
+    #[serde(default = "d_build_max_image_mb")]
+    pub build_max_image_mb: u64,
     /// Seconds a build may run before it is stopped.
     #[serde(default = "d_build_timeout")]
     pub build_timeout_secs: u64,
@@ -92,6 +96,9 @@ fn d_health_interval() -> u64 {
 fn d_build_max_mb() -> u64 {
     crabploy_types::CONTEXT_MAX_MB_DEFAULT
 }
+fn d_build_max_image_mb() -> u64 {
+    crabploy_types::IMAGE_MAX_MB_DEFAULT
+}
 fn d_build_timeout() -> u64 {
     15 * 60
 }
@@ -128,8 +135,14 @@ impl Config {
         if let Some(ip) = self.public_ip {
             crate::wildcard_dns::check_public_ip(ip).map_err(|e| format!("public_ip: {e}"))?;
         }
-        if self.build_max_context_mb == 0 || self.build_keep_images == 0 {
-            return Err("build_max_context_mb and build_keep_images must be at least 1".into());
+        if self.build_max_context_mb == 0
+            || self.build_max_image_mb == 0
+            || self.build_keep_images == 0
+        {
+            return Err(
+                "build_max_context_mb, build_max_image_mb and build_keep_images must be at least 1"
+                    .into(),
+            );
         }
         if !self.api_listen.ip().is_loopback() {
             return Err("api_listen must be a loopback address: the API is only reachable through the proxy".into());

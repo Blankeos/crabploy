@@ -139,6 +139,19 @@ pub async fn dispatch(
             let q = req.uri().query().map(str::to_owned);
             crate::build::upload_part(&state, &app, &id, q.as_deref(), req).await
         }
+        Route::BuildPlatform => match state.docker.platform().await {
+            Ok(platform) => json(
+                StatusCode::OK,
+                &crabploy_types::PlatformResponse { platform },
+            ),
+            Err(e) => error_for(
+                ErrorBody::new(
+                    code::DOCKER_UNAVAILABLE,
+                    format!("cannot ask Docker which platform this server is: {e}"),
+                )
+                .hint("Docker must be running on the server."),
+            ),
+        },
         Route::Logs { app } => logs(&state, &app, req.uri().query()).await,
         Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
         Route::Cleanup => cleanup(&state, req.uri().query()).await,
@@ -304,6 +317,9 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
             if let Err(m) = crabploy_types::validate_context_id(&b.context) {
                 return error_for(ErrorBody::new(code::BAD_REQUEST, m));
             }
+            if let Some(Err(m)) = b.image.as_ref().map(|i| i.validate(app)) {
+                return error_for(ErrorBody::new(code::BAD_REQUEST, m));
+            }
             if let Some(m) = b
                 .args
                 .keys()
@@ -370,6 +386,7 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
         .map(|b| b.args.keys().cloned().collect())
         .unwrap_or_default();
     let builds = body.build.is_some();
+    let uploaded_image = body.build.as_ref().and_then(|b| b.image.clone());
     let merged = match engine::merge_envs(&state, &body.app, body.env) {
         Ok(m) => m,
         Err(e) => return error_for(e),
@@ -396,10 +413,18 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
         }
         // The audit log says that a build ran and which argument NAMES it had: never a value.
         if builds {
-            let detail = if build_args.is_empty() {
-                "built on the server".to_owned()
-            } else {
-                format!("built on the server; build args: {}", build_args.join(", "))
+            let detail = match &uploaded_image {
+                // the size and the image's own tag, never a build argument (there are none here)
+                Some(i) => format!(
+                    "image built elsewhere and uploaded; {} MB{}",
+                    i.bytes.div_ceil(1024 * 1024),
+                    result
+                        .as_ref()
+                        .map(|ok| format!(", deploy {}", ok.deploy_id))
+                        .unwrap_or_default()
+                ),
+                None if build_args.is_empty() => "built on the server".to_owned(),
+                None => format!("built on the server; build args: {}", build_args.join(", ")),
             };
             crate::accounts::record(
                 &state,

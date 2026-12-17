@@ -34,6 +34,7 @@ The CLI reads these when the matching option is not given.
 
 - `CRABPLOY_BACKUP_ACCESS_KEY`: used by `crabploy backup init`.
 - `CRABPLOY_BACKUP_SECRET_KEY`: used by `crabploy backup init`.
+- `CRABPLOY_BUILD`: used by `crabploy deploy`.
 - `CRABPLOY_NEW_PASSWORD`: used by `crabploy user add`.
 - `CRABPLOY_PASSWORD`: used by `crabploy user transfer-owner`.
 - `CRABPLOY_PROFILE`: used by every command.
@@ -143,6 +144,8 @@ crabploy deploy [OPTIONS]
 - `--preview <LABEL>`: Deploy a separate, temporary copy of the app under this label (for example pr-42): its own containers, volumes and host (pr-42.&lt;domain&gt;). It is deleted after `--ttl`.
 - `--ttl <DURATION>`: How long a preview lives after its last deploy: 90s, 30m, 12h or 7d (default 7d).
 - `--no-cache`: For a service that builds on the server: build without the layer cache.
+- `--build <WHERE>`: Where a service with `build = ...` is built: `server` (upload the folder and build there, the default) or `local` (build here with Docker, for the server's platform, and upload the image; no registry). Wins over `build_where` in crabploy.toml. One of `server`, `local`. Environment: `CRABPLOY_BUILD`.
+- `--local-build`: The same as `--build local`.
 - `--env <KEY=value>`: A value for this deploy only, as KEY=value (repeat for several). It wins over a server env of the same name and is kept only with this deploy: a preview's overrides go away with it.
 - `--env-file <PATH>`: Also read values from this dotenv file (repeat for several; a later file wins). It is read after `.env` and `.env.production` (or `.env.preview` for a preview), before your shell.
 

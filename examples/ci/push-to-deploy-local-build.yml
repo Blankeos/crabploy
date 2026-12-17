@@ -1,0 +1,64 @@
+# Push to deploy with no registry, building on the GitHub runner: every push to main builds the
+# Dockerfile here (for your server's CPU) and uploads the finished image to your server, which
+# loads it and deploys it. Copy to .github/workflows/deploy.yml.
+#
+# Use this instead of push-to-deploy-build.yml (which builds on the server) when builds are too
+# heavy for a small server. Use push-to-deploy.yml when you already push to a registry.
+#
+# Before the first run:
+#   1. The Crabploy server is installed once, beforehand (the server installer, on your VPS).
+#      This workflow installs only the `crabploy` client on the runner.
+#   2. Make an API key on your machine and store it as secrets in this repository:
+#        crabploy key add --label github-deploy --expires 90d        # shown once
+#      Repository secrets: CRABPLOY_SERVER (https://deploy.example.com) and CRABPLOY_TOKEN (the key).
+#   3. crabploy.toml in this repository builds from the Dockerfile:
+#        name   = "myapp"
+#        build  = "."
+#        domain = "myapp.example.com"
+#      (add `build_where = "local"` to make every deploy, from a laptop too, build locally;
+#      this workflow passes `--build local` instead)
+#
+# The whole image is uploaded on every deploy (no registry, no layer reuse yet), so a large image
+# on a slow server link takes a while. A build or health check that fails is rejected, the
+# previous version keeps serving, and this job fails.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# one deploy at a time; a new push waits for the running deploy instead of cutting it off
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # buildx builds for your server's platform (linux/amd64 or linux/arm64; an arm64 server
+      # from an amd64 runner uses QEMU emulation, which is slower)
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Installs the crabploy client (not the server) and checks the key works.
+      # Pin a commit SHA (or the v1 tag, once there is one) instead of main for repeatable runs.
+      - uses: Blankeos/crabploy@main
+        with:
+          server: ${{ secrets.CRABPLOY_SERVER }}
+          token: ${{ secrets.CRABPLOY_TOKEN }}
+          # version: v0.1.0            # pin the CLI version too
+          # github-token: ${{ secrets.CRABPLOY_RELEASES_TOKEN }}   # only while the repository is private
+
+      - name: Deploy (builds here, uploads the image)
+        run: crabploy deploy --build local
+        # build arguments named in `build_args` of crabploy.toml come from the environment:
+        # env:
+        #   NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

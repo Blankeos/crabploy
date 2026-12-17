@@ -227,6 +227,42 @@ impl Docker {
         self.call(Method::GET, "/_ping", None).await.map(|_| ())
     }
 
+    /// The OS and CPU of the Docker host, as `linux/amd64`: what an image must be built for.
+    pub async fn platform(&self) -> Result<String> {
+        let raw = self.call(Method::GET, "/version", None).await?;
+        let v: Value = serde_json::from_slice(&raw)
+            .map_err(|e| DockerError::Other(format!("unreadable version: {e}")))?;
+        let os = v.get("Os").and_then(Value::as_str).unwrap_or("linux");
+        let arch = v.get("Arch").and_then(Value::as_str).unwrap_or_default();
+        Ok(format!("{os}/{arch}"))
+    }
+
+    /// The OS and CPU an image was built for, as `linux/arm64`.
+    pub async fn image_platform(&self, image_ref: &str) -> Result<String> {
+        let raw = self
+            .call(Method::GET, &format!("/images/{image_ref}/json"), None)
+            .await?;
+        let v: Value = serde_json::from_slice(&raw)
+            .map_err(|e| DockerError::Other(format!("unreadable image: {e}")))?;
+        let os = v.get("Os").and_then(Value::as_str).unwrap_or("linux");
+        let arch = v
+            .get("Architecture")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        Ok(format!("{os}/{arch}"))
+    }
+
+    /// Where Docker keeps its images on the host.
+    pub async fn root_dir(&self) -> Result<String> {
+        let raw = self.call(Method::GET, "/info", None).await?;
+        let v: Value = serde_json::from_slice(&raw)
+            .map_err(|e| DockerError::Other(format!("unreadable info: {e}")))?;
+        Ok(v.get("DockerRootDir")
+            .and_then(Value::as_str)
+            .unwrap_or("/var/lib/docker")
+            .to_owned())
+    }
+
     /// Create the bridge network `name` if it does not exist yet.
     pub async fn ensure_network(&self, name: &str) -> Result<()> {
         match self
@@ -363,6 +399,25 @@ impl Docker {
 
     /// Remove an image by reference. An image a container still uses stays (Docker refuses),
     /// which is what we want: the call returns `false` instead of an error.
+    /// Give the image `source` a second name, `target` (`repo:tag`).
+    pub async fn tag_image(&self, source: &str, target: &str) -> Result<()> {
+        let (repo, tag) = target
+            .rsplit_once(':')
+            .ok_or_else(|| DockerError::Other(format!("{target} has no tag")))?;
+        self.call(
+            Method::POST,
+            &format!(
+                "/images/{}/tag?repo={}&tag={}",
+                urlencode(source),
+                urlencode(repo),
+                urlencode(tag)
+            ),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn remove_image(&self, image_ref: &str) -> Result<bool> {
         match self
             .call(

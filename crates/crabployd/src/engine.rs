@@ -430,18 +430,17 @@ async fn attempt(
         for (k, v) in &input.server_build_env {
             merged.args.entry(k.clone()).or_insert_with(|| v.clone());
         }
-        crate::build::run(
-            state,
-            &crate::build::BuildJob {
-                app: &spec.name,
-                deploy_id: id,
-                dockerfile: &dockerfile,
-                request: &merged,
-            },
-            tx,
-            cancel,
-        )
-        .await?;
+        let job = crate::build::BuildJob {
+            app: &spec.name,
+            deploy_id: id,
+            dockerfile: &dockerfile,
+            request: &merged,
+        };
+        match &req.image {
+            // built on the deployer's machine or in CI: load it instead of building
+            Some(uploaded) => crate::build::load(state, &job, uploaded, tx, cancel).await?,
+            None => crate::build::run(state, &job, tx, cancel).await?,
+        }
     } else {
         let built_here = input
             .image_ref

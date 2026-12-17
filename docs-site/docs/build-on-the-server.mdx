@@ -38,26 +38,25 @@ domain = "shop.example.com"
 </div>
 </div>
 <div className="fp-item" id="where-push">
-<div className="ev-head"><span className="fp-n">2</span><span className="fp-title">On your laptop or CI, push straight to the server</span><span className="fp-chip fp-chip--planned">Planned</span></div>
+<div className="ev-head"><span className="fp-n">2</span><span className="fp-title">On your laptop or CI, push straight to the server</span><span className="fp-chip fp-chip--now">Available</span></div>
 <div className="ev-body">
 <p>You build with Docker where it suits you, and Crabploy sends the finished image to the server over its own connection. No registry.</p>
 <ol>
-<li>Docker builds the image on your laptop or CI runner.</li>
-<li>The image is streamed to the server (a <code>docker save</code> stream).</li>
-<li>The server loads it.</li>
+<li>Docker builds the image on your laptop or CI runner, for the server's CPU.</li>
+<li>The image is uploaded to the server (a compressed <code>docker save</code>).</li>
+<li>The server checks it and loads it.</li>
 <li>Health check, switch, done.</li>
 </ol>
 
 ```bash
-# planned, working name:
 crabploy deploy --build local
 ```
 
 <div className="ev-pc">
 <ul className="ev-pros"><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>The build runs off the server</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>No registry and no registry credentials</span></li><li><span aria-hidden="true">✅</span><span className="sr-only">Pro: </span><span>Works from CI too, through the GitHub Action</span></li></ul>
-<ul className="ev-cons"><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Uploads the whole image on every deploy at first (no layer reuse)</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>The CPU type must match the server's: an Apple-silicon laptop builds arm64, most servers are amd64. The plan is for the client to ask the server and build for it</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Needs Docker on the laptop or CI runner</span></li></ul>
+<ul className="ev-cons"><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Uploads the whole image on every deploy at first (no layer reuse)</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Building for another CPU than your machine's (an Apple-silicon laptop for an amd64 server) runs under emulation and is slower. Crabploy asks the server and builds for it</span></li><li><span aria-hidden="true">❌</span><span className="sr-only">Con: </span><span>Needs Docker on the laptop or CI runner</span></li></ul>
 </div>
-<p>🧑 Not built yet. It is the next build feature, and this page will change when it lands.</p>
+<p><a href="#2-build-on-your-laptop-or-ci-push-straight-to-the-server">Details: the flag, limits, CI</a></p>
 </div>
 </div>
 <div className="fp-item" id="where-registry">
@@ -182,16 +181,35 @@ If a build is bigger than the limit (**256 MB** compressed), the upload is refus
 
 ## 2. Build on your laptop or CI, push straight to the server
 
-<span className="fp-chip fp-chip--planned">Planned</span>
+<span className="fp-chip fp-chip--now">Available</span>
 
-Not built yet. The idea: `crabploy deploy --build local` builds the image with Docker on your machine (or the CI runner), streams it to the server, and the server loads it and runs the same health check, switch and rollback as any deploy. Rollback and image pruning would work the same as for server builds.
+```bash
+crabploy deploy --build local          # or --local-build, or CRABPLOY_BUILD=local
+```
 
-Two things to know about it, so they do not surprise you later:
+```toml
+# crabploy.toml: the same four lines as option 1, plus one if every deploy should build locally
+name        = "shop"
+build       = "."
+build_where = "local"   # optional default; --build server / --build local on the command wins
+domain      = "shop.example.com"
+```
 
-- **The whole image is uploaded.** At first there is no layer reuse, so a deploy sends the full image each time. Reusing the layers the server already has is a planned improvement.
-- **The CPU type has to match.** Apple-silicon laptops build arm64 images, and most servers are amd64. The plan is for the client to ask the server which platform it runs and build for that one.
+What happens:
 
-Until it exists, use option 1 or option 3.
+1. **Check.** Crabploy checks that `docker buildx` works on your machine and asks the server which platform it runs (for example `linux/amd64`).
+2. **Build.** `docker buildx build --platform <the server's> --load` builds your Dockerfile here, with your `build_args` (passed by name, so the values are not in the process list, and hidden as `***` in the printed log). A failed build stops here: nothing is sent.
+3. **Upload.** The image is saved, compressed and uploaded in pieces, with its checksum: `-> uploading the image for shop (1.8 MB, 1.8 MB unpacked)`.
+4. **Load and switch.** The server checks the checksum, that it has twice the image's size free on disk, and that the image was built for its CPU, loads it, and runs the usual health check and switch. The previous version keeps serving if anything fails.
+
+The loaded image is named like a server build, so **rollback** (no rebuild), keeping the **last 3 images**, **preview deployments** and **destroy** work exactly as for option 1.
+
+- **Limit.** An uploaded image may be at most 2048 MB compressed (`build_max_image_mb` in `server.toml`). A bigger one is refused with a message saying so.
+- **The whole image is uploaded on every deploy.** There is no layer reuse yet; sending only the layers the server lacks is a planned improvement. On a slow upload link a big image takes a while: option 3 (a registry) reuses layers.
+- **Other CPUs.** Building an amd64 image on an Apple-silicon Mac (or the reverse) uses Docker's emulation: it works, and it is slower. In GitHub Actions add `docker/setup-qemu-action` for that case.
+- **Who can.** Anyone who may deploy. The audit log records the upload, its size and the deploy id.
+
+**In GitHub Actions** the repository has `examples/ci/push-to-deploy-local-build.yml`: it sets up buildx on the runner, installs the client with the Crabploy Action, and runs `crabploy deploy --build local`. No registry secret is needed.
 
 ## 3. Build elsewhere and push to a registry
 

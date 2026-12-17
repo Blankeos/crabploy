@@ -95,6 +95,7 @@ pub enum Route {
     EnvChange { app: String },
     EnvOne { app: String, key: String },
     Context { app: String, id: String },
+    BuildPlatform,
     Logs { app: String },
     Destroy { app: String },
     Cleanup,
@@ -154,6 +155,7 @@ pub fn route(method: &Method, path: &str) -> Route {
             app: app.to_string(),
             key: key.to_string(),
         },
+        (["build", "platform"], &Method::GET) => Route::BuildPlatform,
         (["apps", app, "context", id], &Method::PUT) => Route::Context {
             app: app.to_string(),
             id: id.to_string(),
@@ -210,7 +212,8 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["backups"]
             | ["backups", "config" | "run" | "verify"]
             | ["owner", "transfer"]
-            | ["restore"],
+            | ["restore"]
+            | ["build", "platform"],
             _,
         )
         | (["jobs", _], _)
@@ -237,7 +240,7 @@ pub fn route(method: &Method, path: &str) -> Route {
 fn action_for(route: &Route) -> Option<Action> {
     match route {
         Route::Status | Route::Deploys { .. } => Some(Action::Status),
-        Route::Deploy { .. } | Route::Context { .. } => Some(Action::Deploy),
+        Route::Deploy { .. } | Route::Context { .. } | Route::BuildPlatform => Some(Action::Deploy),
         Route::Rollback { .. } => Some(Action::Rollback),
         Route::Restart { .. } => Some(Action::Deploy),
         // names and scope for everyone; the handler asks for more when values are requested

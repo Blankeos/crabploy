@@ -258,7 +258,68 @@ pub struct BuildRequest {
     /// Build without the layer cache.
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_cache: bool,
+    /// Set when the image was built on the deployer's machine or in CI (`crabploy deploy --build
+    /// local`, ADR 0031): the upload is then a gzipped `docker save` archive that the server
+    /// loads instead of building.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<UploadedImage>,
 }
+
+/// An image built elsewhere and uploaded as a gzipped `docker save` archive.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UploadedImage {
+    /// The tag the archive holds (`crabploy.local/<app>:<id>`).
+    pub tag: String,
+    /// Size of the uncompressed archive in bytes: the server wants twice that free on disk.
+    pub bytes: u64,
+    /// SHA-256 of the gzipped archive as uploaded, lowercase hex.
+    pub sha256: String,
+}
+
+/// The repository a locally built image is tagged with before it is uploaded.
+pub const LOCAL_IMAGE_REPO: &str = "crabploy.local";
+
+/// The tag `crabploy deploy --build local` gives the image it builds and uploads.
+pub fn local_image_ref(app: &str, id: &str) -> String {
+    format!("{LOCAL_IMAGE_REPO}/{app}:{id}")
+}
+
+impl UploadedImage {
+    /// The checks the server makes before it touches Docker.
+    pub fn validate(&self, app: &str) -> Result<(), String> {
+        let prefix = format!("{LOCAL_IMAGE_REPO}/{app}:");
+        let id_ok = self
+            .tag
+            .strip_prefix(&prefix)
+            .is_some_and(|id| validate_context_id(id).is_ok());
+        if !id_ok {
+            return Err(format!("an uploaded image must be tagged {prefix}<id>"));
+        }
+        if self.sha256.len() != 64
+            || !self
+                .sha256
+                .chars()
+                .all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+        {
+            return Err("the image checksum must be 64 lowercase hex digits".into());
+        }
+        if self.bytes == 0 {
+            return Err("the image size is missing".into());
+        }
+        Ok(())
+    }
+}
+
+/// `GET /v1/build/platform`: the OS and CPU of the server's Docker, so a local build makes an
+/// image the server can run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlatformResponse {
+    /// For example `linux/amd64` or `linux/arm64`.
+    pub platform: String,
+}
+
+/// The server's default limit for an uploaded image, compressed, in megabytes.
+pub const IMAGE_MAX_MB_DEFAULT: u64 = 2048;
 
 fn is_false(b: &bool) -> bool {
     !*b

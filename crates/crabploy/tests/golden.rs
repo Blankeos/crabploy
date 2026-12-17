@@ -456,6 +456,41 @@ async fn env_forwarding_sends_only_the_named_variables() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn where_a_build_runs_follows_the_flag_then_the_environment_then_the_file() {
+    // (build_where in crabploy.toml, CRABPLOY_BUILD, extra arguments, where it builds)
+    type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a str);
+    let cases: [Case; 6] = [
+        ("", None, &[], "server"),
+        ("build_where = \"local\"\n", None, &[], "local"),
+        ("build_where = \"local\"\n", Some("server"), &[], "server"),
+        ("", Some("local"), &[], "local"),
+        ("", Some("local"), &["--build", "server"], "server"),
+        ("", None, &["--local-build"], "local"),
+    ];
+    for (file_line, env, extra, want) in cases {
+        let dir = workdir("build-where");
+        std::fs::write(dir.join("Dockerfile"), "FROM scratch\n").unwrap();
+        std::fs::write(
+            dir.join("crabploy.toml"),
+            format!("name = \"myapp\"\nbuild = \".\"\n{file_line}domain = \"myapp.example.com\"\n"),
+        )
+        .unwrap();
+        let mut args = vec!["deploy", "--dry-run", "--json"];
+        args.extend_from_slice(extra);
+        let envs: Vec<(&str, &str)> = env.map(|e| ("CRABPLOY_BUILD", e)).into_iter().collect();
+        let r = tokio::task::spawn_blocking(move || crabploy(None, "", &dir, &envs, &args))
+            .await
+            .unwrap();
+        assert_eq!(r.code, 0, "{file_line:?} {env:?} {extra:?}: {}", r.stderr);
+        assert_eq!(
+            json_of(&r)["build"]["where"],
+            want,
+            "{file_line:?} {env:?} {extra:?}"
+        );
+    }
+}
+
 /// A folder with `.env`, `.env.production`, `.env.preview` and `extra.env`, each giving `DB` its
 /// own value, and a crabploy.toml that asks for `DB` and `SHARED` only.
 fn env_files_dir(name: &str) -> PathBuf {

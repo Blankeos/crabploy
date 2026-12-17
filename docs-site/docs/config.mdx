@@ -19,9 +19,10 @@ health = "/up"                    # a path that returns 2xx, or "tcp" (default /
 | --- | --- |
 | `name` | App name, unique on the server. |
 | `image` | Image name, with a tag if you want to pin one. Use `build` instead to [build on the server](/build-on-the-server) (see [where builds happen](/build-on-the-server)). |
-| `build` | A folder with a Dockerfile, relative to this file (`"."`). The server builds the image. Instead of `image`, never together. |
+| `build` | A folder with a Dockerfile, relative to this file (`"."`). The server builds the image, or your machine does with `--build local`. Instead of `image`, never together. |
 | `dockerfile` | With `build`: the Dockerfile inside the folder (default `Dockerfile`). |
 | `build_args` | With `build`: a table of build arguments. `${VAR}` is filled in from the environment. |
+| `build_where` | With `build`: `server` (the default) or `local`, where it is built when the command does not say. `crabploy deploy --build server\|local` and `CRABPLOY_BUILD` win over it. See [where builds happen](/build-on-the-server). |
 | `domain` | Public hostname. Empty means internal: no route, no certificate, reachable by other apps as `<name>:<port>`. `auto` asks the server for a [generated name](/domains). |
 | `port`, `health` | Container port and health check. `tcp` only checks that the port accepts connections. `running` only checks that the container stays up for a few seconds (a service that only speaks UDP). |
 | `ports` | Raw TCP and UDP ports to open on the server, like `["8890", "8809/udp"]`. For [game servers and relays](/game-servers). The service uses `recreate` and checks `tcp` unless told otherwise. |

@@ -1,6 +1,6 @@
 # 0028. Build the image on the server from the app's Dockerfile
 
-- Status: ✅ Accepted
+- Status: ✅ Accepted (extended by [ADR 0031](0031-build-locally-and-upload-the-image.md): building on the deployer's machine and uploading the image)
 - Date: 2026-12-17
 
 ## Context
@@ -60,7 +60,7 @@ domain = "shop.example.com"
 - ➖ A private base image needs a `docker login` done once for the daemon's Docker settings (`<data dir>/.docker`); Crabploy does not pass registry credentials to builds yet.
 
 ## Alternatives considered
-- **Build on the laptop and send the image to the server.** Uses the laptop's CPU and is what Kamal does. It needs the image to travel (a registry, or `docker save` over the API), so it adds a second path and moves the cost to the user's machine and link. Not chosen; it can come later as an option if the server cost proves to be a problem.
+- **Build on the laptop and send the image to the server.** Uses the laptop's CPU and is what Kamal does. It needs the image to travel (a registry, or `docker save` over the API), so it adds a second path and moves the cost to the user's machine and link. Not chosen; it can come later as an option if the server cost proves to be a problem. *(Update 2026-12-18: added as an option per deploy, `crabploy deploy --build local`, in [ADR 0031](0031-build-locally-and-upload-the-image.md).)*
 - **The server clones the repository and builds.** Needs deploy keys, webhooks and a way to pick the commit. It is the natural way to build on every push, and can come later; the upload keeps one command and one mental model today and works for uncommitted changes and from CI.
 - **Buildpacks (Nixpacks, Railpack, Cloud Native Buildpacks) for apps without a Dockerfile.** Useful, and a separate piece of work: another tool to ship and keep current. Not part of this decision.
 - **The Docker Engine build API.** See above: it needs a BuildKit session or the deprecated builder.

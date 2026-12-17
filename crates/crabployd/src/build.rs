@@ -122,7 +122,25 @@ pub async fn upload_part(
         return bad("offset is missing".into());
     };
     let last = matches!(query_value(query, "last"), Some("1" | "true"));
-    let max_bytes = state.cfg.build_max_context_mb * 1024 * 1024;
+    // `kind=image`: a `docker save` archive of an image built elsewhere (ADR 0031), which has
+    // its own, larger limit.
+    let image = query_value(query, "kind") == Some("image");
+    let (max_mb, what, setting, hint) = if image {
+        (
+            state.cfg.build_max_image_mb,
+            "the image",
+            "build_max_image_mb",
+            "Make the image smaller (a slim base image, a multi-stage build), or raise `build_max_image_mb` in server.toml.",
+        )
+    } else {
+        (
+            state.cfg.build_max_context_mb,
+            "the build context",
+            "build_max_context_mb",
+            "Add large files that the image does not need to .dockerignore (node_modules, .git, build output). The limit is `build_max_context_mb` in server.toml.",
+        )
+    };
+    let max_bytes = max_mb * 1024 * 1024;
     let body = match Limited::new(req.into_body(), CONTEXT_PART_MAX + 1)
         .collect()
         .await
@@ -141,12 +159,9 @@ pub async fn upload_part(
             StatusCode::PAYLOAD_TOO_LARGE,
             ErrorBody::new(
                 code::TOO_LARGE,
-                format!(
-                    "the build context is bigger than this server allows ({} MB compressed)",
-                    state.cfg.build_max_context_mb
-                ),
+                format!("{what} is bigger than this server allows ({max_mb} MB compressed, `{setting}`)"),
             )
-            .hint("Add large files that the image does not need to .dockerignore (node_modules, .git, build output). The limit is `build_max_context_mb` in server.toml."),
+            .hint(hint),
         );
     }
     let dir = state.cfg.builds_dir();
@@ -509,6 +524,217 @@ pub async fn run(
     Ok(())
 }
 
+/// How much space Docker's folder has left, in bytes, as `df` sees it. `None` when that cannot be
+/// told (the load then goes ahead and Docker says if the disk is full).
+async fn free_bytes(dir: &str) -> Option<u64> {
+    let out = tokio::process::Command::new("df")
+        .args(["-Pk", dir])
+        .output()
+        .await
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = text
+        .lines()
+        .nth(1)?
+        .split_whitespace()
+        .nth(3)?
+        .parse()
+        .ok()?;
+    Some(kb * 1024)
+}
+
+/// Loading an image needs room for the archive's contents and Docker's unpacked layers: ask for
+/// twice the uncompressed size, so a full disk is a plain refusal and not a broken load.
+pub fn disk_refusal(free: u64, image_bytes: u64) -> Option<String> {
+    let need = image_bytes.saturating_mul(2);
+    (free < need).then(|| {
+        let mb = |b: u64| b.div_ceil(1024 * 1024);
+        format!(
+            "this server has {} MB free for Docker, and loading this image needs about {} MB (twice its {} MB)",
+            mb(free),
+            mb(need),
+            mb(image_bytes)
+        )
+    })
+}
+
+/// An image built for one CPU does not run on another: say so before the swap tries it.
+pub fn platform_refusal(image: &str, server: &str) -> Option<String> {
+    (image != server)
+        .then(|| format!("the image was built for {image}, but this server is {server}"))
+}
+
+/// Load an image that was built on the deployer's machine or in CI (ADR 0031) and tag it like a
+/// build made here, `crabploy-build/<app>:<deploy id>`, so rollback, pruning and destroy treat it
+/// the same. Nothing here touches a running version.
+pub async fn load(
+    state: &Arc<State>,
+    job: &BuildJob<'_>,
+    uploaded: &crabploy_types::UploadedImage,
+    tx: &Events,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<(), ErrorBody> {
+    let archive = context_file(state, job.app, &job.request.context);
+    if !archive.is_file() {
+        return Err(ErrorBody::new(
+            code::BAD_REQUEST,
+            "the image was not uploaded, or it expired",
+        )
+        .hint("Run the deploy again: `crabploy deploy --build local` uploads it first."));
+    }
+    let _state_guard = StateGuard {
+        state: state.clone(),
+        app: job.app.to_owned(),
+    };
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(archive.clone());
+    set_state(state, job.app, "building");
+    emit(tx, Event::new("load", "started").message(&uploaded.tag));
+    let still_serving = "The previous version is still serving.";
+
+    // 1. the archive is the one the client sent
+    let a = archive.clone();
+    let sum = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+        use sha2::Digest;
+        use std::io::Read;
+        let mut f = std::fs::File::open(a)?;
+        let mut h = sha2::Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+        }
+        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    })
+    .await
+    .map_err(|e| ErrorBody::new(code::INTERNAL, e.to_string()))?
+    .map_err(|e| ErrorBody::new(code::INTERNAL, format!("cannot read the upload: {e}")))?;
+    if sum != uploaded.sha256 {
+        return Err(ErrorBody::new(
+            code::BAD_REQUEST,
+            "the uploaded image is damaged: its checksum does not match",
+        )
+        .hint("Run the deploy again. The previous version is still serving."));
+    }
+
+    // 2. room on the disk
+    if let Ok(root) = state.docker.root_dir().await {
+        if let Some(free) = free_bytes(&root).await {
+            if let Some(m) = disk_refusal(free, uploaded.bytes) {
+                return Err(ErrorBody::new(code::BUILD_FAILED, m).hint(
+                    "Free space on the server (`docker system prune` removes unused images), or deploy a smaller image. The previous version is still serving.",
+                ));
+            }
+        }
+    }
+
+    // 3. docker load
+    let mut cmd = tokio::process::Command::new("docker");
+    cmd.arg("load")
+        .arg("-q")
+        .arg("-i")
+        .arg(&archive)
+        .env(
+            "DOCKER_HOST",
+            format!("unix://{}", state.cfg.docker_socket.display()),
+        )
+        .env("DOCKER_CONFIG", state.cfg.data_dir.join(".docker"))
+        .env("DOCKER_CLI_HINTS", "false")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ErrorBody::new(
+                code::DOCKER_UNAVAILABLE,
+                "the `docker` command is not installed on this server, and loading an image needs it",
+            )
+            .hint("Install Docker's command-line tool on the server (the Crabploy server installer does).")
+        } else {
+            ErrorBody::new(code::INTERNAL, format!("cannot start docker load: {e}"))
+        }
+    })?;
+    let out = tokio::select! {
+        o = child.wait_with_output() => o.map_err(|e| ErrorBody::new(code::INTERNAL, e.to_string()))?,
+        _ = cancelled(&mut cancel) => {
+            // dropping the child kills it (kill_on_drop)
+            return Err(ErrorBody::new(code::BUILD_FAILED, "the deploy was cancelled while the image was loading").hint(still_serving));
+        }
+    };
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if !out.status.success() {
+        return Err(ErrorBody::new(
+            code::BUILD_FAILED,
+            format!("the image could not be loaded: {}", text.trim()),
+        )
+        .hint(still_serving));
+    }
+    let loaded = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Loaded image: "))
+        .map(str::to_owned);
+    if loaded.as_deref() != Some(uploaded.tag.as_str()) {
+        if let Some(other) = &loaded {
+            let _ = state.docker.remove_image(other).await;
+        }
+        return Err(ErrorBody::new(
+            code::BAD_REQUEST,
+            format!(
+                "the upload did not hold the image {} (it held {})",
+                uploaded.tag,
+                loaded.as_deref().unwrap_or("no tagged image")
+            ),
+        )
+        .hint(still_serving));
+    }
+    // From here on, whatever happens, the upload's own tag goes.
+    struct Untag(Arc<State>, String);
+    impl Drop for Untag {
+        fn drop(&mut self) {
+            let (state, tag) = (self.0.clone(), self.1.clone());
+            tokio::spawn(async move {
+                let _ = state.docker.remove_image(&tag).await;
+            });
+        }
+    }
+    let _untag = Untag(state.clone(), uploaded.tag.clone());
+
+    // 4. the right CPU
+    if let (Ok(img), Ok(server)) = (
+        state.docker.image_platform(&uploaded.tag).await,
+        state.docker.platform().await,
+    ) {
+        if let Some(m) = platform_refusal(&img, &server) {
+            return Err(ErrorBody::new(code::BAD_REQUEST, m).hint(
+                "`crabploy deploy --build local` builds for the server's platform; with plain `docker build` pass `--platform`. The previous version is still serving.",
+            ));
+        }
+    }
+
+    // 5. the same name as a build made here
+    let image = build_image_ref(job.app, job.deploy_id);
+    state
+        .docker
+        .tag_image(&uploaded.tag, &image)
+        .await
+        .map_err(|e| ErrorBody::new(code::INTERNAL, format!("cannot tag the image: {e}")))?;
+    emit(tx, Event::new("load", "ok").message(image));
+    Ok(())
+}
+
 fn cancelled_error() -> ErrorBody {
     ErrorBody::new(code::BUILD_FAILED, "the build was cancelled")
         .hint("The previous version is still serving.")
@@ -546,4 +772,23 @@ pub async fn remove_all(state: &Arc<State>, app: &str) {
         }
     }
     let _ = tokio::fs::remove_file(log_file(state, app)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_an_image_needs_twice_its_size_free() {
+        let mb = 1024 * 1024;
+        assert!(
+            disk_refusal(200 * mb, 100 * mb).is_none(),
+            "exactly twice is enough"
+        );
+        let m = disk_refusal(150 * mb, 100 * mb).expect("refused below twice the size");
+        assert!(
+            m.contains("150 MB free") && m.contains("200 MB") && m.contains("100 MB"),
+            "{m}"
+        );
+    }
 }

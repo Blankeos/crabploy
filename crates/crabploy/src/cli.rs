@@ -567,6 +567,14 @@ pub struct DeployArgs {
     /// For a service that builds on the server: build without the layer cache.
     #[arg(long)]
     pub no_cache: bool,
+    /// Where a service with `build = ...` is built: `server` (upload the folder and build there,
+    /// the default) or `local` (build here with Docker, for the server's platform, and upload
+    /// the image; no registry). Wins over `build_where` in crabploy.toml.
+    #[arg(long = "build", value_name = "WHERE", env = "CRABPLOY_BUILD", value_parser = ["server", "local"])]
+    pub build_where: Option<String>,
+    /// The same as `--build local`.
+    #[arg(long)]
+    pub local_build: bool,
     /// A value for this deploy only, as KEY=value (repeat for several). It wins over a server env
     /// of the same name and is kept only with this deploy: a preview's overrides go away with it.
     #[arg(long = "env", value_name = "KEY=value")]
@@ -878,15 +886,30 @@ fn describe_spec(spec: &crabploy_types::AppSpec) -> serde_json::Value {
 
 /// What `deploy --dry-run` shows about a build: the folder, the Dockerfile and the NAMES of the
 /// build arguments, never their values.
-fn describe_build(svc: &crate::appfile::PlannedService) -> serde_json::Value {
+fn describe_build(svc: &crate::appfile::PlannedService, a: &DeployArgs) -> serde_json::Value {
     match &svc.build {
         Some(b) => serde_json::json!({
             "context": b.context.display().to_string(),
             "dockerfile": b.dockerfile,
             "args": b.args.keys().collect::<Vec<_>>(),
+            "where": build_where(a, b).as_str(),
         }),
         None => serde_json::Value::Null,
     }
+}
+
+/// Where this service is built for this deploy: `--local-build` or `--build`/CRABPLOY_BUILD,
+/// then `build_where` in the file, then the server.
+fn build_where(a: &DeployArgs, b: &crate::appfile::BuildPlan) -> crate::appfile::BuildWhere {
+    use crate::appfile::BuildWhere;
+    let cli = if a.local_build {
+        Some(BuildWhere::Local)
+    } else {
+        a.build_where
+            .as_deref()
+            .and_then(|w| BuildWhere::parse(w).ok())
+    };
+    BuildWhere::resolve(cli, b.build_where)
 }
 
 fn fail_missing(out: &Out, file: &std::path::Path, names: &[String]) -> i32 {
@@ -1064,13 +1087,66 @@ async fn satisfy_from_server(api: &Api, plan: &mut Plan) {
 
 /// Pack a service's build directory and upload it in pieces. Returns the id the deploy refers
 /// to, or the exit code to stop with.
+/// Send a finished archive to `PUT /v1/apps/{app}/context/{id}` in pieces, in order. `image`:
+/// it is a `docker save` archive of an image built here (ADR 0031), checked against the server's
+/// image limit instead of the build-context one.
+pub(crate) async fn send_upload(
+    out: &Out,
+    api: &Api,
+    app: &str,
+    id: &str,
+    path: &std::path::Path,
+    total: u64,
+    image: bool,
+) -> Result<(), i32> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| {
+        out.fail(
+            "unexpected",
+            format!("cannot read {}: {e}", path.display()),
+            None,
+        )
+    })?;
+    let mut offset = 0u64;
+    loop {
+        let mut buf = vec![0u8; crabploy_types::CONTEXT_PART_MAX / 2];
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = file.read(&mut buf[filled..]).map_err(|e| {
+                out.fail(
+                    "unexpected",
+                    format!("cannot read {}: {e}", path.display()),
+                    None,
+                )
+            })?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        buf.truncate(filled);
+        let last = offset + filled as u64 >= total;
+        let url = format!(
+            "/v1/apps/{app}/context/{id}?offset={offset}{}{}",
+            if image { "&kind=image" } else { "" },
+            if last { "&last=1" } else { "" }
+        );
+        api.put_bytes(&url, buf)
+            .await
+            .map_err(|e| api_failure(out, e))?;
+        offset += filled as u64;
+        if last {
+            return Ok(());
+        }
+    }
+}
+
 async fn upload_context(
     out: &Out,
     api: &Api,
     app: &str,
     plan: &crate::appfile::BuildPlan,
 ) -> Result<String, i32> {
-    use std::io::Read;
     let (dir, dockerfile) = (plan.context.clone(), plan.dockerfile.clone());
     let packed = tokio::task::spawn_blocking(move || crate::context::pack(&dir, &dockerfile))
         .await
@@ -1105,44 +1181,7 @@ async fn upload_context(
             packed.files
         );
     }
-    let mut file = std::fs::File::open(&packed.path).map_err(|e| {
-        out.fail(
-            "unexpected",
-            format!("cannot read the packed context: {e}"),
-            None,
-        )
-    })?;
-    let mut offset = 0u64;
-    loop {
-        let mut buf = vec![0u8; crabploy_types::CONTEXT_PART_MAX / 2];
-        let mut filled = 0;
-        while filled < buf.len() {
-            let n = file.read(&mut buf[filled..]).map_err(|e| {
-                out.fail(
-                    "unexpected",
-                    format!("cannot read the packed context: {e}"),
-                    None,
-                )
-            })?;
-            if n == 0 {
-                break;
-            }
-            filled += n;
-        }
-        buf.truncate(filled);
-        let last = offset + filled as u64 >= packed.bytes;
-        let path = format!(
-            "/v1/apps/{app}/context/{id}?offset={offset}{}",
-            if last { "&last=1" } else { "" }
-        );
-        api.put_bytes(&path, buf)
-            .await
-            .map_err(|e| api_failure(out, e))?;
-        offset += filled as u64;
-        if last {
-            break;
-        }
-    }
+    send_upload(out, api, app, &id, &packed.path, packed.bytes, false).await?;
     Ok(id)
 }
 
@@ -1217,7 +1256,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 "env_names": svc.env.keys().collect::<Vec<_>>(),
                 "env_not_set": svc.env_not_set,
                 "registry_auth": registry.is_some(),
-                "build": describe_build(svc),
+                "build": describe_build(svc, a),
             }));
         } else {
             let services: Vec<_> = plan
@@ -1230,7 +1269,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                         "tag": tag_for(svc),
                         "env_names": svc.env.keys().collect::<Vec<_>>(),
                         "env_not_set": svc.env_not_set,
-                        "build": describe_build(svc),
+                        "build": describe_build(svc, a),
                     })
                 })
                 .collect();
@@ -1260,12 +1299,35 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
         }
         // A service that builds on the server: pack its directory, upload it, then deploy
         // with the id of the upload.
+        // With `--build local` the image is built here and uploaded instead (ADR 0031).
         let build = match &svc.build {
+            Some(plan) if build_where(a, plan) == crate::appfile::BuildWhere::Local => {
+                let id: String = match random_bytes(16) {
+                    Ok(b) => b.iter().map(|b| format!("{b:02x}")).collect(),
+                    Err(e) => {
+                        return out.fail("unexpected", format!("no random numbers: {e}"), None)
+                    }
+                };
+                match crate::localbuild::build_and_upload(
+                    out,
+                    api,
+                    &svc.spec.name,
+                    plan,
+                    a.no_cache,
+                    id,
+                )
+                .await
+                {
+                    Ok(req) => Some(req),
+                    Err(code) => return code,
+                }
+            }
             Some(plan) => match upload_context(out, api, &svc.spec.name, plan).await {
                 Ok(id) => Some(crabploy_types::BuildRequest {
                     context: id,
                     args: plan.args.clone(),
                     no_cache: a.no_cache,
+                    image: None,
                 }),
                 Err(code) => return code,
             },

@@ -40,6 +40,11 @@ pub struct ServiceFile {
     /// `--build-arg` values; they may reference the environment as `${VAR}`.
     #[serde(default)]
     pub build_args: BTreeMap<String, String>,
+    /// Where `build` happens by default: `server` (the default) or `local` (build on the
+    /// machine that runs `crabploy deploy` and upload the image, ADR 0031). `--build` and
+    /// CRABPLOY_BUILD override it.
+    #[serde(default)]
+    pub build_where: Option<String>,
     /// Public hostname. Leave it out for a service only the other services talk to.
     #[serde(default)]
     pub domain: String,
@@ -118,6 +123,11 @@ pub struct AppFile {
     /// `--build-arg` values; they may reference the environment as `${VAR}`.
     #[serde(default)]
     pub build_args: BTreeMap<String, String>,
+    /// Where `build` happens by default: `server` (the default) or `local` (build on the
+    /// machine that runs `crabploy deploy` and upload the image, ADR 0031). `--build` and
+    /// CRABPLOY_BUILD override it.
+    #[serde(default)]
+    pub build_where: Option<String>,
     /// Public hostname. Leave it out for an internal app (a database, a worker).
     #[serde(default)]
     pub domain: String,
@@ -322,6 +332,42 @@ pub struct BuildPlan {
     pub dockerfile: String,
     /// Build arguments, values expanded. Sent for the build only.
     pub args: BTreeMap<String, String>,
+    /// `build_where` from the file, when it says.
+    pub build_where: Option<BuildWhere>,
+}
+
+/// Where a service's image is built (ADR 0031).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildWhere {
+    /// Upload the folder; the server builds it (ADR 0028). The default.
+    Server,
+    /// Build on this machine (a laptop or CI) and upload the finished image.
+    Local,
+}
+
+impl BuildWhere {
+    pub fn parse(s: &str) -> Result<BuildWhere, String> {
+        match s {
+            "server" => Ok(BuildWhere::Server),
+            "local" => Ok(BuildWhere::Local),
+            other => Err(format!(
+                "build location must be `server` or `local`, not {other:?}"
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BuildWhere::Server => "server",
+            BuildWhere::Local => "local",
+        }
+    }
+
+    /// The command line (`--build`, or CRABPLOY_BUILD) wins over `build_where` in the file;
+    /// without either, the server builds.
+    pub fn resolve(cli: Option<BuildWhere>, file: Option<BuildWhere>) -> BuildWhere {
+        cli.or(file).unwrap_or(BuildWhere::Server)
+    }
 }
 
 /// Everything `crabploy deploy` will do, in the order it will do it.
@@ -396,6 +442,7 @@ impl AppFile {
                     build: self.build.clone(),
                     dockerfile: self.dockerfile.clone(),
                     build_args: self.build_args.clone(),
+                    build_where: self.build_where.clone(),
                     domain: self.domain.clone(),
                     port: self.port,
                     health: self.health.clone(),
@@ -574,6 +621,11 @@ fn plan_service(
             let dir = ex(dir)?;
             let dockerfile = ex(sf.dockerfile.as_deref().unwrap_or("Dockerfile"))?;
             crabploy_types::validate_dockerfile_path(&dockerfile)?;
+            let build_where = sf
+                .build_where
+                .as_deref()
+                .map(BuildWhere::parse)
+                .transpose()?;
             let mut args = BTreeMap::new();
             for (k, v) in &sf.build_args {
                 crabploy_types::validate_build_arg_name(k)?;
@@ -589,12 +641,15 @@ fn plan_service(
                     context: base.join(dir),
                     dockerfile,
                     args,
+                    build_where,
                 }),
             )
         }
         None => {
-            if sf.dockerfile.is_some() || !sf.build_args.is_empty() {
-                return Err("`dockerfile` and `build_args` only go with `build`".into());
+            if sf.dockerfile.is_some() || !sf.build_args.is_empty() || sf.build_where.is_some() {
+                return Err(
+                    "`dockerfile`, `build_args` and `build_where` only go with `build`".into(),
+                );
             }
             if sf.image.trim().is_empty() {
                 return Err("add `image = \"...\"` or `build = \".\"`".into());
