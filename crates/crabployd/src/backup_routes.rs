@@ -32,7 +32,10 @@ pub async fn put_config(
         Ok(c) => c,
         Err(r) => return r,
     };
-    if let Err(m) = cfg.validate().and_then(|_| crate::crypto::check_recipients(&cfg.recipients)) {
+    if let Err(m) = cfg
+        .validate()
+        .and_then(|_| crate::crypto::check_recipients(&cfg.recipients))
+    {
         return error_for(ErrorBody::new(code::BAD_REQUEST, m));
     }
     // keep the stored secret when the client sends the redacted one back unchanged
@@ -52,7 +55,15 @@ pub async fn put_config(
         return error_for(ErrorBody::new(code::INTERNAL, m));
     }
     state.backup_wake.notify_one();
-    accounts::record(&state, Some(who), ip, "backup-config", &cfg.bucket, "ok", "");
+    accounts::record(
+        &state,
+        Some(who),
+        ip,
+        "backup-config",
+        &cfg.bucket,
+        "ok",
+        "",
+    );
     json(StatusCode::OK, &Done { ok: true })
 }
 
@@ -169,7 +180,9 @@ pub async fn start_restore(state: &Arc<State>, req: Request<Incoming>) -> Respon
         ));
     }
     start_job(state, "restore", move |st, p| async move {
-        backup::run_restore(&st, &body, &p).await.map(Outcome::Restore)
+        backup::run_restore(&st, &body, &p)
+            .await
+            .map(Outcome::Restore)
     })
 }
 
@@ -182,7 +195,13 @@ pub fn job(state: &State, id: &str) -> Response<ApiBody> {
             } else if let Some(e) = &j.error {
                 (Some(false), Some(e.clone()))
             } else {
-                let ok = j.backup.as_ref().map(|b| b.ok).or_else(|| j.verify.as_ref().map(|v| v.ok)).or_else(|| j.restore.as_ref().map(|r| r.ok)).unwrap_or(false);
+                let ok = j
+                    .backup
+                    .as_ref()
+                    .map(|b| b.ok)
+                    .or_else(|| j.verify.as_ref().map(|v| v.ok))
+                    .or_else(|| j.restore.as_ref().map(|r| r.ok))
+                    .unwrap_or(false);
                 (Some(ok), None)
             };
             json(
@@ -202,7 +221,10 @@ pub fn job(state: &State, id: &str) -> Response<ApiBody> {
         }
         None => error(
             StatusCode::NOT_FOUND,
-            ErrorBody::new(code::NOT_FOUND, "no such job (the daemon keeps only the latest one)"),
+            ErrorBody::new(
+                code::NOT_FOUND,
+                "no such job (the daemon keeps only the latest one)",
+            ),
         ),
     }
 }

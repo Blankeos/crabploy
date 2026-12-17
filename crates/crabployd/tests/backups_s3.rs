@@ -44,9 +44,15 @@ async fn objects_round_trip_list_and_delete_with_a_real_s3_server() {
     let src = dir.join("big");
     let data: Vec<u8> = (0..6_000_000u32).flat_map(|i| i.to_le_bytes()).collect();
     std::fs::write(&src, &data).unwrap();
-    assert_eq!(s3.put_file("crabploy/test/big.bin", &src).await.unwrap(), data.len() as u64);
+    assert_eq!(
+        s3.put_file("crabploy/test/big.bin", &src).await.unwrap(),
+        data.len() as u64
+    );
     let dst = dir.join("big.back");
-    assert_eq!(s3.get_to_file("crabploy/test/big.bin", &dst).await.unwrap(), data.len() as u64);
+    assert_eq!(
+        s3.get_to_file("crabploy/test/big.bin", &dst).await.unwrap(),
+        data.len() as u64
+    );
     assert_eq!(std::fs::read(&dst).unwrap(), data);
 
     // small objects, listing with a prefix and across more than one page (a page is 1000 keys)
@@ -54,7 +60,9 @@ async fn objects_round_trip_list_and_delete_with_a_real_s3_server() {
     for i in 0..1010 {
         let s3 = S3::new(&cfg).unwrap();
         tasks.push(tokio::spawn(async move {
-            s3.put_bytes(&format!("crabploy/test/many/{i:05}"), vec![b'x'; 3]).await.unwrap();
+            s3.put_bytes(&format!("crabploy/test/many/{i:05}"), vec![b'x'; 3])
+                .await
+                .unwrap();
         }));
         if tasks.len() >= 24 {
             for t in tasks.drain(..) {
@@ -73,7 +81,10 @@ async fn objects_round_trip_list_and_delete_with_a_real_s3_server() {
     s3.delete("crabploy/test/big.bin").await.unwrap();
     assert!(s3.list("crabploy/test/big").await.unwrap().is_empty());
     // a missing object is a clear error, not a hang or an empty file
-    let err = s3.get_to_file("crabploy/test/nothing", &dir.join("none")).await.unwrap_err();
+    let err = s3
+        .get_to_file("crabploy/test/nothing", &dir.join("none"))
+        .await
+        .unwrap_err();
     assert!(err.contains("404") || err.contains("NoSuchKey"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -84,7 +95,9 @@ async fn wrong_credentials_and_a_missing_bucket_are_explained() {
     let (_, public) = crabployd::crypto::new_identity();
     let good = srv.config("probe-bucket", vec![public.clone()]);
     S3::new(&good).unwrap().create_bucket().await.unwrap();
-    backup::probe(&good).await.expect("the probe works with good settings");
+    backup::probe(&good)
+        .await
+        .expect("the probe works with good settings");
 
     let mut bad = good.clone();
     bad.secret_key = "definitely-wrong-secret".into();
@@ -114,17 +127,29 @@ async fn the_server_stores_only_ciphertext_and_the_identity_reads_it_back() {
     let s3 = S3::new(&cfg).unwrap();
     s3.create_bucket().await.unwrap();
     let plain = dir.join("secret.tar");
-    std::fs::write(&plain, b"database password hunter2 and other secrets".repeat(1000)).unwrap();
+    std::fs::write(
+        &plain,
+        b"database password hunter2 and other secrets".repeat(1000),
+    )
+    .unwrap();
     let enc = dir.join("secret.age");
     crabployd::crypto::encrypt_file(&plain, &enc, std::slice::from_ref(&public)).unwrap();
     s3.put_file("crabploy/test/secret.age", &enc).await.unwrap();
 
     // what the bucket holds does not contain the plaintext
-    let stored = s3.get_bytes("crabploy/test/secret.age", 10_000_000).await.unwrap();
-    assert!(!stored.windows(7).any(|w| w == b"hunter2"), "plaintext in the bucket");
+    let stored = s3
+        .get_bytes("crabploy/test/secret.age", 10_000_000)
+        .await
+        .unwrap();
+    assert!(
+        !stored.windows(7).any(|w| w == b"hunter2"),
+        "plaintext in the bucket"
+    );
     // the identity reads it back
     let back = dir.join("back.age");
-    s3.get_to_file("crabploy/test/secret.age", &back).await.unwrap();
+    s3.get_to_file("crabploy/test/secret.age", &back)
+        .await
+        .unwrap();
     let out = dir.join("back.tar");
     crabployd::crypto::decrypt_file(&back, &out, &identity).unwrap();
     assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&plain).unwrap());
@@ -162,26 +187,52 @@ async fn a_run_backs_up_the_state_and_retention_deletes_only_old_backups_of_ours
         let key = crabploy_types::state_key(&cfg.norm_prefix(), now - i * day);
         s3.put_bytes(&key, b"old".to_vec()).await.unwrap();
     }
-    s3.put_bytes("crabploy/test/notes.txt", b"mine".to_vec()).await.unwrap();
-    s3.put_bytes("crabploy/other/state/20200101T000000Z.tar.age", b"other".to_vec()).await.unwrap();
+    s3.put_bytes("crabploy/test/notes.txt", b"mine".to_vec())
+        .await
+        .unwrap();
+    s3.put_bytes(
+        "crabploy/other/state/20200101T000000Z.tar.age",
+        b"other".to_vec(),
+    )
+    .await
+    .unwrap();
 
     let progress = backup::Progress(Box::new(|_| {}));
-    let r = backup::run_backup(&state, "all", None, &progress).await.unwrap();
+    let r = backup::run_backup(&state, "all", None, &progress)
+        .await
+        .unwrap();
     assert!(r.ok, "{:?}", r.failures);
     assert_eq!(r.made.len(), 1, "one state backup, no data (no apps)");
     assert_eq!(r.pruned, 6, "8 old + 1 new, keeping the newest 3 days");
 
-    let keys: Vec<String> = s3.list("crabploy/").await.unwrap().into_iter().map(|(k, _)| k).collect();
-    let ours: Vec<&String> = keys.iter().filter(|k| k.starts_with("crabploy/test/state/")).collect();
+    let keys: Vec<String> = s3
+        .list("crabploy/")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    let ours: Vec<&String> = keys
+        .iter()
+        .filter(|k| k.starts_with("crabploy/test/state/"))
+        .collect();
     assert_eq!(ours.len(), 3, "{keys:?}");
-    assert!(ours.iter().any(|k| **k == r.made[0].key), "the new backup is kept");
-    assert!(keys.contains(&"crabploy/test/notes.txt".to_owned()), "a file we did not make is untouched");
+    assert!(
+        ours.iter().any(|k| **k == r.made[0].key),
+        "the new backup is kept"
+    );
+    assert!(
+        keys.contains(&"crabploy/test/notes.txt".to_owned()),
+        "a file we did not make is untouched"
+    );
     assert!(
         keys.contains(&"crabploy/other/state/20200101T000000Z.tar.age".to_owned()),
         "another prefix is untouched"
     );
     // and the backup we just made reads back with the identity and holds the database
-    let verify = backup::run_verify(&state, &identity, &progress).await.unwrap();
+    let verify = backup::run_verify(&state, &identity, &progress)
+        .await
+        .unwrap();
     assert!(verify.ok, "{:?}", verify.items);
     assert_eq!(verify.items.len(), 1);
 }
@@ -210,7 +261,10 @@ async fn the_timer_runs_a_backup_when_it_is_due_and_not_before() {
     // the last run was an hour and a bit ago: it is due, and the timer runs it by itself
     state
         .store
-        .meta_set("backup_last_run", &(crabployd::util::now_secs() - 3600 + 2).to_string())
+        .meta_set(
+            "backup_last_run",
+            &(crabployd::util::now_secs() - 3600 + 2).to_string(),
+        )
         .unwrap();
     let timer = tokio::spawn(backup::scheduler(state.clone()));
     let mut n = 0;
@@ -224,7 +278,10 @@ async fn the_timer_runs_a_backup_when_it_is_due_and_not_before() {
     assert_eq!(n, 1, "the timer made a backup");
     let l = backup::list(&state).await;
     assert!(l.last_ok.is_some() && l.last_error.is_none());
-    assert!(l.next_at.unwrap() > crabployd::util::now_secs() + 3000, "the next run is about an hour away");
+    assert!(
+        l.next_at.unwrap() > crabployd::util::now_secs() + 3000,
+        "the next run is about an hour away"
+    );
     timer.abort();
 }
 
@@ -239,7 +296,10 @@ async fn a_failed_scheduled_run_is_retried_within_the_hour_not_after_a_whole_int
     backup::save_config(&state.store, &cfg).unwrap();
     state
         .store
-        .meta_set("backup_last_run", &(crabployd::util::now_secs() - 24 * 3600 + 1).to_string())
+        .meta_set(
+            "backup_last_run",
+            &(crabployd::util::now_secs() - 24 * 3600 + 1).to_string(),
+        )
         .unwrap();
     let timer = tokio::spawn(backup::scheduler(state.clone()));
     let mut next = 0;
@@ -253,5 +313,9 @@ async fn a_failed_scheduled_run_is_retried_within_the_hour_not_after_a_whole_int
     }
     timer.abort();
     let now = crabployd::util::now_secs();
-    assert!(next > now && next <= now + 3700, "retry within about an hour, got {} s", next - now);
+    assert!(
+        next > now && next <= now + 3700,
+        "retry within about an hour, got {} s",
+        next - now
+    );
 }

@@ -53,10 +53,14 @@ impl BackupSpec {
             }
         }
         if self.engine == "volume" && (self.database.is_some() || self.user.is_some()) {
-            return Err("backup engine \"volume\" takes only `volume`, not database or user".into());
+            return Err(
+                "backup engine \"volume\" takes only `volume`, not database or user".into(),
+            );
         }
         if self.engine == "postgres" && self.volume.is_some() {
-            return Err("backup engine \"postgres\" takes `database` and `user`, not volume".into());
+            return Err(
+                "backup engine \"postgres\" takes `database` and `user`, not volume".into(),
+            );
         }
         Ok(())
     }
@@ -141,7 +145,9 @@ impl BackupConfig {
         }
         for r in &self.recipients {
             if !r.starts_with("age1") || r.len() < 20 || r.contains(char::is_whitespace) {
-                return Err(format!("{r:?} is not an age recipient (it starts with age1)"));
+                return Err(format!(
+                    "{r:?} is not an age recipient (it starts with age1)"
+                ));
             }
         }
         if self.interval_hours == 0 || self.interval_hours > 24 * 31 {
@@ -468,7 +474,13 @@ mod tests {
         }
         assert_eq!(backup_stamp(1_798_000_000), "20261223T042640Z");
         assert!(backup_stamp(1_000) < backup_stamp(2_000_000_000));
-        for bad in ["", "20261223", "20261223T042640", "2026-12-23T04:26:40Z", "20261323T042640Z"] {
+        for bad in [
+            "",
+            "20261223",
+            "20261223T042640",
+            "2026-12-23T04:26:40Z",
+            "20261323T042640Z",
+        ] {
             assert_eq!(parse_backup_stamp(bad), None, "{bad}");
         }
     }
@@ -498,14 +510,19 @@ mod tests {
             all.push(obj(1_798_000_000 - i * day - 3600));
         }
         let del = retention_deletes(&all, 7, 4);
-        let kept: Vec<_> = all.iter().filter(|o| !del.iter().any(|d| d.key == o.key)).collect();
+        let kept: Vec<_> = all
+            .iter()
+            .filter(|o| !del.iter().any(|d| d.key == o.key))
+            .collect();
         // 7 daily + up to 4 weekly (the newest of each of the last 4 weeks overlaps the daily ones)
         assert!(kept.len() >= 7 && kept.len() <= 11, "{}", kept.len());
         assert!(kept.iter().any(|o| o.at == 1_798_000_000), "newest kept");
         // within a kept day only the newest of that day survives
         let newest_day = 1_798_000_000i64.div_euclid(day);
         assert_eq!(
-            kept.iter().filter(|o| o.at.div_euclid(day) == newest_day).count(),
+            kept.iter()
+                .filter(|o| o.at.div_euclid(day) == newest_day)
+                .count(),
             1
         );
         // fewer backups than the limits: nothing is deleted
@@ -543,7 +560,9 @@ mod tests {
             prefix: "crabploy/main".into(),
             access_key: "AK".into(),
             secret_key: "SECRETSECRET".into(),
-            recipients: vec!["age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into()],
+            recipients: vec![
+                "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".into(),
+            ],
             path_style: true,
             interval_hours: 24,
             keep_daily: 7,

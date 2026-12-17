@@ -498,7 +498,6 @@ pub async fn cleanup(d: &Daemon, app: &str) {
     .await;
 }
 
-
 // ---------------------------------------------------------------------------------------
 // A throwaway S3 server (Versity S3 Gateway) for the backup tests.
 // ---------------------------------------------------------------------------------------
@@ -542,7 +541,10 @@ impl S3Server {
             .output()
             .ok()?;
         if !out.status.success() {
-            eprintln!("S3 server did not start: {}", String::from_utf8_lossy(&out.stderr));
+            eprintln!(
+                "S3 server did not start: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             return None;
         }
         let s = Self { name, port };

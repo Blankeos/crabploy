@@ -22,25 +22,50 @@ async fn setup() -> (std::net::SocketAddr, String, String) {
     let state = test_state(cfg);
     let addr = start_api(state).await;
     let r = call(
-        addr, Method::POST, "/v1/login", None,
-        Some(&j(serde_json::json!({"code": CODE, "username": "boss", "password": PASSWORD}))),
-    ).await;
-    let admin = serde_json::from_str::<LoginResponse>(&r.body).unwrap().token;
+        addr,
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&j(
+            serde_json::json!({"code": CODE, "username": "boss", "password": PASSWORD}),
+        )),
+    )
+    .await;
+    let admin = serde_json::from_str::<LoginResponse>(&r.body)
+        .unwrap()
+        .token;
     let r = call(
-        addr, Method::POST, "/v1/users", Some(&admin),
-        Some(&j(serde_json::json!({"username": "dev", "password": PASSWORD, "role": "member"}))),
-    ).await;
+        addr,
+        Method::POST,
+        "/v1/users",
+        Some(&admin),
+        Some(&j(
+            serde_json::json!({"username": "dev", "password": PASSWORD, "role": "member"}),
+        )),
+    )
+    .await;
     assert_eq!(r.status, 201, "{}", r.body);
     let r = call(
-        addr, Method::POST, "/v1/login", None,
-        Some(&j(serde_json::json!({"username": "dev", "password": PASSWORD}))),
-    ).await;
-    let member = serde_json::from_str::<LoginResponse>(&r.body).unwrap().token;
+        addr,
+        Method::POST,
+        "/v1/login",
+        None,
+        Some(&j(
+            serde_json::json!({"username": "dev", "password": PASSWORD}),
+        )),
+    )
+    .await;
+    let member = serde_json::from_str::<LoginResponse>(&r.body)
+        .unwrap()
+        .token;
     (addr, admin, member)
 }
 
 fn code(r: &Reply) -> String {
-    serde_json::from_str::<ErrorResponse>(&r.body).unwrap().error.code
+    serde_json::from_str::<ErrorResponse>(&r.body)
+        .unwrap()
+        .error
+        .code
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -76,7 +101,10 @@ async fn settings_are_checked_before_anything_is_stored() {
     // each of these is refused with a bad_request before any storage is contacted
     for (what, patch) in [
         ("no recipient", serde_json::json!({"recipients": []})),
-        ("bad recipient", serde_json::json!({"recipients": ["age1nope"]})),
+        (
+            "bad recipient",
+            serde_json::json!({"recipients": ["age1nope"]}),
+        ),
         ("bad endpoint", serde_json::json!({"endpoint": "ftp://x"})),
         ("bad bucket", serde_json::json!({"bucket": "UPPER"})),
         ("bad prefix", serde_json::json!({"prefix": "../x"})),
@@ -86,20 +114,45 @@ async fn settings_are_checked_before_anything_is_stored() {
         for (k, val) in patch.as_object().unwrap() {
             v[k] = val.clone();
         }
-        let r = call(addr, Method::PUT, "/v1/backups/config", Some(&admin), Some(&v.to_string())).await;
+        let r = call(
+            addr,
+            Method::PUT,
+            "/v1/backups/config",
+            Some(&admin),
+            Some(&v.to_string()),
+        )
+        .await;
         assert_eq!(r.status, 400, "{what}: {}", r.body);
     }
     // storage that cannot be reached is a clear error, and nothing is saved
-    let r = call(addr, Method::PUT, "/v1/backups/config", Some(&admin), Some(&good.to_string())).await;
+    let r = call(
+        addr,
+        Method::PUT,
+        "/v1/backups/config",
+        Some(&admin),
+        Some(&good.to_string()),
+    )
+    .await;
     assert_eq!(r.status, 400, "{}", r.body);
-    assert!(r.body.contains("do not work") && r.body.contains("cannot reach"), "{}", r.body);
+    assert!(
+        r.body.contains("do not work") && r.body.contains("cannot reach"),
+        "{}",
+        r.body
+    );
     let r = call(addr, Method::GET, "/v1/backups", Some(&admin), None).await;
     assert!(r.body.contains("\"configured\":false"), "{}", r.body);
 }
 
 async fn poll(addr: std::net::SocketAddr, admin: &str, id: &str) -> JobStatus {
     for _ in 0..50 {
-        let r = call(addr, Method::GET, &format!("/v1/jobs/{id}"), Some(admin), None).await;
+        let r = call(
+            addr,
+            Method::GET,
+            &format!("/v1/jobs/{id}"),
+            Some(admin),
+            None,
+        )
+        .await;
         let st: JobStatus = serde_json::from_str(&r.body).unwrap();
         if !st.running {
             return st;
@@ -113,17 +166,41 @@ async fn poll(addr: std::net::SocketAddr, admin: &str, id: &str) -> JobStatus {
 async fn jobs_report_what_went_wrong_and_the_identity_is_validated_and_never_echoed() {
     let (addr, admin, _) = setup().await;
     // a run before setup is a job that ends with an explanation
-    let r = call(addr, Method::POST, "/v1/backups/run", Some(&admin), Some("{}")).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/backups/run",
+        Some(&admin),
+        Some("{}"),
+    )
+    .await;
     assert_eq!(r.status, 202, "{}", r.body);
     let id = serde_json::from_str::<JobStarted>(&r.body).unwrap().job;
     let st = poll(addr, &admin, &id).await;
     assert_eq!(st.ok, Some(false));
-    assert!(st.error.as_deref().unwrap_or("").contains("backup init"), "{st:?}");
+    assert!(
+        st.error.as_deref().unwrap_or("").contains("backup init"),
+        "{st:?}"
+    );
     // a bad scope is refused at once
-    let r = call(addr, Method::POST, "/v1/backups/run", Some(&admin), Some(r#"{"scope":"everything"}"#)).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/backups/run",
+        Some(&admin),
+        Some(r#"{"scope":"everything"}"#),
+    )
+    .await;
     assert_eq!(r.status, 400, "{}", r.body);
     // an identity that is not an age identity is refused before a job starts
-    let r = call(addr, Method::POST, "/v1/backups/verify", Some(&admin), Some(r#"{"identity":"hello"}"#)).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/backups/verify",
+        Some(&admin),
+        Some(r#"{"identity":"hello"}"#),
+    )
+    .await;
     assert_eq!(r.status, 400, "{}", r.body);
     assert_eq!(code(&r), "bad_request");
     // restore needs exactly one of an app and --all
@@ -132,12 +209,26 @@ async fn jobs_report_what_went_wrong_and_the_identity_is_validated_and_never_ech
         serde_json::json!({"identity": identity}),
         serde_json::json!({"identity": identity, "app": "x", "all": true}),
     ] {
-        let r = call(addr, Method::POST, "/v1/restore", Some(&admin), Some(&body.to_string())).await;
+        let r = call(
+            addr,
+            Method::POST,
+            "/v1/restore",
+            Some(&admin),
+            Some(&body.to_string()),
+        )
+        .await;
         assert_eq!(r.status, 400, "{}", r.body);
     }
     // a valid restore request starts a job; its status never contains the identity
     let body = serde_json::json!({"identity": identity, "app": "nothing"});
-    let r = call(addr, Method::POST, "/v1/restore", Some(&admin), Some(&body.to_string())).await;
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/restore",
+        Some(&admin),
+        Some(&body.to_string()),
+    )
+    .await;
     assert_eq!(r.status, 202, "{}", r.body);
     let id = serde_json::from_str::<JobStarted>(&r.body).unwrap().job;
     let st = poll(addr, &admin, &id).await;
@@ -146,7 +237,11 @@ async fn jobs_report_what_went_wrong_and_the_identity_is_validated_and_never_ech
     assert_eq!(st.ok, Some(false));
     // the audit log records the actions but not the identity
     let r = call(addr, Method::GET, "/v1/audit", Some(&admin), None).await;
-    assert!(r.body.contains("restore") && r.body.contains("backup-run"), "{}", r.body);
+    assert!(
+        r.body.contains("restore") && r.body.contains("backup-run"),
+        "{}",
+        r.body
+    );
     assert!(!r.body.contains("AGE-SECRET-KEY"), "{}", r.body);
     // an unknown job is a 404
     let r = call(addr, Method::GET, "/v1/jobs/j_unknown", Some(&admin), None).await;

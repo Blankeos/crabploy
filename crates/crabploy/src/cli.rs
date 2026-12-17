@@ -237,7 +237,11 @@ pub struct BackupInitArgs {
     #[arg(long, env = "CRABPLOY_BACKUP_SECRET_KEY", hide_env_values = true)]
     pub secret_key: Option<String>,
     /// Where to write the new identity file.
-    #[arg(long, value_name = "FILE", default_value = "crabploy-backup-identity.txt")]
+    #[arg(
+        long,
+        value_name = "FILE",
+        default_value = "crabploy-backup-identity.txt"
+    )]
     pub identity_file: PathBuf,
     /// Use the key in --identity-file instead of making a new one.
     #[arg(long)]

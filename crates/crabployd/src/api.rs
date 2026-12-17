@@ -300,7 +300,9 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::KeyOne { id } => accounts::revoke_key(&state, &who, &ip, id),
         Route::Audit => accounts::audit(&state, query.as_deref()),
         Route::BackupsList => crate::backup_routes::list(&state).await,
-        Route::BackupsConfig => crate::backup_routes::put_config(state.clone(), &who, &ip, req).await,
+        Route::BackupsConfig => {
+            crate::backup_routes::put_config(state.clone(), &who, &ip, req).await
+        }
         Route::BackupsRun => crate::backup_routes::start_run(&state, req).await,
         Route::BackupsVerify => crate::backup_routes::start_verify(&state, req).await,
         Route::Restore => crate::backup_routes::start_restore(&state, req).await,

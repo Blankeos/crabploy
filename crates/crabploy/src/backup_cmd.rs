@@ -118,12 +118,8 @@ async fn run_and_wait(
 }
 
 fn read_identity(path: &Path) -> Result<String, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        format!(
-            "cannot read the identity file {}: {e}",
-            path.display()
-        )
-    })?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read the identity file {}: {e}", path.display()))?;
     if !text.contains("AGE-SECRET-KEY-") {
         return Err(format!(
             "{} is not an age identity file (it has no AGE-SECRET-KEY-1... line)",
@@ -187,7 +183,13 @@ pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) 
             app,
         } => {
             let scope = match (state_only, data_only) {
-                (true, true) => return out.fail("usage", "use only one of --state-only and --data-only", None),
+                (true, true) => {
+                    return out.fail(
+                        "usage",
+                        "use only one of --state-only and --data-only",
+                        None,
+                    )
+                }
                 (true, false) => "state",
                 (false, true) => "data",
                 _ => "all",
@@ -231,7 +233,10 @@ pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) 
                     println!("next run: {}", fmt_time(n));
                 }
                 println!();
-                println!("{:<20} {:<7} {:<24} {:>10}  OBJECT", "WHEN", "KIND", "WHAT", "SIZE");
+                println!(
+                    "{:<20} {:<7} {:<24} {:>10}  OBJECT",
+                    "WHEN", "KIND", "WHAT", "SIZE"
+                );
                 for o in &l.objects {
                     let what = if o.kind == "state" {
                         "server state".to_owned()
@@ -263,7 +268,12 @@ pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) 
                         out.json_value(&st);
                     } else if let Some(v) = &st.verify {
                         for i in &v.items {
-                            println!("{} {}: {}", if i.ok { "ok    " } else { "FAILED" }, i.key, i.detail);
+                            println!(
+                                "{} {}: {}",
+                                if i.ok { "ok    " } else { "FAILED" },
+                                i.key,
+                                i.detail
+                            );
                         }
                     }
                     if let Some(e) = &st.error {
@@ -289,12 +299,18 @@ fn report_run(out: &Out, st: &JobStatus) -> i32 {
     if let Some(e) = &st.error {
         return out.fail("internal", e.clone(), None);
     }
-    let Some(r) = &st.backup else { return exit::UNEXPECTED };
+    let Some(r) = &st.backup else {
+        return exit::UNEXPECTED;
+    };
     if !out.json {
         for o in &r.made {
             println!(
                 "backed up {} ({})",
-                if o.kind == "state" { "the server state".to_owned() } else { o.app.clone() },
+                if o.kind == "state" {
+                    "the server state".to_owned()
+                } else {
+                    o.app.clone()
+                },
                 human_size(o.size)
             );
         }
@@ -315,11 +331,23 @@ fn report_run(out: &Out, st: &JobStatus) -> i32 {
 async fn init(out: &Out, api: &Api, t: &cfg::Target, a: &BackupInitArgs) -> i32 {
     let access_key = match &a.access_key {
         Some(k) => k.clone(),
-        None => return out.fail("usage", "--access-key (or CRABPLOY_BACKUP_ACCESS_KEY) is required", None),
+        None => {
+            return out.fail(
+                "usage",
+                "--access-key (or CRABPLOY_BACKUP_ACCESS_KEY) is required",
+                None,
+            )
+        }
     };
     let secret_key = match &a.secret_key {
         Some(k) => k.clone(),
-        None => return out.fail("usage", "--secret-key (or CRABPLOY_BACKUP_SECRET_KEY) is required", None),
+        None => {
+            return out.fail(
+                "usage",
+                "--secret-key (or CRABPLOY_BACKUP_SECRET_KEY) is required",
+                None,
+            )
+        }
     };
     let mut recipients = a.recipient.clone();
     let mut made_identity = None;
@@ -368,7 +396,12 @@ async fn init(out: &Out, api: &Api, t: &cfg::Target, a: &BackupInitArgs) -> i32 
         return api_failure(out, e);
     }
     if !out.json {
-        println!("Backups are set up: {} bucket {}, prefix {}.", cfg.endpoint, cfg.bucket, cfg.norm_prefix());
+        println!(
+            "Backups are set up: {} bucket {}, prefix {}.",
+            cfg.endpoint,
+            cfg.bucket,
+            cfg.norm_prefix()
+        );
         if let Some(p) = &made_identity {
             println!();
             println!("KEEP THIS FILE SAFE: {}", p.display());
@@ -396,10 +429,18 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
         Err(c) => return c,
     };
     if a.all == a.app.is_some() {
-        return out.fail("usage", "give an app to restore, or --all for a whole server", None);
+        return out.fail(
+            "usage",
+            "give an app to restore, or --all for a whole server",
+            None,
+        );
     }
     if a.key.is_some() && a.all {
-        return out.fail("usage", "--key picks one backup, so it needs an app, not --all", None);
+        return out.fail(
+            "usage",
+            "--key picks one backup, so it needs an app, not --all",
+            None,
+        );
     }
     let identity = match read_identity(&a.identity) {
         Ok(t) => t,
@@ -410,7 +451,9 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
         if std::io::IsTerminal::is_terminal(&std::io::stdin()) && !out.json {
             eprint!(
                 "This replaces the data of {} with the backup. Continue? [y/N] ",
-                a.app.as_deref().unwrap_or("every service that has a backup")
+                a.app
+                    .as_deref()
+                    .unwrap_or("every service that has a backup")
             );
             let mut s = String::new();
             let _ = std::io::stdin().read_line(&mut s);
@@ -418,7 +461,11 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
                 return out.fail("usage", "cancelled", None);
             }
         } else {
-            return out.fail("usage", "restoring replaces data: pass --yes to confirm", None);
+            return out.fail(
+                "usage",
+                "restoring replaces data: pass --yes to confirm",
+                None,
+            );
         }
     }
     let req = RestoreRequest {
@@ -435,13 +482,24 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
             if let Some(e) = &st.error {
                 return out.fail("internal", e.clone(), None);
             }
-            let Some(r) = &st.restore else { return exit::UNEXPECTED };
+            let Some(r) = &st.restore else {
+                return exit::UNEXPECTED;
+            };
             if !out.json {
                 for i in &r.items {
-                    println!("{} {}: {}", if i.ok { "ok    " } else { "FAILED" }, i.app, i.detail);
+                    println!(
+                        "{} {}: {}",
+                        if i.ok { "ok    " } else { "FAILED" },
+                        i.app,
+                        i.detail
+                    );
                 }
             }
-            if r.ok { exit::OK } else { exit::UNEXPECTED }
+            if r.ok {
+                exit::OK
+            } else {
+                exit::UNEXPECTED
+            }
         }
         Err(e) => api_failure(out, e),
     }

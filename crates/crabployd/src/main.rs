@@ -170,7 +170,9 @@ fn restore(args: &[String]) -> Result<(), String> {
         prefix: flag(args, "--prefix"),
         access_key,
         secret_key,
-        path_style: flag(args, "--path-style").map(|v| v != "false").unwrap_or(true),
+        path_style: flag(args, "--path-style")
+            .map(|v| v != "false")
+            .unwrap_or(true),
         identity_text,
         key: flag(args, "--key"),
         data_dir,

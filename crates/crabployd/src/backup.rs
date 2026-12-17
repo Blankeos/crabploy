@@ -78,7 +78,9 @@ impl Tmp {
     }
 
     fn file(&mut self, name: &str) -> PathBuf {
-        let p = self.dir.join(format!("crabploy-bk-{}-{name}", random_hex(4)));
+        let p = self
+            .dir
+            .join(format!("crabploy-bk-{}-{name}", random_hex(4)));
         self.files.push(p.clone());
         p
     }
@@ -163,7 +165,9 @@ async fn backup_state(
     );
     let (dc, e2) = (db_copy.clone(), enc.clone());
     blocking(move || {
-        crypto::encrypt_with(&e2, &recipients, |w| write_state_tar(w, &dc, &data_dir, &text))
+        crypto::encrypt_with(&e2, &recipients, |w| {
+            write_state_tar(w, &dc, &data_dir, &text)
+        })
     })
     .await?;
     let key = state_key(&cfg.norm_prefix(), now);
@@ -385,8 +389,18 @@ async fn backup_service(
     let enc = tmp.file("data.age");
     let (p, e, r) = (plain.clone(), enc.clone(), cfg.recipients.clone());
     blocking(move || crypto::encrypt_file(&p, &e, &r)).await?;
-    let engine = row.spec.backup.as_ref().map(|b| b.engine.clone()).unwrap_or_default();
-    let ext = row.spec.backup.as_ref().map(|b| b.extension()).unwrap_or("tar");
+    let engine = row
+        .spec
+        .backup
+        .as_ref()
+        .map(|b| b.engine.clone())
+        .unwrap_or_default();
+    let ext = row
+        .spec
+        .backup
+        .as_ref()
+        .map(|b| b.extension())
+        .unwrap_or("tar");
     let key = data_key(&cfg.norm_prefix(), &row.spec.name, ext, now);
     let size = s3.put_file(&key, &enc).await?;
     Ok(BackupObject {
@@ -476,9 +490,8 @@ pub async fn run_backup(
     progress: &Progress,
 ) -> Result<BackupRunResponse, String> {
     let _guard = state.backup_lock.lock().await;
-    let cfg = load_config(&state.store).ok_or(
-        "backups are not set up yet: run `crabploy backup init` first",
-    )?;
+    let cfg = load_config(&state.store)
+        .ok_or("backups are not set up yet: run `crabploy backup init` first")?;
     let s3 = s3_for(&cfg)?;
     let mut tmp = Tmp::new(state)?;
     let now = now_secs();
@@ -637,7 +650,11 @@ fn check_state_tar(r: &mut dyn Read) -> Result<String, String> {
     for e in ar.entries().map_err(|e| e.to_string())? {
         let mut e = e.map_err(|e| e.to_string())?;
         count += 1;
-        let path = e.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let path = e
+            .path()
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
         if path == "crabploy.db" {
             let mut head = [0u8; 16];
             e.read_exact(&mut head).map_err(|e| e.to_string())?;
@@ -679,16 +696,16 @@ fn check_data_tar(r: &mut dyn Read, engine: &str) -> Result<String, String> {
 }
 
 /// Download one object and check that it decrypts completely and has the right shape.
-async fn verify_object(
-    s3: &S3,
-    tmp: &mut Tmp,
-    o: &BackupObject,
-    identity: &str,
-) -> VerifyItem {
+async fn verify_object(s3: &S3, tmp: &mut Tmp, o: &BackupObject, identity: &str) -> VerifyItem {
     let enc = tmp.file("verify.age");
     let res = async {
         s3.get_to_file(&o.key, &enc).await?;
-        let (e, id, kind, engine) = (enc.clone(), identity.to_owned(), o.kind.clone(), o.engine.clone());
+        let (e, id, kind, engine) = (
+            enc.clone(),
+            identity.to_owned(),
+            o.kind.clone(),
+            o.engine.clone(),
+        );
         blocking(move || {
             let mut r = crypto::open_decrypted(&e, &id)?;
             if kind == "state" {
@@ -775,13 +792,12 @@ async fn download_plain(
 }
 
 /// Put one service's data back from `key`.
-async fn restore_service(
-    state: &Arc<State>,
-    row: &AppRow,
-    plain: &Path,
-) -> Result<String, String> {
+async fn restore_service(state: &Arc<State>, row: &AppRow, plain: &Path) -> Result<String, String> {
     let spec = &row.spec;
-    let b = spec.backup.as_ref().ok_or("no backup is configured for this service")?;
+    let b = spec
+        .backup
+        .as_ref()
+        .ok_or("no backup is configured for this service")?;
     let dep = live_deploy(state, row)?;
     match b.engine.as_str() {
         "postgres" => {
@@ -977,7 +993,18 @@ pub async fn run_restore(
             if items.iter().any(|i| i.app == name && !i.ok) {
                 continue;
             }
-            match restore_one(state, &s3, &mut tmp, &objects, &req.identity, progress, &name, None).await {
+            match restore_one(
+                state,
+                &s3,
+                &mut tmp,
+                &objects,
+                &req.identity,
+                progress,
+                &name,
+                None,
+            )
+            .await
+            {
                 Ok((key, detail)) => items.push(RestoreItem {
                     app: name,
                     key,
@@ -1029,7 +1056,18 @@ pub async fn run_restore(
             .app
             .clone()
             .ok_or("name the app to restore, or use --all")?;
-        match restore_one(state, &s3, &mut tmp, &objects, &req.identity, progress, &app, req.key.as_deref()).await {
+        match restore_one(
+            state,
+            &s3,
+            &mut tmp,
+            &objects,
+            &req.identity,
+            progress,
+            &app,
+            req.key.as_deref(),
+        )
+        .await
+        {
             Ok((key, detail)) => items.push(RestoreItem {
                 app,
                 key,
@@ -1077,7 +1115,13 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
     std::fs::create_dir_all(data_dir).map_err(|e| format!("{}: {e}", data_dir.display()))?;
     let mut notes = Vec::new();
     let aside = data_dir.join(format!("before-restore-{}", backup_stamp(now_secs())));
-    for name in ["crabploy.db", "crabploy.db-wal", "crabploy.db-shm", "certs", "acme"] {
+    for name in [
+        "crabploy.db",
+        "crabploy.db-wal",
+        "crabploy.db-shm",
+        "certs",
+        "acme",
+    ] {
         let p = data_dir.join(name);
         if p.exists() {
             std::fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
@@ -1103,7 +1147,10 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
         // unpack_in refuses paths that would leave data_dir
         let ok = e.unpack_in(data_dir).map_err(|e| e.to_string())?;
         if !ok {
-            return Err(format!("the archive has an unsafe path: {}", path.display()));
+            return Err(format!(
+                "the archive has an unsafe path: {}",
+                path.display()
+            ));
         }
     }
     let db = data_dir.join("crabploy.db");
@@ -1117,7 +1164,8 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
         let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
     }
     // the database must open and pass its own check
-    let store = Store::open(&db).map_err(|e| format!("the restored database does not open: {e}"))?;
+    let store =
+        Store::open(&db).map_err(|e| format!("the restored database does not open: {e}"))?;
     store
         .integrity_check()
         .map_err(|e| format!("the restored database is damaged: {e}"))?;
@@ -1158,40 +1206,45 @@ pub async fn restore_fresh(r: FreshRestore) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     let all = s3.list("").await?;
     let keys: Vec<String> = all.iter().map(|(k, _)| k.clone()).collect();
-    let (prefix, key) = match (&r.key, &r.prefix) {
-        (Some(k), _) => (String::new(), k.clone()),
-        (None, Some(p)) => {
-            let p = if p.is_empty() || p.ends_with('/') { p.clone() } else { format!("{p}/") };
-            let best = all
-                .iter()
-                .filter_map(|(k, size)| parse_backup_key(&p, k, *size))
-                .filter(|o| o.kind == "state")
-                .max_by_key(|o| (o.at, o.key.clone()))
-                .ok_or_else(|| format!("no state backup under the prefix {p:?}"))?;
-            (p, best.key)
-        }
-        (None, None) => {
-            let prefixes = state_prefixes(&keys);
-            match prefixes.as_slice() {
-                [] => return Err("the bucket has no crabploy state backup".into()),
-                [p] => {
-                    let best = all
-                        .iter()
-                        .filter_map(|(k, size)| parse_backup_key(p, k, *size))
-                        .filter(|o| o.kind == "state")
-                        .max_by_key(|o| (o.at, o.key.clone()))
-                        .ok_or("no state backup found")?;
-                    (p.clone(), best.key)
-                }
-                many => {
-                    return Err(format!(
+    let (prefix, key) =
+        match (&r.key, &r.prefix) {
+            (Some(k), _) => (String::new(), k.clone()),
+            (None, Some(p)) => {
+                let p = if p.is_empty() || p.ends_with('/') {
+                    p.clone()
+                } else {
+                    format!("{p}/")
+                };
+                let best = all
+                    .iter()
+                    .filter_map(|(k, size)| parse_backup_key(&p, k, *size))
+                    .filter(|o| o.kind == "state")
+                    .max_by_key(|o| (o.at, o.key.clone()))
+                    .ok_or_else(|| format!("no state backup under the prefix {p:?}"))?;
+                (p, best.key)
+            }
+            (None, None) => {
+                let prefixes = state_prefixes(&keys);
+                match prefixes.as_slice() {
+                    [] => return Err("the bucket has no crabploy state backup".into()),
+                    [p] => {
+                        let best = all
+                            .iter()
+                            .filter_map(|(k, size)| parse_backup_key(p, k, *size))
+                            .filter(|o| o.kind == "state")
+                            .max_by_key(|o| (o.at, o.key.clone()))
+                            .ok_or("no state backup found")?;
+                        (p.clone(), best.key)
+                    }
+                    many => {
+                        return Err(format!(
                         "the bucket holds backups from several servers; pick one with --prefix: {}",
                         many.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>().join(", ")
                     ))
+                    }
                 }
             }
-        }
-    };
+        };
     let _ = prefix;
     notes.push(format!("using {key}"));
     std::fs::create_dir_all(&r.data_dir).map_err(|e| e.to_string())?;
@@ -1274,19 +1327,34 @@ mod tests {
         let notes = unpack_state(&plain, &target).unwrap();
         assert!(notes.iter().any(|n| n.contains("moved to")), "{notes:?}");
         let restored = Store::open(&target.join("crabploy.db")).unwrap();
-        assert_eq!(restored.meta_get("marker").unwrap().as_deref(), Some("kept"));
-        assert_eq!(std::fs::read_to_string(target.join("certs/a.example.com.pem")).unwrap(), "CERT");
+        assert_eq!(
+            restored.meta_get("marker").unwrap().as_deref(),
+            Some("kept")
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("certs/a.example.com.pem")).unwrap(),
+            "CERT"
+        );
         // the archive's server.toml is kept for reference and never replaces the live one
-        assert!(std::fs::read_to_string(target.join("restored-server.toml")).unwrap().contains("old.example.com"));
+        assert!(std::fs::read_to_string(target.join("restored-server.toml"))
+            .unwrap()
+            .contains("old.example.com"));
         assert!(!target.join("server.toml").exists());
         let aside: Vec<_> = std::fs::read_dir(&target)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().starts_with("before-restore-"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("before-restore-")
+            })
             .collect();
         assert_eq!(aside.len(), 1);
         let moved = Store::open(&aside[0].path().join("crabploy.db")).unwrap();
-        assert_eq!(moved.meta_get("marker").unwrap().as_deref(), Some("fresh-install"));
+        assert_eq!(
+            moved.meta_get("marker").unwrap().as_deref(),
+            Some("fresh-install")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1310,7 +1378,10 @@ mod tests {
         std::fs::write(&plain, bytes).unwrap();
         let target = dir.join("data");
         let err = unpack_state(&plain, &target).unwrap_err();
-        assert!(err.contains("unsafe path") || err.contains("database"), "{err}");
+        assert!(
+            err.contains("unsafe path") || err.contains("database"),
+            "{err}"
+        );
         assert!(!dir.join("escape").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1329,7 +1400,10 @@ mod tests {
         ]
         .into();
         let t = pg_target(&spec, &env);
-        assert_eq!((t.host.as_str(), t.user.as_str(), t.db.as_str()), ("db", "app", "shop"));
+        assert_eq!(
+            (t.host.as_str(), t.user.as_str(), t.db.as_str()),
+            ("db", "app", "shop")
+        );
         assert!(pg_check(&t).is_ok());
         // explicit settings win; with nothing at all the user is postgres and the db its name
         let mut s2 = spec.clone();
@@ -1337,7 +1411,12 @@ mod tests {
         assert_eq!(pg_target(&s2, &env).db, "other");
         let t = pg_target(&spec, &BTreeMap::new());
         assert_eq!((t.user.as_str(), t.db.as_str()), ("postgres", "postgres"));
-        let bad = PgTarget { host: "db".into(), user: "a".into(), db: "x'; drop".into(), password: String::new() };
+        let bad = PgTarget {
+            host: "db".into(),
+            user: "a".into(),
+            db: "x'; drop".into(),
+            password: String::new(),
+        };
         assert!(pg_check(&bad).is_err());
     }
 
@@ -1349,7 +1428,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(volume_for(&spec, None).unwrap(), "crabploy_files_uploads");
-        assert_eq!(volume_for(&spec, Some("cache")).unwrap(), "crabploy_files_cache");
+        assert_eq!(
+            volume_for(&spec, Some("cache")).unwrap(),
+            "crabploy_files_cache"
+        );
         assert!(volume_for(&spec, Some("nope")).is_err());
         let none: AppSpec = serde_json::from_str(r#"{"name":"f","image":"x"}"#).unwrap();
         assert!(volume_for(&none, None).is_err());

@@ -87,25 +87,23 @@ pub fn encrypt_file(src: &Path, dest: &Path, to: &[String]) -> Result<(), String
 
 /// Open an encrypted file for reading its plaintext. An unauthentic or truncated file shows up
 /// as a read error before the stream ends.
-pub fn open_decrypted(
-    src: &Path,
-    identity_text: &str,
-) -> Result<Box<dyn Read + Send>, String> {
+pub fn open_decrypted(src: &Path, identity_text: &str) -> Result<Box<dyn Read + Send>, String> {
     let id = parse_identity(identity_text)?;
     let f = File::open(src).map_err(|e| format!("{}: {e}", src.display()))?;
     let dec = age::Decryptor::new(BufReader::new(f))
         .map_err(|e| format!("this is not an age file: {e}"))?;
     let reader = dec
         .decrypt(std::iter::once(&id as &dyn age::Identity))
-        .map_err(|e| format!("cannot decrypt: {e} (is this the identity the backup was made for?)"))?;
+        .map_err(|e| {
+            format!("cannot decrypt: {e} (is this the identity the backup was made for?)")
+        })?;
     Ok(Box::new(reader))
 }
 
 pub fn decrypt_file(src: &Path, dest: &Path, identity_text: &str) -> Result<u64, String> {
     let mut r = open_decrypted(src, identity_text)?;
-    let mut out = BufWriter::new(
-        File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?,
-    );
+    let mut out =
+        BufWriter::new(File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -121,7 +119,10 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("crabploy-crypto-{tag}-{}", crate::util::random_hex(6)));
+        let p = std::env::temp_dir().join(format!(
+            "crabploy-crypto-{tag}-{}",
+            crate::util::random_hex(6)
+        ));
         std::fs::create_dir_all(&p).unwrap();
         p
     }
@@ -138,9 +139,15 @@ mod tests {
         encrypt_file(&plain, &enc, &[public]).unwrap();
         let ciphertext = std::fs::read(&enc).unwrap();
         assert!(ciphertext.starts_with(b"age-encryption.org/v1"));
-        assert!(!ciphertext.windows(16).any(|w| w == &data[..16]), "plaintext leaked");
+        assert!(
+            !ciphertext.windows(16).any(|w| w == &data[..16]),
+            "plaintext leaked"
+        );
         let out = dir.join("out");
-        assert_eq!(decrypt_file(&enc, &out, &id_text).unwrap(), data.len() as u64);
+        assert_eq!(
+            decrypt_file(&enc, &out, &id_text).unwrap(),
+            data.len() as u64
+        );
         assert_eq!(std::fs::read(&out).unwrap(), data);
         assert!(decrypt_file(&enc, &dir.join("x"), &other_text).is_err());
         // a flipped byte in the middle is caught by the authentication
