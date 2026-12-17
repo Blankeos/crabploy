@@ -8,6 +8,7 @@
 # Flags: --server URL  --token KEY  --name CONTEXT  --version vX.Y.Z  --prefix DIR  --yes
 #        uninstall  --purge
 # Environment: CRABPLOY_BASE_URL (where releases live; default GitHub releases of Blankeos/crabploy)
+#              CRABPLOY_DOWNLOAD_TOKEN (a GitHub token, only while the repository is private)
 
 # Everything lives in main() and runs on the last line, so a download cut short in the middle
 # of a `curl | sh` can never run half a script.
@@ -30,7 +31,7 @@ main() {
       --yes|-y) shift ;;
       --purge) purge=1; shift ;;
       uninstall) action="uninstall"; shift ;;
-      -h|--help) sed -n '2,12p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+      -h|--help) sed -n '2,13p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
       *) fail "unknown option: $1" "Run with --help." ;;
     esac
   done
@@ -76,8 +77,8 @@ main() {
   trap 'rm -rf "$tmp"' EXIT INT TERM
   asset="crabploy-$os-$arch"
   say "Downloading $asset ..."
-  curl -fsSL "$base/$asset" -o "$tmp/$asset" || fail "could not download $base/$asset" "Check your connection. If the repository is private, releases are not public yet."
-  curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt" || fail "could not download $base/checksums.txt"
+  fetch "$asset" "$tmp/$asset" || fail "could not download $asset (from $base)" "Check the version and your connection. If the repository is private, set CRABPLOY_DOWNLOAD_TOKEN to a GitHub token that can read it (see docs/guides/install.md)."
+  fetch checksums.txt "$tmp/checksums.txt" || fail "could not download checksums.txt (from $base)"
   want="$(grep " $asset\$" "$tmp/checksums.txt" | cut -d' ' -f1 | head -n1)"
   [ -n "$want" ] || fail "no checksum listed for $asset" "The release may be incomplete."
   [ "$(sum "$tmp/$asset")" = "$want" ] || fail "checksum mismatch for $asset: not installing" "Try again; if it keeps happening, do not run this binary."
@@ -105,6 +106,32 @@ main() {
     "$prefix/crabploy" "$@" || fail "installed, but logging in failed" "Check the server URL and key, then run: crabploy login $server --token <key>"
   else
     say ""; say "Next: crabploy login <server-url> --token <key>"
+  fi
+}
+
+# --- downloading release assets ----------------------------------------------------------------
+# This block is identical in install-client.sh and install-server.sh; scripts/test-installers.sh
+# checks that. It uses $repo, $version, $base and $tmp from main.
+#   Public repository, or CRABPLOY_BASE_URL set: plain download from $base.
+#   Private repository: set CRABPLOY_DOWNLOAD_TOKEN to a GitHub token that can read the
+#   repository contents. Assets are then downloaded through the GitHub API (the token is only
+#   ever sent to the API host and is never printed).
+fetch() { # fetch ASSET-NAME DEST-FILE
+  if [ -n "${CRABPLOY_DOWNLOAD_TOKEN:-}" ] && [ -z "${CRABPLOY_BASE_URL:-}" ]; then
+    rel="${CRABPLOY_API_URL:-https://api.github.com}/repos/$repo/releases"
+    if [ -n "$version" ]; then rel="$rel/tags/$version"; else rel="$rel/latest"; fi
+    if [ ! -s "$tmp/release.json" ]; then
+      curl -fsSL -H "Authorization: Bearer $CRABPLOY_DOWNLOAD_TOKEN" -H "Accept: application/vnd.github+json" \
+        "$rel" -o "$tmp/release.json" || return 1
+    fi
+    asset_api="$(tr ',' '\n' < "$tmp/release.json" | awk -v n="$1" '
+      /"url" *: *"[^"]*\/releases\/assets\/[0-9]+"/ { u = $0; sub(/.*"url" *: *"/, "", u); sub(/".*/, "", u) }
+      $0 ~ "\"name\" *: *\"" n "\"" { print u; exit }')"
+    [ -n "$asset_api" ] || return 1
+    curl -fsSL -H "Authorization: Bearer $CRABPLOY_DOWNLOAD_TOKEN" -H "Accept: application/octet-stream" \
+      "$asset_api" -o "$2"
+  else
+    curl -fsSL "$base/$1" -o "$2"
   fi
 }
 

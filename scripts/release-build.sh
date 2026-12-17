@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 mkdir -p dist
 rm -f dist/crabploy* dist/checksums.txt dist/install-*.sh
 # stamped into `--version` (see crates/*/build.rs)
-CRABPLOY_GIT_SHA="$(git rev-parse --short=12 HEAD 2>/dev/null || true)"
+CRABPLOY_GIT_SHA="${CRABPLOY_GIT_SHA:-$(git rev-parse --short=12 HEAD 2>/dev/null || true)}"
 export CRABPLOY_GIT_SHA
 
 arch="$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)"
