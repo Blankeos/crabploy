@@ -2,6 +2,13 @@
 # Run the workspace tests inside a Linux container that shares the Docker host's network and
 # socket, so the deploy tests see container IPs the way they do on a real VPS.
 #   scripts/test-in-linux.sh [cargo test args...]      e.g.  -p crabployd --test engine
+#
+# The Cargo target folder is one Docker volume shared by every worktree, so third-party crates
+# build once. Cargo cannot tell this repository's own crates apart between worktrees (it records
+# their source files relative to the crate, and decides by file times), so a worktree whose files
+# are older than another worktree's last build would reuse that build and test code that is not
+# in the worktree. The volume therefore remembers which worktree built last; when another worktree
+# runs, this repository's own crates are cleaned first and rebuilt from this worktree.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -47,9 +54,19 @@ docker run --rm --network host \
   -v crabploy-cargo-registry:/usr/local/cargo/registry \
   -v "${CRABPLOY_LINUX_TARGET_VOLUME:-crabploy-linux-target}":/target \
   -e CARGO_TARGET_DIR=/target \
+  -e CARGO_INCREMENTAL=0 \
+  -e CRABPLOY_WORKTREE="$PWD" \
   -e CRABPLOY_REQUIRE_DOCKER=1 \
   -e CRABPLOY_TEST_REAL_IMAGES \
   -e CRABPLOY_TEST_TEMPLATES \
   -e CRABPLOY_TEST_TEMPLATES_REQUIRE \
   $TPL_ARGS \
-  crabploy-linux-test sh -c 'cargo build --workspace --bins -q && cargo test "$@"' sh "${@:---workspace}"
+  crabploy-linux-test sh -c '
+    last=/target/.crabploy-worktree
+    if [ "$(cat "$last" 2>/dev/null)" != "$CRABPLOY_WORKTREE" ]; then
+      for manifest in crates/*/Cargo.toml; do
+        cargo clean -q -p "$(sed -n "s/^name *= *\"\(.*\)\"/\1/p" "$manifest" | head -n 1)"
+      done
+    fi
+    printf "%s" "$CRABPLOY_WORKTREE" > "$last"
+    cargo build --workspace --bins -q && cargo test "$@"' sh "${@:---workspace}"

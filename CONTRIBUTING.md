@@ -13,6 +13,8 @@ Run the fast tier on every change and the full tier once before you push a piece
 
 The full tier builds in the shared Docker volume `crabploy-linux-target`. Do not give runs volumes of their own (`CRABPLOY_LINUX_TARGET_VOLUME`) on a machine short of disk: each is several GB.
 
+The volume is shared by every worktree so third-party crates build once, but Cargo cannot tell this repository's own crates apart between worktrees: a worktree whose files are older than another worktree's last build would reuse that build and test code that is not in the worktree. So the volume remembers which worktree built last (`/target/.crabploy-worktree`), and when a different worktree runs, `scripts/test-in-linux.sh` cleans this repository's crates (`cargo clean -p` for each crate in `crates/`) and rebuilds them from that worktree. Switching worktrees costs one rebuild of our own crates; repeated runs in the same worktree stay fast. Linux runs also set `CARGO_INCREMENTAL=0`: incremental files take gigabytes and don't speed up one-off test runs.
+
 **One real-Docker run at a time per Docker host.** Two runs on one Docker engine (two Linux runs, or a Linux run and `cargo test` on the Mac host) start and stop containers next to each other and make each other fail. So:
 
 - run the real-Docker tests only through `just test-full` / `just test-linux`: `scripts/test-in-linux.sh` takes a lock (`/tmp/crabploy-test-docker.lock`) and waits while another run holds it (up to `CRABPLOY_TEST_LOCK_WAIT` minutes, default 60);
