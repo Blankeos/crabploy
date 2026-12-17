@@ -52,6 +52,16 @@ for (const [type, opts, label] of [
       });
     if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("signed in anyway");
   });
+  await check(`${label}: a password sign-in and sign-out work through the proxy on a non-default port`, async () => {
+    await page.goto(BASE + "/");
+    await page.getByLabel("Username").fill("carlo");
+    await page.getByLabel("Password").fill("a long enough password");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Sign out" }).first().click();
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("still signed in after Sign out");
+  });
   await browser.close();
 }
 console.log(failures ? `\n${failures} failed` : "\nall passed");
