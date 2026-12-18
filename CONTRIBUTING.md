@@ -30,10 +30,19 @@ Give each worktree its own Cargo build folder (the default `target/` inside it).
 ### Where tests live
 
 - `crates/*/src/**` `#[cfg(test)]`: unit tests of one module.
+- `crates/crabploy-appfile/tests/env_spec.rs`: our `.env.schema` reader against varlock's own (see below).
 - `crates/crabploy/tests/golden.rs`: the CLI binary against a stand-in server (output, exit codes, what is sent).
 - `crates/crabploy-proxy/tests/`: the proxy with stand-in backends (swaps, drains, limits, TLS, HTTP/2).
 - `crates/crabployd/tests/`: the daemon. Files without Docker use the API in-process; the others run real containers, and the `*_e2e.rs` stories run the real binaries end to end.
 - `crates/crabployd/tests/common/mod.rs` and `crates/crabploy-proxy/tests/common/mod.rs`: shared fixtures.
+
+### Our `.env.schema` reader against varlock's
+
+Crabploy reads varlock's `.env.schema` in Rust (names, `@internal`, which names are required, which have a plain value), because the CLI must not need Node. To catch drift from varlock, varlock's own loader decides the same things for each fixture in `crates/crabploy-appfile/tests/env-spec/<case>/.env.schema` and writes them to `crates/crabploy-appfile/tests/env-spec/varlock.json`. `env_spec.rs` compares our reader with that file, so the fast tier needs no Node.
+
+- `just env-spec-check` (needs Node): installs the pinned varlock (`scripts/env-spec-check/package.json` and its lockfile), lets it rewrite `varlock.json`, then runs the comparison. CI does the same and fails when the committed file differs from what varlock says.
+- **New case:** add a folder with a `.env.schema` (varlock must accept the file: the script refuses one varlock reports errors for), run `just env-spec-check`, commit both.
+- **Newer varlock:** `npm install --prefix scripts/env-spec-check --save-exact varlock@<version>`, run `just env-spec-check`, read the `varlock.json` diff, fix our reader if the comparison fails, and commit the package files with the JSON. The script uses varlock's internal loader (`internal.loadEnvGraph`), which is not a public API: if a new version moves it, fix `scripts/env-spec-check/varlock-oracle.mjs`.
 
 ### Rules
 

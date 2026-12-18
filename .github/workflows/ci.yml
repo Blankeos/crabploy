@@ -32,6 +32,14 @@ jobs:
             exit 1
           }
       - run: scripts/test-fast.sh --locked
+      - name: The .env.schema reader agrees with varlock's own loader
+        run: |
+          npm ci --prefix scripts/env-spec-check --no-audit --no-fund
+          node scripts/env-spec-check/varlock-oracle.mjs crates/crabploy-appfile/tests/env-spec crates/crabploy-appfile/tests/env-spec/varlock.json
+          git diff --exit-code crates/crabploy-appfile/tests/env-spec/varlock.json || {
+            echo "::error file=crates/crabploy-appfile/tests/env-spec/varlock.json::varlock decides differently from the committed file. Run 'just env-spec-check' and commit the result."
+            exit 1
+          }
       - run: scripts/check-deps.sh
 
   ui:

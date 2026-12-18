@@ -58,6 +58,14 @@ cli-docs:
     cargo run -q -p crabploy --example gen_cli_docs > docs-site/docs/cli.mdx.tmp
     mv docs-site/docs/cli.mdx.tmp docs-site/docs/cli.mdx
 
+# Check our .env.schema reader against varlock's own loader (needs Node). varlock (the version pinned in
+# scripts/env-spec-check/package.json) rewrites crates/crabploy-appfile/tests/env-spec/varlock.json, then the
+# Rust test compares. Commit the JSON when it changes. CI runs this too.
+env-spec-check:
+    npm ci --prefix scripts/env-spec-check --no-audit --no-fund --silent
+    node scripts/env-spec-check/varlock-oracle.mjs crates/crabploy-appfile/tests/env-spec crates/crabploy-appfile/tests/env-spec/varlock.json
+    cargo test -q -p crabploy-appfile --test env_spec
+
 # Build the docs site into a folder, safely (cross-worktree lock + a check that the output is one consistent build).
 # Use this instead of calling gittydocs directly: gittydocs builds in ONE shared cache folder, so parallel builds mix their output.
 docs-build out:

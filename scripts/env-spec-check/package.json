@@ -1,0 +1,9 @@
+{
+  "name": "crabploy-env-spec-check",
+  "private": true,
+  "description": "Runs varlock's own loader on the .env.schema fixtures and writes what it decides, so the Rust reader can be checked against it (just env-spec-check).",
+  "type": "module",
+  "dependencies": {
+    "varlock": "1.26.0"
+  }
+}

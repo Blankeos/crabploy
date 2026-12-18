@@ -1,0 +1,285 @@
+{
+  "varlock": "1.26.0",
+  "fixtures": {
+    "crlf": {
+      "names": [
+        "CRLF_REQUIRED",
+        "CRLF_OTHER"
+      ],
+      "keys": [
+        "CRLF_REQUIRED",
+        "CRLF_OTHER"
+      ],
+      "required": [
+        "CRLF_REQUIRED"
+      ]
+    },
+    "default-required-false": {
+      "names": [
+        "STRIPE_KEY",
+        "SENTRY_DSN",
+        "MAILER_KEY",
+        "FEATURE"
+      ],
+      "keys": [
+        "STRIPE_KEY",
+        "SENTRY_DSN",
+        "MAILER_KEY",
+        "FEATURE"
+      ],
+      "required": [
+        "STRIPE_KEY",
+        "MAILER_KEY",
+        "FEATURE"
+      ]
+    },
+    "default-required-infer": {
+      "names": [
+        "API_KEY",
+        "PORT",
+        "SENTRY_DSN",
+        "STRIPE_KEY",
+        "FROM_EXEC"
+      ],
+      "keys": [
+        "API_KEY",
+        "PORT",
+        "SENTRY_DSN",
+        "STRIPE_KEY",
+        "FROM_EXEC"
+      ],
+      "required": [
+        "API_KEY",
+        "STRIPE_KEY"
+      ]
+    },
+    "dividers": {
+      "names": [
+        "DIVIDER_AFTER_HEADER",
+        "NO_SPACE_DIVIDER_BEFORE",
+        "TITLED",
+        "PLAIN"
+      ],
+      "keys": [
+        "DIVIDER_AFTER_HEADER",
+        "NO_SPACE_DIVIDER_BEFORE",
+        "TITLED",
+        "PLAIN"
+      ],
+      "required": [
+        "DIVIDER_AFTER_HEADER",
+        "NO_SPACE_DIVIDER_BEFORE",
+        "TITLED"
+      ]
+    },
+    "header-blocks": {
+      "names": [
+        "FIRST",
+        "SECOND"
+      ],
+      "keys": [
+        "FIRST",
+        "SECOND"
+      ],
+      "required": [
+        "SECOND"
+      ]
+    },
+    "internal": {
+      "names": [
+        "DATABASE_URL",
+        "OP_TOKEN",
+        "APP_ENV",
+        "SHOWN",
+        "SECOND_LINE_INTERNAL"
+      ],
+      "keys": [
+        "DATABASE_URL",
+        "SHOWN"
+      ],
+      "required": [
+        "DATABASE_URL"
+      ]
+    },
+    "multiline": {
+      "names": [
+        "APP_ENV",
+        "CERT",
+        "TRIPLE",
+        "FENCED",
+        "AFTER"
+      ],
+      "keys": [
+        "APP_ENV",
+        "CERT",
+        "TRIPLE",
+        "FENCED",
+        "AFTER"
+      ],
+      "required": [
+        "AFTER"
+      ]
+    },
+    "names": {
+      "names": [
+        "DATABASE_URL",
+        "APP_ENV",
+        "SECRET_KEY",
+        "_UNDERSCORE_FIRST",
+        "lower_case_name"
+      ],
+      "keys": [
+        "DATABASE_URL",
+        "APP_ENV",
+        "SECRET_KEY",
+        "_UNDERSCORE_FIRST",
+        "lower_case_name"
+      ],
+      "required": [
+        "DATABASE_URL"
+      ]
+    },
+    "quoted-values": {
+      "names": [
+        "WITH_EQUALS",
+        "WITH_HASH",
+        "WITH_SPACE_HASH",
+        "DECORATOR_IN_QUOTES",
+        "SINGLE",
+        "BACKTICK",
+        "EMPTY_DOUBLE",
+        "EMPTY_SINGLE",
+        "FORCED_EMPTY",
+        "QUOTED_PARENS",
+        "REF_VALUE",
+        "PORT"
+      ],
+      "keys": [
+        "WITH_EQUALS",
+        "WITH_HASH",
+        "WITH_SPACE_HASH",
+        "DECORATOR_IN_QUOTES",
+        "SINGLE",
+        "BACKTICK",
+        "EMPTY_DOUBLE",
+        "EMPTY_SINGLE",
+        "FORCED_EMPTY",
+        "QUOTED_PARENS",
+        "REF_VALUE",
+        "PORT"
+      ],
+      "required": [
+        "FORCED_EMPTY",
+        "REF_VALUE"
+      ]
+    },
+    "references": {
+      "names": [
+        "PORT",
+        "BARE",
+        "BRACED",
+        "MIXED",
+        "DQ_REF",
+        "DQ_MIXED",
+        "SQ_REF",
+        "BT_REF",
+        "CMD",
+        "DQ_ESCAPED",
+        "DOLLAR_ONLY",
+        "PRICE",
+        "UNQ_HASH",
+        "FN_SPACED",
+        "DQ_FN",
+        "INLINE_DEC",
+        "INLINE_DEC_NOSPACE"
+      ],
+      "keys": [
+        "PORT",
+        "BARE",
+        "BRACED",
+        "MIXED",
+        "DQ_REF",
+        "DQ_MIXED",
+        "SQ_REF",
+        "BT_REF",
+        "CMD",
+        "DQ_ESCAPED",
+        "DOLLAR_ONLY",
+        "PRICE",
+        "UNQ_HASH",
+        "FN_SPACED",
+        "DQ_FN",
+        "INLINE_DEC",
+        "INLINE_DEC_NOSPACE"
+      ],
+      "required": [
+        "BARE",
+        "BRACED",
+        "MIXED",
+        "DQ_REF",
+        "DQ_MIXED",
+        "BT_REF",
+        "CMD",
+        "FN_SPACED"
+      ]
+    },
+    "required-by-default": {
+      "names": [
+        "APP_ENV",
+        "STRIPE_KEY",
+        "DATABASE_URL",
+        "PORT",
+        "EMPTY_QUOTES",
+        "SENTRY_DSN",
+        "FEATURE_FLAG",
+        "ONLY_IN_PROD",
+        "OPTIONAL_IN_DEV",
+        "OP_TOKEN",
+        "NOT_REQUIRED",
+        "MAILER_KEY"
+      ],
+      "keys": [
+        "APP_ENV",
+        "STRIPE_KEY",
+        "DATABASE_URL",
+        "PORT",
+        "EMPTY_QUOTES",
+        "SENTRY_DSN",
+        "FEATURE_FLAG",
+        "ONLY_IN_PROD",
+        "OPTIONAL_IN_DEV",
+        "NOT_REQUIRED",
+        "MAILER_KEY"
+      ],
+      "required": [
+        "STRIPE_KEY",
+        "DATABASE_URL",
+        "EMPTY_QUOTES",
+        "MAILER_KEY"
+      ]
+    },
+    "whitespace": {
+      "names": [
+        "APP_ENV",
+        "TAB_INDENTED",
+        "SPACE_INDENTED",
+        "TRAILING_SPACES",
+        "NO_SPACE_AFTER_HASH",
+        "MANY_SPACES"
+      ],
+      "keys": [
+        "APP_ENV",
+        "TAB_INDENTED",
+        "SPACE_INDENTED",
+        "TRAILING_SPACES",
+        "NO_SPACE_AFTER_HASH",
+        "MANY_SPACES"
+      ],
+      "required": [
+        "TAB_INDENTED",
+        "SPACE_INDENTED",
+        "TRAILING_SPACES"
+      ]
+    }
+  }
+}

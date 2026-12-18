@@ -8,8 +8,16 @@ Source: varlock docs via Context7 (`varlock.dev/guides/schema`, `varlock.dev/env
 - Comments start with `#`. A comment line that **starts with `@`** carries decorators (`# @required @sensitive`). They attach to the item right below them. A blank line or a divider (`# ---`) detaches a comment block.
 - A commented-out item (`# KEY=value`) is a regular comment, **not** an item.
 - The header (before the first item) may hold root decorators such as `@currentEnv`, ended by a blank line or `# ---`.
-- **What this means for us (spec Choice 2, option B):** reading the names from `.env.schema` is a line scan: skip blank and `#` lines, and for every other line take the text before the first `=` (allowing an optional `export ` prefix) if it looks like `[A-Za-z_][A-Za-z0-9_]*`. Values always come from the process environment that `varlock run` fills. We do **not** parse decorators.
-- Not verified: multi-line values (an unclosed quote continuing onto the next line). A scan could mistake a continuation line for an item. Mitigation: only accept lines that match the name pattern followed by `=`.
+- **What this means for us:** Crabploy reads the file in Rust (`read_schema` in `crates/crabploy-appfile/src/appfile.rs`): the names, the `@internal` ones, which are required (`@defaultRequired`, `@required`, `@optional`) and which have a plain value. Values for the app still come from the environment that `varlock run` fills.
+
+## Our `.env.schema` reader against varlock's own (checked 2026-12-18, varlock 1.26.0)
+Source: varlock's own loader (npm `varlock`, `internal.loadEnvGraph`, item `isInternal` / `isRequired` / `isRequiredDynamic`), run on the fixtures in `crates/crabploy-appfile/tests/env-spec/` by `just env-spec-check`. The official parser alone (`@env-spec/parser`) only gives the file's structure; required and internal are varlock's rules, so the check runs varlock itself.
+- 12 fixtures: names, `export`, `@internal`, required by default / `@defaultRequired=false` / `infer`, `@optional`, `@required=false`, conditional `forEnv(...)`, comments after a value, quoted values with `=` and `#`, `${NAME}` / `$(cmd)` expansions, multi-line values, dividers, odd whitespace, CRLF line endings. No template in this repository ships a `.env.schema`.
+- Three differences were found and fixed in our reader:
+  - **Multi-line values** (`"`, `"""`, ```): the lines inside were read as items of their own.
+  - **A quoted value that looks like a call** (`"looks(like)"`) is plain text to varlock; we treated it as a function and could report the name as missing.
+  - **Expansions** (`$NAME`, `${NAME}`, `$(cmd)` unquoted, in `"..."` or in backticks; not in `'...'` or escaped with `\`) are filled in by varlock, so the server sees no plain value; we treated them as plain.
+- Found while checking, and not a difference that matters: varlock refuses an item with both `@required` and `@optional`, and decorators in a comment block that is attached to nothing (a blank line or a divider between it and the item).
 
 ## Let's Encrypt production rate limits (checked 2026-12-18)
 Source: https://letsencrypt.org/docs/rate-limits/ (page says "Last updated: August 5, 2026").

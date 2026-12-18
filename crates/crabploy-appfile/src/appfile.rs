@@ -1308,101 +1308,42 @@ pub fn parse_dotenv(text: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// The names in a dotenv-style schema file (varlock's `.env.schema`, see docs/spec/verified.md):
-/// skip blank and `#` lines; take the text before the first `=` if it looks like a name.
-pub fn names_from_schema(text: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line
-            .strip_prefix("export ")
-            .map(str::trim_start)
-            .unwrap_or(line);
-        let Some((name, _)) = line.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        let valid = !name.is_empty()
-            && name
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if valid && !names.contains(&name.to_string()) {
-            names.push(name.to_owned());
-        }
-    }
-    names
+/// What a `.env.schema` item's value gives the server: nothing, a plain value, or one that only
+/// `varlock run` can produce on the deploying machine (a function such as `exec(...)` or `op(...)`,
+/// or a `$NAME` / `${NAME}` / `$(cmd)` expansion).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SchemaValue {
+    Empty,
+    Plain,
+    Resolved,
 }
 
-/// The keys a varlock `.env.schema` defines, in order, without the `@internal` ones (varlock
-/// keeps those to itself: they are only used to fetch other values). Decorator comments are the
-/// `# @...` lines directly above an item (a blank line or a `# ---` divider ends them) or a
-/// comment after the value.
-pub fn schema_keys(text: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut decorators = String::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with("# ---") || line == "#---" {
-            decorators.clear();
-            continue;
-        }
-        if let Some(c) = line.strip_prefix('#') {
-            if c.trim_start().starts_with('@') {
-                decorators.push_str(c);
-                decorators.push(' ');
-            }
-            continue;
-        }
-        let names = names_from_schema(line);
-        if let Some(name) = names.into_iter().next() {
-            let inline = line.split_once(" #").map(|(_, c)| c).unwrap_or("");
-            let internal = (decorators.contains("@internal")
-                && !decorators.contains("@internal=false"))
-                || (inline.contains("@internal") && !inline.contains("@internal=false"));
-            if !internal && !keys.contains(&name) {
-                keys.push(name);
-            }
-        }
-        decorators.clear();
-    }
-    keys
+struct SchemaItem {
+    name: String,
+    /// The `# @...` comment lines directly above the item plus the comment after its value.
+    decorators: String,
+    value: SchemaValue,
 }
 
-/// The keys a varlock `.env.schema` marks as required that it gives no value the server could
-/// see: an empty value or a varlock function such as `op(...)` (which only `varlock run` resolves).
-/// A key with a plain default (`PORT=3000`) has a value. Required follows varlock: the header's
-/// `@defaultRequired` (`true` when absent, `false`, or `infer`: required when the schema gives a
-/// value), then the item's own `@required` / `@optional`. A conditional one
-/// (`@required=forEnv(prod)`) cannot be decided here and is left out, as are `@internal` keys.
-pub fn schema_required(text: &str) -> Vec<String> {
-    #[derive(Clone, Copy)]
-    enum Req {
-        Yes,
-        No,
-        Infer,
-    }
-    let mut default = Req::Yes;
-    let mut seen_item = false;
+/// A `.env.schema` read the way varlock reads it (checked against varlock's own loader:
+/// crates/crabploy-appfile/tests/env_spec.rs): decorator comments attach to the item right below
+/// them (a blank line or a `# ---` / `# ===` divider ends them), the ones before the first item are
+/// the header, a `"`, `"""` or ``` value may run over several lines, and lines that are not
+/// `NAME=...` are skipped. Returns (header decorators, items in file order).
+fn read_schema(text: &str) -> (String, Vec<SchemaItem>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut header = String::new();
     let mut block = String::new();
-    let mut out = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim();
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim();
+        i += 1;
         let divider = line.starts_with('#')
             && matches!(line[1..].trim_start().get(..3), Some("---") | Some("==="));
         if line.is_empty() || divider {
-            if !seen_item {
-                if let Some(v) = decorator(&block, "defaultRequired") {
-                    default = match v.as_deref() {
-                        Some("false") => Req::No,
-                        Some("infer") => Req::Infer,
-                        _ => Req::Yes,
-                    };
-                }
+            if items.is_empty() {
+                header.push_str(&block);
             }
             block.clear();
             continue;
@@ -1414,25 +1355,186 @@ pub fn schema_required(text: &str) -> Vec<String> {
             }
             continue;
         }
-        let Some(name) = names_from_schema(line).into_iter().next() else {
+        let line = line
+            .strip_prefix("export ")
+            .map(str::trim_start)
+            .unwrap_or(line);
+        let Some((name, rest)) = line.split_once('=') else {
             block.clear();
             continue;
         };
-        seen_item = true;
-        let rest = line.split_once('=').map(|(_, r)| r).unwrap_or("");
-        let (value, inline) = match rest.find(" #") {
-            Some(i) => (&rest[..i], &rest[i + 2..]),
-            None => (rest, ""),
-        };
-        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
-        let mut decs = std::mem::take(&mut block);
-        decs.push_str(inline);
-        if decorator(&decs, "internal").is_some_and(|v| v.as_deref() != Some("false")) {
+        let name = name.trim();
+        let valid = name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            block.clear();
             continue;
         }
-        // the item's own word, the last one written wins
-        let own = last_decorator(&decs, &["required", "optional"]);
-        let required = match own {
+        let (value, inline) = read_schema_value(rest.trim_start(), &lines, &mut i);
+        let mut decorators = std::mem::take(&mut block);
+        decorators.push_str(&inline);
+        items.push(SchemaItem {
+            name: name.to_owned(),
+            decorators,
+            value,
+        });
+    }
+    (header, items)
+}
+
+/// An item's value (the text after `=`), reading on into the next lines for a multi-line one.
+/// Returns what the value gives and the comment after it.
+fn read_schema_value(rest: &str, lines: &[&str], i: &mut usize) -> (SchemaValue, String) {
+    let comment = |tail: &str| tail.trim_start().strip_prefix('#').unwrap_or("").to_owned();
+    let kind = |content: &str, expands: bool| {
+        if content.is_empty() {
+            SchemaValue::Empty
+        } else if expands && has_expansion(content) {
+            SchemaValue::Resolved
+        } else {
+            SchemaValue::Plain
+        }
+    };
+    for triple in ["\"\"\"", "```"] {
+        if let Some(after) = rest.strip_prefix(triple) {
+            if let Some(end) = after.find(triple) {
+                return (kind(&after[..end], true), comment(&after[end + 3..]));
+            }
+            let mut content = after.to_owned();
+            while *i < lines.len() {
+                let l = lines[*i];
+                *i += 1;
+                if let Some(end) = l.find(triple) {
+                    content.push_str(&l[..end]);
+                    return (kind(&content, true), comment(&l[end + 3..]));
+                }
+                content.push_str(l);
+            }
+            return (kind(&content, true), String::new());
+        }
+    }
+    if let Some(q) = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))
+    {
+        let expands = q != '\'';
+        let after = &rest[1..];
+        if let Some(end) = closing_quote(after, q) {
+            return (kind(&after[..end], expands), comment(&after[end + 1..]));
+        }
+        if q == '"' {
+            let mut content = after.to_owned();
+            while *i < lines.len() {
+                let l = lines[*i];
+                *i += 1;
+                if let Some(end) = closing_quote(l, q) {
+                    content.push_str(&l[..end]);
+                    return (kind(&content, true), comment(&l[end + 1..]));
+                }
+                content.push_str(l);
+            }
+            return (kind(&content, true), String::new());
+        }
+        return (kind(after, expands), String::new());
+    }
+    let (value, inline) = match rest.strip_prefix('#') {
+        Some(c) => ("", c.to_owned()), // `NAME= # @optional`: no value, only a comment
+        None => match rest.find(" #") {
+            Some(at) => (rest[..at].trim(), rest[at + 2..].to_owned()),
+            None => (rest.trim(), String::new()),
+        },
+    };
+    let is_function = value.ends_with(')')
+        && value.split_once('(').is_some_and(|(f, _)| {
+            f.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    if is_function {
+        return (SchemaValue::Resolved, inline);
+    }
+    (kind(value, true), inline)
+}
+
+/// Where the unescaped closing `q` is in `s`.
+fn closing_quote(s: &str, q: char) -> Option<usize> {
+    let mut escaped = false;
+    for (at, c) in s.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            c if c == q => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `$NAME`, `${...}` or `$(...)` not escaped with a backslash: varlock fills it in.
+fn has_expansion(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut k = 0;
+    while k < b.len() {
+        match b[k] {
+            b'\\' => k += 1,
+            b'$' if b.get(k + 1).is_some_and(|&c| {
+                c == b'{' || c == b'(' || c == b'_' || c.is_ascii_alphabetic()
+            }) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    false
+}
+
+fn is_internal(item: &SchemaItem) -> bool {
+    decorator(&item.decorators, "internal").is_some_and(|v| v.as_deref() != Some("false"))
+}
+
+/// The names in a dotenv-style schema file (varlock's `.env.schema`), in order, once each.
+pub fn names_from_schema(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for item in read_schema(text).1 {
+        if !names.contains(&item.name) {
+            names.push(item.name);
+        }
+    }
+    names
+}
+
+/// The keys a varlock `.env.schema` defines, in order, without the `@internal` ones (varlock
+/// keeps those to itself: they are only used to fetch other values).
+pub fn schema_keys(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for item in read_schema(text).1 {
+        if !is_internal(&item) && !keys.contains(&item.name) {
+            keys.push(item.name);
+        }
+    }
+    keys
+}
+
+/// The keys a varlock `.env.schema` marks as required that it gives no value the server could
+/// see: an empty value, or one only `varlock run` produces (a function such as `op(...)`, or a
+/// `${NAME}` expansion). A key with a plain default (`PORT=3000`) has a value. Required follows
+/// varlock: the header's `@defaultRequired` (`true` when absent, `false`, or `infer`: required
+/// when the schema gives a value), then the item's own `@required` / `@optional`. A conditional
+/// one (`@required=forEnv(prod)`) cannot be decided here and is left out, as are `@internal` keys.
+pub fn schema_required(text: &str) -> Vec<String> {
+    let (header, items) = read_schema(text);
+    let default = decorator(&header, "defaultRequired").flatten();
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        if is_internal(&item) {
+            continue;
+        }
+        let required = match last_decorator(&item.decorators, &["required", "optional"]) {
             Some((word, v)) => {
                 let yes = match v.as_deref() {
                     None | Some("true") => true,
@@ -1441,18 +1543,14 @@ pub fn schema_required(text: &str) -> Vec<String> {
                 };
                 (word == "required") == yes
             }
-            None => match default {
-                Req::Yes => true,
-                Req::No => false,
-                Req::Infer => !value.is_empty(),
+            None => match default.as_deref() {
+                Some("false") => false,
+                Some("infer") => item.value != SchemaValue::Empty,
+                _ => true,
             },
         };
-        let is_function = value.ends_with(')')
-            && value.split_once('(').is_some_and(|(f, _)| {
-                !f.is_empty() && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            });
-        if required && (value.is_empty() || is_function) && !out.contains(&name) {
-            out.push(name);
+        if required && item.value != SchemaValue::Plain && !out.contains(&item.name) {
+            out.push(item.name);
         }
     }
     out
@@ -1966,28 +2064,17 @@ DB_PASSWORD = "password:24"
     }
 
     #[test]
-    fn schema_names_are_scanned_like_varlock_files() {
+    fn schema_lines_that_are_not_items_are_skipped() {
+        // varlock refuses such a file; the old `env_names_from` file may still have them
         let schema = "\
-# This is the header
-# @currentEnv=$APP_ENV
-# ---
-
-# @required @sensitive
-DATABASE_URL=
-# a normal comment mentioning @decorators
-APP_ENV=dev
-export SECRET_KEY=abc # trailing comment
-# COMMENTED_OUT=1
 not a name=1
 9STARTS_WITH_DIGIT=1
 DUP=1
 DUP=2
 no_equals_here
+OK=1
 ";
-        assert_eq!(
-            names_from_schema(schema),
-            ["DATABASE_URL", "APP_ENV", "SECRET_KEY", "DUP"]
-        );
+        assert_eq!(names_from_schema(schema), ["DUP", "OK"]);
     }
 
     #[test]
@@ -2086,78 +2173,6 @@ kind = "database"
         );
         assert!(env("cache").is_empty());
         assert!(env("analytics").is_empty(), "kind = database counts too");
-    }
-
-    #[test]
-    fn schema_keys_are_the_allowlist_without_internal_items() {
-        let schema = "\
-# @currentEnv=$APP_ENV @defaultSensitive=false
-# ---
-
-# @required @sensitive
-DATABASE_URL=
-# @internal
-OP_TOKEN=
-APP_ENV=dev # @internal
-# @internal=false
-SHOWN=1
-
-# @internal
-# ---
-AFTER_DIVIDER=1
-";
-        assert_eq!(
-            schema_keys(schema),
-            ["DATABASE_URL", "SHOWN", "AFTER_DIVIDER"]
-        );
-    }
-
-    #[test]
-    fn required_follows_varlock_and_leaves_out_what_the_schema_or_varlock_decides() {
-        // no @defaultRequired: every item is required unless it says otherwise
-        let schema = "\
-# @currentEnv=$APP_ENV
-# ---
-
-# @sensitive
-STRIPE_KEY=
-DATABASE_URL=op(op://prod/db/url)
-PORT=3000
-# @optional
-SENTRY_DSN=
-FEATURE_FLAG= # @optional
-# @required=forEnv(prod)
-ONLY_IN_PROD=
-# @internal
-OP_TOKEN=
-";
-        assert_eq!(
-            schema_required(schema),
-            ["STRIPE_KEY", "DATABASE_URL"],
-            "a plain default (PORT) has a value; optional, conditional and internal items are left out"
-        );
-        // @defaultRequired=false: only what says @required
-        let schema = "\
-# @defaultRequired=false @generateTsTypes(path=env.d.ts)
-
-# @required
-STRIPE_KEY=
-SENTRY_DSN=
-# @optional=false
-MAILER_KEY=
-";
-        assert_eq!(schema_required(schema), ["STRIPE_KEY", "MAILER_KEY"]);
-        // infer: required when the schema gives a value, so only a function value is unset
-        let schema = "\
-# @defaultRequired=infer
-# ---
-API_KEY=op(op://vault/api/key)
-PORT=3000
-SENTRY_DSN=
-# @required
-STRIPE_KEY=''
-";
-        assert_eq!(schema_required(schema), ["API_KEY", "STRIPE_KEY"]);
     }
 
     #[test]
