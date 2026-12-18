@@ -1556,6 +1556,15 @@ pub struct Done {
     pub ok: bool,
 }
 
+/// The answer to saving backup settings: what the server noticed about the bucket.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct BackupConfigSaved {
+    pub ok: bool,
+    /// Things to fix on the bucket side, e.g. a bucket that keeps every old version.
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

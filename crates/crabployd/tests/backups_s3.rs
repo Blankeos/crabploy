@@ -105,9 +105,12 @@ async fn wrong_credentials_and_a_missing_bucket_are_explained() {
     let (_, public) = crabployd::crypto::new_identity();
     let good = srv.config("probe-bucket", vec![public.clone()]);
     S3::new(&good).unwrap().create_bucket().await.unwrap();
-    backup::probe(&good)
+    let notes = backup::probe(&good)
         .await
         .expect("the probe works with good settings");
+    // the versioning question is signed and answered by a real S3 server; a new bucket keeps
+    // no old versions, so there is nothing to warn about
+    assert!(notes.is_empty(), "{notes:?}");
 
     let mut bad = good.clone();
     bad.secret_key = "definitely-wrong-secret".into();

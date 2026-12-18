@@ -44,13 +44,16 @@ pub async fn put_config(
             cfg.secret_key = old.secret_key;
         }
     }
-    if let Err(m) = backup::probe(&cfg).await {
-        accounts::record(&state, Some(who), ip, "backup-config", "", "failed", &m);
-        return error_for(
+    let notes = match backup::probe(&cfg).await {
+        Ok(n) => n,
+        Err(m) => {
+            accounts::record(&state, Some(who), ip, "backup-config", "", "failed", &m);
+            return error_for(
             ErrorBody::new(code::BAD_REQUEST, format!("the storage settings do not work: {m}"))
                 .hint("Check the endpoint, bucket and keys. The key needs permission to list, write and delete objects in the bucket."),
         );
-    }
+        }
+    };
     if let Err(m) = backup::save_config(&state.store, &cfg) {
         return error_for(ErrorBody::new(code::INTERNAL, m));
     }
@@ -64,7 +67,10 @@ pub async fn put_config(
         "ok",
         "",
     );
-    json(StatusCode::OK, &Done { ok: true })
+    json(
+        StatusCode::OK,
+        &crabploy_types::BackupConfigSaved { ok: true, notes },
+    )
 }
 
 enum Outcome {

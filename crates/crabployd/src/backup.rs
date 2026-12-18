@@ -735,7 +735,7 @@ fn retry_sooner(state: &State, cfg: &BackupConfig) {
 }
 
 /// Check that the storage settings work: list, write, read back and delete a probe object.
-pub async fn probe(cfg: &BackupConfig) -> Result<(), String> {
+pub async fn probe(cfg: &BackupConfig) -> Result<Vec<String>, String> {
     let s3 = s3_for(cfg)?;
     let key = format!("{}probe-{}", cfg.norm_prefix(), random_hex(4));
     s3.list(&cfg.norm_prefix()).await?;
@@ -745,8 +745,15 @@ pub async fn probe(cfg: &BackupConfig) -> Result<(), String> {
     if &back[..] != b"crabploy" {
         return Err("the storage returned different bytes than were written".into());
     }
-    Ok(())
+    let mut notes = Vec::new();
+    if let Ok(Some(true)) = s3.keeps_old_versions().await {
+        notes.push(KEEPS_VERSIONS_NOTE.to_owned());
+    }
+    Ok(notes)
 }
+
+/// Said when the bucket keeps every old version (Backblaze B2's default).
+pub const KEEPS_VERSIONS_NOTE: &str = "this bucket keeps every old version, so backups that retention removes are only hidden and still take space. Make the bucket keep only the last version (Backblaze B2: Lifecycle Settings -> \"Keep only the last version\"; S3 or R2: a rule that expires noncurrent versions after a day).";
 
 // ---------------------------------------------------------------------------------------------
 // verify

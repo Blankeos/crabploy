@@ -468,15 +468,21 @@ async fn init(out: &Out, api: &Api, t: &cfg::Target, a: &BackupInitArgs) -> i32 
     if let Err(m) = cfg.validate() {
         return out.fail("usage", m, None);
     }
-    if let Err(e) = api
-        .json::<Done>(Method::PUT, "/v1/backups/config", Some(&cfg))
+    let saved = match api
+        .json::<crabploy_types::BackupConfigSaved>(Method::PUT, "/v1/backups/config", Some(&cfg))
         .await
     {
-        // the key file was only worth making if the settings were accepted
-        if let Some(p) = &made_identity {
-            let _ = std::fs::remove_file(p);
+        Ok(s) => s,
+        Err(e) => {
+            // the key file was only worth making if the settings were accepted
+            if let Some(p) = &made_identity {
+                let _ = std::fs::remove_file(p);
+            }
+            return api_failure(out, e);
         }
-        return api_failure(out, e);
+    };
+    for n in &saved.notes {
+        eprintln!("note: {n}");
     }
     if !out.json {
         println!(
