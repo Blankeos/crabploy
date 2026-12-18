@@ -43,6 +43,8 @@ for rev in "$@"; do
       rm -rf /src && mkdir /src && tar -x -m -C /src && cd /src
       command -v musl-gcc >/dev/null || { apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null; }
       rustup target add "$TRIPLE" >/dev/null 2>&1
+      # C code (SQLite, ring) for the musl target: the native musl-gcc wrapper
+      export "CC_$(echo "$TRIPLE" | tr - _)=musl-gcc"
       cargo build -q --locked --profile dist --target "$TRIPLE" -p crabploy -p crabployd
       cp "/target/$TRIPLE/dist/crabployd" "/target/$TRIPLE/dist/crabploy" /out/'
 done
