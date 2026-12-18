@@ -60,8 +60,8 @@ crabploy status        # the same in more detail
 ```
 
 ```text
-NAME   STATE    SVC  URL                    DEPLOYED  BY     IMAGE
-hello  running  1    hello.example.com      just now  carlo  v1
+NAME   STATE    SVC  URL                    DEPLOYED  BY               IMAGE
+hello  running  1    hello.example.com      just now  you@example.com  v1
 ```
 
 The first line of every deploy says where the image comes from ([all four](/build-on-the-server)). `crabploy ls --all-servers` lists every server you are logged in to. Add `--json` to any command for output that scripts and agents can parse.

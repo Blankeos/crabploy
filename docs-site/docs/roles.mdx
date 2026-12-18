@@ -87,7 +87,7 @@ Sign in with Google in the browser that just opened, or here:
   https://deploy.example.com/login/device?code=K7M2Q-XW4RD
 Your code: K7M2Q-XW4RD  (check that the page shows the same code)
 Waiting... (type p and Enter to use a password instead)
-Logged in to https://deploy.example.com as carlo (developer).
+Logged in to https://deploy.example.com as ana@example.com (developer).
 ```
 
 The link works on any device, so it also works over SSH: open it on your phone. `--password` skips Google, `--google` asks for it explicitly.
@@ -117,7 +117,7 @@ The design is in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/
 A refused command says which role it needed, which permission, and who to ask:
 
 ```text
-error: This needs the Admin role to manage API keys (you are a Developer). Ask an Admin or the Owner, carlo.
+error: This needs the Admin role to manage API keys (you are a Developer). Ask an Admin or the Owner, owner@example.com.
 ```
 
 The exit code is 3, like every "not allowed", and `--json` carries the same message. Refused attempts are written to the audit log with the role that was missing (never a password or a token), and so is every role change.
