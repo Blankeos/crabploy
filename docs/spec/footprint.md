@@ -61,3 +61,18 @@ Still to do (see the 2026-12-18 section below for newer readings): a reading aft
 Most of the 2 MB jump in `ps` comes from the program file, which is 1.3 MB larger (the dashboard files and the new features' code); macOS counts its resident pages in RSS. The daemon's private memory grew 0.5 MB on macOS. macOS RSS numbers are not comparable with a Linux server's.
 
 **Still to do:** the same reading on the real VPS with TLS and real certificates, after 10 minutes idle, next to Haloy's (see `real-vps-runbook.md`).
+
+## On a real VPS (2026-12-18)
+
+A 2 vCPU / 3.8 GB Debian 12 VPS, measured after moving it from Dokploy, with seven app containers and two test apps.
+
+| What | Memory |
+| --- | --- |
+| crabployd (API, deploy engine, proxy, TLS, backups, metrics) | RSS 9.1 MB, PSS 9.5 MB (3.0 MB anonymous) |
+| Dokploy's control plane on the same box before (panel, Traefik, its Postgres and Redis) | ~756 MB |
+| Docker itself: dockerd + containerd + 9 shims | ~248 MB PSS (dockerd was still a Swarm manager) |
+| The OS: kernel slab, page tables, journald, sshd, ... | ~350 MB |
+
+Warm redeploy of a tiny app (image already on the server, nothing changed), wall clock from the laptop: built on the server 3.0 s, built on the laptop and uploaded 5.4 s, pulled from a registry 4.5 to 5.1 s (the pull asks the registry each time).
+
+Release binaries: `crabploy` 2.6 MB on macOS arm64 (1.6 MB gzipped), 3.9 MB static Linux x86_64; `crabployd` 8.2 MB static Linux x86_64 (dashboard included).
