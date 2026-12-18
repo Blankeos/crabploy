@@ -10,7 +10,8 @@ use bytes::Bytes;
 use crabploy_proxy::health::probe_mode;
 use crabploy_types::{
     code, AppStatus, DeployInfo, DeployOk, DeployRequest, DeploysResponse, ErrorBody,
-    ErrorResponse, Health, RollbackRequest, StatusResponse, StreamLine,
+    ErrorResponse, ExtendRequest, ExtendResponse, Health, RollbackRequest, StatusResponse,
+    StreamLine, PREVIEW_MAX_TTL_SECS, PREVIEW_MIN_TTL_SECS,
 };
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming};
@@ -156,6 +157,7 @@ pub async fn dispatch(
         Route::Logs { app } => logs(&state, &app, req.uri().query()).await,
         Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
         Route::Cleanup => cleanup(&state, req.uri().query()).await,
+        Route::Extend { app } => extend(&state, &app, req).await,
         // handled in api.rs, or not a route
         _ => error(
             StatusCode::NOT_FOUND,
@@ -639,6 +641,65 @@ async fn destroy(state: &Arc<State>, app: &str, query: Option<&str>) -> Response
         Ok(()) => json(StatusCode::OK, &serde_json::json!({"ok": true, "app": app})),
         Err(e) => internal(e),
     }
+}
+
+/// `POST /v1/apps/{preview}/extend`: keep a preview until `secs` from now. Never shortens one:
+/// asking for less than it already has answers `extended: false` and changes nothing.
+async fn extend(state: &Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
+    let who = req.extensions().get::<crate::accounts::Identity>().cloned();
+    let ip = req
+        .extensions()
+        .get::<crate::accounts::PeerIp>()
+        .cloned()
+        .unwrap_or_default();
+    let body: ExtendRequest = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let row = match state.store.get_app(app) {
+        Ok(Some(r)) => r,
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    };
+    let Some(current) = row.preview_expiry() else {
+        return error_for(ErrorBody::new(
+            code::BAD_REQUEST,
+            format!("{app} is not a preview; only previews expire"),
+        ));
+    };
+    if !(PREVIEW_MIN_TTL_SECS..=PREVIEW_MAX_TTL_SECS).contains(&body.secs) {
+        return error_for(ErrorBody::new(
+            code::BAD_REQUEST,
+            "a preview can be kept between 5 seconds and 30 days from now",
+        ));
+    }
+    let want = state.now() + body.secs as i64;
+    let extended = want > current;
+    if extended {
+        if let Err(e) = state.store.set_preview_expiry(app, want) {
+            return internal(e);
+        }
+        // the scheduler sleeps until the earliest expiry: let it look again
+        state.preview_wake.notify_one();
+        crate::accounts::record(
+            state,
+            who.as_ref(),
+            &ip,
+            "extend",
+            app,
+            "ok",
+            &format!("until {}", rfc3339(want)),
+        );
+    }
+    json(
+        StatusCode::OK,
+        &ExtendResponse {
+            app: app.to_owned(),
+            preview: row.spec.preview.clone(),
+            expires_at: rfc3339(if extended { want } else { current }),
+            extended,
+        },
+    )
 }
 
 /// `POST /v1/cleanup[?dry_run=1]`: remove the previews that are due, or list them.

@@ -39,7 +39,7 @@ That's it. Push a commit.
 | On GitHub | On the server | Back on GitHub |
 | --- | --- | --- |
 | A push to the connected branch | Fetches that exact commit, builds it, swaps it in with a health check | A commit status: pending, then ✅ with the address, or ❌ with the reason |
-| A pull request opened, or a push to it | A preview `pr-<number>` at `pr-<number>.<your domain>`, with the **preview** server envs; each push refreshes its 7-day lifetime | One comment on the pull request with the preview's link, updated on every push |
+| A pull request opened, or a push to it | A preview `pr-<number>` at `pr-<number>.<your domain>`, with the **preview** server envs; each push refreshes its 7-day lifetime (an [extended](/previews) preview keeps its longer one) | One comment on the pull request with the preview's link, updated on every push |
 | The pull request closed or merged | The preview is removed | The comment says so |
 
 - **The repository's `crabploy.toml` decides**, at that commit: the services, the Dockerfile, the domain. Its `name` must be the connected app.

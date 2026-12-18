@@ -209,6 +209,20 @@ async fn previews_work_through_the_real_cli_and_the_daemons_own_timer() {
         get(proxy, &format!("pr-8.{domain}"), "/").await.unwrap(),
         (200, "v3".into())
     );
+    // preview extend keeps it longer, never shorter, and checks the length before sending
+    let (c, out, err) = cli(s(&[
+        "preview", "extend", &app, "pr-8", "--for", "30d", "--json",
+    ]))
+    .await;
+    assert_eq!(c, 0, "{out}\n{err}");
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["extended"], true, "{out}");
+    let (c, out, _) = cli(s(&["preview", "extend", &app, "pr-8", "--for", "1d"])).await;
+    assert_eq!(c, 0, "{out}");
+    assert!(out.contains("already lives longer"), "{out}");
+    let (c, _, err) = cli(s(&["preview", "extend", &app, "pr-8", "--for", "31d"])).await;
+    assert_eq!(c, 2, "{err}");
+
     let (c, out, _) = cli(s(&[
         "destroy",
         &app,

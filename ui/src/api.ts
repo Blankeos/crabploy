@@ -248,6 +248,9 @@ export const api = {
   deploys: (app: string) =>
     call<{ deploys: DeployInfo[] }>("GET", `apps/${encodeURIComponent(app)}/deploys`),
   destroy: (app: string) => call<unknown>("DELETE", `apps/${encodeURIComponent(app)}`),
+  /** Keep a preview until `secs` from now (never shortens it). */
+  extend: (app: string, secs: number) =>
+    call<{ app: string; preview: string; expires_at: string; extended: boolean }>("POST", `apps/${encodeURIComponent(app)}/extend`, { secs }),
   authMethods: () => call<{ password: boolean; google: boolean }>("GET", "auth/methods"),
 
   envs: (app: string, reveal = false) => call<EnvList>("GET", `apps/${enc(app)}/envs${reveal ? "?reveal=1" : ""}`),

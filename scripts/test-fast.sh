@@ -21,6 +21,7 @@ cargo test -p crabployd \
   --test lifecycle \
   --test oidc \
   --test oidc_cli \
+  --test preview_extend \
   --test roles \
   --test roles_cli \
   --test secrets_never_stored \

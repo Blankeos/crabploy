@@ -483,7 +483,8 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// A preview lives 7 days after its last deploy unless asked otherwise.
+/// A preview lives 7 days after its last deploy unless asked otherwise. Neither a deploy nor
+/// `crabploy preview extend` ever moves an expiry earlier; `destroy` removes one now.
 pub const PREVIEW_DEFAULT_TTL_SECS: u64 = 7 * 24 * 3600;
 /// The longest a preview may live after one deploy.
 pub const PREVIEW_MAX_TTL_SECS: u64 = 30 * 24 * 3600;
@@ -1070,6 +1071,24 @@ pub struct CleanupResponse {
     pub dry_run: bool,
     /// What was removed, or what would be removed.
     pub previews: Vec<CleanupItem>,
+}
+
+/// `POST /v1/apps/{preview}/extend`: keep a preview until this many seconds from now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExtendRequest {
+    /// Between [`PREVIEW_MIN_TTL_SECS`] and [`PREVIEW_MAX_TTL_SECS`].
+    pub secs: u64,
+}
+
+/// The answer to [`ExtendRequest`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExtendResponse {
+    pub app: String,
+    pub preview: String,
+    /// When it expires now (RFC 3339).
+    pub expires_at: String,
+    /// False when it already lived at least that long: extending never shortens a preview.
+    pub extended: bool,
 }
 
 /// `GET /v1/status`.

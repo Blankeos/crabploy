@@ -1,5 +1,5 @@
 // The app page's Previews tab (ADR 0035, v2): each preview deployment of this app with its
-// address, version, who deployed it and when it expires, and Delete. "Recently removed" comes
+// address, version, who deployed it and when it expires, Extend and Delete. "Recently removed" comes
 // from the activity feed (what the daemon recorded), not from guesses.
 import { useCallback, useEffect, useState } from "react";
 import { api, HttpError, type AppStatus, type AuditEntry } from "@/api";
@@ -13,6 +13,7 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
     .sort((x, y) => (y.since ?? "").localeCompare(x.since ?? ""));
   const [removed, setRemoved] = useState<AuditEntry[]>([]);
   const [deleting, setDeleting] = useState<AppStatus | null>(null);
+  const [extending, setExtending] = useState<AppStatus | null>(null);
 
   const loadRemoved = useCallback(() => {
     api
@@ -54,7 +55,10 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
                       {[p.preview, imageTag(p.image), until(p.expires_at), p.deployed_by && `by ${p.deployed_by}`].filter(Boolean).join(" · ")}
                     </span>
                   </span>
-                  <span className="row-trail">
+                  <span className="row-trail row-actions">
+                    <Button tone="ghost" size="sm" aria-label={`Extend preview ${p.preview}`} onClick={() => setExtending(p)}>
+                      Extend
+                    </Button>
                     <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
                       Delete
                     </Button>
@@ -88,6 +92,14 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
       )}
       <p className="note">Previews use the Preview env values.</p>
 
+      <ExtendPreview
+        preview={extending}
+        close={() => setExtending(null)}
+        done={() => {
+          refresh();
+          loadRemoved();
+        }}
+      />
       <DeletePreview
         preview={deleting}
         close={() => setDeleting(null)}
@@ -134,6 +146,80 @@ function DeletePreview({ preview, close, done }: { preview: AppStatus | null; cl
       <div className="sheet-actions">
         <Button block tone="danger" disabled={busy} onClick={run}>
           {busy ? "Deleting…" : "Delete preview"}
+        </Button>
+        <Button block tone="secondary" disabled={busy} onClick={close}>
+          Cancel
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+const KEEP: [string, number][] = [
+  ["1 day", 86_400],
+  ["3 days", 3 * 86_400],
+  ["7 days", 7 * 86_400],
+  ["14 days", 14 * 86_400],
+  ["30 days", 30 * 86_400],
+];
+
+const day = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function ExtendPreview({ preview, close, done }: { preview: AppStatus | null; close: () => void; done: () => void }) {
+  const [kept, setKept] = useState<AppStatus | null>(null);
+  const [secs, setSecs] = useState(7 * 86_400);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (preview && preview !== kept) {
+    setKept(preview);
+    setSecs(7 * 86_400);
+    setError("");
+  }
+  const p = preview ?? kept;
+  const current = p?.expires_at ? Date.parse(p.expires_at) : 0;
+  const target = Date.now() + secs * 1000;
+  // extending never shortens a preview: the server would change nothing
+  const longer = target > current;
+  const run = async () => {
+    if (!p) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.extend(p.name, secs);
+      done();
+      close();
+    } catch (e) {
+      setError(e instanceof HttpError ? e.body.message : "Could not extend it.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      open={preview !== null}
+      onOpenChange={(o) => !o && !busy && close()}
+      title={`Keep preview ${p?.preview ?? ""} longer`}
+      description={current ? `It expires ${day(current)}. A new push never shortens what you pick here.` : undefined}
+    >
+      {error && <Banner title="It did not work">{error}</Banner>}
+      <div className="form">
+        <div className="field">
+          <label htmlFor="pv-keep">Keep it for</label>
+          <select id="pv-keep" value={secs} onChange={(e) => setSecs(Number(e.target.value))}>
+            {KEEP.map(([label, s]) => (
+              <option key={s} value={s}>
+                {label} from now
+              </option>
+            ))}
+          </select>
+          <span className="hint" aria-live="polite">
+            {longer ? `Until ${day(target)}` : "It already lives longer than that."}
+          </span>
+        </div>
+      </div>
+      <div className="sheet-actions">
+        <Button block disabled={busy || !longer} onClick={run}>
+          {busy ? "Extending…" : "Extend"}
         </Button>
         <Button block tone="secondary" disabled={busy} onClick={close}>
           Cancel

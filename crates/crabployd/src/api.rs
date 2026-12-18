@@ -124,6 +124,10 @@ pub enum Route {
     Destroy {
         app: String,
     },
+    /// Keep a preview longer.
+    Extend {
+        app: String,
+    },
     Cleanup,
     Login,
     /// The dashboard's cookie login and sign-out (ADR 0035).
@@ -233,6 +237,9 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["apps", app], &Method::DELETE) => Route::Destroy {
             app: app.to_string(),
         },
+        (["apps", app, "extend"], &Method::POST) => Route::Extend {
+            app: app.to_string(),
+        },
         (["cleanup"], &Method::POST) => Route::Cleanup,
         (["login"], &Method::POST) => Route::Login,
         (["login", "device"], &Method::POST) => Route::LoginDevice,
@@ -310,7 +317,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "git"], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _, "context", _], _)
-        | (["apps", _, "restart" | "redeploy" | "envs"], _)
+        | (["apps", _, "restart" | "redeploy" | "envs" | "extend"], _)
         | (["session" | "me"], _)
         | (["auth", "methods"], _)
         | (["metrics"], _)
@@ -347,7 +354,7 @@ fn action_for(route: &Route) -> Option<Action> {
         Route::EnvChange { .. } => Some(Action::EnvEdit),
         Route::EnvOne { .. } => Some(Action::EnvRead),
         Route::Logs { .. } => Some(Action::Logs),
-        Route::Cleanup => Some(Action::Previews),
+        Route::Cleanup | Route::Extend { .. } => Some(Action::Previews),
         Route::Destroy { .. } => Some(Action::DestroyApp),
         Route::Users | Route::UserOne { .. } => Some(Action::ManageDevelopers),
         Route::UserRole { .. } | Route::OwnerTransfer => Some(Action::ManageAdmins),
@@ -870,11 +877,12 @@ mod tests {
                 Route::GithubRepos => 49,
                 Route::AppGit { .. } => 50,
                 Route::Metrics => 51,
-                Route::NotFound => 52,
-                Route::MethodNotAllowed => 53,
+                Route::Extend { .. } => 52,
+                Route::NotFound => 53,
+                Route::MethodNotAllowed => 54,
             }
         }
-        const ROUTES: usize = 52; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 53; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -939,6 +947,7 @@ mod tests {
             (Method::GET, "/v1/github/repos", Some(A::GitConnect)),
             (Method::GET, "/v1/apps/a/git", Some(A::Status)),
             (Method::GET, "/v1/metrics", Some(A::Status)),
+            (Method::POST, "/v1/apps/a/extend", Some(A::Previews)),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {

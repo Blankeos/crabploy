@@ -644,8 +644,9 @@ impl Store {
         Ok(rows)
     }
 
-    /// Record when a preview expires. Does nothing (and says so) for an app that is not a
-    /// preview: only previews have an expiry.
+    /// Keep a preview until at least `expires_at`. A later time moves its expiry; an earlier one
+    /// changes nothing, so a push to a pull request never cuts short a preview someone extended.
+    /// Does nothing (and says so) for an app that is not a preview: only previews have an expiry.
     pub fn set_preview_expiry(&self, name: &str, expires_at: i64) -> Result<bool> {
         let Some(row) = self.get_app(name)? else {
             return Ok(false);
@@ -655,7 +656,7 @@ impl Store {
         }
         let conn = self.conn.lock().expect("store lock");
         Ok(conn.execute(
-            "UPDATE apps SET expires_at = ?1 WHERE name = ?2",
+            "UPDATE apps SET expires_at = MAX(COALESCE(expires_at, ?1), ?1) WHERE name = ?2",
             params![expires_at, name],
         )? > 0)
     }
@@ -1683,7 +1684,7 @@ impl Store {
         let kind = match f.kind {
             AuditKind::All => "1",
             AuditKind::Apps => {
-                "(action IN ('deploy','rollback','restart','redeploy','destroy','cleanup') \
+                "(action IN ('deploy','rollback','restart','redeploy','destroy','cleanup','extend') \
                   OR action LIKE 'env.%')"
             }
             AuditKind::Access => {
@@ -3041,6 +3042,9 @@ mod tests {
         s.upsert_app(&p).unwrap();
         assert_eq!(s.get_app("a--pr-2").unwrap().unwrap().expires_at, Some(500));
         s.set_preview_expiry("a--pr-2", 900).unwrap();
+        assert_eq!(s.get_app("a--pr-2").unwrap().unwrap().expires_at, Some(900));
+        // an earlier time never shortens it: a push after an extension keeps the extension
+        assert!(s.set_preview_expiry("a--pr-2", 700).unwrap());
         assert_eq!(s.get_app("a--pr-2").unwrap().unwrap().expires_at, Some(900));
         assert_eq!(s.list_previews().unwrap().len(), 1);
     }

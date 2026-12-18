@@ -775,6 +775,7 @@ More commands.
 - [`upgrade`](#upgrade): Update this crabploy to the newest release: download it, check its checksum and replace this binary.
 - [`version`](#version): This client's version and the server's, whether they work together (the same minor version), and whether either has an update.
 - [`server`](#server): The server itself: its version, and upgrading it (Owner).
+- [`preview`](#preview): Preview deployments: keep one longer.
 
 #### ls
 
@@ -982,4 +983,32 @@ Remove it.
 crabploy server github-token remove \
   [OPTIONS]
 ```
+
+#### preview
+
+Preview deployments: keep one longer.
+
+```sh
+crabploy preview [OPTIONS] <COMMAND>
+```
+
+**Subcommands:** [`extend`](#preview-extend)
+
+##### preview extend
+
+Keep a preview until a while from now (it never shortens one). A later push keeps the later of the two expiries.
+
+```sh
+crabploy preview extend [OPTIONS] <APP> \
+  <LABEL>
+```
+
+**Arguments**
+
+- `<APP>`: The app the preview copies.
+- `<LABEL>`: The preview's label, for example pr-42.
+
+**Options**
+
+- `--for <DURATION>`: How long from now: 90s, 30m, 12h or 7d, up to 30d. Default: `7d`.
 

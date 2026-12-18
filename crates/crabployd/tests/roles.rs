@@ -196,6 +196,15 @@ async fn every_route_gives_each_role_exactly_what_the_matrix_says() {
             true,
         ),
         (
+            "keep a preview longer",
+            Method::POST,
+            "/v1/apps/nope--pr-1/extend",
+            Some(serde_json::json!({"secs": 86400})),
+            true,
+            true,
+            true,
+        ),
+        (
             "destroy a real app",
             Method::DELETE,
             "/v1/apps/nope",

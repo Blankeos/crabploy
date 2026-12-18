@@ -9,6 +9,7 @@ A preview is a separate copy of an app with its own containers, volumes and host
 crabploy deploy --preview pr-42            # lives 7 days after its last deploy
 crabploy deploy --preview pr-42 --ttl 12h  # 90s, 30m, 12h or 7d; from 5 seconds to 30 days
 crabploy status                            # shows each preview and when it expires
+crabploy preview extend myapp pr-42 --for 14d  # keep it 14 days from now (up to 30d)
 crabploy cleanup --dry-run                 # what the server would delete right now
 crabploy destroy myapp --preview pr-42     # remove one at once
 ```
@@ -35,6 +36,8 @@ Details and precedence: [Environment variables](/env#production-and-preview).
 ## ⏳ Expiry
 
 - The **server** owns it, not CI. Each deploy of a preview sets "now plus the lifetime", so a new push moves it forward.
+- **Keep one longer:** `crabploy preview extend myapp pr-42 --for 14d`, or **Extend** on the app's Previews tab in the [dashboard](/dashboard). It counts from now, from 5 seconds to 30 days. Developers can do it too, and it shows in the activity feed.
+- **Nothing shortens a preview.** Extending to less than it has left changes nothing, and a later push keeps whichever expiry is later, so a push to the pull request never cuts short a preview someone extended. To remove one sooner, `destroy` it.
 - The server sleeps until the earliest expiry, deletes what is due (containers, route, volumes, records) and sleeps again. With no previews it does nothing.
 - `cleanup` runs the same code as the timer, so `--dry-run` shows exactly what the timer would delete.
 - Only previews can expire. A name is either a preview or an ordinary app, never both.
@@ -48,4 +51,4 @@ The repository has an example workflow, `examples/ci/preview.yml`: it deploys a 
 Each preview host needs its own certificate. Let's Encrypt allows 50 new certificates per registered domain per week, so many open pull requests on one domain can reach that limit. When issuing is blocked the preview keeps working over plain HTTP and the proxy retries; there is no self-signed fallback.
 
 > [!NOTE]
-> ✅ Tested with real Docker and the real binaries: separate copy, expiry moved by a push, the daemon deleting a 6-second preview by itself, dry run equal to the real run, production untouched. 🟡 Not tested: a preview on real Let's Encrypt, and the GitHub Actions workflow on GitHub.
+> ✅ Tested with real Docker and the real binaries: separate copy, expiry moved by a push, `preview extend` (longer, never shorter), the daemon deleting a 6-second preview by itself, dry run equal to the real run, production untouched. 🟡 Not tested: a preview on real Let's Encrypt, and the GitHub Actions workflow on GitHub.

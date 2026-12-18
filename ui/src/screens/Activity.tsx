@@ -223,6 +223,9 @@ export function describe(e: AuditEntry): { title: string; meta: string } {
     case "destroy":
       title = preview ? tried("deleted", `preview ${preview} of ${base}`) : tried("destroyed", app);
       break;
+    case "extend":
+      title = tried("extended", `preview ${preview} of ${base}`);
+      break;
     case "cleanup":
       title = tried("cleaned up", "expired previews");
       break;
@@ -302,6 +305,7 @@ const VERBS: Record<string, [string, string]> = {
   restarted: ["restarted", "restart"],
   redeployed: ["redeployed", "redeploy"],
   deleted: ["deleted", "delete"],
+  extended: ["extended", "extend"],
   destroyed: ["destroyed", "destroy"],
   "cleaned up": ["cleaned up", "clean up"],
   changed: ["changed", "change"],

@@ -200,6 +200,11 @@ pub enum Command {
     },
     /// Put data back from a backup: one service, or --all after rebuilding a server.
     Restore(RestoreArgs),
+    /// Preview deployments: keep one longer.
+    Preview {
+        #[command(subcommand)]
+        action: PreviewAction,
+    },
     /// Remove the previews that have expired. The server does this by itself when they expire;
     /// this does it now. Nothing that is not a preview is ever removed.
     Cleanup {
@@ -489,6 +494,21 @@ pub struct UpgradeArgs {
     /// Install it even when it is not newer.
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Subcommand)]
+pub enum PreviewAction {
+    /// Keep a preview until a while from now (it never shortens one). A later push keeps the
+    /// later of the two expiries.
+    Extend {
+        /// The app the preview copies.
+        app: String,
+        /// The preview's label, for example pr-42.
+        label: String,
+        /// How long from now: 90s, 30m, 12h or 7d, up to 30d.
+        #[arg(long = "for", value_name = "DURATION", default_value = "7d")]
+        duration: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -883,6 +903,14 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             destroy(cli, out, &api, &name, *force_protected).await
         }
         Command::Cleanup { dry_run } => cleanup(out, &api, *dry_run).await,
+        Command::Preview {
+            action:
+                PreviewAction::Extend {
+                    app,
+                    label,
+                    duration,
+                },
+        } => extend(out, &api, app, label, duration).await,
         Command::Login(_)
         | Command::Logout { .. }
         | Command::Whoami
@@ -2093,6 +2121,48 @@ async fn logs(
         if let Err(e) = r {
             return api_failure(out, e);
         }
+    }
+    exit::OK
+}
+
+async fn extend(out: &Out, api: &Api, app: &str, label: &str, duration: &str) -> i32 {
+    let secs = match crabploy_types::parse_ttl(duration) {
+        Ok(s) => s,
+        Err(m) => return out.fail("usage", m, None),
+    };
+    if let Err(m) = crabploy_types::validate_preview_label(label) {
+        return out.fail("usage", m, None);
+    }
+    let name = crabploy_types::preview_name(app, label);
+    let path = format!("/v1/apps/{name}/extend");
+    let r: crabploy_types::ExtendResponse = match api
+        .json(
+            Method::POST,
+            &path,
+            Some(&crabploy_types::ExtendRequest { secs }),
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return api_failure(out, e),
+    };
+    if out.json {
+        out.json_value(&r);
+        return exit::OK;
+    }
+    let left = crate::ls::parse_rfc3339(&r.expires_at)
+        .map(|t| crate::ls::until(t - crate::ls::now_secs()))
+        .unwrap_or_default();
+    if r.extended {
+        println!(
+            "Preview {label} of {app} now expires {} (in {left}).",
+            r.expires_at
+        );
+    } else {
+        println!(
+            "Preview {label} of {app} already lives longer: it expires {} (in {left}). Nothing changed.",
+            r.expires_at
+        );
     }
     exit::OK
 }

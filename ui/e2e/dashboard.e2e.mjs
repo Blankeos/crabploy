@@ -281,6 +281,28 @@ for (const [browserType, opts, label, b] of [
     expect(v.json.value === `sk_test_${b}_2`, `stored: ${v.text}`);
   });
 
+  await check(`${label}: a preview is kept longer from the Previews tab`, async () => {
+    await page.goto(`${BASE}/apps/${shop}/previews`);
+    await page.getByText(`pr-7.${shop}.test`).waitFor();
+    await page.getByRole("button", { name: "Extend preview pr-7" }).click();
+    const dialog = page.getByRole("dialog");
+    const keep = dialog.getByLabel("Keep it for");
+    // it has 7 days: 3 days would shorten it, so the sheet says so and offers nothing to press
+    await keep.selectOption({ label: "3 days from now" });
+    await dialog.getByText("It already lives longer than that.").waitFor();
+    expect(await dialog.getByRole("button", { name: "Extend" }).isDisabled(), "Extend is pressable for a shorter time");
+    await keep.selectOption({ label: "30 days from now" });
+    await dialog.getByText(/^Until /).waitFor();
+    await axe(page, "extend a preview");
+    await shot("preview-extend");
+    await dialog.getByRole("button", { name: "Extend" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByText(/expires in 30d/).waitFor();
+    const st = await apiAs(await login("carlo"), "GET", "status");
+    const pv = st.json.apps.find((a) => a.name === `${shop}--pr-7`);
+    expect(pv && Date.parse(pv.expires_at) > Date.now() + 29 * 86_400_000, `expiry: ${pv?.expires_at}`);
+  });
+
   await check(`${label}: a preview is deleted from the Previews tab`, async () => {
     await page.goto(`${BASE}/apps/${shop}/previews`);
     await page.getByText(`pr-7.${shop}.test`).waitFor();
@@ -355,6 +377,7 @@ for (const [browserType, opts, label, b] of [
   await check(`${label}: the activity feed says what happened in plain words, and filters`, async () => {
     await page.goto(`${BASE}/activity`);
     await page.getByText(new RegExp(`carlo rolled back ${shop}`)).first().waitFor();
+    await page.getByText(new RegExp(`carlo extended preview pr-7 of ${shop}`)).first().waitFor();
     await page.getByText(new RegExp(`carlo deleted preview pr-7 of ${shop}`)).first().waitFor();
     await page.getByRole("button", { name: "Access" }).click();
     await page.getByText(/carlo signed in/).first().waitFor();
