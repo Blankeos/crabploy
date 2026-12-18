@@ -14,6 +14,7 @@
 # A container VM may reclaim idle pages, which lowers rss and raises swap: anon + swap is the
 # daemon's real footprint. Results: docs/spec/footprint.md.
 #   SETTLE=120 (seconds idle before each reading)    MEMLAB_KEEP=1 keeps the build volume
+#   MEMLAB_BUILD_ONLY=1 builds the binaries into target/idle-memory/<sha>/ and stops
 set -eu
 cd "$(dirname "$0")/.."
 SETTLE="${SETTLE:-120}"
@@ -46,6 +47,8 @@ for rev in "$@"; do
       cp "/target/$TRIPLE/dist/crabployd" "/target/$TRIPLE/dist/crabploy" /out/'
 done
 [ -n "${MEMLAB_KEEP:-}" ] || docker volume rm -f "$VOL" >/dev/null
+# scripts/measure-server-memory.sh uses this script to build, then measures its own way
+[ -z "${MEMLAB_BUILD_ONLY:-}" ] || exit 0
 
 # ── measure: one revision at a time, in a plain Linux container on the host network ──
 docker pull -q traefik/whoami:v1.10 >/dev/null
