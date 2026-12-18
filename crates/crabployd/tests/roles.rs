@@ -3,9 +3,8 @@
 //! the protection of the Owner, the hand-over, API key limits, demotion that applies at once, and
 //! the audit trail.
 
-mod common;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{
     AuditResponse, ErrorResponse, KeysResponse, LoginResponse, NewKeyResponse, Role, UsersResponse,
     WhoAmI,

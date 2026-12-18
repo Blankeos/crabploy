@@ -5,10 +5,9 @@
 //! deploys themselves run with real Docker in `github_e2e.rs`; here Docker is out of reach, so a
 //! push ends in a failed build, which still proves the job ran and reported back on GitHub.
 
-mod common;
 
-use common::github::*;
-use common::*;
+use crate::common::github::*;
+use crate::common::*;
 use hyper::Method;
 use serde_json::Value;
 

@@ -61,12 +61,9 @@ impl Machine {
             cmd.env(k, v);
         }
         let mut child = cmd.spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(stdin.as_bytes())
-            .unwrap();
+        // a command that needs no input may exit before reading it (a broken pipe): what it
+        // printed and its exit code are what the test checks
+        let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),

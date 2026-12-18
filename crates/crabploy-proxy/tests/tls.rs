@@ -3,12 +3,11 @@
 //! Scenarios inspired by Haloy's certs_test.go (`RejectsMaliciousSNI`,
 //! `DoesNotServePreloadedUnknownCertificate`) and kamal-proxy's cert and redirect tests.
 
-mod common;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::server::{serve_https, HttpOpts};
 use crabploy_proxy::tls::{CertEntry, CertStore};

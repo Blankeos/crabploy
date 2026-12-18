@@ -10,23 +10,5 @@ cd "$(dirname "$0")/.."
 export CRABPLOY_DOCKER_SOCKET=/nonexistent/docker.sock
 cargo test --workspace --lib --bins "$@"
 cargo test -p crabploy -p crabploy-types -p crabploy-proxy -p crabploy-appfile --tests "$@"
-cargo test -p crabployd \
-  --test accounts \
-  --test api_skeleton \
-  --test backups_api \
-  --test dashboard \
-  --test e2e_accounts \
-  --test envs_api \
-  --test github_api \
-  --test lifecycle \
-  --test oidc \
-  --test oidc_cli \
-  --test preview_extend \
-  --test roles \
-  --test roles_cli \
-  --test secrets_never_stored \
-  --test sessions_e2e \
-  --test sessions_keys \
-  --test upgrade_api \
-  --test upgrade_store \
-  "$@"
+# the daemon's in-process suites: one test binary, `fast` (crates/crabployd/tests/fast.rs lists them)
+cargo test -p crabployd --test fast "$@"

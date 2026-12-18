@@ -41,7 +41,7 @@ if ! curl -s -m 3 http://127.0.0.1:5055/v2/crabploy-test/app/tags/list | grep -q
   docker run --rm --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
     -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
     -e CARGO_TARGET_DIR=/target crabploy-linux-test \
-    sh -c 'cargo test -q -p crabployd --test dashboard logs_stream >/dev/null'
+    sh -c 'cargo test -q -p crabployd --test fast dashboard::logs_stream >/dev/null'
 fi
 
 KEY_HASH="sha256:$(printf 'dash-e2e-bootstrap-key' | shasum -a 256 | cut -d' ' -f1)"

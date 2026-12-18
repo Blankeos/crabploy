@@ -56,12 +56,11 @@ impl Machine {
             cmd.env(k, v);
         }
         let mut child = cmd.spawn().unwrap();
-        child
+        let _ = child
             .stdin
             .take()
             .unwrap()
-            .write_all(stdin.as_bytes())
-            .unwrap();
+            .write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),

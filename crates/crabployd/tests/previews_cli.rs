@@ -2,14 +2,13 @@
 //! --dry-run`, the daemon's own timer deleting an expired preview, and `destroy --preview`.
 //! Uses the local test registry from `common`, so it needs Docker but not the internet.
 
-mod common;
 
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 
 struct Server(Child);
 impl Drop for Server {

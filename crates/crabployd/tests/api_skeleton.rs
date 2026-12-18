@@ -1,9 +1,8 @@
 //! Task S1.3: the daemon skeleton. Health needs no token; everything else does; errors have
 //! the agreed JSON shape.
 
-mod common;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{ErrorResponse, HealthResponse};
 use hyper::Method;
 

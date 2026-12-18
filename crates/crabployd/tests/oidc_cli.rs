@@ -2,7 +2,6 @@
 //! remove` on the server, an email invitation, and `crabploy login --google` end to end against a
 //! fake OpenID Connect provider (the test plays the browser). No Docker and no real Google.
 
-mod oidc_support;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener as StdListener;
@@ -15,7 +14,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
-use oidc_support::*;
+use crate::oidc_support::*;
 
 struct Kill(Child);
 impl Drop for Kill {
@@ -58,12 +57,11 @@ fn run(bin: &Path, envs: &[(&str, &str)], stdin: &str, args: &[&str]) -> Out {
         cmd.env(k, v);
     }
     let mut child = cmd.spawn().unwrap();
-    child
+    let _ = child
         .stdin
         .take()
         .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+        .write_all(stdin.as_bytes());
     let o = child.wait_with_output().unwrap();
     Out {
         code: o.status.code().unwrap_or(-1),

@@ -5,6 +5,8 @@ edition.workspace = true
 repository.workspace = true
 publish = false
 description = "The Crabploy daemon: API, deploy engine and proxy in one small process."
+# Two test binaries instead of one per file (CONTRIBUTING.md, "Disk and build time").
+autotests = false
 
 [package.metadata.dist]
 dist = true
@@ -50,3 +52,18 @@ ring = "0.17"
 
 [dev-dependencies]
 toml = "1.2.3"
+
+# The tests that need no Docker (`scripts/test-fast.sh`), and the ones against a real Docker
+# engine (`scripts/test-in-linux.sh`). Each file in tests/ is a module of one of them.
+[[test]]
+name = "fast"
+path = "tests/fast.rs"
+
+[[test]]
+name = "docker"
+path = "tests/docker.rs"
+
+# Alone, so no other test starts containers while it reuses a freed container address.
+[[test]]
+name = "wrong_app"
+path = "tests/wrong_app.rs"

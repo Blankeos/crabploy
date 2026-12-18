@@ -2,10 +2,9 @@
 //! their security headers, the browser's cookie session and its cross-site checks, and (with
 //! real Docker) the log stream, Redeploy and the deploy history the dashboard reads.
 
-mod common;
 
 use bytes::Bytes;
-use common::*;
+use crate::common::*;
 use crabploy_types::{DeploysResponse, LoginResponse, Role};
 use crabployd::auth::hash_key;
 use http_body_util::{BodyExt, Full};

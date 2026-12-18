@@ -5,6 +5,8 @@ edition.workspace = true
 repository.workspace = true
 publish = false
 description = "Crabploy proxy: TLS + ACME, host routing, health-checked zero-downtime swap with draining (ADR 0012)."
+# One test binary instead of one per file (CONTRIBUTING.md, "Disk and build time").
+autotests = false
 
 [lib]
 name = "crabploy_proxy"
@@ -32,3 +34,7 @@ serde_json = "1"
 http-body-util = { version = "0.1", features = ["channel"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+
+[[test]]
+name = "proxy"
+path = "tests/proxy.rs"

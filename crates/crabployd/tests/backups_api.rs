@@ -2,9 +2,8 @@
 //! secrets stay out of its answers. (The real storage and Docker paths are in backups_s3.rs and
 //! backups_e2e.rs.)
 
-mod common;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{ErrorResponse, JobStarted, JobStatus, LoginResponse};
 use crabployd::auth::hash_key;
 use hyper::Method;

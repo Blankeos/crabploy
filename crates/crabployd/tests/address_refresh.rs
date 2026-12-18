@@ -3,12 +3,11 @@
 //! `status` must follow it, both while the daemon keeps running and when the daemon itself
 //! starts again. Real Docker; skipped (and saying so) without it.
 
-mod common;
 
 use std::future::Future;
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{network_name, Health, StatusResponse, StreamLine};
 use hyper::Method;
 

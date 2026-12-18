@@ -2,7 +2,6 @@
 //! Backends are always spoken to over HTTP/1.1; these tests check that an HTTP/2 client gets
 //! the same routing, forwarding and zero-downtime behavior an HTTP/1.1 client gets.
 
-mod common;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -10,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use common::*;
+use crate::common::*;
 use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::server::serve_https;
 use crabploy_proxy::tls::CertEntry;

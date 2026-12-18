@@ -7,13 +7,12 @@
 //!
 //! The daemon's log output is covered in `sessions_e2e.rs`, which runs the real binary.
 
-mod common;
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{LoginResponse, NewKeyResponse, RollKeyResponse};
 use crabployd::auth::hash_key;
 use crabployd::docker::Docker;

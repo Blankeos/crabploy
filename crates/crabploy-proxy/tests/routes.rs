@@ -1,14 +1,13 @@
 //! Several routes per host (task T5): longest prefix wins, optional prefix stripping, dot
 //! segments cannot jump between routes, and the whole table swaps atomically.
 
-mod common;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{backend, client, get, proxy, wait_until};
+use crate::common::{backend, client, get, proxy, wait_until};
 use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::router::{normalize_path, RouteSpec, SwapError};
 use hyper::StatusCode;

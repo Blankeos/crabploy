@@ -4,12 +4,11 @@
 //!
 //! Each test uses its own host ports so the tests can run side by side.
 
-mod common;
 
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{code, AppSpec, StatusResponse, StreamLine};
 use hyper::Method;
 

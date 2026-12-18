@@ -6,7 +6,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{network_name, StreamLine};
 
 macro_rules! need_docker {

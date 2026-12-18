@@ -4,12 +4,11 @@
 //! pull request gets its own preview with the preview envs, and closing it removes the preview.
 //! Signatures, replays and forks are covered at the API in `github_api.rs`.
 
-mod common;
 
 use std::time::Duration;
 
-use common::github::*;
-use common::*;
+use crate::common::github::*;
+use crate::common::*;
 use hyper::Method;
 
 fn dockerfile() -> String {

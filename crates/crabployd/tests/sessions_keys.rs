@@ -2,10 +2,9 @@
 //! sessions, who may do it, what ends a session, rolling a key with and without a grace period,
 //! bulk revoke, and the audit trail. Time is moved with the daemon's own clock, so nothing sleeps.
 
-mod common;
 
 use bytes::Bytes;
-use common::*;
+use crate::common::*;
 use crabploy_types::{
     KeysResponse, LoginResponse, NewKeyResponse, RevokedResponse, RollKeyResponse,
     SessionsResponse, UserRemoved,
@@ -35,7 +34,7 @@ fn j(v: serde_json::Value) -> String {
     v.to_string()
 }
 
-/// Like `common::call`, with a user agent.
+/// Like `crate::common::call`, with a user agent.
 async fn call_ua(
     addr: SocketAddr,
     method: Method,

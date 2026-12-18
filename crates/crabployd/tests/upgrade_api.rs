@@ -3,11 +3,10 @@
 //! that a marker left by a dead upgrade stops blocking), and that the token is sealed and never
 //! shown. The upgrade itself is `tests/upgrade_e2e.rs`.
 
-mod common;
 
 use std::time::{Duration, SystemTime};
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{AuditResponse, LoginResponse, ServerVersionResponse};
 use crabployd::auth::hash_key;
 use hyper::Method;

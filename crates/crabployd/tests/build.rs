@@ -5,7 +5,6 @@
 //! One long test on purpose: one daemon, one story, the builds cost seconds each. It prints
 //! `MEASURED:` lines (upload size, build times, memory) for the report.
 
-mod common;
 
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener as StdListener;
@@ -14,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 
 struct Server(Child);
 impl Drop for Server {

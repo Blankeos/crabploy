@@ -3,14 +3,13 @@
 //! server's platform, `docker save`s the image, uploads it, and the daemon loads it and swaps it
 //! in like an image it built itself. The first test needs no Docker.
 
-mod common;
 
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use common::*;
+use crate::common::*;
 use crabployd::config::Config;
 use crabployd::store::Store;
 use hyper::Method;

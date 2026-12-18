@@ -1,9 +1,8 @@
 //! Slice 2: logins, the setup code, roles, API keys, revocation and the audit log, through the
 //! real HTTP API (in process, no Docker needed).
 
-mod common;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{
     AuditResponse, ErrorResponse, KeysResponse, LoginResponse, NewKeyResponse, Role, UsersResponse,
     WhoAmI,

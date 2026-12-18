@@ -36,6 +36,39 @@ Give each worktree its own Cargo build folder (the default `target/` inside it).
 - `crates/crabployd/tests/`: the daemon. Files without Docker use the API in-process; the others run real containers, and the `*_e2e.rs` stories run the real binaries end to end.
 - `crates/crabployd/tests/common/mod.rs` and `crates/crabploy-proxy/tests/common/mod.rs`: shared fixtures.
 
+Each file in a crate's `tests/` is a **module of one test binary**, not a binary of its own (`autotests = false`; see "Disk and build time" below):
+
+| Crate | Binary | Root file | What it holds |
+|---|---|---|---|
+| crabployd | `fast` | `tests/fast.rs` | the suites that need no Docker (the fast tier runs it) |
+| crabployd | `docker` | `tests/docker.rs` | the suites against a real Docker engine (the full tier) |
+| crabployd | `wrong_app` | `tests/wrong_app.rs` | alone: it reuses a freed container address, which parallel tests would take |
+| crabploy-proxy | `proxy` | `tests/proxy.rs` | every proxy suite |
+| crabploy | `cli` | `tests/cli.rs` | `golden.rs`, `self_upgrade.rs` |
+
+- **New test file:** add `mod <file>;` to the right root file. A test in each root fails while a file in `tests/` belongs to no binary.
+- **One suite:** filter by its module, `cargo test -p crabployd --test fast accounts::`, or in Linux `just test-linux -p crabployd --test docker engine::`.
+- Shared helpers are `crate::common::...` (declared once, in the root file).
+
+### Disk and build time
+
+Measured on the Mac mini (2026-12-19): one worktree, `cargo clean`, then `just test-fast`; then every test binary (`cargo test --workspace --no-run`). The Linux volume is a clean `scripts/test-in-linux.sh --workspace --no-run`.
+
+| | Before | After |
+|---|---|---|
+| Worktree after a clean `just test-fast` | 5.7 GB, 115 s | **1.8 GB**, 62 s |
+| Worktree with every test binary built | 8.4 GB | **2.2 GB** |
+| Linux volume (`scripts/test-in-linux.sh`), every test binary | 10.2 GB, 196 s | **1.5 GB**, 25 s (1.7 GB after a full run) |
+
+Step by step (worktree, clean fast tier / every test binary): full debug info 5.7 / 8.4 GB, 115 s; line tables 3.7 / 5.8 GB, 104 s; one test binary per crate group 2.8 / 3.3 GB, 81 s; no incremental cache 1.8 / 2.2 GB, 62 s. A rebuild of the daemon's tests after a one-line edit: 2 s with the incremental cache, 5 s without.
+
+What made the difference, each measured on top of the one before:
+1. **Line tables instead of full debug info** (`[profile.dev] debug = "line-tables-only"`, and none for dependencies). Panics and backtraces still name the file and line; stepping through dependencies in a debugger does not work.
+2. **One test binary per crate group** instead of one per file. Every binary linked all of the daemon's dependencies again: 39 links for the daemon alone.
+3. **No incremental cache** (`incremental = false`). A rebuild after a small edit takes a few seconds longer.
+
+Not adopted: a shared `CARGO_TARGET_DIR` (it lets worktrees test each other's code, see above). Optional on your machine: [sccache](https://github.com/mozilla/sccache) (`brew install sccache`, then `export RUSTC_WRAPPER=sccache`) caches compiled dependencies by content, so a new worktree's first build is faster without sharing a target folder. It does not shrink a worktree's own build folder. A faster linker (lld or mold in the Linux container) was not tried: with 14 test binaries instead of 60, linking is a small part of a build.
+
 ### Our `.env.schema` reader against varlock's
 
 Crabploy reads varlock's `.env.schema` in Rust (names, `@internal`, which names are required, which have a plain value), because the CLI must not need Node. To catch drift from varlock, varlock's own loader decides the same things for each fixture in `crates/crabploy-appfile/tests/env-spec/<case>/.env.schema` and writes them to `crates/crabploy-appfile/tests/env-spec/varlock.json`. `env_spec.rs` compares our reader with that file, so the fast tier needs no Node.

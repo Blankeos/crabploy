@@ -18,7 +18,7 @@ test-fast *args:
 test-full:
     scripts/test-in-linux.sh --workspace
 
-# Some tests inside the Linux container, e.g. `just test-linux -p crabployd --test engine`.
+# Some tests inside the Linux container, e.g. `just test-linux -p crabployd --test docker engine::`.
 test-linux *args:
     scripts/test-in-linux.sh {{ args }}
 

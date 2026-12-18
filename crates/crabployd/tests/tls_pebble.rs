@@ -5,14 +5,13 @@
 //!
 //! What this does NOT prove: a real Let's Encrypt order (task P1, needs a public host and DNS).
 
-mod common;
 
 use std::net::TcpListener as StdListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 
 const PEBBLE: &str = "crabploy-test-pebble";
 

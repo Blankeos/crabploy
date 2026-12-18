@@ -2,11 +2,10 @@
 //! malformed framing, header hygiene and backend timeouts. Each test names the attack it
 //! stands for; none of them needs a real network.
 
-mod common;
 
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::router::RouterOpts;
 use crabploy_proxy::server::{HttpOpts, Limits};

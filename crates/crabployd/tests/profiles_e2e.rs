@@ -7,7 +7,6 @@
 //! CRABPLOY_ALLOW_MACOS=1; `scripts/test-in-linux.sh -p crabployd --test profiles_e2e` runs it in
 //! Linux like a real VPS.
 
-mod common;
 
 use std::io::Write;
 use std::net::TcpListener as StdListener;
@@ -15,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 
 struct Server(Child);
 impl Drop for Server {
@@ -121,12 +120,11 @@ impl Machine {
             cmd.env(k, v);
         }
         let mut child = cmd.spawn().unwrap();
-        child
+        let _ = child
             .stdin
             .take()
             .unwrap()
-            .write_all(stdin.as_bytes())
-            .unwrap();
+            .write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),
@@ -204,7 +202,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
             "--code",
             &a.code,
             "--email",
-            "alice",
+            "alice@example.com",
             "--password-stdin",
             "--json",
         ],
@@ -235,8 +233,8 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
         .find(|p| p["name"] == host_a.as_str())
         .expect("a profile named after the host");
     assert_eq!(
-        (pa["email"].as_str(), pa["role"].as_str()),
-        (Some("alice"), Some("owner"))
+        (pa["user"].as_str(), pa["role"].as_str()),
+        (Some("alice@example.com"), Some("owner"))
     );
     assert_eq!(
         list.iter().find(|p| p["name"] == "bravo").unwrap()["role"],
@@ -254,7 +252,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
     assert_eq!((code, v["profile"].as_str()), (0, Some("bravo")));
     assert_eq!(
         me.json(&["whoami", "--server", &host_a, "--json"]).1["email"],
-        "alice"
+        "alice@example.com"
     );
 
     // one app per server, chosen two different ways: the app file names a profile, a flag names a host

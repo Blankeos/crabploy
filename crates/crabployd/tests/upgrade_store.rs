@@ -7,12 +7,11 @@
 //! The test copies it, lets this build migrate it, and checks through the API that everything is
 //! still there and still works: logins, keys, sealed values and settings. No Docker.
 
-mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{
     AuditResponse, DeploysResponse, EnvListResponse, EnvTarget, LoginResponse, Role,
     ServerVersionResponse, UsersResponse,

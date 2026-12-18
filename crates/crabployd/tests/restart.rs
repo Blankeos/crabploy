@@ -1,13 +1,12 @@
 //! Task S1.9: restart safety, with the real `crabployd` binary and `kill -9`.
 //! Needs Docker and a Linux-like network: see `skip_reason` in common.
 
-mod common;
 
 use std::net::TcpListener as StdListener;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{DeploysResponse, StreamLine};
 use hyper::Method;
 

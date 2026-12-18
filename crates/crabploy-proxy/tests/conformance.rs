@@ -2,14 +2,13 @@
 //! ACME challenges are only answered for hosts we serve. Scenarios are ours; kamal-proxy and
 //! Haloy test names are cited as the behaviors they inspired.
 
-mod common;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use common::*;
+use crate::common::*;
 use crabploy_proxy::health::probe;
 use crabploy_proxy::router::Router;
 use crabploy_proxy::server::{serve_http, HttpOpts};

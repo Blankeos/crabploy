@@ -5,14 +5,13 @@
 //! Needs Docker and CRABPLOY_TEST_REAL_IMAGES=1 (pulls postgres and the S3 server). Run it in
 //! Linux with `scripts/test-in-linux.sh -p crabployd --test backups_e2e`.
 
-mod common;
 
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 
 /// A daemon removes every Crabploy app container it does not know when it starts, so two
 /// daemons must never overlap: these tests run one at a time.

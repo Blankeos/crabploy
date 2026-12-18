@@ -5,11 +5,10 @@
 //!
 //! Without Docker these tests pass trivially and say so; CI sets CRABPLOY_REQUIRE_DOCKER=1.
 
-mod common;
 
 use std::time::Duration;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{
     code, preview_domain, preview_name, AppSpec, CleanupResponse, StatusResponse, StreamLine,
 };

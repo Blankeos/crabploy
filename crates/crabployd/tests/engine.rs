@@ -3,9 +3,8 @@
 //!
 //! Without Docker these tests pass trivially and say so; CI sets CRABPLOY_REQUIRE_DOCKER=1.
 
-mod common;
 
-use common::*;
+use crate::common::*;
 use crabploy_types::{
     code, AppStatus, DeploysResponse, Health, RollbackRequest, StatusResponse, StreamLine,
 };
