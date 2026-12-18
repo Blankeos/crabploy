@@ -49,7 +49,7 @@ The CLI reads these when the matching option is not given.
 
 Log in to a server, switch between servers, and see who you are.
 
-- [`login`](#login): Log in to a server with your username and password (or an API key), and save it.
+- [`login`](#login): Log in to a server with your email and password (or Google, or an API key), and save it.
 - [`logout`](#logout): Log out of a server: end the session there and forget the saved login.
 - [`whoami`](#whoami): Show who you are logged in as and what you may do.
 - [`profiles`](#profiles): List the servers you are logged in to, and which one is current.
@@ -57,7 +57,7 @@ Log in to a server, switch between servers, and see who you are.
 
 #### login
 
-Log in to a server with your username and password (or an API key), and save it.
+Log in to a server with your email and password (or Google, or an API key), and save it.
 
 ```sh
 crabploy login [OPTIONS] <URL>
@@ -70,11 +70,11 @@ crabploy login [OPTIONS] <URL>
 **Options**
 
 - `--name <NAME>`: Name for the saved profile (default: the host name).
-- `-u, --username <USERNAME>`: Your username (asked for when you are in a terminal).
+- `-e, --email <EMAIL>`: Your email (asked for when you are in a terminal).
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
 - `--code <CODE>`: The one-time setup code the server installer printed: creates the first admin. Environment: `CRABPLOY_SETUP_CODE`.
 - `--token <TOKEN>`: An API key (made with `crabploy key add`, for CI) instead of a password. Environment: `CRABPLOY_TOKEN`.
-- `--password`: Use a username and password even when the server has Google sign-in.
+- `--password`: Use your email and password even when the server has Google sign-in.
 - `--google`: Sign in with Google (the default in a terminal when the server has it): prints a link and a code to open on any device, then waits.
 - `--no-browser`: With Google sign-in: do not try to open a browser, only print the link.
 
@@ -432,48 +432,47 @@ crabploy user ls [OPTIONS]
 
 ##### user add
 
-Add an account. The password comes from a prompt, `--password-stdin` or `CRABPLOY_NEW_PASSWORD`.
+Add an account: the person signs in with this email. With a password (from a prompt, `--password-stdin` or `CRABPLOY_NEW_PASSWORD`), or with Google only (`--no-password`, the default when the server has Google sign-in and no password is piped in).
 
 ```sh
-crabploy user add [OPTIONS] <NAME>
+crabploy user add [OPTIONS] <EMAIL>
 ```
 
 **Arguments**
 
-- `<NAME>`: The new account's username, or an email address to invite someone who signs in with Google (no password; the username is made from the part before the @).
+- `<EMAIL>`: The new account's email.
 
 **Options**
 
 - `--role <ROLE>`: developer (default) or admin. `member` is the old name of developer. The Owner role is handed over with `user transfer-owner`, never given to a new account. Default: `developer`.
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
-- `--email <EMAIL>`: The email a Google sign-in must match to link this account.
-- `--no-password`: No password: the account signs in with Google only (needs an email).
+- `--no-password`: No password: the account signs in with Google only.
 
 ##### user email
 
-Set the email that links an account to Google sign-in (yours, or one you manage). Without EMAIL it is cleared.
+Change an account's email (yours, or one you manage): it signs in with the new one. Also how an account from before emails gets one.
 
 ```sh
-crabploy user email [OPTIONS] <NAME> \
-  [EMAIL]
+crabploy user email [OPTIONS] <ACCOUNT> \
+  <EMAIL>
 ```
 
 **Arguments**
 
-- `<NAME>`.
-- `[EMAIL]`.
+- `<ACCOUNT>`: The account: its current email (or old username).
+- `<EMAIL>`: The new email.
 
 ##### user rm
 
 Remove an account and end its sessions (its next request fails).
 
 ```sh
-crabploy user rm [OPTIONS] <NAME>
+crabploy user rm [OPTIONS] <EMAIL>
 ```
 
 **Arguments**
 
-- `<NAME>`: The account to remove.
+- `<EMAIL>`: The account to remove (its email).
 
 **Options**
 
@@ -484,13 +483,13 @@ crabploy user rm [OPTIONS] <NAME>
 Change an account's role: developer or admin (Owner only). Takes effect at once; a demoted account's API keys are lowered to match.
 
 ```sh
-crabploy user set-role [OPTIONS] <NAME> \
+crabploy user set-role [OPTIONS] <EMAIL> \
   <ROLE>
 ```
 
 **Arguments**
 
-- `<NAME>`.
+- `<EMAIL>`: The account's email.
 - `<ROLE>`: developer or admin.
 
 ##### user transfer-owner
@@ -499,12 +498,12 @@ Hand the Owner role to another account and become an Admin (Owner only). Asks fo
 
 ```sh
 crabploy user transfer-owner [OPTIONS] \
-  <NAME>
+  <EMAIL>
 ```
 
 **Arguments**
 
-- `<NAME>`.
+- `<EMAIL>`: The new Owner's email.
 
 **Options**
 
@@ -512,15 +511,15 @@ crabploy user transfer-owner [OPTIONS] \
 
 ##### user passwd
 
-Change a password (yours, if no name is given). Ends that account's sessions.
+Change a password (yours, if no email is given). Ends that account's sessions.
 
 ```sh
-crabploy user passwd [OPTIONS] [NAME]
+crabploy user passwd [OPTIONS] [EMAIL]
 ```
 
 **Arguments**
 
-- `[NAME]`: The account (default: yours).
+- `[EMAIL]`: The account's email (default: yours).
 
 **Options**
 
@@ -579,7 +578,7 @@ Also called `rm`, `delete`.
 
 **Options**
 
-- `--user <USER>`: Revoke every live key this user created.
+- `--user <EMAIL>`: Revoke every live key this person (their email) created.
 - `--label <LABEL>`: Revoke every live key with this label.
 
 ##### key roll
@@ -619,7 +618,7 @@ crabploy session ls [OPTIONS]
 
 **Options**
 
-- `--user <USER>`: Only this user's sessions (admin).
+- `--user <EMAIL>`: Only this person's sessions (admin): their email.
 - `--all`: Include revoked and expired sessions.
 
 ##### session revoke
@@ -636,7 +635,7 @@ crabploy session revoke [OPTIONS] [ID]
 
 **Options**
 
-- `--user <USER>`: Whose sessions (default: yours). Needs `--all`.
+- `--user <EMAIL>`: Whose sessions, by email (default: yours). Needs `--all`.
 - `--all`: Sign the user out everywhere.
 - `--keep-current`: With `--all` for yourself: keep the session you are using.
 
@@ -653,7 +652,7 @@ crabploy audit [OPTIONS]
 - `--since <SINCE>`: Only the last while, like 30m, 12h, 1d or 2w.
 - `--limit <LIMIT>`: Most entries to show. Default: `100`.
 - `--app <APP>`: Only what happened to this app and its previews.
-- `--user <USER>`: Only what this person (or key's maker) did.
+- `--user <EMAIL>`: Only what this person (or key's maker) did: their email.
 
 ### Backups and recovery
 
