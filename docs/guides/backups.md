@@ -13,7 +13,7 @@ Everything is encrypted with [age](https://age-encryption.org) before it leaves 
 
 ## Set it up (once)
 
-1. Make a bucket (Cloudflare R2, or any S3-compatible storage) and a key that can list, write and delete objects in it. For R2 the endpoint is `https://<account id>.r2.cloudflarestorage.com`.
+1. Make a bucket (Cloudflare R2, or any S3-compatible storage) and a key that can list, write and delete objects in it. For R2 the endpoint is `https://<account id>.r2.cloudflarestorage.com`. For Backblaze B2 it is `https://s3.<region>.backblazeb2.com` with `--region <region>`; set the bucket's lifecycle to "Keep only the last version", or retention frees no space (`backup init` warns when a bucket keeps every version).
 2. Mark what to back up in the app's `crabploy.toml`:
 
    ```toml

@@ -92,7 +92,9 @@ Found and fixed on the way:
 - An image that exists only on the server (built there by another tool) could not be deployed: a normal deploy always pulls, and the pull is refused. It now runs from the local copy, but only for a plain name that no registry has; a registry host or a credentials error still fails.
 - Building on the server uploaded local `.env` files with the folder, so `COPY . .` put them in the image. They now stay on the laptop unless `.dockerignore` puts them back.
 
-Still to do on a real server: backups to R2 with a restore, Google sign-in, a GitHub push, and the dashboard's Upgrade and Back up now buttons from a phone.
+Backups on the same server, to **Backblaze B2** (the first real S3 provider): `backup init`, a run (state, two Postgres databases, a volume), `ls`, `verify` (every object signed by this server and decrypting), a restore of a Postgres database and of a volume (the data written after the backup was gone again), and three refusals: an object planted in the bucket, a real backup copied under a new name together with its signature, and a real backup with one byte changed. B2 differs from the test S3 server in one way: a bucket keeps every old version by default, so retention's deletes only hide objects. `backup init` now says so.
+
+Still to do on a real server: Google sign-in, a GitHub push, `crabploy server upgrade` from the laptop, and the dashboard's Upgrade and Back up now buttons from a phone.
 
 ## 🧑 Verification checklist for a real VPS
 

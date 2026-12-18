@@ -32,6 +32,8 @@ crabploy backup init --endpoint https://<account>.r2.cloudflarestorage.com --buc
 
 This makes a key pair **on your machine**, saves the secret half as `crabploy-backup-identity.txt`, sends only the public half to the server (after proving the storage works), and runs the first backup. It also writes the server's **signer** into the identity file, as a comment line.
 
+**Backblaze B2** works the same way: the endpoint is `https://s3.<region>.backblazeb2.com` (for example `s3.us-west-004.backblazeb2.com`), with `--region <region>`. A B2 bucket keeps every old version by default, so backups that retention removes would only be hidden and keep taking space. `backup init` says so when it sees it: set the bucket's Lifecycle Settings to **Keep only the last version**. On S3 or R2 with versioning on, add a rule that expires noncurrent versions.
+
 ### ✍️ Signed backups
 
 The server signs every backup it uploads. When the identity file names the signer, `verify` and `restore` only accept backups this server signed, and refuse anything else in the bucket before decrypting it. Set up before signing existed? Add the line once:
@@ -87,7 +89,7 @@ Your accounts, API keys and app definitions come back first. `restore --all` the
 - One backup object is limited to about 5 GB for now.
 
 > [!NOTE]
-> ✅ Tested in Linux with real Docker, a real S3 server, real Postgres and the real binaries: set up, encrypted backups (the bucket holds no plaintext), verify (a wrong key fails), restoring a service, the timer, retention, and **rebuilding a deleted server from the bucket**. 🟡 Not yet run against **Cloudflare R2** or on a real VPS.
+> ✅ Tested in Linux with real Docker, a real S3 server, real Postgres and the real binaries: set up, encrypted backups (the bucket holds no plaintext), verify (a wrong key fails), restoring a service, the timer, retention, and **rebuilding a deleted server from the bucket**. ✅ Also run on a real VPS against **Backblaze B2**: setup, backups, `verify`, restoring a Postgres database and a volume, and refusing a planted object, a real backup copied under another name with its signature, and a backup with one byte changed. 🟡 Not yet run against **Cloudflare R2**.
 
 ## 🧱 Also kept from before
 
