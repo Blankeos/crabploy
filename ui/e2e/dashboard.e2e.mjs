@@ -333,6 +333,8 @@ for (const [browserType, opts, label, b] of [
     const banner = page.locator(".banner", { hasText: "Missing SENTRY_DSN" });
     await banner.getByText("pr-7 runs without it").waitFor();
     expect((await page.getByText("Missing DATABASE_URL").count()) === 0, "a name with a preview value is called missing");
+    // the pills fade to their new colors: scan once nothing is moving
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
     await axe(page, "env preview (missing required name)");
     await shot("missing-env-preview");
   });
