@@ -275,7 +275,9 @@ export const api = {
   audit: (q: AuditQuery) => call<{ entries: AuditEntry[] }>("GET", `audit?${qs({ ...q })}`),
 
   /** The last 24 hours, one point per `step` minutes. */
-  metrics: (step: number, apps = true) => call<Metrics>("GET", `metrics?step=${step}${apps ? "" : "&apps=0"}`),
+  /** `apps`: true for their arrays too, "now" for their current values only, false for none. */
+  metrics: (step: number, apps: boolean | "now" = true) =>
+    call<Metrics>("GET", `metrics?step=${step}${apps === true ? "" : apps === "now" ? "&apps=now" : "&apps=0"}`),
   serverVersion: (refresh = false) => call<ServerVersion>("GET", `server/version${refresh ? "?refresh=1" : ""}`),
   upgrade: () => call<{ id: string; from: string; to: string }>("POST", "server/upgrade", {}),
   upgradeStatus: () => call<UpgradeStatus>("GET", "server/upgrade"),

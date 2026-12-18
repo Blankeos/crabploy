@@ -793,6 +793,18 @@ async fn every_role_reads_the_last_day_of_cpu_and_memory_in_compact_arrays() {
     .await;
     let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
     assert!(v["apps"].as_object().unwrap().is_empty());
+    // the Server screen's memory by app needs only the current values
+    let r = send(
+        addr,
+        Method::GET,
+        "/v1/metrics?apps=now",
+        &[("cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["apps"]["shop"]["mem_now"], serde_json::json!(96u64 << 20));
+    assert!(v["apps"]["shop"]["cpu"].as_array().unwrap().is_empty());
 }
 
 /// The sampler against a real machine and a real container: the host's CPU, memory and disk,

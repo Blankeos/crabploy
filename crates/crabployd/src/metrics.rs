@@ -451,8 +451,9 @@ pub struct AppMetrics {
     pub mem_now: Option<u64>,
 }
 
-/// `GET /v1/metrics[?step=<minutes>][&apps=0]`: the last 24 hours, one point per `step` minutes
-/// (1 by default; the Apps list asks for 30, a phone's Server screen for 5).
+/// `GET /v1/metrics[?step=<minutes>][&apps=0|now]`: the last 24 hours, one point per `step`
+/// minutes (1 by default; the Apps list asks for 30). `apps=0` leaves the apps out, `apps=now`
+/// gives only their current values (the Server screen's memory by app).
 pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResponse {
     let param = |name: &str| -> Option<String> {
         query?
@@ -464,7 +465,9 @@ pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResp
         .and_then(|s| s.parse().ok())
         .unwrap_or(1)
         .clamp(1, 240);
-    let with_apps = param("apps").as_deref() != Some("0");
+    let apps = param("apps");
+    let with_apps = apps.as_deref() != Some("0");
+    let arrays = apps.as_deref() != Some("now");
     let m = metrics.inner.lock().expect("metrics lock");
     MetricsResponse {
         ok: true,
@@ -489,8 +492,16 @@ pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResp
                     (
                         name.clone(),
                         AppMetrics {
-                            cpu: s.cpu.read(now, step),
-                            mem: s.mem.read(now, step),
+                            cpu: if arrays {
+                                s.cpu.read(now, step)
+                            } else {
+                                Vec::new()
+                            },
+                            mem: if arrays {
+                                s.mem.read(now, step)
+                            } else {
+                                Vec::new()
+                            },
                             cpu_now: s.cpu_now,
                             mem_now: s.mem_now,
                         },

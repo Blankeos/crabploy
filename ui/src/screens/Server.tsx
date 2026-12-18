@@ -21,7 +21,7 @@ export function Server({ me }: { me: Me }) {
 
   const load = useCallback(() => {
     const fail = (e: unknown) => setError(e instanceof HttpError ? e.body.message : "Could not reach the server.");
-    api.metrics(5).then((r) => {
+    api.metrics(1, "now").then((r) => {
       setM(r);
       setError("");
     }, fail);

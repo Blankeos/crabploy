@@ -30,15 +30,22 @@ export function Sparkline({
 }) {
   const W = 100;
   const H = 32;
-  const seen = values.filter((v): v is number => v !== null);
   const [at, setAt] = useState<number | null>(null);
   const tipId = useId();
-  if (seen.length === 0) {
-    return (
-      <span className={["spark", "spark-empty", className].filter(Boolean).join(" ")} role="img" aria-label={`${label}: no data yet`}>
-        no data yet
+  // Start at the first sample: a daemon that started an hour ago shows its hour across the
+  // whole width, not a dot at the end of an empty day.
+  const first = values.findIndex((v) => v !== null);
+  const full = first === 0;
+  const startIdx = Math.max(0, first);
+  values = values.slice(startIdx);
+  const seen = values.filter((v): v is number => v !== null);
+  if (seen.length < 2) {
+    // one point is not a line yet
+    return interactive ? (
+      <span className={["spark", "spark-empty", className].filter(Boolean).join(" ")} role="img" aria-label={`${label}: not enough data yet`}>
+        collecting, a point a minute
       </span>
-    );
+    ) : null;
   }
   const hi = Math.max(...seen);
   const lo = Math.min(...seen);
@@ -63,9 +70,9 @@ export function Sparkline({
   let lastIdx = n - 1;
   while (lastIdx > 0 && values[lastIdx] === null) lastIdx--;
   const last = values[lastIdx];
-  const name = `${label}, last 24 hours: now ${last === null ? "unknown" : format(last)}, low ${format(lo)}, high ${format(hi)}`;
-
-  const when = (i: number) => new Date((now - (n - 1 - i) * stepSecs) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const when = (i: number) => new Date((now - (n - 1 - i) * stepSecs) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const span = full ? "last 24 hours" : `since ${when(0)}`;
+  const name = `${label}, ${span}: now ${last === null ? "unknown" : format(last)}, low ${format(lo)}, high ${format(hi)}`;
   const pick = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     setAt(Math.round(((e.clientX - r.left) / r.width) * (n - 1)));
