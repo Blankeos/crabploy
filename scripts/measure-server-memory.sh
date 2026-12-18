@@ -36,7 +36,7 @@ for rev in "$@"; do
         $B/crabployd init --host memlab.test --config $D/server.toml --data-dir $D/data \
           --http-listen 127.0.0.1:19080 --https-listen 127.0.0.1:19443 --api-listen 127.0.0.1:19081 > $D/init.out
         # no real certificate authority in here: issuance fails fast, the loaded certificates serve
-        echo "acme_directory = \"http://127.0.0.1:9/directory\"" >> $D/server.toml
+        sed -i "s|^acme_directory = .*|acme_directory = \"http://127.0.0.1:9/directory\"|" $D/server.toml
         mkdir -p $D/data/certs
         for h in memlab.test memlab1.test memlab2.test memlab3.test memlab4.test memlab5.test; do
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=$h" \
