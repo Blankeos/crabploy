@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 # instead of quietly becoming slow: such a test belongs in the full tier.
 export CRABPLOY_DOCKER_SOCKET=/nonexistent/docker.sock
 cargo test --workspace --lib --bins "$@"
-cargo test -p crabploy -p crabploy-types -p crabploy-proxy --tests "$@"
+cargo test -p crabploy -p crabploy-types -p crabploy-proxy -p crabploy-appfile --tests "$@"
 cargo test -p crabployd \
   --test accounts \
   --test api_skeleton \

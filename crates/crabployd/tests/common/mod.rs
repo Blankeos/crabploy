@@ -191,6 +191,13 @@ fn registry_answers() -> bool {
 }
 
 pub fn docker_available() -> bool {
+    // The fast tier points the daemon at no Docker (scripts/test-fast.sh): the `docker` CLI may
+    // still work on the machine (GitHub's runners), but the daemon under test cannot use it.
+    if let Ok(socket) = std::env::var("CRABPLOY_DOCKER_SOCKET") {
+        if !std::path::Path::new(&socket).exists() {
+            return false;
+        }
+    }
     docker_cli(&["version"])
 }
 
