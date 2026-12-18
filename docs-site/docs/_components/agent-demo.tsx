@@ -226,7 +226,9 @@ export function AgentDemo() {
     const play = async () => {
       for (;;) {
         for (const [i, task] of RUN.entries()) {
+          await gate() // nothing starts while it is off screen
           await hop(SPOTS[i % SPOTS.length])
+          await gate()
           for (const l of task) {
             if (l.k === "note") {
               row(l)

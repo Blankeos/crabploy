@@ -71,6 +71,8 @@ async function run(kind) {
       await page.waitForFunction((sel) => document.querySelector(sel)?.classList.contains("is-live"), SEL, { timeout: 10000 })
 
       // 1. not on screen yet: nothing plays, the transcript is there for screen readers
+      // an observation window: what is checked is that nothing starts during it
+      await page.waitForTimeout(1500)
       let s = await state(page)
       check(s.lines === 0 && s.paused, `${L}: off screen the window is empty and holds still`)
       check(s.hidden === "true" && (s.transcript ?? "").includes("crabploy deploy") && s.transcript.includes("crabploy preview extend"), `${L}: the animation is hidden from screen readers and the whole transcript is given to them instead`)
