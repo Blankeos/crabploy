@@ -180,3 +180,8 @@ header a > img[alt="Crabploy"] + span {
   .prose .ev-pc { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 819px) { .prose .ev-body { padding-left: 0; } }
+
+/* Dashboard page: phone screenshots in a row that scrolls sideways on small screens */
+.dash-shots { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x mandatory; }
+.dash-shots p { display: contents; }
+.dash-shots img { flex: none; width: 220px; height: auto; border-radius: 16px; border: 1px solid var(--border, rgba(0, 0, 0, 0.1)); scroll-snap-align: start; }
