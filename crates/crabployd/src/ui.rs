@@ -143,9 +143,14 @@ pub fn serve(
         );
     }
     let rel = path.trim_start_matches('/');
+    // A file with a precompressed copy is embedded only as `<name>.gz` (build.rs).
+    let gz_of = |name: &str| file(&format!("{name}.gz"));
     // A path that names a file (has an extension) must exist; anything else is an app route
     // and gets the app shell, so reloading `/apps/shop` works.
-    let (name, bytes) = match file(rel).filter(|_| !rel.is_empty()) {
+    let found = (!rel.is_empty())
+        .then(|| file(rel).or_else(|| gz_of(rel).map(|_| &[][..])))
+        .flatten();
+    let (name, bytes) = match found {
         Some(b) => (rel, b),
         None if rel
             .rsplit('/')
@@ -166,7 +171,7 @@ pub fn serve(
             .get(ACCEPT_ENCODING)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
-    let gz = gzip_ok.then(|| file(&format!("{name}.gz"))).flatten();
+    let gz = gzip_ok.then(|| gz_of(name)).flatten();
     let immutable = name.starts_with("assets/");
     let mut b = Response::builder()
         .status(StatusCode::OK)
@@ -192,8 +197,22 @@ pub fn serve(
         Bytes::new()
     } else if let Some(n) = &nonce {
         Bytes::from(with_nonce(bytes, n))
+    } else if let Some(gz) = gz {
+        Bytes::from_static(gz)
+    } else if let Some(packed) = gz_of(name).filter(|_| bytes.is_empty()) {
+        // a client without gzip: the plain file, unpacked from the embedded `.gz`
+        let mut plain = Vec::new();
+        if std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(packed), &mut plain)
+            .is_err()
+        {
+            return Some(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::new(code::INTERNAL, "a dashboard file is damaged"),
+            ));
+        }
+        Bytes::from(plain)
     } else {
-        Bytes::from_static(gz.unwrap_or(bytes))
+        Bytes::from_static(bytes)
     };
     Some(b.body(Full::new(body).boxed()).expect("response"))
 }

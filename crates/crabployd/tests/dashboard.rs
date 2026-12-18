@@ -207,9 +207,17 @@ async fn the_dashboard_is_served_on_the_api_host_with_its_security_headers() {
     assert_eq!(js.header("content-encoding"), "gzip");
     assert!(js.header("cache-control").contains("immutable"));
     assert!(js.header("content-type").starts_with("text/javascript"));
+    // a client without gzip gets the same file, unpacked (only the .gz is in the binary)
     let plain = send(addr, Method::GET, &script, &[], None).await;
     assert_eq!(plain.header("content-encoding"), "");
-    assert!(plain.body.len() > js.body.len());
+    let mut unpacked = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(&js.body[..]),
+        &mut unpacked,
+    )
+    .unwrap();
+    assert_eq!(plain.body, unpacked);
+    assert!(plain.text().len() > js.body.len());
 
     // a file that does not exist is a 404, not the app shell; the API keeps its own 404
     assert_eq!(
