@@ -45,6 +45,12 @@ Alternatives for the primitives, briefly: **React Aria Components** (Adobe) is t
 - Content-Security-Policy: `default-src 'self'`, `script-src 'self'` with no inline scripts and no `eval`, `frame-ancestors 'none'`, and `style-src 'self'` plus the SHA-256 hashes of the one stylesheet vaul inserts at run time (the build records them in `csp-style-hashes.txt`); no `unsafe-inline` anywhere.
 - The browser session is the cookie of ADR 0024: `POST /v1/session` (the same login code, rate limits and audit as `POST /v1/login`, labelled `browser`), `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS, the token never in a response body; `DELETE /v1/session` signs out and clears it; `GET /v1/me` says who is signed in. A cookie request that changes anything must carry an `Origin` equal to the host and, when the browser sends it, `Sec-Fetch-Site: same-origin`; cross-site requests are refused, including a cross-site login. This Origin check takes the place of the JSON content-type check ADR 0024 mentioned, since requests such as `DELETE` carry no body.
 
+### 📈 The metrics sampler (v3)
+- Once a minute (`metrics_interval_secs`, 60 by default) the daemon reads `/proc/stat`, `/proc/meminfo`, `/proc/self/status`, `statvfs` of the data folder, and each running app container's cgroup v2 `cpu.stat`, `memory.current` and `memory.stat` (Docker's one-shot stats API only where those files cannot be read). CPU is a share of the whole machine between two samples; app memory is counted like `docker stats` (minus the page cache that can be dropped).
+- The samples go into fixed rings of 1,440 `u16` values (24 hours at a minute each): about 5.6 KB per series pair, allocated once. Nothing is written to disk; a restart starts empty. An app that stops gets gaps and is forgotten after 24 hours with no data.
+- `GET /v1/metrics[?step=<minutes>][&apps=0]` (every role, like `status`): the host's and each app's arrays, averaged to one point per `step` minutes, `null` for gaps.
+- Off with `metrics = false`, and always off with `ui = false`.
+
 ### 🔌 API added for v1
 - `POST /v1/apps/{app}/redeploy`: run the running version's definition again, pulling its image tag afresh (a server-built or uploaded image is reused as is). Same permission and audit as a deploy.
 - `GET /v1/apps/{app}/logs?format=ndjson`: one `{ts, stream, line}` object per line with Docker's timestamp and `stdout`/`stderr`; the plain-text form for the CLI is unchanged.

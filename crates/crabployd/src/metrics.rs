@@ -507,7 +507,7 @@ pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResp
 mod tests {
     use super::*;
 
-    const T0: i64 = 1_800_000_000 - 1_800_000_000 % 60;
+    const T0: i64 = 1_800_000_000; // a whole minute
 
     fn vals(r: &Ring, now: i64, step: usize) -> Vec<Option<u16>> {
         r.read(now, step)
