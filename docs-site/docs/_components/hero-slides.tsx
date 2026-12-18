@@ -2,6 +2,7 @@ import { For, onMount, type JSX } from "solid-js"
 import { CopyButton, useCopy } from "./copy"
 import { withBasePath } from "@/utils/base-path"
 import { DrawnCheck, Icon } from "./icons"
+import { cue, demoCue, onSoundChange, setSound, soundOn, wakeDemo } from "./sound"
 
 /*
  * The "How it works" slideshow: eight steps from installing the server to a live site, pasted and typed into a terminal,
@@ -941,6 +942,7 @@ export function Slides() {
         let at = 0
         for (let i = 1; i <= NANO_CMD.length; i++) {
           cmd.textContent = NANO_CMD.slice(0, i)
+          demoCue("type", { key: NANO_CMD[i - 1] === " " ? "space" : "printable", volume: 0.35 })
           at += gaps[i - 1]
           await wait(Math.max(0, start + at - performance.now()))
           if (my !== run) return false
@@ -948,6 +950,7 @@ export function Slides() {
         cmd.classList.remove("is-typing")
       }
       await wait(300) // Enter
+      demoCue("type", { key: "enter", volume: 0.35 })
       if (my !== run) return false
 
       // 2. the editor opens (quickly) and the file is typed into it
@@ -968,6 +971,7 @@ export function Slides() {
             lineSegs[li][k].textContent = t.slice(0, Math.max(0, left))
             left -= t.length
           })
+          demoCue("type", { key: "printable", volume: 0.3 })
           at += gaps[li][n - 1]
           await wait(Math.max(0, start + at - performance.now()))
           if (my !== run) return false
@@ -1061,6 +1065,7 @@ export function Slides() {
       const q = (sel: string) => s.querySelector<HTMLElement>(sel)!
       const ease = "cubic-bezier(0.2, 0.9, 0.25, 1.15)"
       calm(q(".sl-done__crab"), [{ transform: "scale(0.3) rotate(-180deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 520, delay: d, easing: ease, fill: "backwards" })
+      void wait(d + 360).then(() => my === run && demoCue("success", { emphasis: "strong" }))
       calm(q("[data-ring]"), [{ transform: "scale(0.6)", opacity: 0.55 }, { transform: "scale(1.9)", opacity: 0 }], { duration: 950, delay: d + 220, easing: "ease-out", fill: "backwards" })
       q("[data-ck]").classList.add("is-in")
       calm(q("[data-ck]"), [{ transform: "scale(0) rotate(-120deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 440, delay: d + 360, easing: ease, fill: "backwards" })
@@ -1118,6 +1123,7 @@ export function Slides() {
             e.classList.remove("is-beat")
             e.textContent = text
             e.classList.add("is-pasted")
+            demoCue("tap", { emphasis: "subtle", volume: 0.5 })
             const row = e.closest(".sl-cmdrow")
             row?.classList.remove("is-flash")
             if (row) void (row as HTMLElement).offsetWidth // restart the flash
@@ -1136,12 +1142,14 @@ export function Slides() {
           let at = 0
           for (let i = 1; i <= text.length; i++) {
             e.textContent = text.slice(0, i)
+            demoCue("type", { key: text[i - 1] === " " ? "space" : "printable", volume: 0.35 })
             if (fb) follow(s, e)
             at += gaps[i - 1]
             await wait(Math.max(0, start + at - performance.now()))
             if (my !== run) return false
           }
           e.classList.remove("is-typing")
+          demoCue("type", { key: "enter", volume: 0.35 })
           // An answer that is the point of the slide (the domain) rests a beat longer.
           if (e.dataset.linger) await wait(Number(e.dataset.linger))
           await wait(gap())
@@ -1159,7 +1167,11 @@ export function Slides() {
             }
           }
           // The result card and the toast scale in; other lines just appear.
-          if (e.dataset.anim !== undefined) e.classList.add("is-in")
+          if (e.dataset.anim !== undefined) {
+            e.classList.add("is-in")
+            if (e.classList.contains("sl-toast")) demoCue("success")
+            else demoCue("ready", { emphasis: "subtle" })
+          }
           await wait(gap())
           // The end of a section of the wizard: a rest, so the eye can read it before the next lines come. (A prompt that has an
           // answer rests after the answer is typed, not before.)
@@ -1247,6 +1259,7 @@ export function Slides() {
       await sleep(110)
       if (id !== fx) return
       const svg = cursor.firstElementChild!
+      demoCue("tap", { input: "mouse" })
       void anim(svg, [{ transform: "scale(1)" }, { transform: "scale(0.9)" }, { transform: "scale(1)" }], { duration: 180, easing: "ease-out" })
       ripple.style.transform = `translate(${x1}px, ${y1}px)`
       void anim(ripple, [{ opacity: 0.8, scale: "0.3" }, { opacity: 0, scale: "1.5" }], { duration: 420, easing: "ease-out" })
@@ -1394,6 +1407,7 @@ export function Slides() {
           }
           if (!(await openWindow(I.deploy, I.live, user ? 320 : 420, id, true))) return
           slides[I.live].querySelector(".sl-toast")?.classList.add("is-in")
+          demoCue("success")
           schedule()
         })()
         return
@@ -1439,6 +1453,13 @@ export function Slides() {
       })
     }
 
+    /** A step the visitor asked for: a light whoosh in its direction, and from now on the show may make its own sounds. */
+    const step = (i: number) => {
+      cue("navigate", { direction: i < idx ? "back" : "forward", emphasis: "subtle" })
+      wakeDemo()
+      go(i, true)
+    }
+
     // Replay: from the first step again, with autoplay running (it had ended after the last card).
     el.querySelector("[data-replay]")?.addEventListener("click", () => {
       if (userPaused) {
@@ -1448,20 +1469,20 @@ export function Slides() {
       }
       ended = false
       started = true
-      go(0, true)
+      step(0)
       lastUser = 0
     })
     // Controls
-    el.querySelector("[data-prev]")?.addEventListener("click", () => go(idx - 1, true))
-    el.querySelector("[data-next]")?.addEventListener("click", () => go(idx + 1, true))
-    dots.forEach((d, j) => d.addEventListener("click", () => go(j, true)))
+    el.querySelector("[data-prev]")?.addEventListener("click", () => step(idx - 1))
+    el.querySelector("[data-next]")?.addEventListener("click", () => step(idx + 1))
+    dots.forEach((d, j) => d.addEventListener("click", () => step(j)))
     el.addEventListener("keydown", (e) => {
       if (e.key === "ArrowRight") {
         e.preventDefault()
-        go(idx + 1, true)
+        step(idx + 1)
       } else if (e.key === "ArrowLeft") {
         e.preventDefault()
-        go(idx - 1, true)
+        step(idx - 1)
       } else if (e.key === "k" || e.key === "K" || (e.key === " " && !(e.target as HTMLElement).closest("button, a, input, textarea"))) {
         // K (and Space, when it is not pressing a button) pauses and plays.
         e.preventDefault()
@@ -1530,7 +1551,7 @@ export function Slides() {
     stage.addEventListener("pointerup", (e) => {
       const dx = e.clientX - sx
       const dy = e.clientY - sy
-      if (Math.abs(dx) > 48 && Math.abs(dy) < 40) go(dx < 0 ? idx + 1 : idx - 1, true)
+      if (Math.abs(dx) > 48 && Math.abs(dy) < 40) step(dx < 0 ? idx + 1 : idx - 1)
     })
 
     /**
@@ -1649,6 +1670,8 @@ export function Slides() {
     }
     const toggle = () => {
       if (SLIDES[idx].id === "done") return
+      cue("toggle", { direction: userPaused || noAuto() ? "forward" : "back", emphasis: "subtle" })
+      wakeDemo()
       if (userPaused || noAuto()) {
         userPaused = false
         if (reduced) autoReduced = true
@@ -1672,6 +1695,17 @@ export function Slides() {
       }
     }
     ppBtn?.addEventListener("click", toggle)
+    // The speaker: sound for the whole page on or off, remembered. Turning it on also lets the show make its own sounds.
+    const spk = el.querySelector<HTMLButtonElement>("[data-spk]")
+    const setSpk = () => {
+      if (!spk) return
+      const on = soundOn()
+      spk.setAttribute("aria-pressed", String(on))
+      spk.dataset.state = on ? "on" : "off"
+    }
+    spk?.addEventListener("click", () => setSound(!soundOn()))
+    onSoundChange(setSpk)
+    setSpk()
     show(0)
     if (!reduced) idleFrame(slides[0])
     // "In view" is judged against what a phone can show: a stage that is taller than half the screen counts as in view when
@@ -1717,6 +1751,14 @@ export function Slides() {
       </h2>
       <div class="sl-box" role="group" aria-roledescription="slideshow" aria-label={`From installing the server to a live site, in ${SLIDES.length - 1} steps, then a last card`}>
         <div class="sl-ppwrap">
+          <button type="button" class="sl-pp sl-spk" data-spk data-state="on" aria-pressed="true" aria-label="Sound" title="Sound">
+            <span data-i="on">
+              <Icon name="volume-2" />
+            </span>
+            <span data-i="off">
+              <Icon name="volume-x" />
+            </span>
+          </button>
           <button type="button" class="sl-pp" data-pp data-state="pause" aria-label="Pause slideshow">
             <span data-i="pause">
               <Icon name="pause" />
@@ -1949,7 +1991,10 @@ export const slidesCss = `
 .sl-pp [data-i="play"] .cp-i { transform: translateX(1px); } /* optical centre of the triangle */
 .sl-pp[data-state="pause"] [data-i="play"], .sl-pp[data-state="play"] [data-i="pause"] { opacity: 0; transform: scale(0.55); }
 .sl-pp:disabled { opacity: 0; pointer-events: none; }
-.sl-cap { padding-right: 3rem; }
+.sl-ppwrap { gap: 0.5rem; }
+.sl-spk[data-state="on"] [data-i="off"], .sl-spk[data-state="off"] [data-i="on"] { opacity: 0; transform: scale(0.55); }
+.sl-spk[data-state="off"] { color: var(--mute); }
+.sl-cap { padding-right: 5.9rem; }
 /* While paused the meter (the line and the ring) stays frozen on its fill. */
 .sl[data-paused] .sl-meter, .sl[data-paused] .sl-dot__n::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .sl-pp, .sl-pp > span { transition: none; } }

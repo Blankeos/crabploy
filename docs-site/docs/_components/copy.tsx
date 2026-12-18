@@ -1,4 +1,5 @@
 import { createSignal, onCleanup } from "solid-js"
+import { cue } from "./sound"
 import { DrawnCheck, Icon } from "./icons"
 
 /*
@@ -83,6 +84,7 @@ export function useCopy(getText: () => string) {
     const text = getText().trim()
     const ok = text ? await copyText(text) : false
     setState(ok ? "done" : "fail")
+    if (ok) cue("success", { emphasis: "subtle" })
     window.clearTimeout(timer)
     timer = window.setTimeout(() => setState("idle"), ok ? 2000 : 3500)
     return ok

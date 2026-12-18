@@ -80,3 +80,10 @@ See `DESIGN.md` for what the script reads and writes.
 `node docs-site/scripts/slideshow-test.mjs [url] [--quick]` drives the landing page slideshow in WebKit with an iPhone's touch screen and in Chromium (`PLAYWRIGHT_DIR` points at a folder with `node_modules/playwright`). It checks that the idle terminal shows its prompt, that the terminal never goes empty while the page scrolls past it and resizes (the way a phone's address bar makes it resize), that autoplay moves on by itself and after a tap, and that the meter fills when the show moves on. `--quick` (WebKit, no meter) is what the smoke test after every deploy runs.
 
 A terminal that follows its newest line (the install wizard) rests on its newest *revealed* row, never on the end of its box: rows that are still to come already take room but are hidden, so the end of the box can be blank.
+
+## Sounds
+
+The landing page answers the visitor's own actions with quiet sounds made by [cuelume](https://github.com/danielwh2/cuelume) (MIT), in `docs/_components/sound.ts`: a copy, a tab, a step of the show, pause and play. The show's own sounds (keystrokes, "Deployed", "That's all") stay silent until the visitor uses the show or turns sound on; nothing plays or loads before the first touch. The speaker button next to the show's pause button turns everything off, and the choice is remembered. Reduced motion makes it quieter and leaves out the keystrokes.
+
+cuelume is vendored, pinned and minified by `node docs-site/scripts/vendor-cuelume.mjs` into `docs-site/vendor/` (8 KB gzipped, fetched on the first press); the docs build copies that folder to `/static/vendor/`, since gittydocs' `[static]` folder only takes media. `node docs-site/scripts/sound-test.mjs [url]` checks it in WebKit (iPhone) and Chromium: silent before a touch, a sound for a copy and a step, the show's typing heard only after the visitor used it, and the speaker button off, remembered and keyboard-operable.
+

@@ -4,6 +4,7 @@ import featured from "./_data/featured"
 import { Icon } from "./_components/icons"
 import { CopyButton, useCopy } from "./_components/copy"
 import { PixelCrab, RELEASE_URL, Slides, slidesCss } from "./_components/hero-slides"
+import { cue, warmOnFirstPress } from "./_components/sound"
 
 export const sidebar = false
 export const toc = false
@@ -76,7 +77,11 @@ export default function Page() {
     if (!box) return
     const tabs = Array.from(box.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
     const panels = Array.from(box.querySelectorAll<HTMLElement>('[role="tabpanel"]'))
+    warmOnFirstPress()
+    let current = 0
     const select = (i: number, focus = false) => {
+      if (i !== current) cue("select", { direction: i < current ? "back" : "forward", emphasis: "subtle" })
+      current = i
       tabs.forEach((t, j) => {
         t.setAttribute("aria-selected", String(i === j))
         t.tabIndex = i === j ? 0 : -1
