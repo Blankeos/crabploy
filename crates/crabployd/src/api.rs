@@ -480,20 +480,16 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::LoginDevice => return crate::oidc::device_start(state, req).await,
         Route::LoginDevicePoll => return crate::oidc::device_poll(state, req).await,
         Route::AuthMethods => {
-            return match state.store.oidc_get() {
-                Ok(google) => json(
-                    StatusCode::OK,
-                    &crabploy_types::AuthMethods {
-                        ok: true,
-                        password: true,
-                        google: google.is_some(),
-                    },
-                ),
-                Err(e) => error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ErrorBody::new(code::INTERNAL, e.to_string()),
-                ),
-            }
+            let on = crate::oidc::configured(&state);
+            return json(
+                StatusCode::OK,
+                &crabploy_types::AuthMethods {
+                    ok: true,
+                    password: true,
+                    google: on.contains(&crate::oidc::Kind::Google),
+                    github: on.contains(&crate::oidc::Kind::Github),
+                },
+            );
         }
         Route::SessionLogin => return crate::ui::login(state, req).await,
         _ => {}

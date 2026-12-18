@@ -1,0 +1,66 @@
+---
+title: Sign in with GitHub
+description: Let people sign in with their GitHub account, with your own GitHub OAuth App. Invite by email, no passwords to share.
+---
+
+<span className="fp-chip fp-chip--now">Available</span>
+
+## ✨ What you get
+
+People you invite by email sign in with their GitHub account. They never set a password, and you never share one. It works in the dashboard and in the CLI, from any device.
+
+This is only about signing in. [Push to deploy from GitHub](/github) is separate: it has its own GitHub App, and you can use either one without the other.
+
+## 🛠️ Set it up (Owner, once)
+
+1. On GitHub: **Settings**, **Developer settings**, **OAuth Apps**, **New OAuth App** (or the same under an organization's settings).
+2. **Homepage URL:** `https://deploy.example.com`. **Authorization callback URL:** `https://deploy.example.com/auth/oidc/github/callback` (your server's address).
+3. Register it, then **Generate a new client secret**.
+4. On the server:
+
+```bash
+sudo crabployd auth set GITHUB_CLIENT_ID=Ov23li...
+# asks for GITHUB_CLIENT_SECRET (hidden), saves both in /etc/crabploy/server.env,
+# and prints the callback URL to check against step 2
+```
+
+It is on at once, no restart. `sudo crabployd auth ls` shows what is set (never the secret).
+
+The app asks people for one permission only: their email addresses (`user:email`). GitHub accepts any callback address, so this also works on a generated `sslip.io` address.
+
+## 💻 What people see
+
+- **Dashboard:** **Continue with GitHub** under the password form.
+- **CLI:**
+
+```bash
+crabploy login https://deploy.example.com --github
+```
+
+```text
+Sign in with GitHub in the browser that just opened, or here:
+  https://deploy.example.com/login/device?code=K7M2Q-XW4RD
+Your code: K7M2Q-XW4RD  (check that the page shows the same code)
+Waiting for the sign-in to finish in the browser...
+Logged in to https://deploy.example.com as ana@example.com (developer).
+```
+
+Without `--github`, the page offers every provider that is on, and you pick. The link opens on any device, so it also works over SSH.
+
+## ✉️ Invites
+
+```bash
+crabploy user add ana@example.com --role developer     # nothing is sent, no password is asked for
+```
+
+Ana gets in only if **ana@example.com** is the **primary** email of her GitHub account and GitHub has **verified** it (GitHub: **Settings**, **Emails**). Another address on her account does not count. On her first sign-in the account is tied to her GitHub account, so a new primary address later still signs her in, and someone else who takes over the old one cannot. GitHub's token is used once to read her email and then dropped; it is never stored. The activity log records `login.github`.
+
+## 🔌 Turn it off
+
+```bash
+sudo crabployd auth unset GITHUB_CLIENT_ID     # the secret goes with it
+```
+
+Accounts without a password can no longer sign in until they get one (`crabploy user passwd`). If no Owner has a password, `unset` refuses unless you pass `--yes`, and `sudo crabployd reset-admin --email <email>` always gets the Owner back in.
+
+The design is in [ADR 0039](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0039-sign-in-with-github-and-server-env.md).

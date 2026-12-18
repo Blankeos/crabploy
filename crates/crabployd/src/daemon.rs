@@ -24,6 +24,27 @@ const ACME_POLL: Duration = Duration::from_secs(5);
 /// Renew when a third of the lifetime is left (Let's Encrypt's suggestion).
 const RENEW_FRACTION: f64 = 1.0 / 3.0;
 
+/// `server.env` at start (ADR 0039): Google settings kept in the database by an older build move
+/// into it, and a file the daemon cannot use is said plainly. It never stops the start: apps and
+/// password sign-in keep working; the providers in a bad file stay off until it is fixed.
+fn check_server_env(store: &Store, path: &std::path::Path) {
+    let toml = path.with_file_name("server.toml");
+    match crate::server_env::move_from_store(store, path, Some(&toml)) {
+        Ok(true) => eprintln!(
+            "crabployd: moved the Google sign-in settings from the database into {}",
+            path.display()
+        ),
+        Ok(false) => {}
+        Err(e) => eprintln!(
+            "crabployd: could not move the Google sign-in settings into {}: {e}. They keep working from the database; `sudo crabployd auth ls` moves them.",
+            path.display()
+        ),
+    }
+    if let Err(e) = crate::server_env::read(path) {
+        eprintln!("crabployd: {e}. Google and GitHub sign-in stay off until it is fixed (`sudo crabployd auth ls` shows the file's state).");
+    }
+}
+
 pub async fn run(cfg: Config) -> Result<(), String> {
     std::fs::create_dir_all(&cfg.data_dir)
         .map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
@@ -33,6 +54,9 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         let _ = std::fs::set_permissions(&cfg.data_dir, std::fs::Permissions::from_mode(0o700));
     }
     let store = Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
+    if let Some(path) = &cfg.env_path {
+        check_server_env(&store, path);
+    }
     let docker = Docker::new(cfg.docker_socket.clone());
     // With TLS on, the API host (logins, tokens) is never served in clear text: plain HTTP gets a
     // redirect once its certificate exists, a 503 until then; HTTPS answers carry HSTS.

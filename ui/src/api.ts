@@ -122,6 +122,7 @@ export interface UserInfo {
   last_login?: string;
   email?: string;
   google: boolean;
+  github?: boolean;
   password: boolean;
 }
 
@@ -268,7 +269,7 @@ export const api = {
   /** Keep a preview until `secs` from now (never shortens it). */
   extend: (app: string, secs: number) =>
     call<{ app: string; preview: string; expires_at: string; extended: boolean }>("POST", `apps/${encodeURIComponent(app)}/extend`, { secs }),
-  authMethods: () => call<{ password: boolean; google: boolean }>("GET", "auth/methods"),
+  authMethods: () => call<{ password: boolean; google: boolean; github?: boolean }>("GET", "auth/methods"),
 
   envs: (app: string, reveal = false) => call<EnvList>("GET", `apps/${enc(app)}/envs${reveal ? "?reveal=1" : ""}`),
   /** One value, for a role that may read it (each read is in the audit log). */

@@ -842,9 +842,11 @@ fn make_backup(
         ));
     }
     let key = cfg.db_path().with_file_name("master.key");
+    let server_env = crate::server_env::path_for(config_path);
     for (from, name) in [
         (key.as_path(), "master.key"),
         (config_path, "server.toml"),
+        (server_env.as_path(), "server.env"),
         (bin, "crabployd"),
     ] {
         if from.exists() {

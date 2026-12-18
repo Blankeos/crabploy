@@ -1,0 +1,65 @@
+---
+title: Sign in with Google
+description: Let people sign in with their Google account, with your own Google OAuth client. Invite by email, no passwords to share.
+---
+
+<span className="fp-chip fp-chip--now">Available</span>
+
+## ✨ What you get
+
+People you invite by email sign in with their Google account. They never set a password, and you never share one. It works in the dashboard and in the CLI, from any device.
+
+## 🛠️ Set it up (Owner, once)
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** of type **Web application**.
+2. Under **Authorized redirect URIs**, add `https://deploy.example.com/auth/oidc/google/callback` (your server's address).
+3. On the **OAuth consent screen** (Google Auth Platform), choose External or Internal. Sign-in only asks for `openid email profile`, which needs no Google review, so you can leave it in Testing or publish it.
+4. On the server:
+
+```bash
+sudo crabployd auth set GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+# asks for GOOGLE_CLIENT_SECRET (hidden), saves both in /etc/crabploy/server.env,
+# and prints the redirect URI to check against step 2
+```
+
+It is on at once, no restart. `sudo crabployd auth ls` shows what is set (never the secret).
+
+> [!NOTE]
+> 🌐 **Google needs your own domain with HTTPS.** It refuses to send people back to an IP address or a generated `sslip.io` name. `auth set` warns when the server has neither. [GitHub](/sign-in-github) has no such limit.
+
+## 💻 What people see
+
+- **Dashboard:** **Continue with Google** under the password form.
+- **CLI:**
+
+```bash
+crabploy login https://deploy.example.com
+```
+
+```text
+Sign in with Google in the browser that just opened, or here:
+  https://deploy.example.com/login/device?code=K7M2Q-XW4RD
+Your code: K7M2Q-XW4RD  (check that the page shows the same code)
+Waiting... (type p and Enter to use a password instead)
+Logged in to https://deploy.example.com as ana@example.com (developer).
+```
+
+The link opens on any device, so it also works over SSH: open it on your phone. With GitHub on too, the page offers both. `--google` asks for Google only, and `--password` skips it.
+
+## ✉️ Invites
+
+```bash
+crabploy user add ana@example.com --role developer     # nothing is sent, no password is asked for
+```
+
+Tell Ana the server's address. She gets in only if Google says **ana@example.com** is hers and verified. On her first sign-in the account is tied to her Google account, so a later email change at Google does not lock her out, and someone else who takes over the address cannot take over the account. The activity log records `login.google`.
+
+## 🔌 Turn it off
+
+```bash
+sudo crabployd auth unset GOOGLE_CLIENT_ID     # the secret goes with it
+```
+
+Accounts without a password can no longer sign in until they get one (`crabploy user passwd`). If no Owner has a password, `unset` refuses unless you pass `--yes`, and `sudo crabployd reset-admin --email <email>` always gets the Owner back in.
+
+The design is in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md) and [ADR 0039](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0039-sign-in-with-github-and-server-env.md).

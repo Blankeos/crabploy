@@ -1309,8 +1309,11 @@ pub struct UserCreated {
 pub struct AuthMethods {
     pub ok: bool,
     pub password: bool,
-    /// Google sign-in is set up (`crabployd auth google set`).
+    /// Google sign-in is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in server.env).
     pub google: bool,
+    /// GitHub sign-in is set up (`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, ADR 0039).
+    #[serde(default)]
+    pub github: bool,
 }
 
 /// `POST /v1/login/device`: start a Google sign-in for the CLI (ADR 0032).
@@ -1319,12 +1322,17 @@ pub struct DeviceStart {
     /// The machine asking, shown on the approval page (for example its hostname).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// `google` or `github`: offer only that one. Without it the approval page offers every
+    /// provider the server has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeviceStarted {
     pub ok: bool,
-    /// `google`.
+    /// The providers the approval page offers, comma-separated: `google`, `github`,
+    /// `google,github`.
     pub provider: String,
     /// The secret the CLI polls with. Never shown to the person.
     pub device_code: String,
@@ -1393,6 +1401,9 @@ pub struct UserInfo {
     /// Signed in with Google at least once (the account is linked to a Google identity).
     #[serde(default)]
     pub google: bool,
+    /// Signed in with GitHub at least once (ADR 0039).
+    #[serde(default)]
+    pub github: bool,
     /// Has a password (false for a Google-only account).
     #[serde(default = "yes")]
     pub password: bool,

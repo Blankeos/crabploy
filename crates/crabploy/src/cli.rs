@@ -233,14 +233,17 @@ pub struct LoginArgs {
     /// An API key (made with `crabploy key add`, for CI) instead of a password.
     #[arg(long, env = "CRABPLOY_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
-    /// Use your email and password even when the server has Google sign-in.
-    #[arg(long, conflicts_with = "google")]
+    /// Use your email and password even when the server has Google or GitHub sign-in.
+    #[arg(long, conflicts_with_all = ["google", "github"])]
     pub password: bool,
-    /// Sign in with Google (the default in a terminal when the server has it): prints a link
-    /// and a code to open on any device, then waits.
-    #[arg(long)]
+    /// Sign in with Google: prints a link and a code to open on any device, then waits. In a
+    /// terminal, a server with Google or GitHub sign-in offers them by default, on that page.
+    #[arg(long, conflicts_with = "github")]
     pub google: bool,
-    /// With Google sign-in: do not try to open a browser, only print the link.
+    /// Sign in with GitHub, the same way.
+    #[arg(long)]
+    pub github: bool,
+    /// With Google or GitHub sign-in: do not try to open a browser, only print the link.
     #[arg(long)]
     pub no_browser: bool,
 }
@@ -250,8 +253,8 @@ pub enum UserAction {
     /// List accounts.
     Ls,
     /// Add an account: the person signs in with this email. With a password (from a prompt,
-    /// --password-stdin or CRABPLOY_NEW_PASSWORD), or with Google only (--no-password, the
-    /// default when the server has Google sign-in and no password is piped in).
+    /// --password-stdin or CRABPLOY_NEW_PASSWORD), or with Google or GitHub only (--no-password,
+    /// the default when the server has either and no password is piped in).
     Add {
         /// The new account's email.
         #[arg(value_name = "EMAIL")]
@@ -263,7 +266,7 @@ pub enum UserAction {
         /// Read the password from one line of standard input (for scripts and agents).
         #[arg(long)]
         password_stdin: bool,
-        /// No password: the account signs in with Google only.
+        /// No password: the account signs in with Google or GitHub only.
         #[arg(long)]
         no_password: bool,
     },

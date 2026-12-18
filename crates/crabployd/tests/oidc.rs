@@ -161,17 +161,13 @@ struct Setup {
 
 async fn setup() -> Setup {
     let idp = FakeProvider::start().await;
-    let state = test_state(test_config(18081));
-    state
-        .store
-        .oidc_set(&crabployd::store::OidcSettings {
-            provider: "google".into(),
-            issuer: idp.issuer.clone(),
-            client_id: CLIENT_ID.into(),
-            client_secret: CLIENT_SECRET.into(),
-            updated_at: 1,
-        })
-        .unwrap();
+    let mut cfg = test_config(18081);
+    cfg.google_issuer = idp.issuer.clone();
+    cfg.env_path = Some(server_env(&[
+        ("GOOGLE_CLIENT_ID", CLIENT_ID),
+        ("GOOGLE_CLIENT_SECRET", CLIENT_SECRET),
+    ]));
+    let state = test_state(cfg);
     let addr = start_api(state.clone()).await;
     Setup { addr, state, idp }
 }
@@ -557,7 +553,7 @@ async fn the_dashboard_signs_in_with_google_into_a_cookie_session_for_the_browse
     let (r, set) = get_cookie(s.addr, &their_back, None).await;
     assert_eq!(
         (r.status, r.location.as_deref()),
-        (302, Some("/?google=failed"))
+        (302, Some("/?signin=failed&provider=google"))
     );
     assert!(
         !set.iter().any(|c| c.starts_with("crabploy_session=")),
@@ -616,7 +612,7 @@ async fn the_dashboard_signs_in_with_google_into_a_cookie_session_for_the_browse
     let (r, set) = get_cookie(s.addr, &back, Some(pair(&binding))).await;
     assert_eq!(
         (r.status, r.location.as_deref()),
-        (302, Some("/?google=no-access"))
+        (302, Some("/?signin=no-access&provider=google"))
     );
     assert!(!set.iter().any(|c| c.starts_with("crabploy_session=")));
 }

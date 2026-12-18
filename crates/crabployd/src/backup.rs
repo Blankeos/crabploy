@@ -214,12 +214,14 @@ fn add_dir_if_exists<W: std::io::Write>(
 }
 
 /// Write the plaintext tar of the server state: the consistent database copy, the certificates,
-/// the ACME account and the config text.
+/// the ACME account, the config text and `server.env` (the sign-in clients, ADR 0039) when there
+/// is one.
 pub fn write_state_tar(
     w: &mut dyn std::io::Write,
     db_copy: &Path,
     data_dir: &Path,
     config_text: &str,
+    server_env_text: Option<&str>,
     master_key_text: &str,
 ) -> Result<(), String> {
     let mut b = tar::Builder::new(w);
@@ -243,6 +245,15 @@ pub fn write_state_tar(
     h.set_cksum();
     b.append_data(&mut h, "server.toml", config_text.as_bytes())
         .map_err(|e| e.to_string())?;
+    if let Some(text) = server_env_text {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(text.len() as u64);
+        h.set_mode(0o600);
+        h.set_mtime(now_secs() as u64);
+        h.set_cksum();
+        b.append_data(&mut h, "server.env", text.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
     b.finish().map_err(|e| e.to_string())
 }
 
@@ -265,10 +276,15 @@ async fn backup_state(
         cfg.recipients.clone(),
     );
     let key_text = state.store.master_key_text();
+    let env_text = state
+        .cfg
+        .env_path
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok());
     let (dc, e2) = (db_copy.clone(), enc.clone());
     blocking(move || {
         crypto::encrypt_with(&e2, &recipients, |w| {
-            write_state_tar(w, &dc, &data_dir, &text, &key_text)
+            write_state_tar(w, &dc, &data_dir, &text, env_text.as_deref(), &key_text)
         })
     })
     .await?;
@@ -1290,12 +1306,12 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
                 path.display()
             ));
         }
-        if path == Path::new("server.toml") {
+        if path == Path::new("server.toml") || path == Path::new("server.env") {
             // read it ourselves and write a fresh file: never `unpack` to a path outside the
-            // checks of `unpack_in`
+            // checks of `unpack_in`. Both are kept for reference: the new server keeps its own.
             let mut text = Vec::new();
             e.read_to_end(&mut text).map_err(|e| e.to_string())?;
-            let dest = data_dir.join("restored-server.toml");
+            let dest = data_dir.join(format!("restored-{}", path.display()));
             let _ = std::fs::remove_file(&dest);
             write_private(&dest, &text)?;
             unpacked.push(dest);
@@ -1552,6 +1568,7 @@ mod tests {
             &snap,
             &data,
             "host = \"old.example.com\"\n",
+            Some("GITHUB_CLIENT_ID=old\nGITHUB_CLIENT_SECRET=s\n"),
             &store.master_key_text(),
         )
         .unwrap();
@@ -1590,6 +1607,11 @@ mod tests {
             .unwrap()
             .contains("old.example.com"));
         assert!(!target.join("server.toml").exists());
+        // and so is server.env, with the sign-in clients: a reference, never live
+        assert!(std::fs::read_to_string(target.join("restored-server.env"))
+            .unwrap()
+            .contains("GITHUB_CLIENT_ID=old"));
+        assert!(!target.join("server.env").exists());
         let aside: Vec<_> = std::fs::read_dir(&target)
             .unwrap()
             .filter_map(|e| e.ok())

@@ -141,7 +141,7 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     // Recovery may follow a break-in: a Google identity linked to this account is unlinked (it
     // links again on the next Google sign-in, by the account's email, which is shown below to
     // check), and `--revoke-keys` ends every API key on the server.
-    let unlinked = store.unlink_sub(&name).map_err(|e| e.to_string())?;
+    let unlinked = store.unlink_providers(&name).map_err(|e| e.to_string())?;
     let revoked_keys = if args.iter().any(|a| a == "--revoke-keys") {
         Some(
             store
@@ -173,7 +173,7 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     );
     if unlinked {
         println!(
-            "Google sign-in for {name} was unlinked; it links again on the next Google sign-in."
+            "Google and GitHub sign-in for {name} were unlinked; each links again on the next sign-in there."
         );
     }
     if legacy {
@@ -261,126 +261,197 @@ fn read_secret(prompt: &str) -> Result<String, String> {
     Ok(line.trim().to_owned())
 }
 
-/// `crabployd auth google set|show|remove`: Sign in with Google with your own OAuth client
-/// (ADR 0032). Run on the server: it writes the setting to the server's database, the secret
-/// sealed with the master key.
+/// `crabployd auth set|ls|unset`: the sign-in providers' client credentials (ADR 0039), kept in
+/// `server.env` next to `server.toml`. Only a helper for that file: a hand edit works the same,
+/// and the daemon re-reads the file when it changes.
 fn auth_cmd(args: &[String]) -> Result<(), String> {
-    let usage = "usage: crabployd auth google set|show|remove";
-    if args.get(1).map(String::as_str) != Some("google") {
-        return Err(usage.into());
-    }
-    let cfg = Config::load(&config_path(args))?;
+    use crabployd::server_env::{self as env, KEYS};
+    let usage = "usage: crabployd auth set KEY=VALUE... | auth ls | auth unset KEY...\n  keys: GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET";
+    let conf = config_path(args);
+    let cfg = Config::load(&conf)?;
+    let path = env::path_for(&conf);
     // works before the daemon's first start too (the data folder may not exist yet)
     std::fs::create_dir_all(&cfg.data_dir)
         .map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
     let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
-    let redirect = crabployd::oidc::redirect_uri_for(&cfg);
-    match args.get(2).map(String::as_str) {
-        Some("set") => {
-            let client_id = flag(args, "--client-id")
-                .ok_or("--client-id is required (from Google Cloud Console > APIs & Services > Credentials)")?;
-            if client_id.trim().is_empty() || client_id.len() > 512 {
-                return Err("--client-id looks wrong".into());
-            }
-            let issuer =
-                flag(args, "--issuer").unwrap_or_else(|| crabployd::oidc::GOOGLE_ISSUER.into());
-            crabployd::oidc::issuer_allowed(&issuer)?;
-            if let Some(problem) = crabployd::oidc::redirect_problem(&cfg) {
-                if !has(args, "--force") {
-                    return Err(format!(
-                        "{problem}.\nGive the server your own domain (re-run the installer, or set host in server.toml), or pass --force to set it anyway."
-                    ));
+    // Google settings an older build kept in the database move into the file first
+    if env::move_from_store(&store, &path, Some(&conf))? {
+        println!("Moved the Google sign-in settings from the database into {}.", path.display());
+    }
+    let base = crabployd::oidc::base_for(&cfg);
+    // the words after `auth <action>`, without --config and its value
+    let mut words = Vec::new();
+    let mut it = args.iter().skip(2);
+    while let Some(a) = it.next() {
+        if a == "--config" {
+            it.next();
+        } else if a != "--yes" {
+            words.push(a.clone());
+        }
+    }
+    let text_now = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => env::HEADER.to_owned(),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    match args.get(1).map(String::as_str) {
+        Some("ls") => {
+            println!("{}", path.display());
+            let values = match env::parse(&text_now) {
+                Ok(v) => v,
+                Err(e) => {
+                    println!("  problem: {e}");
+                    println!("  Google and GitHub sign-in stay off until it is fixed.");
+                    return Ok(());
                 }
-                eprintln!("warning: {problem} (continuing because of --force)");
-            }
-            let secret = if has(args, "--client-secret-stdin") {
-                let mut s = String::new();
-                std::io::stdin()
-                    .read_line(&mut s)
-                    .map_err(|e| e.to_string())?;
-                s.trim().to_owned()
-            } else if let Some(f) = flag(args, "--client-secret-file") {
-                std::fs::read_to_string(&f)
-                    .map_err(|e| format!("cannot read {f}: {e}"))?
-                    .trim()
-                    .to_owned()
-            } else {
-                println!(
-                    "Register this redirect URI in your Google OAuth client first:\n  {redirect}"
-                );
-                read_secret("Client secret: ")?
             };
-            if secret.is_empty() {
-                return Err("the client secret is empty".into());
+            for k in KEYS {
+                let state = match values.get(*k).filter(|v| !v.is_empty()) {
+                    None => "not set".to_owned(),
+                    Some(_) if env::is_secret(k) => "set (hidden)".to_owned(),
+                    Some(v) => v.clone(),
+                };
+                println!("  {k:<22} {state}");
             }
-            store
-                .oidc_set(&crabployd::store::OidcSettings {
-                    provider: "google".into(),
-                    issuer: issuer.trim_end_matches('/').to_owned(),
-                    client_id: client_id.trim().to_owned(),
-                    client_secret: secret,
-                    updated_at: crabployd::util::now_secs(),
-                })
-                .map_err(|e| e.to_string())?;
-            let _ = store.add_audit(
-                "local-admin",
-                None,
-                "auth.google.set",
-                "google",
-                "ok",
-                &format!("client {}", client_id.trim()),
-                None,
-            );
-            println!("Google sign-in is on.");
-            println!("Redirect URI (must be listed in your Google OAuth client): {redirect}");
-            println!(
-                "Invite people by email: crabploy user add someone@example.com --role developer"
-            );
-            println!(
-                "Then they run: crabploy login {}",
-                redirect.trim_end_matches(crabployd::oidc::CALLBACK_PATH)
-            );
-            Ok(())
-        }
-        Some("show") => {
-            match store.oidc_get().map_err(|e| e.to_string())? {
-                Some(o) => {
-                    println!("Google sign-in: on");
-                    println!("Client ID:     {}", o.client_id);
-                    println!("Issuer:        {}", o.issuer);
-                    println!("Redirect URI:  {redirect}");
-                    println!("Client secret: set (never shown)");
+            match env::sign_in(&values) {
+                Ok(on) => {
+                    for (name, set, kind) in [
+                        ("Google", on.google.is_some(), crabployd::oidc::Kind::Google),
+                        ("GitHub", on.github.is_some(), crabployd::oidc::Kind::Github),
+                    ] {
+                        println!(
+                            "{name} sign-in: {}  (callback URL: {base}{})",
+                            if set { "on" } else { "off" },
+                            kind.callback_path()
+                        );
+                    }
                 }
-                None => println!("Google sign-in: off. Turn it on with: sudo crabployd auth google set --client-id <id>"),
+                Err(e) => println!("problem: {e}. That provider stays off until it is fixed."),
             }
             Ok(())
         }
-        Some("remove") => {
-            if store.oidc_get().map_err(|e| e.to_string())?.is_none() {
-                println!("Google sign-in is already off.");
-                return Ok(());
+        Some("set") => {
+            if words.is_empty() {
+                return Err(usage.into());
             }
-            if store.owners_with_password().map_err(|e| e.to_string())? == 0 && !has(args, "--yes")
-            {
-                let owner = store
-                    .owner_name()
-                    .map_err(|e| e.to_string())?
-                    .unwrap_or_else(|| "<name>".into());
-                return Err(format!(
-                    "no Owner has a password, so without Google nobody could sign in as the Owner.\nSet one first (`crabploy user passwd`), or pass --yes and recover later on this server with:\n  sudo crabployd reset-admin --email {owner}"
-                ));
+            let mut changes = std::collections::BTreeMap::new();
+            for w in &words {
+                let (k, v) = match w.split_once('=') {
+                    Some((k, v)) => (k.trim().to_owned(), Some(v.to_owned())),
+                    None => (w.trim().to_owned(), None),
+                };
+                if !KEYS.contains(&k.as_str()) {
+                    return Err(format!("unknown key {k:?}\n{usage}"));
+                }
+                let v = match v {
+                    Some(v) => v,
+                    None if env::is_secret(&k) => read_secret(&format!("{k} (hidden): "))?,
+                    None => {
+                        eprint!("{k}: ");
+                        let mut line = String::new();
+                        std::io::stdin()
+                            .read_line(&mut line)
+                            .map_err(|e| e.to_string())?;
+                        line
+                    }
+                };
+                let v = v.trim().to_owned();
+                if v.is_empty() || v.len() > 512 || v.chars().any(char::is_control) {
+                    return Err(format!("{k} looks wrong (empty, too long, or with control characters)"));
+                }
+                changes.insert(k, Some(v));
             }
-            store.oidc_remove().map_err(|e| e.to_string())?;
+            // a client ID given alone: ask for its secret now, so the provider is never half set
+            let current = env::parse(&text_now).map_err(|e| format!("{}: {e}", path.display()))?;
+            for p in ["GOOGLE", "GITHUB"] {
+                let (id, secret) = (format!("{p}_CLIENT_ID"), format!("{p}_CLIENT_SECRET"));
+                if changes.contains_key(&id) && !changes.contains_key(&secret) && !current.contains_key(&secret) {
+                    let v = read_secret(&format!("{secret} (hidden): "))?;
+                    if v.trim().is_empty() {
+                        return Err(format!("{secret} is needed too"));
+                    }
+                    changes.insert(secret, Some(v.trim().to_owned()));
+                }
+            }
+            let text = env::edit(&text_now, &changes);
+            let values = env::parse(&text).map_err(|e| e.to_string())?;
+            let on = env::sign_in(&values)?;
+            env::write(&path, &text, Some(&conf))?;
             let _ = store.add_audit(
                 "local-admin",
                 None,
-                "auth.google.remove",
-                "google",
+                "auth.set",
+                &changes.keys().cloned().collect::<Vec<_>>().join(" "),
                 "ok",
                 "",
                 None,
             );
-            println!("Google sign-in is off. Accounts without a password can no longer sign in until they get one.");
+            println!("Saved {} (the server picks it up now, no restart).", path.display());
+            if on.google.is_some() && changes.keys().any(|k| k.starts_with("GOOGLE_")) {
+                println!("Google sign-in is on.");
+                println!("  Authorized redirect URI (in your Google OAuth client): {}", crabployd::oidc::redirect_uri_for(&cfg));
+                if let Some(problem) = crabployd::oidc::redirect_problem(&cfg) {
+                    eprintln!("  warning: {problem}. Google will refuse to sign anyone in until the server has its own domain with HTTPS.");
+                }
+            }
+            if on.github.is_some() && changes.keys().any(|k| k.starts_with("GITHUB_")) {
+                println!("GitHub sign-in is on.");
+                println!("  Authorization callback URL (in your GitHub OAuth app): {base}{}", crabployd::oidc::GITHUB_CALLBACK_PATH);
+            }
+            println!("Invite people by email: crabploy user add someone@example.com --role developer");
+            Ok(())
+        }
+        Some("unset") => {
+            if words.is_empty() {
+                return Err(usage.into());
+            }
+            let mut changes = std::collections::BTreeMap::new();
+            for k in &words {
+                if !KEYS.contains(&k.as_str()) {
+                    return Err(format!("unknown key {k:?}\n{usage}"));
+                }
+                changes.insert(k.clone(), None);
+                // half a client cannot sign anyone in: its other half goes with it
+                let other = if let Some(p) = k.strip_suffix("_CLIENT_ID") {
+                    format!("{p}_CLIENT_SECRET")
+                } else {
+                    format!("{}_CLIENT_ID", k.trim_end_matches("_CLIENT_SECRET"))
+                };
+                changes.insert(other, None);
+            }
+            let before = env::sign_in(&env::parse(&text_now).unwrap_or_default()).unwrap_or_default();
+            let text = env::edit(&text_now, &changes);
+            let after = env::sign_in(&env::parse(&text).map_err(|e| e.to_string())?)?;
+            let turns_off = (before.google.is_some() && after.google.is_none())
+                || (before.github.is_some() && after.github.is_none());
+            if turns_off
+                && store.owners_with_password().map_err(|e| e.to_string())? == 0
+                && !has(args, "--yes")
+            {
+                let owner = store
+                    .owner_name()
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_else(|| "<email>".into());
+                return Err(format!(
+                    "no Owner has a password, so this could leave nobody able to sign in as the Owner.\nSet one first (`crabploy user passwd`), or pass --yes and recover later on this server with:\n  sudo crabployd reset-admin --email {owner}"
+                ));
+            }
+            env::write(&path, &text, Some(&conf))?;
+            let _ = store.add_audit(
+                "local-admin",
+                None,
+                "auth.unset",
+                &changes.keys().cloned().collect::<Vec<_>>().join(" "),
+                "ok",
+                "",
+                None,
+            );
+            println!("Saved {} (the server picks it up now, no restart).", path.display());
+            println!(
+                "Google sign-in: {}. GitHub sign-in: {}.",
+                if after.google.is_some() { "on" } else { "off" },
+                if after.github.is_some() { "on" } else { "off" }
+            );
             Ok(())
         }
         _ => Err(usage.into()),

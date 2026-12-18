@@ -19,6 +19,8 @@ pub struct State {
     pub accounts: crate::accounts::Accounts,
     /// Google sign-in in progress and the provider's keys (ADR 0032).
     pub oidc: crate::oidc::Oidc,
+    /// The sign-in providers from `server.env` (ADR 0039), read again when the file changes.
+    pub signin: crate::server_env::Live,
     /// The GitHub App, webhook work and setups in progress (ADR 0037).
     pub github: crate::github::Github,
     deploying: Mutex<HashSet<String>>,
@@ -82,6 +84,7 @@ impl State {
         certs: Arc<CertStore>,
     ) -> Arc<Self> {
         let github = crate::github::Github::new(&cfg.github_api_url);
+        let signin = crate::server_env::Live::new(cfg.env_path.clone());
         Arc::new(Self {
             github,
             cfg,
@@ -91,6 +94,7 @@ impl State {
             certs,
             accounts: crate::accounts::Accounts::new(),
             oidc: crate::oidc::Oidc::new(),
+            signin,
             deploying: Mutex::new(HashSet::new()),
             preview_wake: tokio::sync::Notify::new(),
             backup_wake: tokio::sync::Notify::new(),

@@ -1,6 +1,7 @@
-//! Sign in with Google through the real binaries (ADR 0032): `crabployd auth google set|show|
-//! remove` on the server, an email invitation, and `crabploy login --google` end to end against a
-//! fake OpenID Connect provider (the test plays the browser). No Docker and no real Google.
+//! Sign in with Google through the real binaries (ADR 0032, 0039): `crabployd auth set|ls|unset`
+//! on the server (server.env), an email invitation, and `crabploy login --google` end to end
+//! against a fake OpenID Connect provider (the test plays the browser). No Docker and no real
+//! Google.
 
 
 use std::io::{BufRead, BufReader, Write};
@@ -123,6 +124,10 @@ async fn google_sign_in_from_the_command_line() {
         ],
     );
     assert_eq!(init.code, 0, "{}", init.stderr);
+    // the stand-in provider instead of Google (only tests change it)
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!("google_issuer = \"{}\"\n", idp.issuer));
+    std::fs::write(&config, text).unwrap();
     let _server = Kill(
         Command::new(&daemon)
             .args(["run", "--config", &cfg])
@@ -155,69 +160,49 @@ async fn google_sign_in_from_the_command_line() {
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
 
-    // auth google set: refused on a server Google would not accept, unless --force
+    // auth set: the client ID on the command line, the secret asked for (here on stdin)
     let r = run(
         &daemon,
         &[],
         &format!("{CLIENT_SECRET}\n"),
-        &[
-            "auth",
-            "google",
-            "set",
-            "--client-id",
-            CLIENT_ID,
-            "--issuer",
-            &idp.issuer,
-            "--client-secret-stdin",
-            "--config",
-            &cfg,
-        ],
-    );
-    assert_eq!(r.code, 1, "{}", r.stdout);
-    assert!(
-        r.stderr.contains("https") && r.stderr.contains("--force"),
-        "{}",
-        r.stderr
-    );
-    let r = run(
-        &daemon,
-        &[],
-        &format!("{CLIENT_SECRET}\n"),
-        &[
-            "auth",
-            "google",
-            "set",
-            "--client-id",
-            CLIENT_ID,
-            "--issuer",
-            &idp.issuer,
-            "--client-secret-stdin",
-            "--force",
-            "--config",
-            &cfg,
-        ],
+        &["auth", "set", &format!("GOOGLE_CLIENT_ID={CLIENT_ID}"), "--config", &cfg],
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(
         r.stdout.contains("http://deploy.test") && r.stdout.contains("/auth/oidc/google/callback"),
-        "{}",
+        "it prints the callback URL to register: {}",
         r.stdout
     );
-    let show = run(
-        &daemon,
-        &[],
-        "",
-        &["auth", "google", "show", "--config", &cfg],
-    );
+    // this test server has no domain or HTTPS, which Google refuses: a warning, not a refusal
+    assert!(r.stderr.contains("https"), "{}", r.stderr);
+    let env_file = dir.join("server.env");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let text = std::fs::read_to_string(&env_file).unwrap();
+        assert!(text.contains(&format!("GOOGLE_CLIENT_ID={CLIENT_ID}")), "{text}");
+        assert_eq!(
+            std::fs::metadata(&env_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let show = run(&daemon, &[], "", &["auth", "ls", "--config", &cfg]);
+    assert_eq!(show.code, 0, "{}", show.stderr);
     assert!(
-        show.stdout.contains(CLIENT_ID) && show.stdout.contains("never shown"),
+        show.stdout.contains(CLIENT_ID)
+            && show.stdout.contains("set (hidden)")
+            && show.stdout.contains("Google sign-in: on")
+            && show.stdout.contains("GitHub sign-in: off"),
         "{}",
         show.stdout
     );
-    // the secret is never printed (at rest it is sealed: secrets_never_stored.rs)
+    // the secret is never printed
     for text in [&r.stdout, &r.stderr, &show.stdout] {
         assert!(!text.contains(CLIENT_SECRET));
     }
+    // a typo is refused before it reaches the file
+    let typo = run(&daemon, &[], "", &["auth", "set", "GOGLE_CLIENT_ID=x", "--config", &cfg]);
+    assert_eq!(typo.code, 1);
+    assert!(typo.stderr.contains("unknown key"), "{}", typo.stderr);
 
     // the Owner logs in with a password and invites a teammate by email
     let owner_cfg = dir.join("cfg-owner");
@@ -342,7 +327,7 @@ async fn google_sign_in_from_the_command_line() {
         &daemon,
         &[],
         "",
-        &["auth", "google", "remove", "--config", &cfg],
+        &["auth", "unset", "GOOGLE_CLIENT_ID", "--config", &cfg],
     );
     assert_eq!(r.code, 1);
     assert!(r.stderr.contains("reset-admin --email dev"), "{}", r.stderr);
@@ -350,9 +335,11 @@ async fn google_sign_in_from_the_command_line() {
         &daemon,
         &[],
         "",
-        &["auth", "google", "remove", "--yes", "--config", &cfg],
+        &["auth", "unset", "GOOGLE_CLIENT_ID", "--yes", "--config", &cfg],
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
+    // the secret went with its ID: no half client left behind
+    assert!(!std::fs::read_to_string(&env_file).unwrap().contains("GOOGLE_CLIENT"));
     // without Google the CLI says so instead of hanging
     let r = run(
         &cli,

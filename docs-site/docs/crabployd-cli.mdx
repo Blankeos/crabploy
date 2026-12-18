@@ -98,50 +98,47 @@ Ends its sessions and unlinks its Google sign-in. `--username NAME` still finds 
 - `--revoke-keys`: Also revoke every API key on the server (after a break-in).
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
-### auth google set
+### auth set
 
 ```bash
-crabployd auth google set --client-id ID [--client-secret-stdin | --client-secret-file FILE] [--issuer URL] [--force] [--config PATH]
+crabployd auth set KEY=VALUE... [--config PATH]
 ```
 
-Turn on Sign in with Google with your own OAuth client.
+Turn on Sign in with Google or GitHub with your own OAuth client.
 
-Prints the redirect URL to register with Google, then asks for the client secret without echo. The secret is stored sealed with the server's key, never in `server.toml`.
-
-**Options:**
-
-- `--client-id ID`: From Google Cloud Console &gt; APIs & Services &gt; Credentials.
-- `--client-secret-stdin`: Read the secret from standard input.
-- `--client-secret-file FILE`: Read the secret from the first line of a file.
-- `--issuer URL`: Another OpenID Connect provider instead of Google (HTTPS).
-- `--force`: Set it even when the server's address is one Google would refuse.
-- `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
-
-### auth google show
-
-```bash
-crabployd auth google show [--config PATH]
-```
-
-Show the client ID and the redirect URL (never the secret).
+Writes the values to `server.env` next to `server.toml` (mode 600, owned by the service user) and prints the callback URL to register with Google or GitHub. Keys: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`. A key without `=VALUE` is asked for, secrets without echo; a client ID given alone asks for its secret. The server picks the change up at once, no restart. Editing `server.env` by hand works the same.
 
 **Options:**
 
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
-### auth google remove
+### auth ls
 
 ```bash
-crabployd auth google remove [--yes] [--config PATH]
+crabployd auth ls [--config PATH]
 ```
 
-Turn Google sign-in off.
+Show which sign-in keys are set (never a secret), and each callback URL.
+
+Also says when `server.env` has a problem (an unknown key, or a client ID without its secret).
+
+**Options:**
+
+- `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
+
+### auth unset
+
+```bash
+crabployd auth unset KEY... [--yes] [--config PATH]
+```
+
+Turn a sign-in provider off: its client ID and secret go together.
 
 Refused when no Owner has a password, unless `--yes`.
 
 **Options:**
 
-- `--yes`: Remove it even if no Owner could then sign in without Google.
+- `--yes`: Remove it even if no Owner could then sign in without it.
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
 ## Upgrades

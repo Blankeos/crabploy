@@ -1,7 +1,8 @@
 #!/bin/sh
-# "Continue with Google" on the dashboard (ADR 0035), in Chromium and WebKit, against the real
-# daemon built in this worktree and a fake OpenID Connect provider (ui/e2e/fake-oidc.mjs). Runs on
-# this machine: sign-in needs no containers, so no Docker lock.
+# "Continue with Google" and "Continue with GitHub" on the dashboard (ADR 0035, 0039), in
+# Chromium and WebKit, against the real daemon built in this worktree and a fake provider that
+# plays both (ui/e2e/fake-oidc.mjs). Runs on this machine: sign-in needs no containers, so no
+# Docker lock.
 #   scripts/dashboard-google-e2e.sh
 set -eu
 cd "$(dirname "$0")/.."
@@ -36,11 +37,14 @@ http_listen = "127.0.0.1:$HTTP_PORT"
 api_listen = "127.0.0.1:$API_PORT"
 data_dir = "$D"
 docker_socket = "$DOCKER_SOCK"
+google_issuer = "$ISSUER"
+github_url = "$ISSUER"
+github_api_url = "$ISSUER"
 T
 PASSWORD="a long enough password"
 printf '%s\n' "$PASSWORD" | "$BIN" create-owner --email carlo@example.com --config "$D/server.toml" >/dev/null
-printf '%s\n' "GOCSPX-dash-e2e-not-a-secret" | "$BIN" auth google set --client-id dash-e2e.apps.example \
-  --issuer "$ISSUER" --client-secret-stdin --force --config "$D/server.toml" >/dev/null
+"$BIN" auth set GOOGLE_CLIENT_ID=dash-e2e.apps.example GOOGLE_CLIENT_SECRET=GOCSPX-dash-e2e-not-a-secret \
+  GITHUB_CLIENT_ID=Ov23li-dash-e2e GITHUB_CLIENT_SECRET=gh-dash-e2e-not-a-secret --config "$D/server.toml" >/dev/null 2>&1
 "$BIN" run --config "$D/server.toml" > "$D/daemon.log" 2>&1 &
 PIDS="$PIDS $!"
 BASE="http://127.0.0.1:$HTTP_PORT"
@@ -53,6 +57,8 @@ TOKEN=$(curl -s "$BASE/v1/login" -H 'content-type: application/json' \
   -d "{\"email\":\"carlo@example.com\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 curl -s -o /dev/null "$BASE/v1/users" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"email":"mia@example.com","role":"developer"}'
+curl -s -o /dev/null "$BASE/v1/users" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"email":"gus@example.com","role":"developer"}'
 
 cd ui
 CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_ISSUER="$ISSUER" node e2e/google.e2e.mjs

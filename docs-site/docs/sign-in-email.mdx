@@ -1,0 +1,66 @@
+---
+title: Email and password
+description: The sign-in every Crabploy server has. The first account, inviting people, changing a password or an email, and getting back in.
+---
+
+**Every server has it, with nothing to set up.** Each account is an email; a password is one way to prove it. [Google](/sign-in-google) and [GitHub](/sign-in-github) are optional extras on top.
+
+## 👑 The first account
+
+The install wizard asks for your email and a password on the server, and makes that account the **Owner**. Then log in from your laptop:
+
+```bash
+crabploy login https://deploy.example.com
+```
+
+An automated install without `--admin` prints a one-time setup code instead; the first `crabploy login https://deploy.example.com --code <setup-code>` creates the Owner, with your email and a password.
+
+## ➕ Invite someone
+
+```bash
+crabploy user add dev@example.com            # a Developer; asks for a password to pass on
+crabploy user add ops@example.com --role admin
+```
+
+They log in with that email and password, and can change it:
+
+```bash
+crabploy login https://deploy.example.com --email dev@example.com
+crabploy user passwd
+```
+
+With Google or GitHub turned on, `user add` asks for no password: they sign in there instead. In the dashboard: **People**, then **Invite someone**.
+
+## ✉️ Change an email
+
+```bash
+crabploy user email dev@example.com dev.new@example.com
+```
+
+The account is renamed. Its sessions, keys and history move with it, and it signs in with the new email from then on. A Google or GitHub account tied to the old address is let go, and links again on its next sign-in.
+
+## 🔒 What protects it
+
+- Passwords are hashed with Argon2id.
+- Failed logins are rate limited, and five failures lock an account for a while.
+- Sessions last 30 days and extend whenever they are used. `crabploy session ls` lists them; see [Sessions and API keys](/access).
+
+## 🛟 Getting back in
+
+A lost Owner password is reset on the server itself:
+
+```bash
+sudo crabployd reset-admin --email you@example.com
+```
+
+That account becomes the Owner with a new password, shown once. Its Google and GitHub links are let go; each links again on the next sign-in there. After a break-in, add `--revoke-keys` to end every API key too ([Security](/security)).
+
+## 🔁 Accounts from before emails
+
+Older servers named accounts with a username. After the upgrade, an account that already had an email signs in with it. One without keeps signing in with its old username and password until it adds an email, and the CLI and the dashboard ask it to:
+
+```bash
+crabploy user email <old name> you@example.com
+```
+
+Or **Add email** in the dashboard. From then on it signs in with the email only; its sessions, keys and history move with it.

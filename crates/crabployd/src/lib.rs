@@ -20,6 +20,7 @@ pub mod oidc;
 pub mod previews;
 pub mod routes;
 pub mod s3;
+pub mod server_env;
 pub mod state;
 pub mod store;
 pub mod ui;

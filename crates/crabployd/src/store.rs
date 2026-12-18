@@ -385,6 +385,11 @@ UPDATE github_connections SET created_by = (SELECT new FROM account_renames WHER
 UPDATE users SET username = email WHERE email IS NOT NULL;
 DROP TABLE account_renames;
 ",
+    "
+-- Sign in with GitHub (ADR 0039): GitHub's numeric id for the person, once they signed in.
+ALTER TABLE users ADD COLUMN github_id TEXT;
+CREATE UNIQUE INDEX users_github_id ON users (github_id) WHERE github_id IS NOT NULL;
+",
 ];
 
 /// The records that name an account by its key (ADR 0038), renamed with it.
@@ -929,11 +934,30 @@ pub struct UserRow {
     pub last_login: Option<i64>,
     /// The invited email, used once to link a Google sign-in (ADR 0032).
     pub email: Option<String>,
-    /// The identity provider's stable subject id, once linked.
+    /// Google's stable subject id, once linked.
     pub oidc_sub: Option<String>,
+    /// GitHub's id for the person, once linked (ADR 0039).
+    pub github_id: Option<String>,
+}
+
+/// The column that links an account to a sign-in provider: `google`, `github`.
+fn provider_column(provider: &str) -> &'static str {
+    match provider {
+        "google" => "oidc_sub",
+        "github" => "github_id",
+        other => panic!("unknown sign-in provider {other}"),
+    }
 }
 
 impl UserRow {
+    /// The provider's id for this person, once linked.
+    pub fn provider_id(&self, provider: &str) -> Option<&str> {
+        match provider_column(provider) {
+            "oidc_sub" => self.oidc_sub.as_deref(),
+            _ => self.github_id.as_deref(),
+        }
+    }
+
     /// An account made for Google sign-in only has an empty password hash.
     pub fn has_password(&self) -> bool {
         !self.password_hash.is_empty()
@@ -1091,10 +1115,12 @@ fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
         last_login: r.get(4)?,
         email: r.get(5)?,
         oidc_sub: r.get(6)?,
+        github_id: r.get(7)?,
     })
 }
 
-const USER_COLS: &str = "username, role, password_hash, created_at, last_login, email, oidc_sub";
+const USER_COLS: &str =
+    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id";
 
 const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked, ip, user_agent, rolled_from, ttl_days";
 
@@ -1322,21 +1348,23 @@ impl Store {
             .optional()?)
     }
 
-    /// The account linked to this provider subject id.
-    pub fn get_user_by_sub(&self, sub: &str) -> Result<Option<UserRow>> {
+    /// The account linked to this id at a sign-in provider (`google`, `github`).
+    pub fn get_user_by_provider(&self, provider: &str, id: &str) -> Result<Option<UserRow>> {
+        let col = provider_column(provider);
         let conn = self.conn.lock().expect("store lock");
         Ok(conn
             .query_row(
-                &format!("SELECT {USER_COLS} FROM users WHERE oidc_sub = ?1"),
-                [sub],
+                &format!("SELECT {USER_COLS} FROM users WHERE {col} = ?1"),
+                [id],
                 user_row,
             )
             .optional()?)
     }
 
     /// Give an account a new email (ADR 0038): the account is renamed to it, in lowercase, with
-    /// its sessions, keys and every record that names it, in one transaction. A Google identity
-    /// linked to another address is unlinked, so the new one links on its next Google sign-in.
+    /// its sessions, keys and every record that names it, in one transaction. Google and GitHub
+    /// identities linked to another address are unlinked, so the new one links on its next
+    /// sign-in there.
     /// `Ok(Ok(None))` when there is no such account, `Ok(Err(Exists))` when another has the email.
     pub fn set_email(
         &self,
@@ -1362,13 +1390,13 @@ impl Store {
         if taken {
             return Ok(Err(Exists));
         }
-        let keep_google =
-            old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
+        let keep_links = old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
         tx.execute(
             "UPDATE users SET username = ?2, email = ?2,
-                    oidc_sub = CASE WHEN ?3 THEN oidc_sub ELSE NULL END
+                    oidc_sub = CASE WHEN ?3 THEN oidc_sub ELSE NULL END,
+                    github_id = CASE WHEN ?3 THEN github_id ELSE NULL END
              WHERE username = ?1",
-            params![key, new, keep_google],
+            params![key, new, keep_links],
         )?;
         if key != new {
             for (table, column) in ACCOUNT_REFS {
@@ -1382,20 +1410,38 @@ impl Store {
         Ok(Ok(Some(new)))
     }
 
-    /// Link a provider subject id to an account that has none yet. False when the account is
-    /// missing or already linked (to anyone).
-    pub fn link_sub(&self, username: &str, sub: &str) -> Result<bool> {
+    /// Link a provider's id for the person to an account that has none there yet. False when the
+    /// account is missing or already linked (to anyone).
+    pub fn link_provider(&self, provider: &str, username: &str, id: &str) -> Result<bool> {
+        let col = provider_column(provider);
         let conn = self.conn.lock().expect("store lock");
-        Ok(conn.execute(
-            "UPDATE users SET oidc_sub = ?2 WHERE username = ?1 AND oidc_sub IS NULL",
-            params![username, sub],
-        )? > 0)
+        match conn.execute(
+            &format!("UPDATE users SET {col} = ?2 WHERE username = ?1 AND {col} IS NULL"),
+            params![username, id],
+        ) {
+            Ok(n) => Ok(n > 0),
+            // the id is linked to another account already
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Ok(false)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
-    pub fn unlink_sub(&self, username: &str) -> Result<bool> {
+    /// Google's link ([`Store::link_provider`] for `google`).
+    pub fn link_sub(&self, username: &str, sub: &str) -> Result<bool> {
+        self.link_provider("google", username, sub)
+    }
+
+    /// Unlink every sign-in provider from an account (recovery after a break-in): each links
+    /// again, by email, on the next sign-in there. True when something was linked.
+    pub fn unlink_providers(&self, username: &str) -> Result<bool> {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn.execute(
-            "UPDATE users SET oidc_sub = NULL WHERE username = ?1 AND oidc_sub IS NOT NULL",
+            "UPDATE users SET oidc_sub = NULL, github_id = NULL
+             WHERE username = ?1 AND (oidc_sub IS NOT NULL OR github_id IS NOT NULL)",
             [username],
         )? > 0)
     }
@@ -3162,12 +3208,15 @@ mod tests {
         let path = dir.join("old.db");
         {
             // a database as the build before ADR 0038 left it
+            let before = MIGRATIONS
+                .iter()
+                .position(|m| m.contains("ADR 0038"))
+                .unwrap();
             let c = Connection::open(&path).unwrap();
-            for sql in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+            for sql in &MIGRATIONS[..before] {
                 c.execute_batch(sql).unwrap();
             }
-            c.pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64)
-                .unwrap();
+            c.pragma_update(None, "user_version", before as i64).unwrap();
             c.execute_batch(
                 "INSERT INTO users (username, role, password_hash, created_at, email) VALUES
                     ('ana', 'admin', 'h', 1, 'Ana@Example.com'),

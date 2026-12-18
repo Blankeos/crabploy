@@ -11,7 +11,7 @@ pub struct Opt {
 
 /// One command.
 pub struct ServerCommand {
-    /// The words after `crabployd`: `auth google set`.
+    /// The words after `crabployd`: `auth set`.
     pub name: &'static str,
     /// The short form after the name, for the usage line: `--host HOST [--email EMAIL]`.
     pub args: &'static str,
@@ -100,33 +100,26 @@ pub const GROUPS: &[Group] = &[
                 ],
             },
             ServerCommand {
-                name: "auth google set",
-                args: "--client-id ID [--client-secret-stdin | --client-secret-file FILE] [--issuer URL] [--force] [--config PATH]",
-                summary: "Turn on Sign in with Google with your own OAuth client.",
-                details: "Prints the redirect URL to register with Google, then asks for the client secret without echo. The secret is stored sealed with the server's key, never in `server.toml`.",
-                options: &[
-                    Opt { flag: "--client-id ID", help: "From Google Cloud Console > APIs & Services > Credentials." },
-                    Opt { flag: "--client-secret-stdin", help: "Read the secret from standard input." },
-                    Opt { flag: "--client-secret-file FILE", help: "Read the secret from the first line of a file." },
-                    Opt { flag: "--issuer URL", help: "Another OpenID Connect provider instead of Google (HTTPS)." },
-                    Opt { flag: "--force", help: "Set it even when the server's address is one Google would refuse." },
-                    CONFIG,
-                ],
-            },
-            ServerCommand {
-                name: "auth google show",
-                args: "[--config PATH]",
-                summary: "Show the client ID and the redirect URL (never the secret).",
-                details: "",
+                name: "auth set",
+                args: "KEY=VALUE... [--config PATH]",
+                summary: "Turn on Sign in with Google or GitHub with your own OAuth client.",
+                details: "Writes the values to `server.env` next to `server.toml` (mode 600, owned by the service user) and prints the callback URL to register with Google or GitHub. Keys: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`. A key without `=VALUE` is asked for, secrets without echo; a client ID given alone asks for its secret. The server picks the change up at once, no restart. Editing `server.env` by hand works the same.",
                 options: &[CONFIG],
             },
             ServerCommand {
-                name: "auth google remove",
-                args: "[--yes] [--config PATH]",
-                summary: "Turn Google sign-in off.",
+                name: "auth ls",
+                args: "[--config PATH]",
+                summary: "Show which sign-in keys are set (never a secret), and each callback URL.",
+                details: "Also says when `server.env` has a problem (an unknown key, or a client ID without its secret).",
+                options: &[CONFIG],
+            },
+            ServerCommand {
+                name: "auth unset",
+                args: "KEY... [--yes] [--config PATH]",
+                summary: "Turn a sign-in provider off: its client ID and secret go together.",
                 details: "Refused when no Owner has a password, unless `--yes`.",
                 options: &[
-                    Opt { flag: "--yes", help: "Remove it even if no Owner could then sign in without Google." },
+                    Opt { flag: "--yes", help: "Remove it even if no Owner could then sign in without it." },
                     CONFIG,
                 ],
             },
@@ -284,13 +277,7 @@ mod tests {
         }
         let auth = main.split("fn auth_cmd").nth(1).expect("auth_cmd");
         for w in arms(auth.split("\nfn ").next().unwrap()) {
-            if w == "google" {
-                continue;
-            }
-            assert!(
-                documented(&format!("auth google {w}")),
-                "crabployd auth google {w}"
-            );
+            assert!(documented(&format!("auth {w}")), "crabployd auth {w}");
         }
         let upgrade = include_str!("upgrade.rs");
         let cli = upgrade.split("pub fn cli(").nth(1).expect("upgrade cli");

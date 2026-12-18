@@ -1,7 +1,9 @@
-// "Continue with Google" in real browsers against the real daemon and a fake provider
-// (e2e/fake-oidc.mjs): run through scripts/dashboard-google-e2e.sh. An invited email signs in and
-// lands on the apps; a Google account nobody invited is sent back to the sign-in screen with a
-// fixed message. No fixed sleeps.
+// "Continue with Google" and "Continue with GitHub" in real browsers against the real daemon and
+// a fake provider that plays both (e2e/fake-oidc.mjs): run through scripts/dashboard-google-e2e.sh.
+// An invited email signs in and lands on the apps; an account nobody invited is sent back to the
+// sign-in screen with a fixed message. The sign-in screen with both buttons passes the
+// accessibility scan. No fixed sleeps.
+import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, webkit } from "playwright";
 
 const BASE = process.env.CRABPLOY_E2E_BASE;
@@ -20,6 +22,14 @@ async function check(name, fn) {
   }
 }
 const as = (p) => fetch(`${ISSUER}/_as`, { method: "POST", body: JSON.stringify(p) });
+const asGithub = (p) => fetch(`${ISSUER}/_as_github`, { method: "POST", body: JSON.stringify(p) });
+const turnedAway = async (page, text) =>
+  page
+    .getByText(text)
+    .waitFor({ timeout: 10000 })
+    .catch(async (e) => {
+      throw new Error(`${e.message.split("\n")[0]}; at ${page.url()} the page says: ${(await page.locator("main").innerText()).slice(0, 300)}`);
+    });
 
 for (const [type, opts, label] of [
   [webkit, devices["iPhone 15"], "webkit-iphone"],
@@ -50,6 +60,30 @@ for (const [type, opts, label] of [
       .catch(async (e) => {
         throw new Error(`${e.message.split("\n")[0]}; at ${page.url()} the page says: ${(await page.locator("main").innerText()).slice(0, 300)}`);
       });
+    if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("signed in anyway");
+  });
+  await check(`${label}: the sign-in screen offers Google and GitHub and passes the accessibility scan`, async () => {
+    await page.goto(BASE + "/");
+    await page.getByRole("link", { name: "Continue with GitHub" }).waitFor();
+    await page.getByRole("link", { name: "Continue with Google" }).waitFor();
+    await page.screenshot({ path: `${SHOTS}/${label}-signin-providers.png`, caret: "initial" });
+    const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    if (bad.length) throw new Error(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`).join("; "));
+  });
+  await check(`${label}: an invited GitHub account signs in to the dashboard`, async () => {
+    await asGithub({ id: 5, email: "gus@example.com" });
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    const me = await page.evaluate(() => fetch("/v1/me").then((r) => r.json()));
+    if (me.user !== "gus@example.com") throw new Error(`signed in as ${JSON.stringify(me)}`);
+  });
+  await check(`${label}: a GitHub account nobody invited is turned away, signed out`, async () => {
+    await page.getByRole("button", { name: "Sign out" }).first().click();
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    await asGithub({ id: 99, email: "stranger@example.com" });
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await turnedAway(page, "That GitHub account has no access to this server");
     if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("signed in anyway");
   });
   await check(`${label}: a password sign-in and sign-out work through the proxy on a non-default port`, async () => {

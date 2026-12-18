@@ -39,8 +39,6 @@
         { "label": "Generated domains", "path": "/domains", "icon": "hash" },
         { "label": "Environment variables", "path": "/env", "icon": "settings" },
         { "label": "Manage envs on the server", "path": "/server-envs", "icon": "terminal" },
-        { "label": "Login and API keys", "path": "/access", "icon": "settings" },
-        { "label": "Roles and access", "path": "/roles", "icon": "settings" },
         { "label": "One CLI, many servers", "path": "/servers", "icon": "terminal" },
         { "label": "Preview deployments", "path": "/previews", "icon": "rocket" },
         { "label": "Dashboard", "path": "/dashboard", "icon": "folder" },
@@ -50,6 +48,24 @@
         { "label": "Safe by default", "path": "/safety", "icon": "hash" },
         { "label": "Security", "path": "/security", "icon": "settings" },
         { "label": "Backups and recovery", "path": "/recovery", "icon": "package" }
+      ]
+    },
+    {
+      "label": "Sign-in",
+      "icon": "settings",
+      "items": [
+        { "label": "Overview", "path": "/sign-in", "icon": "settings" },
+        { "label": "Email and password", "path": "/sign-in-email", "icon": "settings" },
+        { "label": "Sign in with Google", "path": "/sign-in-google", "icon": "settings" },
+        { "label": "Sign in with GitHub", "path": "/sign-in-github", "icon": "github" }
+      ]
+    },
+    {
+      "label": "Roles & access",
+      "icon": "settings",
+      "items": [
+        { "label": "Roles and access", "path": "/roles", "icon": "settings" },
+        { "label": "Sessions and API keys", "path": "/access", "icon": "settings" }
       ]
     },
     {

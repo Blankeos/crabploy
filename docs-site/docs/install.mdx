@@ -83,7 +83,7 @@ Then, **in a new terminal**:
 crabploy login https://deploy.example.com
 ```
 
-It asks for the email and password you gave on the server. If the Owner turned on [Sign in with Google](/roles#-sign-in-with-google) (`sudo crabployd auth google set` on the server), it opens Google instead and prints a link you can open on any device. Why a new terminal: the installer puts `crabploy` in `~/.cargo/bin` and adds that folder to your `PATH` for new terminals, so the one you pasted into does not know the command yet (or run the `source` line the installer prints). If `~/.cargo/bin` is already on your `PATH` (Rust users), it works right away.
+It asks for the email and password you gave on the server. If the Owner turned on [Google or GitHub sign-in](/sign-in) (`sudo crabployd auth set` on the server), it opens a sign-in page instead and prints a link you can open on any device. Why a new terminal: the installer puts `crabploy` in `~/.cargo/bin` and adds that folder to your `PATH` for new terminals, so the one you pasted into does not know the command yet (or run the `source` line the installer prints). If `~/.cargo/bin` is already on your `PATH` (Rust users), it works right away.
 
 Logging in is also how a server is added: log in to as many as you like, list them with `crabploy profiles`, and switch with `crabploy use <name>`. There is no uninstall command: delete the `crabploy` binary and, to forget saved servers, the config folder `~/.config/crabploy`.
 

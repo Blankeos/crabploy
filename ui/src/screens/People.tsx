@@ -24,7 +24,8 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
   const [users, setUsers] = useState<UserInfo[] | null>(null);
   const [keys, setKeys] = useState<KeyInfo[] | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
-  const [google, setGoogle] = useState(false);
+  // the providers this server signs in with, as people read them: "Google", "GitHub", "Google or GitHub"
+  const [providers, setProviders] = useState("");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Open | null>(null);
 
@@ -34,7 +35,10 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
     if (admin) {
       api.users().then((r) => setUsers(r.users), fail);
       api.keys().then((r) => setKeys(r.keys.filter((k) => !k.revoked)), fail);
-      api.authMethods().then((m) => setGoogle(m.google), () => setGoogle(false));
+      api.authMethods().then(
+        (m) => setProviders([m.google && "Google", m.github && "GitHub"].filter(Boolean).join(" or ")),
+        () => setProviders(""),
+      );
     }
   }, [admin]);
   useEffect(load, [load]);
@@ -84,7 +88,7 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
                   <>
                     <span className="row-main">
                       <span className="row-name">{you ? `${u.user} (you)` : u.user}</span>
-                      <span className="row-meta">{[u.email ? null : "no email yet", u.google ? "Google" : null, seen].filter(Boolean).join(" · ")}</span>
+                      <span className="row-meta">{[u.email ? null : "no email yet", u.google ? "Google" : null, u.github ? "GitHub" : null, seen].filter(Boolean).join(" · ")}</span>
                     </span>
                     <span className="row-trail note">{ROLE[u.role]}</span>
                   </>
@@ -195,7 +199,7 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
         </Button>
       </section>
 
-      <PeopleSheet me={me} google={google} open={open} close={() => setOpen(null)} changed={load} onMe={onMe} />
+      <PeopleSheet me={me} providers={providers} open={open} close={() => setOpen(null)} changed={load} onMe={onMe} />
     </div>
   );
 }
@@ -217,7 +221,7 @@ function newPassword(): string {
   return `${pick(4).join("-")}-${String(digits).padStart(2, "0")}`;
 }
 
-function PeopleSheet({ me, google, open, close, changed, onMe }: { me: Me; google: boolean; open: Open | null; close: () => void; changed: () => void; onMe: (m: Me) => void }) {
+function PeopleSheet({ me, providers, open, close, changed, onMe }: { me: Me; providers: string; open: Open | null; close: () => void; changed: () => void; onMe: (m: Me) => void }) {
   const [kept, setKept] = useState<Open | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -240,7 +244,8 @@ function PeopleSheet({ me, google, open, close, changed, onMe }: { me: Me; googl
   }
   const o = open ?? kept;
   const isEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(name);
-  const googleOnly = google;
+  // with Google or GitHub on, an invitation needs no password: they sign in there
+  const googleOnly = providers !== "";
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -268,8 +273,8 @@ function PeopleSheet({ me, google, open, close, changed, onMe }: { me: Me; googl
 
   if (o?.kind === "invite") {
     title = "Invite someone";
-    desc = google
-      ? "They sign in with Google using this email. Nothing to pass on."
+    desc = googleOnly
+      ? `They sign in with ${providers} using this email. Nothing to pass on.`
       : "They sign in with this email and the password below. They can change it after signing in.";
     body = (
       <div className="form">
@@ -301,8 +306,10 @@ function PeopleSheet({ me, google, open, close, changed, onMe }: { me: Me; googl
           const r = await api.addUser({ email: name, role, password: googleOnly ? "" : password });
           setSecret({
             title: `${r.user} can sign in`,
-            lines: googleOnly ? [["Google account", r.user]] : [["Email", r.user], ["Password", password]],
-            note: googleOnly ? "They choose Continue with Google on the sign-in screen." : "Pass these on privately. The password is not shown again.",
+            lines: googleOnly ? [["Email", r.user]] : [["Email", r.user], ["Password", password]],
+            note: googleOnly
+              ? `They choose Continue with ${providers.replace(" or ", " or with ")} on the sign-in screen, with this email.`
+              : "Pass these on privately. The password is not shown again.",
           });
         }),
     };
@@ -337,7 +344,7 @@ function PeopleSheet({ me, google, open, close, changed, onMe }: { me: Me; googl
         <div className="field">
           <label htmlFor="my-email">Email</label>
           <input id="my-email" ref={first} type="email" inputMode="email" autoCapitalize="none" autoComplete="email" spellCheck={false} placeholder={me.email} value={name} onChange={(e) => setName(e.target.value.trim())} />
-          {google && <span className="hint">Google sign-in uses this address too.</span>}
+          {googleOnly && <span className="hint">{providers} sign-in uses this address too.</span>}
         </div>
       </div>
     );

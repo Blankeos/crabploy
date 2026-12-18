@@ -249,6 +249,15 @@ pub async fn continue_with_google(
     api: SocketAddr,
     user_code: &str,
 ) -> (String, u16, Option<String>) {
+    continue_with(api, user_code, "google").await
+}
+
+/// [`continue_with_google`] for any provider the page offers: press "Continue with <provider>".
+pub async fn continue_with(
+    api: SocketAddr,
+    user_code: &str,
+    provider: &str,
+) -> (String, u16, Option<String>) {
     use hyper_util::client::legacy::{connect::HttpConnector, Client};
     use hyper_util::rt::TokioExecutor;
     let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
@@ -271,8 +280,13 @@ pub async fn continue_with_google(
         .and_then(|rest| rest.split('"').next())
         .expect("the form's token")
         .to_owned();
-    let (status, location) =
-        post_start(api, Some(&cookie), &format!("code={user_code}&t={token}")).await;
+    let (status, location) = post_start_for(
+        api,
+        provider,
+        Some(&cookie),
+        &format!("code={user_code}&t={token}"),
+    )
+    .await;
     (page, status, location)
 }
 
@@ -282,12 +296,22 @@ pub async fn post_start(
     cookie: Option<&str>,
     form: &str,
 ) -> (u16, Option<String>) {
+    post_start_for(api, "google", cookie, form).await
+}
+
+/// `POST /auth/oidc/<provider>/start` with this cookie and form body.
+pub async fn post_start_for(
+    api: SocketAddr,
+    provider: &str,
+    cookie: Option<&str>,
+    form: &str,
+) -> (u16, Option<String>) {
     use hyper_util::client::legacy::{connect::HttpConnector, Client};
     use hyper_util::rt::TokioExecutor;
     let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
     let mut req = Request::builder()
         .method(hyper::Method::POST)
-        .uri(format!("http://{api}/auth/oidc/google/start"))
+        .uri(format!("http://{api}/auth/oidc/{provider}/start"))
         .header("content-type", "application/x-www-form-urlencoded");
     if let Some(c) = cookie {
         req = req.header("cookie", c);
@@ -302,4 +326,200 @@ pub async fn post_start(
         .get("location")
         .map(|v| v.to_str().unwrap().to_owned());
     (status, location)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A stand-in GitHub for "Sign in with GitHub" (ADR 0039): the OAuth token endpoint (with PKCE),
+// `/user` and `/user/emails`. One server plays github.com and api.github.com.
+// ---------------------------------------------------------------------------------------------
+
+pub const GH_CLIENT_ID: &str = "Ov23li-test-client";
+pub const GH_CLIENT_SECRET: &str = "gh-test-secret-do-not-leak";
+
+/// Who signs in at the stand-in GitHub: their numeric id and their email addresses as
+/// (address, primary, verified).
+#[derive(Clone, Debug)]
+pub struct GhPerson {
+    pub id: u64,
+    pub emails: Vec<(String, bool, bool)>,
+}
+
+impl GhPerson {
+    /// One primary, verified address.
+    pub fn verified(id: u64, email: &str) -> Self {
+        Self {
+            id,
+            emails: vec![(email.into(), true, true)],
+        }
+    }
+}
+
+#[derive(Clone)]
+struct GhGrant {
+    person: GhPerson,
+    challenge: String,
+    redirect_uri: String,
+}
+
+#[derive(Default)]
+struct GhInner {
+    grants: HashMap<String, GhGrant>,
+    tokens: HashMap<String, GhPerson>,
+    /// Every request the stand-in saw: (method, path, body).
+    seen: Vec<(String, String, String)>,
+}
+
+#[derive(Clone)]
+pub struct FakeGithubOauth {
+    pub url: String,
+    inner: Arc<Mutex<GhInner>>,
+}
+
+impl FakeGithubOauth {
+    pub async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let inner = Arc::new(Mutex::new(GhInner::default()));
+        let i2 = inner.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else { break };
+                let inner = i2.clone();
+                tokio::spawn(async move {
+                    let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let inner = inner.clone();
+                        async move { Ok::<_, Infallible>(gh_answer(&inner, req).await) }
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), svc)
+                        .await;
+                });
+            }
+        });
+        Self { url, inner }
+    }
+
+    /// Play GitHub's consent screen: given the URL the daemon sent the browser to, return the
+    /// callback path (with `code` and `state`) GitHub would send the browser back to.
+    pub fn authorize(&self, location: &str, person: GhPerson) -> String {
+        assert!(
+            location.starts_with(&format!("{}/login/oauth/authorize?", self.url)),
+            "redirected to {location}"
+        );
+        let u: url::Url = location.parse().unwrap();
+        let q: HashMap<String, String> = u
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(q["client_id"], GH_CLIENT_ID);
+        assert_eq!(q["scope"], "user:email", "only the email scope is asked for");
+        assert_eq!(q["code_challenge_method"], "S256");
+        assert!(!q.contains_key("nonce"), "GitHub gets no OpenID Connect nonce");
+        let code = format!("ghcode-{}", crabployd::util::random_hex(8));
+        self.inner.lock().unwrap().grants.insert(
+            code.clone(),
+            GhGrant {
+                person,
+                challenge: q["code_challenge"].clone(),
+                redirect_uri: q["redirect_uri"].clone(),
+            },
+        );
+        let cb: url::Url = q["redirect_uri"].parse().unwrap();
+        format!("{}?code={}&state={}", cb.path(), code, q["state"])
+    }
+
+    pub fn seen(&self) -> Vec<(String, String, String)> {
+        self.inner.lock().unwrap().seen.clone()
+    }
+}
+
+async fn gh_answer(
+    inner: &Arc<Mutex<GhInner>>,
+    req: Request<hyper::body::Incoming>,
+) -> Response<Full<Bytes>> {
+    let method = req.method().to_string();
+    let path = req.uri().path().to_owned();
+    let auth = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let body = String::from_utf8_lossy(&req.into_body().collect().await.unwrap().to_bytes())
+        .into_owned();
+    let mut i = inner.lock().unwrap();
+    i.seen.push((method.clone(), path.clone(), body.clone()));
+    let reply = |status: u16, v: Value| {
+        Response::builder()
+            .status(status)
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from(v.to_string())))
+            .unwrap()
+    };
+    let person = |i: &GhInner| {
+        auth.strip_prefix("Bearer ")
+            .and_then(|t| i.tokens.get(t).cloned())
+    };
+    match (method.as_str(), path.as_str()) {
+        ("POST", "/login/oauth/access_token") => {
+            let f = form(&body);
+            // GitHub answers a bad exchange with 200 and an `error` field
+            let refuse = |e: &str| reply(200, json!({"error": e}));
+            if f.get("client_id").map(String::as_str) != Some(GH_CLIENT_ID)
+                || f.get("client_secret").map(String::as_str) != Some(GH_CLIENT_SECRET)
+            {
+                return refuse("incorrect_client_credentials");
+            }
+            let Some(g) = f.get("code").and_then(|c| i.grants.remove(c)) else {
+                return refuse("bad_verification_code");
+            };
+            let challenge = b64url_encode(&Sha256::digest(
+                f.get("code_verifier").cloned().unwrap_or_default().as_bytes(),
+            ));
+            if challenge != g.challenge {
+                return refuse("bad_verification_code");
+            }
+            if f.get("redirect_uri") != Some(&g.redirect_uri) {
+                return refuse("redirect_uri_mismatch");
+            }
+            let token = format!("gho_{}", crabployd::util::random_hex(12));
+            i.tokens.insert(token.clone(), g.person);
+            reply(
+                200,
+                json!({"access_token": token, "token_type": "bearer", "scope": "user:email"}),
+            )
+        }
+        ("GET", "/user") => match person(&i) {
+            Some(p) => reply(200, json!({"id": p.id, "login": format!("user{}", p.id)})),
+            None => reply(401, json!({"message": "Bad credentials"})),
+        },
+        ("GET", "/user/emails") => match person(&i) {
+            Some(p) => reply(
+                200,
+                Value::Array(
+                    p.emails
+                        .iter()
+                        .map(|(e, primary, verified)| {
+                            json!({"email": e, "primary": primary, "verified": verified, "visibility": null})
+                        })
+                        .collect(),
+                ),
+            ),
+            None => reply(401, json!({"message": "Bad credentials"})),
+        },
+        _ => reply(404, json!({"message": "Not Found"})),
+    }
+}
+
+/// A `server.env` with these values, in a folder of its own, for a test daemon's config.
+pub fn server_env(values: &[(&str, &str)]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "crabploy-server-env-{}",
+        crabployd::util::random_hex(6)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("server.env");
+    let text: String = values.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    path
 }

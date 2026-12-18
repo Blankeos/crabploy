@@ -93,6 +93,24 @@ pub struct Config {
     /// (`<github_url>/<owner>/<name>.git`). Only tests change it (a local git server).
     #[serde(default = "d_github", skip_serializing_if = "is_default_github")]
     pub github_url: String,
+    /// The OpenID Connect issuer for Google sign-in (ADR 0032). Only tests change it, to point at
+    /// a stand-in provider.
+    #[serde(
+        default = "d_google_issuer",
+        skip_serializing_if = "is_default_google_issuer"
+    )]
+    pub google_issuer: String,
+    /// `server.env` next to this file (ADR 0039): the sign-in providers' credentials. Set when
+    /// the config is loaded from a file; `None` means no providers (tests).
+    #[serde(skip)]
+    pub env_path: Option<PathBuf>,
+}
+
+fn d_google_issuer() -> String {
+    crate::oidc::GOOGLE_ISSUER.into()
+}
+fn is_default_google_issuer(s: &str) -> bool {
+    s == crate::oidc::GOOGLE_ISSUER
 }
 
 fn d_github_api() -> String {
@@ -161,8 +179,10 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let cfg: Config = toml::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut cfg: Config =
+            toml::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
         cfg.validate()?;
+        cfg.env_path = Some(crate::server_env::path_for(path));
         Ok(cfg)
     }
 
@@ -298,9 +318,13 @@ mod tests {
             setup_code_hash: Some(HASH.into()),
             github_api_url: "http://127.0.0.1:1".into(),
             github_url: "http://127.0.0.1:2".into(),
+            google_issuer: "http://127.0.0.1:3".into(),
+            // not a key of the file: where server.env is (ADR 0039), documented in its own section
+            env_path: None,
         };
+        assert!(page.contains("## 🗝️ server.env"));
         let table: toml::Table = toml::from_str(&toml::to_string(&every).unwrap()).unwrap();
-        assert_eq!(table.len(), 26, "every field serialized: {table:?}");
+        assert_eq!(table.len(), 27, "every field serialized: {table:?}");
         for key in table.keys() {
             assert!(
                 page.contains(&format!("#### `{key}`")),

@@ -601,6 +601,7 @@ pub fn list_users(state: &State) -> Response<ApiBody> {
                     .map(|u| UserInfo {
                         password: u.has_password(),
                         google: u.oidc_sub.is_some(),
+                        github: u.github_id.is_some(),
                         user: u.username,
                         role: u.role,
                         created_at: rfc3339(u.created_at),
@@ -1682,10 +1683,11 @@ pub async fn set_email(
     }
 }
 
-/// A session for an account that just signed in with Google (ADR 0032): the same session token
-/// a password login gets, recorded with the method.
-pub(crate) fn google_session(
+/// A session for an account that just signed in with Google or GitHub (ADR 0032, 0039): the
+/// same session token a password login gets, recorded with the method.
+pub(crate) fn provider_session(
     state: &State,
+    kind: crate::oidc::Kind,
     user: &crate::store::UserRow,
     label: Option<&str>,
     ip: &PeerIp,
@@ -1706,13 +1708,13 @@ pub(crate) fn google_session(
         state,
         Some(&who),
         ip,
-        "login.google",
+        &format!("login.{}", kind.name()),
         &user.username,
         "ok",
-        if linked {
-            "first Google sign-in: account linked"
+        &if linked {
+            format!("first {} sign-in: account linked", kind.label())
         } else {
-            ""
+            String::new()
         },
     );
     Ok(LoginResponse {

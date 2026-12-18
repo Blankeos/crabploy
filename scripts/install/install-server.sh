@@ -348,6 +348,14 @@ main() {
     fi
   fi
   chown crabploy:crabploy "$conf"; chmod 0600 "$conf"
+  # server.env: the sign-in providers' client credentials (ADR 0039), next to server.toml. Made
+  # empty here so crabployd (the service user) can fill it; `crabployd auth set` edits it.
+  env_file=/etc/crabploy/server.env
+  if [ ! -e "$env_file" ]; then
+    printf '%s\n' "# Crabploy server secrets (ADR 0039). Read by crabployd at start and whenever this file changes." \
+      "# Edit by hand, or with \`sudo crabployd auth set KEY=value\` / \`auth unset KEY\`. Keep it mode 600." > "$env_file"
+  fi
+  chown crabploy:crabploy "$env_file"; chmod 0600 "$env_file"
   cat > "$unit.new" <<UNIT
 [Unit]
 Description=Crabploy daemon (API, deploy engine and proxy)

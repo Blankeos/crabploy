@@ -46,16 +46,29 @@ setup_code_hash = "sha256:…"
 
 ## 🔐 Set by commands, not in this file
 
-Secrets and accounts are never in `server.toml`. They're stored in the server's database, sealed with its key (`master.key` in the data folder), and you change them with commands:
+Secrets and accounts are never in `server.toml`. The sign-in clients are in **`server.env`** next to it (below); the rest is in the server's database, sealed with its key (`master.key` in the data folder). You change them with commands:
 
 | What | How |
 | --- | --- |
-| Google sign-in (client ID and secret) | `sudo crabployd auth google set` ([crabployd CLI](/crabployd-cli#auth-google-set)) |
+| Google and GitHub sign-in (client IDs and secrets) | `sudo crabployd auth set`, which edits `server.env` ([Sign-in](/sign-in)) |
 | Backups (bucket, keys, schedule) | `crabploy backup init` from your machine ([Backups and recovery](/recovery)) |
 | GitHub token for upgrades while the repository is private | `crabploy server github-token set`, or `sudo crabployd upgrade token set` |
 | The GitHub App for push to deploy | `crabploy git setup` ([Push to deploy from GitHub](/github)) |
 | Accounts, roles and API keys | `crabploy user` and `crabploy key`; on the server `crabployd create-owner` and `reset-admin` |
 | App env values | `crabploy env set` ([Manage envs on the server](/server-envs)) |
+
+## 🗝️ server.env
+
+`/etc/crabploy/server.env` sits next to `server.toml`, owned by the service user, mode 600. It holds the sign-in clients in `.env` form:
+
+```bash
+GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+GITHUB_CLIENT_ID=Ov23li...
+GITHUB_CLIENT_SECRET=...
+```
+
+Unlike `server.toml`, it is **read again whenever it changes**: no restart. Edit it by hand or with `sudo crabployd auth set|ls|unset` ([crabployd CLI](/crabployd-cli)); they never disagree, because the command only edits this file. An unknown key or a client ID without its secret is reported in `journalctl -u crabployd` and by `auth ls`, and that provider stays off until it is fixed. It is in the encrypted server backup. More: [Sign-in](/sign-in).
 
 ## 🔑 Every key
 
@@ -147,4 +160,7 @@ Written by `crabployd init`: the hash of the one-time setup code that creates th
 Default: `https://api.github.com`. Only tests change it, to point at a stand-in GitHub.
 
 #### `github_url`
-Default: `https://github.com`. Only tests change it, to a local git server.
+Default: `https://github.com`. Only tests change it, to a local git server and a stand-in for GitHub sign-in.
+
+#### `google_issuer`
+Default: `https://accounts.google.com`. Only tests change it, to a stand-in Google for sign-in.

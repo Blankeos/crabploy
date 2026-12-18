@@ -3,7 +3,7 @@ title: Roles and access
 description: "Who can do what on a Crabploy server: Owner, Admin and Developer."
 ---
 
-**Every account and every API key has one role.** A role decides what a person or a CI job may do.
+**Every account and every API key has one role.** A role decides what a person or a CI job may do. How people prove who they are (email and password, Google or GitHub) is on [Sign-in](/sign-in).
 
 > [!NOTE]
 > ✅ **Built and tested:** the three roles, the permission checks on every API route, hand-over of the Owner role, API key limits, and role changes that apply on the next request. ✅ **Server envs** follow the env rows of the table: names for everyone, values for Admins and the Owner ([Manage envs on the server](/server-envs)).
@@ -36,7 +36,7 @@ A read-only **Viewer** role may come later.
 
 ```bash
 crabploy user add dev@example.com                # a Developer (the default); it asks for a password to pass on
-crabploy user add dana@example.com               # with Google sign-in on: she signs in with Google, no password
+crabploy user add dana@example.com               # with Google or GitHub sign-in on: no password, she signs in there
 crabploy user add ada@example.com --role admin   # an Admin (Owner only)
 crabploy user set-role dev@example.com admin     # change a role (Owner only); applies on their next request
 crabploy user ls                                 # who has which role
@@ -44,7 +44,7 @@ crabploy key add --label github-ci --expires 90d   # a key for CI, shown once (A
 crabploy key add --label ops --role admin          # a key never has more power than you, and is never an Owner
 ```
 
-`--role developer|admin`, default `developer`. `member` still works as another name for `developer`. Roles take effect on the **next request**: a demoted account's open sessions lose the extra power at once, and its API keys are lowered to match. More on sessions, keys and recovery: [Login and API keys](/access).
+`--role developer|admin`, default `developer`. `member` still works as another name for `developer`. Roles take effect on the **next request**: a demoted account's open sessions lose the extra power at once, and its API keys are lowered to match. More on sessions and keys: [Sessions and API keys](/access); getting back in: [Email and password](/sign-in-email).
 
 ## 👑 Handing over the server
 
@@ -55,62 +55,6 @@ crabploy user transfer-owner ada@example.com   # asks for your password again
 ```
 
 It needs a login session (not an API key) and the Owner's password, and the swap is one step: there is no moment with no Owner. If the Owner's password is lost, `crabployd reset-admin --email <email>` on the server makes that account the Owner (any other Owner becomes an Admin).
-
-## 🔑 Sign in with Google
-
-<span className="fp-chip fp-chip--now">Available</span>
-
-**Easy, and passwordless if you want it.** Connect your own Google OAuth client once, then invite people by email. They sign in with Google and never set a password.
-
-**1. On the server, once (Owner):**
-
-```bash
-sudo crabployd auth google set --client-id 1234-abc.apps.googleusercontent.com
-# prints the redirect URI to register in Google, then asks for the client secret (hidden)
-```
-
-**2. Invite by email:**
-
-```bash
-crabploy user add ana@example.com --role developer          # nothing is sent, no password is asked for
-crabploy user email ana@example.com ana.lima@example.com     # change an account's email (it signs in with the new one)
-```
-
-**3. They log in:**
-
-```bash
-crabploy login https://deploy.example.com
-```
-
-```text
-Sign in with Google in the browser that just opened, or here:
-  https://deploy.example.com/login/device?code=K7M2Q-XW4RD
-Your code: K7M2Q-XW4RD  (check that the page shows the same code)
-Waiting... (type p and Enter to use a password instead)
-Logged in to https://deploy.example.com as ana@example.com (developer).
-```
-
-The link works on any device, so it also works over SSH: open it on your phone. `--password` skips Google, `--google` asks for it explicitly.
-
-### Set up the Google client
-
-1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** of type **Web application**.
-2. Under **Authorized redirect URIs**, add the exact URI `auth google set` prints: `https://deploy.example.com/auth/oidc/google/callback`.
-3. On the **OAuth consent screen** (Google Auth Platform), choose External or Internal. Sign-in only asks for `openid email profile`, which needs no Google verification; you can leave it in Testing or publish it.
-4. Run `sudo crabployd auth google set --client-id <id>` and paste the client secret.
-5. Invite people with `crabploy user add <email>`.
-
-`sudo crabployd auth google show` prints the client ID and the redirect URI (never the secret). Setting it again rotates the secret. `sudo crabployd auth google remove` turns it off.
-
-### What to know
-
-- 🔒 **Invite-only.** A Google account gets in only if its **verified** email was invited. On the first sign-in the account is tied to Google's permanent account ID, so a later email change at Google does not lock anyone out, and someone else who takes over the address cannot take over the account.
-- 🌐 **Needs your own domain.** Google only redirects to HTTPS on a real domain, so a server on a generated `sslip.io` address or an IP cannot use it.
-- 🧭 **Same roles, same sessions.** Google only replaces the password step. Roles, `crabploy session ls`, and API keys for CI do not change. The audit log records `login.google`.
-- 🔐 **The client secret is encrypted** on the server with its master key and travels inside the encrypted backups. It is never printed or logged.
-- 🛟 **No lock-out.** Anyone can add a password later with `crabploy user passwd`. If Google is down or misconfigured, `sudo crabployd reset-admin --email <email>` on the server gets the Owner back in. `auth google remove` refuses to leave every Owner without a password unless you pass `--yes`.
-
-The design is in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md).
 
 ## 🚫 When a role is not enough
 

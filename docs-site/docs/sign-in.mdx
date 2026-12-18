@@ -1,0 +1,52 @@
+---
+title: Sign-in
+description: How people prove who they are on a Crabploy server. Email and password always, Google and GitHub if the Owner turns them on.
+---
+
+**Sign-in is who you are. [Roles and access](/roles) is what you can do.** Every account is an email. How you prove it is your choice, and the server owner decides which choices exist.
+
+## 🔐 Three ways to sign in
+
+| Way | Always there? | What the Owner sets up | Page |
+|---|---|---|---|
+| ✉️ **Email and password** | Yes | Nothing. The install wizard makes the first account. | [Email and password](/sign-in-email) |
+| 🟦 **Google** | Optional | A Google OAuth client: two values on the server | [Sign in with Google](/sign-in-google) |
+| ⬛ **GitHub** | Optional | A GitHub OAuth App: two values on the server | [Sign in with GitHub](/sign-in-github) |
+
+Google and GitHub are set up the same way: a client ID and a secret you create in your own Google or GitHub account, given to the server with one command:
+
+```bash
+sudo crabployd auth set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
+sudo crabployd auth set GITHUB_CLIENT_ID=... GITHUB_CLIENT_SECRET=...
+```
+
+They are the same names other tools (Better Auth, for one) use. Leave out a value and it is asked for, hidden.
+
+## 🧩 How accounts match
+
+- **One account, one email.** An Admin adds people by email: `crabploy user add ana@example.com`. With Google or GitHub on, that is all: no password to pass on.
+- **Google and GitHub only find accounts; they never make one.** A sign-in gets in only if the email the provider has **verified** belongs to an account here. For GitHub that is your primary address.
+- **Then the provider's own id sticks.** After the first sign-in, the account is tied to that Google or GitHub account, so a new address there still signs you in, and someone who later gets your old address cannot.
+- **Mix freely.** One account can have a password, Google and GitHub at once. Sessions, roles and API keys are the same whichever way you signed in.
+
+## 💻 What people see
+
+- **Dashboard:** the email and password form, then **Continue with Google** and **Continue with GitHub** under it when they are on.
+- **CLI:** `crabploy login https://deploy.example.com` prints a link and a code. The page shows the code and a button for each provider that is on, so it works from any device, over SSH too. `--google` or `--github` picks one, and `--password` uses email and password.
+
+## 🗂️ Where the settings live
+
+The provider values are in **`/etc/crabploy/server.env`**, next to `server.toml`, readable only by the service user (mode 600):
+
+```bash
+GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+GITHUB_CLIENT_ID=Ov23li...
+GITHUB_CLIENT_SECRET=...
+```
+
+- **`sudo crabployd auth set|ls|unset` only edits this file**, so you can also edit it by hand. Either way the server picks up the change at once, with no restart.
+- **Typos are caught.** An unknown key or half a provider (an ID without its secret) is refused by `auth set`, and reported by the server if you typed it by hand. That provider stays off until it is fixed; apps and passwords keep working.
+- **Backups.** The file travels inside the encrypted server backup. A restore puts it next to the data as `restored-server.env`, for reference, and never turns it on by itself ([Backups and recovery](/recovery)).
+
+The design is in [ADR 0039](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0039-sign-in-with-github-and-server-env.md).

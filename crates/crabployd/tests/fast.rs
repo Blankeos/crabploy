@@ -13,6 +13,7 @@ mod dashboard;
 mod e2e_accounts;
 mod envs_api;
 mod github_api;
+mod github_signin;
 mod lifecycle;
 mod oidc;
 mod oidc_cli;

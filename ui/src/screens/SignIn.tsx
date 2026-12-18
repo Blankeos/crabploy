@@ -2,25 +2,36 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, HttpError, type Me } from "@/api";
 import { Button } from "@/components/ui-kit";
 
-// Why a Google sign-in came back without a session (the daemon sends a fixed code, never text).
-const GOOGLE_ERRORS: Record<string, string> = {
-  cancelled: "The Google sign-in was cancelled.",
-  "no-access": "That Google account has no access to this server. Ask an Admin to invite your email.",
-  expired: "That sign-in took too long. Try again.",
-  failed: "Google sign-in did not work. Try again, or use your password.",
-  off: "Google sign-in is not set up on this server.",
-  busy: "Too many sign-ins from here. Wait a few minutes.",
+// Why a Google or GitHub sign-in came back without a session (the daemon sends a fixed code and
+// the provider's name, never text).
+const PROVIDERS: Record<string, string> = { google: "Google", github: "GitHub" };
+const SIGNIN_ERRORS: Record<string, (p: string) => string> = {
+  cancelled: (p) => `The ${p} sign-in was cancelled.`,
+  "no-access": (p) => `That ${p} account has no access to this server. Ask an Admin to invite your email.`,
+  expired: () => "That sign-in took too long. Try again.",
+  failed: (p) => `${p} sign-in did not work. Try again, or use your password.`,
+  off: (p) => `${p} sign-in is not set up on this server.`,
+  busy: () => "Too many sign-ins from here. Wait a few minutes.",
 };
+
+function reasonFromUrl(): string {
+  const q = new URLSearchParams(window.location.search);
+  const say = SIGNIN_ERRORS[q.get("signin") ?? ""];
+  return say ? say(PROVIDERS[q.get("provider") ?? ""] ?? "That") : "";
+}
 
 export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState(() => GOOGLE_ERRORS[new URLSearchParams(window.location.search).get("google") ?? ""] ?? "");
+  const [error, setError] = useState(reasonFromUrl);
   const [busy, setBusy] = useState(false);
-  const [google, setGoogle] = useState(false);
+  const [methods, setMethods] = useState({ google: false, github: false });
 
   useEffect(() => {
-    api.authMethods().then((m) => setGoogle(m.google), () => setGoogle(false));
+    api.authMethods().then(
+      (m) => setMethods({ google: m.google, github: !!m.github }),
+      () => setMethods({ google: false, github: false }),
+    );
     // the reason is shown once; a reload should not show it again
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
   }, []);
@@ -84,11 +95,13 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
-      {google && (
+      {(methods.google || methods.github) && (
+        <div className="or" aria-hidden="true">
+          or
+        </div>
+      )}
+      {methods.google && (
         <>
-          <div className="or" aria-hidden="true">
-            or
-          </div>
           {/* a full-page navigation: the daemon sends the browser to Google and back */}
           <a className="btn btn-google" data-tone="secondary" data-block="true" href="/auth/oidc/google/dashboard">
             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -100,6 +113,18 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
             Continue with Google
           </a>
         </>
+      )}
+      {methods.github && (
+        <a className="btn btn-google" data-tone="secondary" data-block="true" href="/auth/oidc/github/dashboard">
+          {/* GitHub's mark, in the text colour so it works on light and dark */}
+          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"
+            />
+          </svg>
+          Continue with GitHub
+        </a>
       )}
       <p className="signin-foot">
         Lost access? On the server run <span className="mono">crabployd reset-admin</span>

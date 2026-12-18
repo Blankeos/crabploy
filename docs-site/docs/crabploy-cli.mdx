@@ -76,9 +76,10 @@ crabploy login [OPTIONS] <URL>
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
 - `--code <CODE>`: The one-time setup code the server installer printed: creates the first admin. Environment: `CRABPLOY_SETUP_CODE`.
 - `--token <TOKEN>`: An API key (made with `crabploy key add`, for CI) instead of a password. Environment: `CRABPLOY_TOKEN`.
-- `--password`: Use your email and password even when the server has Google sign-in.
-- `--google`: Sign in with Google (the default in a terminal when the server has it): prints a link and a code to open on any device, then waits.
-- `--no-browser`: With Google sign-in: do not try to open a browser, only print the link.
+- `--password`: Use your email and password even when the server has Google or GitHub sign-in.
+- `--google`: Sign in with Google: prints a link and a code to open on any device, then waits. In a terminal, a server with Google or GitHub sign-in offers them by default, on that page.
+- `--github`: Sign in with GitHub, the same way.
+- `--no-browser`: With Google or GitHub sign-in: do not try to open a browser, only print the link.
 
 #### logout
 
@@ -434,7 +435,7 @@ crabploy user ls [OPTIONS]
 
 ##### user add
 
-Add an account: the person signs in with this email. With a password (from a prompt, `--password-stdin` or `CRABPLOY_NEW_PASSWORD`), or with Google only (`--no-password`, the default when the server has Google sign-in and no password is piped in).
+Add an account: the person signs in with this email. With a password (from a prompt, `--password-stdin` or `CRABPLOY_NEW_PASSWORD`), or with Google or GitHub only (`--no-password`, the default when the server has either and no password is piped in).
 
 ```sh
 crabploy user add [OPTIONS] <EMAIL>
@@ -448,7 +449,7 @@ crabploy user add [OPTIONS] <EMAIL>
 
 - `--role <ROLE>`: developer (default) or admin. `member` is the old name of developer. The Owner role is handed over with `user transfer-owner`, never given to a new account. Default: `developer`.
 - `--password-stdin`: Read the password from one line of standard input (for scripts and agents).
-- `--no-password`: No password: the account signs in with Google only.
+- `--no-password`: No password: the account signs in with Google or GitHub only.
 
 ##### user email
 

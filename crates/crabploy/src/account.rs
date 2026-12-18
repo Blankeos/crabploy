@@ -239,16 +239,19 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
             }
             return code;
         }
-        // 2. Google, when the server has it: the default in a terminal (ADR 0032)
-        if a.google || interactive() {
+        // 2. Google or GitHub, when the server has one: the default in a terminal (ADR 0032, 0039)
+        if a.google || a.github || interactive() {
             match google_login(out, store, a, &server).await {
                 GoogleOutcome::Done(code) => return code,
                 GoogleOutcome::UsePassword => {}
-                GoogleOutcome::NotConfigured if a.google => {
+                GoogleOutcome::NotConfigured if a.google || a.github => {
                     return out.fail(
                         code::NOT_FOUND,
-                        "Google sign-in is not set up on this server",
-                        Some("Log in with your email and password, or ask the Owner to run `sudo crabployd auth google set` on the server."),
+                        format!(
+                            "{} sign-in is not set up on this server",
+                            if a.github { "GitHub" } else { "Google" }
+                        ),
+                        Some("Log in with your email and password, or ask the Owner to set it up on the server: `sudo crabployd auth set`."),
                     )
                 }
                 GoogleOutcome::NotConfigured => {}
@@ -258,7 +261,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
             return out.fail(
                 "usage",
                 "nothing to log in with",
-                Some("Use --email with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>, or --google."),
+                Some("Use --email with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>, or --google / --github."),
             );
         }
     }
@@ -383,16 +386,25 @@ pub(crate) fn open_browser(url: &str) -> bool {
         .is_ok()
 }
 
-/// Sign in with Google through the server's approval page: start, show the link and the code,
-/// poll until the person has signed in (or types `p` for a password).
+/// Sign in with Google or GitHub through the server's approval page: start, show the link and
+/// the code, poll until the person has signed in (or types `p` for a password). Without
+/// `--google` or `--github` the page offers every provider the server has, and the person picks.
 async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> GoogleOutcome {
     let api = Api::new(server, "");
+    let wanted = if a.google {
+        Some("google")
+    } else if a.github {
+        Some("github")
+    } else {
+        None
+    };
     let started: DeviceStarted = match api
         .json(
             Method::POST,
             "/v1/login/device",
             Some(&DeviceStart {
                 label: machine_label(),
+                provider: wanted.map(str::to_owned),
             }),
         )
         .await
@@ -402,8 +414,18 @@ async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> 
         Err(e) => return GoogleOutcome::Done(api_failure(out, e)),
     };
     let opened = !a.no_browser && interactive() && open_browser(&started.verification_url);
+    // the providers the page offers, as the server said (an older server: Google)
+    let names: Vec<&str> = started
+        .provider
+        .split(',')
+        .map(|p| match p {
+            "github" => "GitHub",
+            _ => "Google",
+        })
+        .collect();
     eprintln!(
-        "Sign in with Google {}:\n  {}\nYour code: {}  (check that the page shows the same code)",
+        "Sign in with {} {}:\n  {}\nYour code: {}  (check that the page shows the same code)",
+        names.join(" or "),
         if opened {
             "in the browser that just opened, or here"
         } else {
@@ -414,7 +436,7 @@ async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> 
     );
     // a person can switch to a password: `p` then Enter
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    if interactive() && !a.google {
+    if interactive() && !a.google && !a.github {
         eprintln!("Waiting... (type p and Enter to use a password instead)");
         std::thread::spawn(move || {
             let mut s = String::new();
@@ -619,19 +641,29 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                         .unwrap_or(0)
                         .clamp(7, 40);
                     println!(
-                        "{:<wide$} {:<10} {:<16} {:<22} LAST LOGIN",
+                        "{:<wide$} {:<10} {:<22} {:<22} LAST LOGIN",
                         "ACCOUNT", "ROLE", "SIGN-IN", "CREATED"
                     );
                     let mut old = Vec::new();
                     for u in r.users {
-                        let method = match (u.password, u.google) {
-                            (true, true) => "password+google",
-                            (false, true) => "google",
-                            (false, false) => "google (invited)",
-                            (true, false) => "password",
+                        // how they sign in: a password, and the providers they used
+                        let mut ways: Vec<&str> = Vec::new();
+                        if u.password {
+                            ways.push("password");
+                        }
+                        if u.google {
+                            ways.push("google");
+                        }
+                        if u.github {
+                            ways.push("github");
+                        }
+                        let method = if ways.is_empty() {
+                            "invited".to_owned()
+                        } else {
+                            ways.join("+")
                         };
                         println!(
-                            "{:<wide$} {:<10} {:<16} {:<22} {}",
+                            "{:<wide$} {:<10} {:<22} {:<22} {}",
                             u.user,
                             u.role.as_str(),
                             method,
@@ -664,14 +696,14 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Ok(r) => r,
                 Err(c) => return c,
             };
-            // Google only with --no-password, or by default when the server has Google sign-in
-            // and no password is piped in (ADR 0032): nothing to share with the new person
+            // no password with --no-password, or by default when the server has Google or GitHub
+            // sign-in and no password is piped in (ADR 0032, 0039): nothing to share with them
             let google = !*password_stdin
                 && std::env::var("CRABPLOY_NEW_PASSWORD").map_or(true, |v| v.is_empty())
                 && api
                     .json::<AuthMethods>(Method::GET, "/v1/auth/methods", None::<&()>)
                     .await
-                    .is_ok_and(|m| m.google);
+                    .is_ok_and(|m| m.google || m.github);
             let passwordless = *no_password || google;
             let password = if passwordless {
                 String::new()
@@ -708,7 +740,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                         }));
                     } else if !made.password {
                         println!(
-                            "Invited {} as {}. They sign in with Google: `crabploy login <this server>`.",
+                            "Invited {} as {}. They sign in with Google or GitHub (whichever this server has): `crabploy login <this server>`.",
                             made.user,
                             role.as_str(),
                         );

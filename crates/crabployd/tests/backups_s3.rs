@@ -375,7 +375,7 @@ async fn a_planted_backup_is_refused_when_the_identity_names_the_signer() {
     let db = dir.join("db");
     state.store.snapshot_to(&db).unwrap();
     crabployd::crypto::encrypt_with(&planted, &cfg.recipients, |w| {
-        backup::write_state_tar(w, &db, &dir, "host = \"x\"\n", "key")
+        backup::write_state_tar(w, &db, &dir, "host = \"x\"\n", None, "key")
     })
     .unwrap();
     let key = crabploy_types::state_key(&cfg.norm_prefix(), crabployd::util::now_secs() + 3600);

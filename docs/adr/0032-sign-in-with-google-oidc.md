@@ -1,6 +1,6 @@
 # 0032. Sign in with Google (OpenID Connect, bring your own client)
 
-- Status: ✅ Accepted and built (2026-12-18). Decisions recorded below; the open questions are answered.
+- Status: ✅ Accepted and built (2026-12-18). Decisions recorded below; the open questions are answered. **Update 2026-12-19 ([ADR 0039](0039-sign-in-with-github-and-server-env.md)):** the client now lives in `server.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), set with `sudo crabployd auth set`; `auth google set|show|remove` and `--issuer` are gone. Section 3 below describes the first version.
 - Date: 2026-12-18
 - Extends [ADR 0010](0010-access-and-login.md) (one token kind, many ways to get one) and [ADR 0030](0030-roles-owner-admin-developer.md) (roles). Uses the server master key from [ADR 0029](0029-environment-variables-two-ways.md).
 

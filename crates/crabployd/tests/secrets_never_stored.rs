@@ -75,7 +75,8 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
         PASSWORD3.into(),
         KEY.into(), // the bootstrap key (its hash is in the config, never the key)
     ];
-    // the Google sign-in client secret (ADR 0032): stored sealed with the master key
+    // a Google client secret as an older build kept it in the database (ADR 0032; it moves to
+    // server.env on start, ADR 0039): sealed with the master key while it is there
     let google_secret = "GOCSPX-never-in-the-clear-0123456789";
     state
         .store
@@ -271,6 +272,7 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
         &snap,
         &dir,
         &cfg.to_file_text(),
+        None,
         &state.store.master_key_text(),
     )
     .unwrap();
