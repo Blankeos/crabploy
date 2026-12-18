@@ -466,22 +466,37 @@ async fn attempt(
         }
         if need_pull {
             emit(tx, Event::new("pull", "started").message(&input.image_ref));
-            state
+            match state
                 .docker
                 .pull(&input.image_ref, input.registry.as_ref())
                 .await
-                .map_err(|e| match e {
-                    DockerError::Unavailable(_) => docker_err(e),
-                    other => {
-                        let (message, hint) = pull_failure(
-                            &input.image_ref,
-                            &other.to_string(),
-                            input.registry.is_some(),
+            {
+                Ok(()) => emit(tx, Event::new("pull", "ok")),
+                Err(e @ DockerError::Unavailable(_)) => return Err(docker_err(e)),
+                Err(other) => {
+                    let detail = other.to_string();
+                    // An image that only exists on this machine (made here by hand, or left by
+                    // another tool) is in no registry, so the pull is refused. Use that copy.
+                    if local_only_image(&input.image_ref, &detail)
+                        && state
+                            .docker
+                            .image_exists(&input.image_ref)
+                            .await
+                            .unwrap_or(false)
+                    {
+                        emit(
+                            tx,
+                            Event::new("pull", "skipped").message(
+                                "the image is in no registry: using the copy already on this server",
+                            ),
                         );
-                        ErrorBody::new(code::PULL_FAILED, message).hint(hint)
+                    } else {
+                        let (message, hint) =
+                            pull_failure(&input.image_ref, &detail, input.registry.is_some());
+                        return Err(ErrorBody::new(code::PULL_FAILED, message).hint(hint));
                     }
-                })?;
-            emit(tx, Event::new("pull", "ok"));
+                }
+            }
         } else {
             emit(
                 tx,
@@ -1272,6 +1287,20 @@ async fn refresh_container(state: &Arc<State>, container: &str) {
     }
 }
 
+/// Is this failed pull the one Docker gives for an image that is in no registry at all: a plain
+/// name (no registry host, so Docker Hub is implied) that Docker Hub says does not exist? Only
+/// then may a copy already on the machine be used. A private image whose credentials failed is
+/// never one of these, so a stale copy is never deployed in its place.
+pub fn local_only_image(image_ref: &str, detail: &str) -> bool {
+    let first = image_ref.split('/').next().unwrap_or("");
+    let has_registry_host = image_ref.contains('/')
+        && (first.contains('.') || first.contains(':') || first == "localhost");
+    !has_registry_host
+        && detail
+            .to_ascii_lowercase()
+            .contains("repository does not exist")
+}
+
 /// What a failed pull says. A registry that refused access gets the way to give the server
 /// credentials (the server pulls with CRABPLOY_REGISTRY_USER / _PASSWORD sent by the deploy).
 pub fn pull_failure(image_ref: &str, detail: &str, had_credentials: bool) -> (String, String) {
@@ -1307,7 +1336,26 @@ pub fn pull_failure(image_ref: &str, detail: &str, had_credentials: bool) -> (St
 
 #[cfg(test)]
 mod tests {
-    use super::pull_failure;
+    use super::{local_only_image, pull_failure};
+
+    #[test]
+    fn only_an_image_in_no_registry_may_fall_back_to_the_local_copy() {
+        let missing = "pull access denied for shop-app, repository does not exist or may require 'docker login': denied: requested access to the resource is denied";
+        assert!(local_only_image("shop-app:latest", missing));
+        assert!(local_only_image("you/shop:latest", missing));
+        // a registry host: credentials or a typo, never a reason to deploy what is lying around
+        assert!(!local_only_image("ghcr.io/you/shop:latest", missing));
+        assert!(!local_only_image("registry.local:5000/shop:1", missing));
+        assert!(!local_only_image("localhost/shop:1", missing));
+        assert!(!local_only_image(
+            "shop-app:latest",
+            "unauthorized: authentication required"
+        ));
+        assert!(!local_only_image(
+            "shop-app:latest",
+            "manifest for shop-app:v2 not found"
+        ));
+    }
 
     #[test]
     fn a_refused_pull_says_how_to_give_the_server_credentials() {
