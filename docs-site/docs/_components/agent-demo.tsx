@@ -144,6 +144,7 @@ export function AgentDemo() {
 
     // A clock that only runs while the window is on screen and the tab is visible.
     let running = false
+    el.setAttribute("data-paused", "") // held until it is seen on screen
     let waiters: (() => void)[] = []
     const gate = () => (running ? Promise.resolve() : new Promise<void>((r) => waiters.push(r)))
     const setRunning = (on: boolean) => {
