@@ -30,7 +30,7 @@ Where each part of milestone 1 stands, and what is left to check on a real serve
 | Whole-app rollback of a multi-service app | 🟡 | No dedicated test |
 | Templates deployed and answering HTTP | ✅ adminer (200), nginx (200), directus (302), plausible (302) | `tests/templates_smoke.rs`; every other converted template is not deployed |
 | Server and client installers | ✅ on Debian 12 arm64 | 🟡 not on amd64 or Ubuntu (N5); not against a public VPS |
-| Upgrades (`crabploy upgrade`, `sudo crabployd upgrade`, `crabploy server upgrade`, the dashboard API) | ✅ in Linux Docker (restart: daemon back in 0.4 s, app unanswered ~0.1 s) | One mechanism (ADR 0036): checksum, backup of store, key, config and binary, deploys paused, binary swap, migration, health check, automatic rollback. A store made by an older build (27eb2d3) is a test fixture. 🧑 Real systemd on a real VPS: item 15 below |
+| Upgrades (`crabploy upgrade`, `sudo crabployd upgrade`, `crabploy server upgrade`, the dashboard API) | ✅ in Linux Docker (restart: daemon back in 0.4 s, app unanswered ~0.1 s) | One mechanism (ADR 0036): checksum, backup of store, key, config and binary, deploys paused, binary swap, migration, health check, automatic rollback. A store made by an older build (27eb2d3) is a test fixture. ✅ Real systemd on a real VPS, from the server and from the laptop: item 15 below. 🧑 A published release |
 | Idle RAM of daemon plus proxy | ✅ a reading exists | `docs/spec/footprint.md` (Debian VM, release build). 🧑 No Haloy reading yet, so the comparison is not made |
 
 ## Slice 2: login and API keys
@@ -86,7 +86,7 @@ A small VPS (Debian 12, 2 vCPU, 3.8 GB RAM) that ran Dokploy was moved to Crabpl
 | 12 | ✅ crabployd 9.2 MB RSS (2.8 MB anonymous) with 7 containers, against ~756 MB for Dokploy's control plane (panel, Traefik, its Postgres and Redis) on the same box. |
 | 13 | ✅ `reboot`: SSH back in ~25 s, every site 200 again with no command, firewall still in place. |
 | 14 | ✅ `docker kill`: 503 "this app is restarting", 200 once started again. |
-| 15 | 🟡 `crabployd upgrade` against a stand-in release: 0.4 s without the proxy; a release whose binary fails rolled back by itself with the store as it was. Not yet run from the laptop (`crabploy server upgrade`). |
+| 15 | ✅ A real upgrade to a newer build (email sign-in, store schema 11 → 12), from a release served by a local stand-in for GitHub's API (the repository is private, so there is no published release yet): `sudo crabployd upgrade` and then `crabploy server upgrade` from the laptop through the API. Each time: checksum checked, store, key, config and binary backed up, deploys paused, binary swapped, migration run, daemon answering 0.4 s after it stopped. A request loop to an app and to the API every ~0.6 s during both upgrades: 1 refused API request in 409, 0 failed app requests. The old account without an email still signed in and was asked to add one, in the dashboard and in the CLI. Earlier the same day, a release whose binary fails rolled back by itself with the store as it was. Not run yet: a real published release, and the dashboard's Upgrade button. |
 
 Found and fixed on the way:
 - An image that exists only on the server (built there by another tool) could not be deployed: a normal deploy always pulls, and the pull is refused. It now runs from the local copy, but only for a plain name that no registry has; a registry host or a credentials error still fails.
@@ -94,7 +94,7 @@ Found and fixed on the way:
 
 Backups on the same server, to **Backblaze B2** (the first real S3 provider): `backup init`, a run (state, two Postgres databases, a volume), `ls`, `verify` (every object signed by this server and decrypting), a restore of a Postgres database and of a volume (the data written after the backup was gone again), and three refusals: an object planted in the bucket, a real backup copied under a new name together with its signature, and a real backup with one byte changed. B2 differs from the test S3 server in one way: a bucket keeps every old version by default, so retention's deletes only hide objects. `backup init` now says so.
 
-Still to do on a real server: Google sign-in, a GitHub push, `crabploy server upgrade` from the laptop, and the dashboard's Upgrade and Back up now buttons from a phone.
+Still to do on a real server: Google sign-in, a GitHub push, an upgrade from a published release, and the dashboard's Upgrade and Back up now buttons from a phone.
 
 ## 🧑 Verification checklist for a real VPS
 
