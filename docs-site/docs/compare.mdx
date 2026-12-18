@@ -205,7 +205,7 @@ Dokploy is a great project, and a direct inspiration. Its **one-click templates*
 
 **Pick Crabploy if you:**
 
-- ⌨️ **Live in the terminal.** Everything is a command with `--json` output, no prompts you can't skip, API keys for CI and roles for people, so an agent can deploy safely. There is no UI to run.
+- ⌨️ **Live in the terminal.** Everything is a command with `--json` output, no prompts you can't skip, API keys for CI and roles for people, so an agent can deploy safely. Nothing to run but the daemon: the [dashboard](/dashboard) is built in, and optional.
 - 🪶 **Want the lightest server.** The Crabploy server program idled at about 2 to 4 MB in our tests (your apps are extra). Dokploy's own docs say a UI install that only deploys to remote servers uses around 250 MB. That is not a like-for-like benchmark. For a real-world number, the author moved from Dokploy to Haloy and freed about 1.2 to 1.5 GB of RAM on a 10 GB VPS, and Crabploy is built to stay that light.
 - 📄 **Like config in your repo.** A service is four lines in `crabploy.toml`, deployed by `crabploy deploy` or a [GitHub Action](/github-actions), with [preview deployments](/previews) that remove themselves.
 - 🛟 **Want a rehearsed recovery.** Encrypted backups, `restore` on a fresh server, and a [failover philosophy](/failover) built on recovering fast.
@@ -214,7 +214,7 @@ Dokploy is a great project, and a direct inspiration. Its **one-click templates*
 
 **One difference to know:** Dokploy's docs say that by default a new deployment stops the running container and starts the new one, and zero downtime is something you set up with a health route. In Crabploy a new version must pass its health check before visitors move, always.
 
-**In short:** Dokploy if you want a dashboard. Crabploy if you want the terminal, agents and the smallest footprint.
+**In short:** Dokploy if you want to create and configure apps in a web UI. Crabploy if you want the terminal, agents and the smallest footprint, with a phone-first [dashboard](/dashboard) to watch, roll back and fix things when you are away.
 
 ### 📚 Sources for the Dokploy section
 

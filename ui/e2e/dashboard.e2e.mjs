@@ -423,9 +423,10 @@ for (const [browserType, opts, label, b] of [
     await page.locator(".spark-tip").first().waitFor();
     await axe(page, "server");
     await shot("server");
-    // the Apps list carries each app's CPU line and memory
+    // the Apps list carries each app's memory (its CPU line, one point per 30 minutes, needs an
+    // hour of samples before it is a line)
     await page.goto(`${BASE}/`);
-    await row(shop).getByRole("img", { name: new RegExp(`^${shop} CPU, `) }).waitFor();
+    await row(shop).locator(".row-usage").getByText(/^\d+(\.\d)? (KB|MB)$/).waitFor();
     await axe(page, "apps with usage");
   });
 

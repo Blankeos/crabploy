@@ -45,7 +45,7 @@ The app page says what Crabploy knows: which version did not go live, why (for e
 
 ## 📈 Where the CPU and memory lines come from
 
-Once a minute the daemon reads a few small files the kernel keeps (`/proc` for the machine, each container's cgroup for the apps) and the disk use of its data folder, and keeps the last 24 hours in memory: 1,440 points per line, about 5.6 KB per app. Nothing is written to disk, so a restart starts the lines empty. The Apps list and the app page show each app's CPU line and memory from the same samples.
+Once a minute the daemon reads a few small files the kernel keeps (`/proc` for the machine, each container's cgroup for the apps) and the disk use of its data folder, and keeps the last 24 hours in memory: 1,440 points per line, about 5.6 KB per app. Nothing is written to disk, so a restart starts the lines empty. The Apps list and the app page show each app's memory and its CPU line from the same samples (on the Apps list the line has a point per half hour, so it appears once the server has run for about an hour). A fresh server's lines start at its first sample and say "since" that time until a full day exists.
 
 ## 🎛️ Turn it off
 
