@@ -24,7 +24,7 @@ The clickable prototype lives in [`dashboard-prototype/`](dashboard-prototype/).
 | App: Previews | Each preview deployment with its URL, commit, age and expiry, and Delete. | Same. |
 | Activity | The audit log in plain words: deploys, refusals, restarts by the daemon, rollbacks, env changes (names only), invites, backups, failed sign-ins. | Developers read it too, without IP addresses or token ids (ADR 0035). |
 | People | People with roles, Invite, API keys with Roll and New key, and signed-in sessions with Sign out. | Developers see only their own sessions. Admins invite Developers; only the Owner can make Admins. |
-| Server | Update available banner, CPU and memory (sparklines), disk, the daemon's own memory, memory by app, backups (last, where, encrypted, last restore test) with Back up now and Test a restore. | Update and backups are Owner-only. |
+| Server | Update available banner, memory and disk cards (a big figure; memory's bar split into each app, crabployd, Docker itself and the rest of Linux, disk's bar with its 85% warning mark), CPU and memory over 24 hours (sparklines), memory by app as a ring with a legend naming every part, backups (last, where, encrypted, last restore test) with Back up now and Test a restore. | Update and backups are Owner-only. |
 
 ## 🔌 What each screen calls
 

@@ -7,6 +7,7 @@ import { api, HttpError, type BackupList, type Job, type Me, type Metrics, type 
 import { Banner, Button, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Sparkline } from "@/components/Sparkline";
+import { MarkedMeter, MemoryRing, PartsMeter, memoryParts } from "@/components/Usage";
 import { ago, bytes, pct } from "@/format";
 
 const POLL_MS = 60_000;
@@ -40,7 +41,9 @@ export function Server({ me }: { me: Me }) {
     .map(([name, a]) => ({ name, mem: a.mem_now ?? null }))
     .filter((a): a is { name: string; mem: number } => a.mem !== null)
     .sort((x, y) => y.mem - x.mem);
-  const memMax = Math.max(1, ...memRows.map((r) => r.mem));
+  const split = h ? memoryParts(h, memRows) : null;
+  const memPct = h?.mem_used != null && h.mem_total ? Math.round((h.mem_used / h.mem_total) * 100) : null;
+  const diskPct = h?.disk_used != null && h.disk_total ? Math.round((h.disk_used / h.disk_total) * 100) : null;
   const lastBackup = backups?.objects.reduce<number | null>((t, o) => (t === null || o.at > t ? o.at : t), null) ?? null;
   const lastRunSize = lastBackup === null ? 0 : (backups?.objects ?? []).filter((o) => Math.abs(o.at - lastBackup) < 3600).reduce((s, o) => s + o.size, 0);
 
@@ -75,77 +78,55 @@ export function Server({ me }: { me: Me }) {
         {!m ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : (
-          <ul className="list" aria-label="This box">
-            <li>
-              <div className="row stat">
-                <span className="row-main">
-                  <span className="stat-top">
-                    <span className="row-name">CPU</span>
-                    <span className="stat-value">{h?.cpu_now != null ? `${pct(h.cpu_now)} of the machine` : "measuring…"}</span>
-                  </span>
-                  <Sparkline values={h!.cpu} stepSecs={m.step_secs} now={m.now} label="CPU" format={cpuText} ceiling={1000} interactive className="spark-wide" />
-                </span>
+          <>
+            <div className="tiles">
+              <div className="tile">
+                <span className="tile-label">Memory</span>
+                <span className="tile-figure">{memPct === null ? "–" : <>{memPct}<span className="tile-unit">%</span></>}</span>
+                {split && <PartsMeter parts={split.parts} used={split.used} total={split.total} label="Memory in use" />}
+                <span className="tile-note">{h?.mem_used != null && h.mem_total ? `${bytes(h.mem_used)} of ${bytes(h.mem_total)}` : "unknown"}</span>
               </div>
-            </li>
-            <li>
-              <div className="row stat">
-                <span className="row-main">
-                  <span className="stat-top">
-                    <span className="row-name">Memory</span>
-                    <span className="stat-value">{h?.mem_used != null && h.mem_total ? `${bytes(h.mem_used)} of ${bytes(h.mem_total)}` : "unknown"}</span>
-                  </span>
-                  <Sparkline values={h!.mem} stepSecs={m.step_secs} now={m.now} label="Memory in use" format={cpuText} ceiling={1000} interactive className="spark-wide" />
-                  {h?.mem_used != null && h.mem_total ? <Meter value={h.mem_used} max={h.mem_total} label="Memory in use" /> : null}
-                </span>
+              <div className="tile">
+                <span className="tile-label">Disk</span>
+                <span className="tile-figure">{diskPct === null ? "–" : <>{diskPct}<span className="tile-unit">%</span></>}</span>
+                {h?.disk_used != null && h.disk_total ? <MarkedMeter value={h.disk_used} max={h.disk_total} label="Disk in use" warnAt={0.85} /> : null}
+                <span className="tile-note">{h?.disk_used != null && h.disk_total ? `${bytes(h.disk_used)} of ${bytes(h.disk_total)}` : "unknown"}</span>
               </div>
-            </li>
-            <li>
-              <div className="row stat">
-                <span className="row-main">
-                  <span className="stat-top">
-                    <span className="row-name">Disk</span>
-                    <span className="stat-value">{h?.disk_used != null && h.disk_total ? `${bytes(h.disk_used)} of ${bytes(h.disk_total)}` : "unknown"}</span>
-                  </span>
-                  {h?.disk_used != null && h.disk_total ? <Meter value={h.disk_used} max={h.disk_total} label="Disk in use" warnAt={0.85} /> : null}
-                </span>
-              </div>
-            </li>
-            <li>
-              <div className="row stat">
-                <span className="row-main">
-                  <span className="stat-top">
-                    <span className="row-name">crabployd</span>
-                    <span className="stat-value">
-                      {[h?.daemon_rss != null ? `${bytes(h.daemon_rss)} memory` : null, ver ? `v${ver.version}` : null].filter(Boolean).join(" · ")}
-                    </span>
-                  </span>
-                </span>
-              </div>
-            </li>
-          </ul>
-        )}
-      </section>
-
-      {memRows.length > 0 && (
-        <section className="section" aria-labelledby="bymem">
-          <SectionLabel>
-            <span id="bymem">Memory by app</span>
-          </SectionLabel>
-          <ul className="list" aria-label="Memory by app">
-            {memRows.map((r) => (
-              <li key={r.name}>
+            </div>
+            <ul className="list" aria-label="This box over 24 hours">
+              <li>
                 <div className="row stat">
                   <span className="row-main">
                     <span className="stat-top">
-                      <span className="row-name">{r.name}</span>
-                      <span className="stat-value">{bytes(r.mem)}</span>
+                      <span className="row-name">CPU</span>
+                      <span className="stat-value">{h?.cpu_now != null ? `${pct(h.cpu_now)} of the machine` : "measuring…"}</span>
                     </span>
-                    <Meter value={r.mem} max={memMax} label={`${r.name} memory`} quiet />
+                    <Sparkline values={h!.cpu} stepSecs={m.step_secs} now={m.now} label="CPU" format={cpuText} ceiling={1000} interactive className="spark-wide" />
                   </span>
                 </div>
               </li>
-            ))}
-          </ul>
+              <li>
+                <div className="row stat">
+                  <span className="row-main">
+                    <span className="stat-top">
+                      <span className="row-name">Memory</span>
+                      <span className="stat-value">{memPct === null ? "unknown" : `${memPct}% now`}</span>
+                    </span>
+                    <Sparkline values={h!.mem} stepSecs={m.step_secs} now={m.now} label="Memory in use" format={cpuText} ceiling={1000} interactive className="spark-wide" />
+                  </span>
+                </div>
+              </li>
+            </ul>
+          </>
+        )}
+      </section>
+
+      {split && (
+        <section className="section" aria-labelledby="bymem">
+          <SectionLabel note={`of ${bytes(split.total)}`}>
+            <span id="bymem">Memory by app</span>
+          </SectionLabel>
+          <MemoryRing parts={split.parts} used={split.used} total={split.total} free={split.free} listLabel="Memory by app" />
         </section>
       )}
 
@@ -205,24 +186,6 @@ export function Server({ me }: { me: Me }) {
         </div>
       </Sheet>
     </div>
-  );
-}
-
-function Meter({ value, max, label, warnAt, quiet }: { value: number; max: number; label: string; warnAt?: number; quiet?: boolean }) {
-  const share = Math.max(0, Math.min(1, value / max));
-  return (
-    <span
-      className="meter"
-      data-tone={warnAt !== undefined && share >= warnAt ? "warn" : quiet ? "quiet" : undefined}
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(share * 100)}
-      aria-valuetext={`${Math.round(share * 100)}%`}
-    >
-      <span className="meter-fill" style={{ width: `${share * 100}%` }} />
-    </span>
   );
 }
 

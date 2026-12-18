@@ -195,6 +195,8 @@ export interface Metrics {
     disk_used?: number | null;
     disk_total?: number | null;
     daemon_rss?: number | null;
+    /** Docker's own memory (dockerd, containerd, shims); null where the server cannot read it. */
+    docker_mem?: number | null;
     sample_micros: number;
   };
   /** Per app: CPU in tenths of a percent of the machine, memory in MiB. */

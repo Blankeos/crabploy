@@ -425,6 +425,47 @@ a.row:hover { background: var(--color-ground-2); }
 .meter[data-tone="quiet"] .meter-fill { background: var(--color-ink-3); }
 .meter[data-tone="warn"] .meter-fill { background: var(--color-warn); }
 
+/* the Server screen's memory and disk cards: a big figure, its bar, and the amounts */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-bottom: var(--stack-gap); }
+.tile { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--color-ground-2); }
+.tile-label { font: 600 var(--text-xs) / 1 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-ink-3); }
+.tile-figure { font: 650 var(--text-2xl) / 1 var(--font-sans); letter-spacing: -0.02em; color: var(--color-ink); }
+.tile-unit { font-size: var(--text-base); font-weight: 500; color: var(--color-ink-2); margin-left: var(--space-1); }
+.tile-note { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
+.tile .meter { height: var(--size-meter); overflow: visible; }
+
+/* a bar of parts: each its own block with a 2px surface gap, free memory as the track */
+.parts { display: flex; gap: var(--size-mark); height: var(--size-meter); border-radius: var(--radius-full); overflow: hidden; }
+.parts-block { display: block; flex-basis: 0; min-width: var(--size-mark); }
+.parts-free { display: block; flex-basis: 0; background: var(--color-line); }
+[data-hatch] { background-image: repeating-linear-gradient(135deg, transparent 0 2px, color-mix(in srgb, var(--color-ground) 75%, transparent) 2px 4px); }
+
+/* the mark on a meter's track where it starts to warn */
+.meter-marked { position: relative; }
+.meter-marked .meter-fill { border-radius: var(--radius-full); }
+.meter-mark { position: absolute; top: calc(-1 * var(--space-1)); bottom: calc(-1 * var(--space-1)); width: var(--size-mark); border-radius: var(--radius-full); background: var(--color-warn); }
+
+/* the memory ring, what is in use in its middle, and the legend that names every part */
+.mem-ring-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); }
+.mem-ring { position: relative; width: var(--size-ring); height: var(--size-ring); }
+.mem-ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.mem-ring-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); }
+.mem-ring-value { font: 650 var(--text-xl) / 1 var(--font-sans); color: var(--color-ink); }
+.mem-ring-note { font: 400 var(--text-xs) / 1 var(--font-sans); color: var(--color-ink-3); }
+.parts-legend { list-style: none; margin: 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; gap: var(--space-2); }
+.parts-legend li { display: grid; grid-template-columns: var(--space-3) minmax(0, 1fr) auto var(--space-8); align-items: center; gap: var(--space-2); font: 400 var(--text-sm) / var(--leading-tight) var(--font-sans); }
+.parts-legend li[data-free] .parts-name { color: var(--color-ink-2); }
+.parts-swatch { width: var(--space-3); height: var(--space-3); border-radius: var(--radius-sm); }
+.parts-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.parts-value { color: var(--color-ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+.parts-share { color: var(--color-ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; text-align: right; }
+
+/* figures fill in when they first appear (instantly with reduced motion: --dur-slow is 0) */
+@keyframes fill-in { from { clip-path: inset(0 100% 0 0 round var(--radius-full)); } to { clip-path: inset(0 0 0 0 round var(--radius-full)); } }
+@keyframes ring-in { from { opacity: 0; transform: rotate(-90deg) scale(0.92); } to { opacity: 1; transform: rotate(-90deg) scale(1); } }
+.parts, .tile .meter-fill { animation: fill-in var(--dur-slow) var(--ease-out) both; }
+.mem-ring svg { animation: ring-in var(--dur-slow) var(--ease-out) both; }
+
 /* the Apps list and the app page: CPU sparkline and memory beside the row */
 .row-usage { display: flex; flex-direction: column; align-items: flex-end; gap: var(--label-gap); }
 .row-usage .stat-value { font-size: var(--text-xs); }

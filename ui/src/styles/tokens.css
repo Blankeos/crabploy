@@ -51,6 +51,14 @@
   --color-scrim: rgba(26, 19, 14, 0.4);
   --color-focus: #2a1f17;
   --shadow-raised: 0 1px 2px rgba(42, 31, 23, 0.08), 0 0 0 1px var(--color-line);
+  /* Where the memory goes (Server screen): one colour per part. Four app hues in a fixed order,
+     validated as a set (dataviz check: lightness, chroma, colour-blind and normal-vision
+     separation of neighbours); the rest are this palette's own inks, told apart by the legend. */
+  --color-part-1: #2a78d6;
+  --color-part-2: #1baf7a;
+  --color-part-3: #6250d6;
+  --color-part-4: #e87ba4;
+  --color-part-daemon: #c2381f;
   --shadow-sheet: 0 -8px 32px rgba(26, 19, 14, 0.16);
 
   /* Type: two faces, one scale */
@@ -109,12 +117,16 @@
   --size-spark: 64px; /* a row's sparkline: 64 x 20 */
   --size-spark-h: 20px;
   --size-spark-wide-h: 48px; /* the Server screen's: full width, 48 high */
+  --size-meter: 10px; /* the Server screen's memory and disk bars */
+  --size-mark: 2px; /* the gap between parts of a bar, a mark on a track */
+  --size-ring: 168px; /* the Server screen's memory ring */
 
   /* Motion: ease-out in, ease-in-out between, nothing linear; off with reduced motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-fast: 120ms;
   --dur-base: 200ms;
+  --dur-slow: 700ms; /* a figure filling in when it first appears */
 }
 
 @media (min-width: 900px) {
@@ -150,6 +162,11 @@
     --color-focus: #f2e8dc;
     --color-scrim: rgba(0, 0, 0, 0.55);
     --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--color-line);
+    --color-part-1: #3987e5;
+    --color-part-2: #199e70;
+    --color-part-3: #9085e9;
+    --color-part-4: #d55181;
+    --color-part-daemon: #d95926;
   }
 }
 
@@ -178,11 +195,17 @@
   --color-focus: #f2e8dc;
   --color-scrim: rgba(0, 0, 0, 0.55);
   --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--color-line);
+  --color-part-1: #3987e5;
+  --color-part-2: #199e70;
+  --color-part-3: #9085e9;
+  --color-part-4: #d55181;
+  --color-part-daemon: #d95926;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-fast: 0ms;
     --dur-base: 0ms;
+    --dur-slow: 0ms;
   }
 }

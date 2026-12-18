@@ -1,7 +1,8 @@
 //! A tiny metrics sampler for the dashboard's Server screen and sparklines (ADR 0035, v3).
 //!
 //! Once a minute: the machine's CPU use, its memory in use, the disk of the data folder, the
-//! daemon's own memory, and each app's CPU use and memory. The minute samples go into fixed
+//! daemon's own memory, Docker's own memory (its `docker` and `containerd` services), and each
+//! app's CPU use and memory. The minute samples go into fixed
 //! in-memory rings of 24 hours (1,440 points each); nothing is written to disk, and a restart
 //! starts them empty. `metrics = false` in `server.toml` (or `ui = false`) turns it off.
 //!
@@ -133,6 +134,7 @@ pub struct Inner {
     pub mem_total: Option<u64>,
     pub disk: Option<(u64, u64)>,
     pub daemon_rss: Option<u64>,
+    pub docker_mem: Option<u64>,
     pub cpus: Option<u32>,
     pub apps: BTreeMap<String, Series>,
     /// How long the last sample took, in microseconds (the sampler's own cost).
@@ -148,6 +150,8 @@ pub struct Sample {
     pub mem_total: Option<u64>,
     pub disk: Option<(u64, u64)>,
     pub daemon_rss: Option<u64>,
+    /// Memory of Docker itself (dockerd, containerd and its per-container shims), not of the apps.
+    pub docker_mem: Option<u64>,
     pub cpus: Option<u32>,
     /// app -> (CPU tenths of a percent of the machine, memory bytes)
     pub apps: BTreeMap<String, (Option<u16>, Option<u64>)>,
@@ -170,6 +174,7 @@ impl Metrics {
         m.mem_total = s.mem_total;
         m.disk = s.disk;
         m.daemon_rss = s.daemon_rss;
+        m.docker_mem = s.docker_mem;
         m.cpus = s.cpus;
         for (app, (cpu, mem)) in &s.apps {
             let e = m.apps.entry(app.clone()).or_default();
@@ -324,6 +329,24 @@ fn cgroup_reading(id: &str) -> Option<(u64, u64)> {
     None
 }
 
+/// Docker's own memory: the `docker` and `containerd` services' cgroups under `root` (systemd's
+/// layout; containerd's cgroup also holds the per-container shims), without their page cache.
+/// `None` where neither is there, e.g. without systemd.
+pub fn engine_memory(root: &std::path::Path) -> Option<u64> {
+    let mut total = None;
+    for unit in ["docker.service", "containerd.service"] {
+        let dir = root.join("system.slice").join(unit);
+        let Ok(current) = std::fs::read_to_string(dir.join("memory.current")) else {
+            continue;
+        };
+        let stat = std::fs::read_to_string(dir.join("memory.stat")).unwrap_or_default();
+        if let Some(m) = cgroup_memory(&current, &stat) {
+            total = Some(total.unwrap_or(0) + m);
+        }
+    }
+    total
+}
+
 async fn sample(state: &State, prev: &mut Previous, ncpu: u32) -> Sample {
     let mut s = Sample {
         at: state.now(),
@@ -342,6 +365,7 @@ async fn sample(state: &State, prev: &mut Previous, ncpu: u32) -> Sample {
     }
     s.disk = disk_usage(&state.cfg.data_dir);
     s.daemon_rss = read("/proc/self/status").and_then(|t| parse_vmrss(&t));
+    s.docker_mem = engine_memory(std::path::Path::new("/sys/fs/cgroup"));
     let ncpu = s.cpus.unwrap_or(ncpu).max(1) as u64;
 
     // each app's running containers, summed per app
@@ -439,6 +463,8 @@ pub struct HostMetrics {
     pub disk_used: Option<u64>,
     pub disk_total: Option<u64>,
     pub daemon_rss: Option<u64>,
+    /// Docker's own memory in bytes (`null` where its services' cgroups cannot be read).
+    pub docker_mem: Option<u64>,
     pub sample_micros: u64,
 }
 
@@ -483,6 +509,7 @@ pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResp
             disk_used: m.disk.map(|d| d.0),
             disk_total: m.disk.map(|d| d.1),
             daemon_rss: m.daemon_rss,
+            docker_mem: m.docker_mem,
             sample_micros: m.sample_micros,
         },
         apps: if with_apps {
@@ -666,5 +693,22 @@ mod tests {
         // cgroup v1 names the page cache total_inactive_file
         let v1 = serde_json::json!({"cpu_stats": {"cpu_usage": {"total_usage": 1}}, "memory_stats": {"usage": 100, "stats": {"total_inactive_file": 40}}});
         assert_eq!(parse_docker_stats(&v1), (Some(1), Some(60)));
+    }
+
+    #[test]
+    fn dockers_own_memory_is_its_two_services_without_their_page_cache() {
+        let root = std::env::temp_dir().join(format!("crabploy-engine-mem-{}", std::process::id()));
+        let unit = |name: &str, current: &str, stat: &str| {
+            let d = root.join("system.slice").join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("memory.current"), current).unwrap();
+            std::fs::write(d.join("memory.stat"), stat).unwrap();
+        };
+        assert_eq!(engine_memory(&root), None, "no systemd services: unknown, not zero");
+        unit("docker.service", "104857600\n", "anon 1\ninactive_file 4194304\n");
+        assert_eq!(engine_memory(&root), Some(96 * 1024 * 1024));
+        unit("containerd.service", "52428800\n", "inactive_file 0\n");
+        assert_eq!(engine_memory(&root), Some(146 * 1024 * 1024));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
