@@ -1,0 +1,3 @@
+# Pages that moved: old links keep working (copied to dist/_redirects by docs-build.mjs).
+/cli /crabploy-cli 301
+/cli/ /crabploy-cli/ 301

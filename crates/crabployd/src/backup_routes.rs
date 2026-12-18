@@ -5,8 +5,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crabploy_types::{
-    code, BackupConfig, BackupRunRequest, BackupVerifyRequest, Done, ErrorBody, JobStarted,
-    JobStatus, RestoreRequest,
+    code, BackupConfig, BackupRunRequest, BackupVerifyRequest, ErrorBody, JobStarted, JobStatus,
+    RestoreRequest,
 };
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};

@@ -265,6 +265,50 @@ mod tests {
         }
     }
 
+    /// Every key has its own section on the docs page `server.toml` (docs-site/docs/server-toml.mdx).
+    /// The literal below lists every field, so a new field does not compile until it is added
+    /// here, and then this fails until the page documents it.
+    #[test]
+    fn every_key_is_documented() {
+        let page = include_str!("../../../docs-site/docs/server-toml.mdx");
+        let every = Config {
+            host: "deploy.example.com".into(),
+            acme_email: Some("you@example.com".into()),
+            http_listen: d_http(),
+            https_listen: d_https(),
+            tls: true,
+            api_listen: d_api(),
+            data_dir: d_data(),
+            docker_socket: d_sock(),
+            drain_secs: 1,
+            health_deadline_secs: 1,
+            health_interval_ms: 1,
+            acme_directory: d_acme_dir(),
+            acme_root: Some("/root.pem".into()),
+            public_ip: Some("203.0.113.10".parse().unwrap()),
+            server_id: "id".into(),
+            build_max_context_mb: 1,
+            build_max_image_mb: 1,
+            build_timeout_secs: 1,
+            build_keep_images: 1,
+            ui: true,
+            metrics: true,
+            metrics_interval_secs: 1,
+            bootstrap_key_hash: HASH.into(),
+            setup_code_hash: Some(HASH.into()),
+            github_api_url: "http://127.0.0.1:1".into(),
+            github_url: "http://127.0.0.1:2".into(),
+        };
+        let table: toml::Table = toml::from_str(&toml::to_string(&every).unwrap()).unwrap();
+        assert_eq!(table.len(), 26, "every field serialized: {table:?}");
+        for key in table.keys() {
+            assert!(
+                page.contains(&format!("#### `{key}`")),
+                "server.toml key `{key}` has no section in docs-site/docs/server-toml.mdx"
+            );
+        }
+    }
+
     #[test]
     fn roundtrips_through_the_file_text() {
         let c = parse("tls = false").unwrap();

@@ -57,7 +57,9 @@
       "icon": "code",
       "items": [
         { "label": "crabploy.toml", "path": "/config", "icon": "file" },
-        { "label": "CLI reference", "path": "/cli", "icon": "terminal" }
+        { "label": "server.toml", "path": "/server-toml", "icon": "file" },
+        { "label": "crabploy CLI", "path": "/crabploy-cli", "icon": "terminal" },
+        { "label": "crabployd CLI", "path": "/crabployd-cli", "icon": "terminal" }
       ]
     },
     {

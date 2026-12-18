@@ -1347,7 +1347,9 @@ impl Store {
         let mut conn = self.conn.lock().expect("store lock");
         let tx = conn.transaction()?;
         let found: Option<Option<String>> = tx
-            .query_row("SELECT email FROM users WHERE username = ?1", [key], |r| r.get(0))
+            .query_row("SELECT email FROM users WHERE username = ?1", [key], |r| {
+                r.get(0)
+            })
             .optional()?;
         let Some(old_email) = found else {
             return Ok(Ok(None));
@@ -1360,7 +1362,8 @@ impl Store {
         if taken {
             return Ok(Err(Exists));
         }
-        let keep_google = old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
+        let keep_google =
+            old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
         tx.execute(
             "UPDATE users SET username = ?2, email = ?2,
                     oidc_sub = CASE WHEN ?3 THEN oidc_sub ELSE NULL END
@@ -3153,7 +3156,8 @@ mod tests {
 
     #[test]
     fn upgrading_names_accounts_by_their_email_and_keeps_the_ones_without() {
-        let dir = std::env::temp_dir().join(format!("crabploy-emails-{}", crate::util::random_hex(4)));
+        let dir =
+            std::env::temp_dir().join(format!("crabploy-emails-{}", crate::util::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("old.db");
         {
@@ -3162,7 +3166,8 @@ mod tests {
             for sql in &MIGRATIONS[..MIGRATIONS.len() - 1] {
                 c.execute_batch(sql).unwrap();
             }
-            c.pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64).unwrap();
+            c.pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64)
+                .unwrap();
             c.execute_batch(
                 "INSERT INTO users (username, role, password_hash, created_at, email) VALUES
                     ('ana', 'admin', 'h', 1, 'Ana@Example.com'),
@@ -3172,14 +3177,23 @@ mod tests {
             records_by(&c, "ana");
         }
         let s = Store::open(&path).unwrap();
-        let ana = s.get_user("ana@example.com").unwrap().expect("ana is named by her email");
+        let ana = s
+            .get_user("ana@example.com")
+            .unwrap()
+            .expect("ana is named by her email");
         assert_eq!(ana.email.as_deref(), Some("ana@example.com"));
         assert!(s.get_user("ana").unwrap().is_none());
         let all = "ana@example.com".to_string();
-        assert_eq!(names_in_records(&s), (all.clone(), all.clone(), all.clone(), all.clone(), all));
+        assert_eq!(
+            names_in_records(&s),
+            (all.clone(), all.clone(), all.clone(), all.clone(), all)
+        );
         // an account without an email keeps its name until it adds one
         let carlo = s.get_user("carlo").unwrap().unwrap();
-        assert_eq!((carlo.email, carlo.role), (None, crabploy_types::Role::Owner));
+        assert_eq!(
+            (carlo.email, carlo.role),
+            (None, crabploy_types::Role::Owner)
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3195,24 +3209,47 @@ mod tests {
             .unwrap();
             records_by(&c, "carlo");
         }
-        s.create_user("ana@example.com", crabploy_types::Role::Admin, "h").unwrap().unwrap();
-        assert!(s.set_email("carlo", "ana@example.com").unwrap().is_err(), "another account has it");
-        assert!(s.set_email("carlo", "ANA@example.com").unwrap().is_err(), "whatever its case");
-        assert_eq!(s.set_email("nobody", "x@example.com").unwrap().unwrap(), None);
+        s.create_user("ana@example.com", crabploy_types::Role::Admin, "h")
+            .unwrap()
+            .unwrap();
+        assert!(
+            s.set_email("carlo", "ana@example.com").unwrap().is_err(),
+            "another account has it"
+        );
+        assert!(
+            s.set_email("carlo", "ANA@example.com").unwrap().is_err(),
+            "whatever its case"
+        );
+        assert_eq!(
+            s.set_email("nobody", "x@example.com").unwrap().unwrap(),
+            None
+        );
 
         let new = s.set_email("carlo", "Carlo@Example.com").unwrap().unwrap();
         assert_eq!(new.as_deref(), Some("carlo@example.com"));
         assert!(s.get_user("carlo").unwrap().is_none());
         let u = s.get_user("carlo@example.com").unwrap().unwrap();
         assert_eq!(u.role, crabploy_types::Role::Owner);
-        assert_eq!(u.oidc_sub, None, "a Google identity linked before is unlinked");
+        assert_eq!(
+            u.oidc_sub, None,
+            "a Google identity linked before is unlinked"
+        );
         let all = "carlo@example.com".to_string();
-        assert_eq!(names_in_records(&s), (all.clone(), all.clone(), all.clone(), all.clone(), all));
+        assert_eq!(
+            names_in_records(&s),
+            (all.clone(), all.clone(), all.clone(), all.clone(), all)
+        );
         // and again: an account that has an email moves to the next one the same way
         s.link_sub("carlo@example.com", "google-sub").unwrap();
-        s.set_email("carlo@example.com", "CARLO@example.com").unwrap().unwrap();
+        s.set_email("carlo@example.com", "CARLO@example.com")
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            s.get_user("carlo@example.com").unwrap().unwrap().oidc_sub.as_deref(),
+            s.get_user("carlo@example.com")
+                .unwrap()
+                .unwrap()
+                .oidc_sub
+                .as_deref(),
             Some("google-sub"),
             "the same address in another case keeps its Google link"
         );

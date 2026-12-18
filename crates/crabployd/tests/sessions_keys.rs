@@ -153,8 +153,20 @@ async fn sessions_show_where_they_came_from_and_who_may_see_and_end_them() {
     let boss = first_admin(addr, "boss@example.com").await;
     add_user(addr, &boss.token, "dev@example.com", "member").await;
     add_user(addr, &boss.token, "ops@example.com", "member").await;
-    let laptop = login_as(addr, "dev@example.com", "crabploy/0.0.1 (laptop)", "dev-laptop").await;
-    let phone = login_as(addr, "dev@example.com", "crabploy/0.0.1 (phone)", "dev-phone").await;
+    let laptop = login_as(
+        addr,
+        "dev@example.com",
+        "crabploy/0.0.1 (laptop)",
+        "dev-laptop",
+    )
+    .await;
+    let phone = login_as(
+        addr,
+        "dev@example.com",
+        "crabploy/0.0.1 (phone)",
+        "dev-phone",
+    )
+    .await;
     let ops = login_as(addr, "ops@example.com", "crabploy/0.0.1", "ops-box").await;
 
     // an admin sees everyone's; the one used for the request is marked current
@@ -196,10 +208,20 @@ async fn sessions_show_where_they_came_from_and_who_may_see_and_end_them() {
         .status,
         403
     );
-    assert_eq!(sessions(addr, &laptop.token, "?user=dev@example.com").await.len(), 2);
+    assert_eq!(
+        sessions(addr, &laptop.token, "?user=dev@example.com")
+            .await
+            .len(),
+        2
+    );
 
     // a member cannot end someone else's session, an admin can; the next request fails
-    let ops_id = all.iter().find(|s| s.user == "ops@example.com").unwrap().id.clone();
+    let ops_id = all
+        .iter()
+        .find(|s| s.user == "ops@example.com")
+        .unwrap()
+        .id
+        .clone();
     let r = call(
         addr,
         Method::DELETE,
@@ -762,7 +784,9 @@ async fn the_audit_log_records_rolls_and_revokes_but_never_a_secret() {
         .body,
     )
     .unwrap();
-    let sid = sessions(addr, &boss.token, "?user=dev@example.com").await[0].id.clone();
+    let sid = sessions(addr, &boss.token, "?user=dev@example.com").await[0]
+        .id
+        .clone();
     call(
         addr,
         Method::DELETE,

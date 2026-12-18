@@ -92,7 +92,10 @@ async fn rig() -> Rig {
         "the setup code makes the Owner"
     );
     let owner = l.token;
-    for (name, role) in [("ada@example.com", "admin"), ("dev@example.com", "developer")] {
+    for (name, role) in [
+        ("ada@example.com", "admin"),
+        ("dev@example.com", "developer"),
+    ] {
         let r = call_as(
             addr,
             Method::POST,
@@ -553,7 +556,14 @@ async fn an_admin_runs_projects_and_developers_but_cannot_touch_admins_or_the_ow
     )
     .await;
     assert_eq!(reset.status, 200, "{}", reset.body);
-    let rm = call_as(r.addr, Method::DELETE, "/v1/users/newdev@example.com", &r.admin, None).await;
+    let rm = call_as(
+        r.addr,
+        Method::DELETE,
+        "/v1/users/newdev@example.com",
+        &r.admin,
+        None,
+    )
+    .await;
     assert_eq!(rm.status, 200, "{}", rm.body);
     // cannot invite an Admin or an Owner
     for role in ["admin", "owner"] {
@@ -618,7 +628,9 @@ async fn an_admin_runs_projects_and_developers_but_cannot_touch_admins_or_the_ow
         Method::POST,
         "/v1/users",
         &r.owner,
-        Some(serde_json::json!({"email": "bea@example.com", "password": PASSWORD, "role": "admin"})),
+        Some(
+            serde_json::json!({"email": "bea@example.com", "password": PASSWORD, "role": "admin"}),
+        ),
     )
     .await;
     assert_eq!(second.status, 201);
@@ -648,7 +660,14 @@ async fn an_admin_runs_projects_and_developers_but_cannot_touch_admins_or_the_ow
 async fn the_owner_cannot_be_removed_or_demoted_and_there_is_always_one() {
     let r = rig().await;
     // the Owner cannot delete themself, demote themself, or give away the role with set-role
-    let rm = call_as(r.addr, Method::DELETE, "/v1/users/carlo@example.com", &r.owner, None).await;
+    let rm = call_as(
+        r.addr,
+        Method::DELETE,
+        "/v1/users/carlo@example.com",
+        &r.owner,
+        None,
+    )
+    .await;
     assert_eq!(rm.status, 409, "{}", rm.body);
     assert!(
         message_of(&rm).contains("transfer-owner"),
@@ -716,7 +735,9 @@ async fn handing_over_the_server_needs_the_owners_password_and_swaps_the_roles_a
         404
     );
     assert_eq!(
-        transfer(r.owner.clone(), "carlo@example.com", PASSWORD).await.status,
+        transfer(r.owner.clone(), "carlo@example.com", PASSWORD)
+            .await
+            .status,
         400
     );
     // an API key of the Owner's account is not enough, even with the right password
@@ -729,9 +750,19 @@ async fn handing_over_the_server_needs_the_owners_password_and_swaps_the_roles_a
     )
     .await;
     let key: NewKeyResponse = serde_json::from_str(&key.body).unwrap();
-    assert_eq!(transfer(key.key.clone(), "ada@example.com", PASSWORD).await.status, 403);
+    assert_eq!(
+        transfer(key.key.clone(), "ada@example.com", PASSWORD)
+            .await
+            .status,
+        403
+    );
     // an Admin cannot hand over what they do not have
-    assert_eq!(transfer(r.admin.clone(), "ada@example.com", PASSWORD).await.status, 403);
+    assert_eq!(
+        transfer(r.admin.clone(), "ada@example.com", PASSWORD)
+            .await
+            .status,
+        403
+    );
     // the real hand-over
     let ok = transfer(r.owner.clone(), "ada@example.com", PASSWORD).await;
     assert_eq!(ok.status, 200, "{}", ok.body);
@@ -743,7 +774,10 @@ async fn handing_over_the_server_needs_the_owners_password_and_swaps_the_roles_a
         1,
         "there is always exactly one"
     );
-    assert_eq!(r.state.store.owner_name().unwrap().as_deref(), Some("ada@example.com"));
+    assert_eq!(
+        r.state.store.owner_name().unwrap().as_deref(),
+        Some("ada@example.com")
+    );
     // the new Owner can do Owner things; the old one cannot any more
     assert_eq!(
         call_as(r.addr, Method::GET, "/v1/backups", &r.admin, None)
@@ -771,7 +805,8 @@ async fn handing_over_the_server_needs_the_owners_password_and_swaps_the_roles_a
     let log = call_as(r.addr, Method::GET, "/v1/audit?limit=500", &r.admin, None).await;
     assert!(log.body.contains("owner.transfer"), "{}", log.body);
     assert!(
-        log.body.contains("carlo@example.com is now an Admin, ada@example.com the Owner"),
+        log.body
+            .contains("carlo@example.com is now an Admin, ada@example.com the Owner"),
         "{}",
         log.body
     );
@@ -924,7 +959,11 @@ async fn a_key_made_by_the_owner_cannot_act_on_the_owners_own_account() {
             .body,
     )
     .unwrap();
-    let carlo = users.users.iter().find(|u| u.user == "carlo@example.com").unwrap();
+    let carlo = users
+        .users
+        .iter()
+        .find(|u| u.user == "carlo@example.com")
+        .unwrap();
     assert_eq!(carlo.email.as_deref(), Some("carlo@example.com"));
     login_as(r.addr, "carlo@example.com", PASSWORD).await;
 }
@@ -1123,9 +1162,9 @@ async fn a_demotion_applies_to_the_next_request_and_lowers_the_accounts_keys() {
         })
         .collect();
     assert_eq!(changes.len(), 2, "{changes:?}");
-    assert!(changes
-        .iter()
-        .any(|c| c.0 == "carlo@example.com" && c.1 == "ada@example.com" && c.3.starts_with("admin -> developer")));
+    assert!(changes.iter().any(|c| c.0 == "carlo@example.com"
+        && c.1 == "ada@example.com"
+        && c.3.starts_with("admin -> developer")));
     assert!(changes.iter().any(|c| c.3 == "developer -> admin"));
 }
 
@@ -1164,9 +1203,9 @@ async fn refused_attempts_are_in_the_audit_log_with_the_missing_role_and_no_secr
         "{denied:?}"
     );
     assert!(
-        denied
-            .iter()
-            .any(|e| e.actor == "ada@example.com" && e.action == "user.add" && e.target == "boss2@example.com"),
+        denied.iter().any(|e| e.actor == "ada@example.com"
+            && e.action == "user.add"
+            && e.target == "boss2@example.com"),
         "{denied:?}"
     );
     let raw = serde_json::to_string(&a).unwrap();
@@ -1184,7 +1223,9 @@ async fn the_old_role_name_member_still_works_and_means_developer() {
         Method::POST,
         "/v1/users",
         &r.owner,
-        Some(serde_json::json!({"email": "old@example.com", "password": PASSWORD, "role": "member"})),
+        Some(
+            serde_json::json!({"email": "old@example.com", "password": PASSWORD, "role": "member"}),
+        ),
     )
     .await;
     assert_eq!(add.status, 201, "{}", add.body);

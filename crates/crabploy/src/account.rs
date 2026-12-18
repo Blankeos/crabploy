@@ -7,10 +7,10 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use crabploy_types::{
-    code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart,
-    DeviceStarted, Done, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse,
-    NewUser, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse,
-    EmailSet, SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
+    code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart, DeviceStarted,
+    Done, EmailSet, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser,
+    RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse, SetEmail,
+    SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
     MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
@@ -611,7 +611,13 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 if out.json {
                     out.json_value(&r);
                 } else {
-                    let wide = r.users.iter().map(|u| u.user.len()).max().unwrap_or(0).clamp(7, 40);
+                    let wide = r
+                        .users
+                        .iter()
+                        .map(|u| u.user.len())
+                        .max()
+                        .unwrap_or(0)
+                        .clamp(7, 40);
                     println!(
                         "{:<wide$} {:<10} {:<16} {:<22} LAST LOGIN",
                         "ACCOUNT", "ROLE", "SIGN-IN", "CREATED"
@@ -737,7 +743,9 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                     // the saved profile shows who you are: keep it right when it is you
                     rename_in_profiles(store, name, &r.user);
                     if out.json {
-                        out.json_value(&serde_json::json!({"ok": true, "was": name, "user": r.user}));
+                        out.json_value(
+                            &serde_json::json!({"ok": true, "was": name, "user": r.user}),
+                        );
                     } else {
                         println!("{name} now signs in as {}.", r.user);
                     }

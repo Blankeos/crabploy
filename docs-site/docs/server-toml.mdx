@@ -1,0 +1,150 @@
+---
+title: server.toml
+description: The server's own settings file, every key in it, and what is set by commands instead.
+---
+
+📍 **Where it lives:** `/etc/crabploy/server.toml`.
+- It's owned by the `crabploy` user, mode `600`, so only the daemon and root can read it.
+- The systemd unit runs `crabployd run --config /etc/crabploy/server.toml`.
+- `crabployd config path` prints where it is.
+
+[`crabploy.toml`](/config) describes **one app** and lives next to its code, on your machine. `server.toml` describes **one server** and lives on that server. You rarely touch it: the installer writes it, and the defaults are meant to stay.
+
+## 📄 What the installer writes
+
+`crabployd init` writes this (the installer runs it for you). This one was made with `--host deploy.example.com --email you@example.com --public-ip 203.0.113.10`, with the hashes and the id shortened:
+
+```toml
+# Written by `crabployd init`. You should never need to edit this.
+host = "deploy.example.com"
+acme_email = "you@example.com"
+http_listen = "0.0.0.0:80"
+https_listen = "0.0.0.0:443"
+tls = true
+api_listen = "127.0.0.1:8787"
+data_dir = "/var/lib/crabploy"
+docker_socket = "/var/run/docker.sock"
+drain_secs = 30
+health_deadline_secs = 60
+health_interval_ms = 2000
+acme_directory = "https://acme-v02.api.letsencrypt.org/directory"
+public_ip = "203.0.113.10"
+server_id = "…"
+build_max_context_mb = 256
+build_max_image_mb = 2048
+build_timeout_secs = 900
+build_keep_images = 3
+ui = true
+metrics = true
+metrics_interval_secs = 60
+bootstrap_key_hash = "sha256:…"
+setup_code_hash = "sha256:…"
+```
+
+> [!IMPORTANT]
+> 🔁 **Every key is read when the daemon starts.** After an edit, restart it: `sudo systemctl restart crabployd`. A restart keeps apps running, and the proxy is back in under a second. A typo or an unknown key stops the daemon from starting, with the reason in `journalctl -u crabployd`, so check after the restart.
+
+## 🔐 Set by commands, not in this file
+
+Secrets and accounts are never in `server.toml`. They're stored in the server's database, sealed with its key (`master.key` in the data folder), and you change them with commands:
+
+| What | How |
+| --- | --- |
+| Google sign-in (client ID and secret) | `sudo crabployd auth google set` ([crabployd CLI](/crabployd-cli#auth-google-set)) |
+| Backups (bucket, keys, schedule) | `crabploy backup init` from your machine ([Backups and recovery](/recovery)) |
+| GitHub token for upgrades while the repository is private | `crabploy server github-token set`, or `sudo crabployd upgrade token set` |
+| The GitHub App for push to deploy | `crabploy git setup` ([Push to deploy from GitHub](/github)) |
+| Accounts, roles and API keys | `crabploy user` and `crabploy key`; on the server `crabployd create-owner` and `reset-admin` |
+| App env values | `crabploy env set` ([Manage envs on the server](/server-envs)) |
+
+## 🔑 Every key
+
+### 🌐 Address and HTTPS
+
+#### `host`
+**Required.** The server's own address: the API, the dashboard and the CLI's `crabploy login` use it, and it gets its own certificate. Change it when you move the server to another domain, after pointing that domain's DNS at the server.
+
+#### `acme_email`
+Default: none. A contact address for Let's Encrypt. Optional.
+
+#### `tls`
+Default: `true`. `false` serves plain HTTP only, with no certificates. Only for local development and tests.
+
+#### `http_listen`
+Default: `0.0.0.0:80`. Where the proxy takes HTTP, which also answers Let's Encrypt's checks. Leave it unless another program must have port 80.
+
+#### `https_listen`
+Default: `0.0.0.0:443`. Where the proxy takes HTTPS for every app and for `host`.
+
+#### `acme_directory`
+Default: Let's Encrypt's production directory. Point it at a staging or test certificate authority only for testing.
+
+#### `acme_root`
+Default: none. An extra trusted root for a test certificate authority such as Pebble. Tests only.
+
+#### `public_ip`
+Default: none. The server's public IPv4 address. Only needed for generated domains (`domain = "auto"`, [Generated domains](/domains)). It must be a public address.
+
+### 🧩 The daemon itself
+
+#### `api_listen`
+Default: `127.0.0.1:8787`. Where the API listens. It must be a loopback address: the API is only reachable through the proxy on `host`.
+
+#### `data_dir`
+Default: `/var/lib/crabploy`. Where the database, `master.key`, certificates and builds live. Back up and move this folder together with `server.toml`.
+
+#### `docker_socket`
+Default: `/var/run/docker.sock`. The Docker engine to talk to.
+
+#### `server_id`
+Written by `crabployd init`. Marks every app container this daemon makes, so it only ever cleans up its own containers. Don't change it.
+
+#### `ui`
+Default: `true`. Serves the [dashboard](/dashboard) on `host`. `false` removes its routes, and `host` then answers only the API.
+
+#### `metrics`
+Default: `true`. Samples the machine's and each app's CPU and memory once a minute for the dashboard's charts. It keeps 24 hours in memory and writes nothing to disk. Also off when `ui = false`.
+
+#### `metrics_interval_secs`
+Default: `60`. Seconds between samples. Tests make it shorter; leave it.
+
+### 🚀 Deploys
+
+#### `drain_secs`
+Default: `30`. How long the old version keeps finishing requests after a new one takes over. Raise it for long uploads or long-running requests.
+
+#### `health_deadline_secs`
+Default: `60`. How long a new version gets to answer its health check before the deploy is refused and the old one keeps serving. Raise it for apps that start slowly.
+
+#### `health_interval_ms`
+Default: `2000`. Milliseconds between health checks of a new version.
+
+### 🏗️ Builds on the server
+
+#### `build_max_context_mb`
+Default: `256`. The largest build folder the server accepts, compressed, in MB.
+
+#### `build_max_image_mb`
+Default: `2048`. The largest image built on your machine and uploaded (`crabploy deploy --build local`), compressed, in MB.
+
+#### `build_timeout_secs`
+Default: `900` (15 minutes). How long a build may run before it is stopped.
+
+#### `build_keep_images`
+Default: `3`. How many built images of each app are kept for rollbacks; older ones are removed. At least 1.
+
+### 🔒 First login
+
+#### `bootstrap_key_hash`
+**Required.** Written by `crabployd init`: the hash of the bootstrap key that was shown once. Don't edit it. `crabployd init --force` makes a new one.
+
+#### `setup_code_hash`
+Written by `crabployd init`: the hash of the one-time setup code that creates the first Owner. It stops working once an Owner exists.
+
+### 🧪 Tests only
+
+#### `github_api_url`
+Default: `https://api.github.com`. Only tests change it, to point at a stand-in GitHub.
+
+#### `github_url`
+Default: `https://github.com`. Only tests change it, to a local git server.

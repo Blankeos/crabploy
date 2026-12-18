@@ -599,7 +599,10 @@ async fn the_dashboard_signs_in_with_google_into_a_cookie_session_for_the_browse
     // the cookie is a session like a password sign-in's
     let me = get_cookie(s.addr, "/v1/me", Some(pair(session))).await.0;
     let me: WhoAmI = serde_json::from_str(&me.body).unwrap();
-    assert_eq!((me.user.as_str(), me.kind.as_str()), ("mia@example.com", "session"));
+    assert_eq!(
+        (me.user.as_str(), me.kind.as_str()),
+        ("mia@example.com", "session")
+    );
 
     // a Google account nobody invited goes back to the sign-in screen, signed out
     let (go, set) = get_cookie(s.addr, "/auth/oidc/google/dashboard", None).await;

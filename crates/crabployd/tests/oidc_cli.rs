@@ -147,7 +147,13 @@ async fn google_sign_in_from_the_command_line() {
         &daemon,
         &[],
         &format!("{pw}\n"),
-        &["create-owner", "--email", "carlo@example.com", "--config", &cfg],
+        &[
+            "create-owner",
+            "--email",
+            "carlo@example.com",
+            "--config",
+            &cfg,
+        ],
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
 
@@ -240,7 +246,8 @@ async fn google_sign_in_from_the_command_line() {
     let r = owner("", &["user", "add", "dev@example.com", "--json"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
-        r.stdout.contains("\"user\":\"dev@example.com\"") && r.stdout.contains("\"password\":false"),
+        r.stdout.contains("\"user\":\"dev@example.com\"")
+            && r.stdout.contains("\"password\":false"),
         "{}",
         r.stdout
     );
@@ -304,7 +311,8 @@ async fn google_sign_in_from_the_command_line() {
     let stdout = String::from_utf8_lossy(&done.stdout);
     assert_eq!(done.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("\"user\":\"dev@example.com\"") && stdout.contains("\"role\":\"developer\""),
+        stdout.contains("\"user\":\"dev@example.com\"")
+            && stdout.contains("\"role\":\"developer\""),
         "{stdout}"
     );
     let me = run(
@@ -313,7 +321,11 @@ async fn google_sign_in_from_the_command_line() {
         "",
         &["whoami", "--json"],
     );
-    assert!(me.stdout.contains("\"email\":\"dev@example.com\""), "{}", me.stdout);
+    assert!(
+        me.stdout.contains("\"email\":\"dev@example.com\""),
+        "{}",
+        me.stdout
+    );
 
     // turning Google off would leave the Owner without a way in: refused unless --yes
     let r = owner(
@@ -335,11 +347,7 @@ async fn google_sign_in_from_the_command_line() {
         &["auth", "google", "remove", "--config", &cfg],
     );
     assert_eq!(r.code, 1);
-    assert!(
-        r.stderr.contains("reset-admin --email dev"),
-        "{}",
-        r.stderr
-    );
+    assert!(r.stderr.contains("reset-admin --email dev"), "{}", r.stderr);
     let r = run(
         &daemon,
         &[],

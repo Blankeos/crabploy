@@ -213,7 +213,14 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     let r = laptop.run(
         &[("CRABPLOY_NEW_PASSWORD", "teammate password 1")],
         "",
-        &["user", "add", "dev@example.com", "--role", "member", "--json"],
+        &[
+            "user",
+            "add",
+            "dev@example.com",
+            "--role",
+            "member",
+            "--json",
+        ],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let r = phone.run(
@@ -328,13 +335,27 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     let r = laptop.run(
         &[],
         &format!("{pw}\n"),
-        &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
+        &[
+            "login",
+            &url,
+            "-e",
+            "carlo@example.com",
+            "--password-stdin",
+            "--json",
+        ],
     );
     assert_eq!(r.code, 3, "{}", r.stdout);
     let r = laptop.run(
         &[],
         &format!("{new_pw}\n"),
-        &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
+        &[
+            "login",
+            &url,
+            "-e",
+            "carlo@example.com",
+            "--password-stdin",
+            "--json",
+        ],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     // and logout ends the session on the server

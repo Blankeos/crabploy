@@ -295,7 +295,14 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
     assert_eq!(devphone.json(&["whoami", "--json"]).0, 3);
     assert_eq!(devbox.json(&["whoami", "--json"]).0, 0);
     // the admin signs the member out everywhere
-    let (code, v) = laptop.json(&["session", "revoke", "--user", "dev@example.com", "--all", "--json"]);
+    let (code, v) = laptop.json(&[
+        "session",
+        "revoke",
+        "--user",
+        "dev@example.com",
+        "--all",
+        "--json",
+    ]);
     assert_eq!((code, v["revoked"].as_u64()), (0, Some(1)), "{v}");
     assert_eq!(devbox.json(&["whoami", "--json"]).0, 3);
 

@@ -587,7 +587,9 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
             Method::POST,
             "/v1/login",
             None,
-            Some(&serde_json::json!({"email": "dev@example.com", "password": PASSWORD}).to_string()),
+            Some(
+                &serde_json::json!({"email": "dev@example.com", "password": PASSWORD}).to_string(),
+            ),
         )
         .await
         .body,
@@ -629,7 +631,11 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
         pairs(&feed("app=shop").await),
         vec![
             ("dev@example.com".into(), "restart".into(), "shop".into()),
-            ("carlo@example.com".into(), "rollback".into(), "shop--pr-1".into()),
+            (
+                "carlo@example.com".into(),
+                "rollback".into(),
+                "shop--pr-1".into()
+            ),
             ("carlo@example.com".into(), "destroy".into(), "shop".into()),
         ]
     );
@@ -639,7 +645,10 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
         vec![("carlo@example.com".into(), "destroy".into(), "sho_".into())]
     );
     let by_dev = feed("actor=dev%40example.com").await;
-    assert!(by_dev.iter().all(|e| e.actor == "dev@example.com"), "{by_dev:?}");
+    assert!(
+        by_dev.iter().all(|e| e.actor == "dev@example.com"),
+        "{by_dev:?}"
+    );
     assert!(by_dev.iter().any(|e| e.action == "login"), "{by_dev:?}");
     let apps = feed("kind=apps").await;
     assert_eq!(apps.len(), 5, "{apps:?}");

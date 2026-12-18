@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crabploy_types::{
-    can, can_assign, can_manage_account, code, key_role_allowed, valid_password,
-    Action, AuditEntry, AuditResponse, Done, ErrorBody, KeyInfo, KeysResponse, LoginRequest,
+    can, can_assign, can_manage_account, code, key_role_allowed, valid_password, Action,
+    AuditEntry, AuditResponse, Done, EmailSet, ErrorBody, KeyInfo, KeysResponse, LoginRequest,
     LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
-    RollKeyResponse, SessionInfo, SessionsResponse, EmailSet, SetEmail, SetPassword, SetRole, TransferOwner,
+    RollKeyResponse, SessionInfo, SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner,
     UserCreated, UserInfo, UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::body::Incoming;
@@ -315,7 +315,10 @@ fn email_of(key: &str) -> Option<String> {
 
 /// The account a sign-in names: by its email, or, for an account from before emails that has
 /// none yet, by its old username (ADR 0038). `None` when nothing may sign in under `name`.
-fn sign_in_account(state: &State, name: &str) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
+fn sign_in_account(
+    state: &State,
+    name: &str,
+) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
     let key = crabploy_types::account_key(name);
     Ok(state
         .store
@@ -507,7 +510,8 @@ async fn first_admin(
         );
     }
     let email = body.email.trim().to_lowercase();
-    if let Err(m) = crabploy_types::valid_email(&email).and_then(|_| valid_password(&body.password)) {
+    if let Err(m) = crabploy_types::valid_email(&email).and_then(|_| valid_password(&body.password))
+    {
         return bad(m);
     }
     let hash = match hash_blocking(&state, body.password.clone()).await {
@@ -636,14 +640,7 @@ pub async fn add_user(
         return bad("the Owner role is not given to a new account: make the account, then `crabploy user transfer-owner <email>`");
     }
     if !can_assign(who.role, body.role) {
-        return refuse(
-            &state,
-            who,
-            ip,
-            "user.add",
-            &email,
-            Action::ManageAdmins,
-        );
+        return refuse(&state, who, ip, "user.add", &email, Action::ManageAdmins);
     }
     let hash = if passwordless {
         String::new()
@@ -1659,7 +1656,15 @@ pub async fn set_email(
                 },
                 ..who.clone()
             };
-            record(&state, Some(&me), ip, "user.email", &user, "ok", &format!("was {name}"));
+            record(
+                &state,
+                Some(&me),
+                ip,
+                "user.email",
+                &user,
+                "ok",
+                &format!("was {name}"),
+            );
             json(StatusCode::OK, &EmailSet { ok: true, user })
         }
         Ok(Ok(None)) => error(

@@ -704,8 +704,16 @@ mod tests {
             std::fs::write(d.join("memory.current"), current).unwrap();
             std::fs::write(d.join("memory.stat"), stat).unwrap();
         };
-        assert_eq!(engine_memory(&root), None, "no systemd services: unknown, not zero");
-        unit("docker.service", "104857600\n", "anon 1\ninactive_file 4194304\n");
+        assert_eq!(
+            engine_memory(&root),
+            None,
+            "no systemd services: unknown, not zero"
+        );
+        unit(
+            "docker.service",
+            "104857600\n",
+            "anon 1\ninactive_file 4194304\n",
+        );
         assert_eq!(engine_memory(&root), Some(96 * 1024 * 1024));
         unit("containerd.service", "52428800\n", "inactive_file 0\n");
         assert_eq!(engine_memory(&root), Some(146 * 1024 * 1024));

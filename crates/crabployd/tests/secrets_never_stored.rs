@@ -126,7 +126,8 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
             .token
     };
     let boss =
-        login(serde_json::json!({"code": CODE, "email": "boss@example.com", "password": PASSWORD})).await;
+        login(serde_json::json!({"code": CODE, "email": "boss@example.com", "password": PASSWORD}))
+            .await;
     secrets.push(boss.clone());
     let r = call(
         addr,
@@ -245,7 +246,8 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
     assert_eq!(r.status, 401);
     secrets.push("wrong guess password".into());
     // the admin's session may have idled out of the clock jump; log in again to read the lists
-    let reader = login(serde_json::json!({"email": "boss@example.com", "password": PASSWORD})).await;
+    let reader =
+        login(serde_json::json!({"email": "boss@example.com", "password": PASSWORD})).await;
     secrets.push(reader.clone());
 
     // ---- what the API shows ----

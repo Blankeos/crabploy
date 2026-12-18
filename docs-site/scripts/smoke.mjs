@@ -9,7 +9,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 
 const base = (process.argv[2] ?? "https://crabploy.carloantonioct.workers.dev").replace(/\/$/, "")
-const PAGES = ["/", "/failover/", "/env/", "/compare", "/cli/", "/templates/", "/build-on-the-server"]
+const PAGES = ["/", "/failover/", "/env/", "/compare", "/crabploy-cli/", "/crabployd-cli/", "/server-toml/", "/footprint/", "/templates/", "/build-on-the-server"]
 const fails = []
 const fail = (m) => {
   fails.push(m)

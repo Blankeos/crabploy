@@ -1,45 +1,10 @@
-//! `crabployd`: the Crabploy daemon. Subcommands:
-//!   crabployd run  [--config PATH]
-//!   crabployd create-owner --email EMAIL [--config PATH]   (password on stdin)
-//!   crabployd init --host HOST [--email E] [--config PATH] [--data-dir D] [--no-tls] [--force]
-//!   crabployd --version
+//! `crabployd`: the Crabploy daemon. Its commands are listed in `cli_help.rs`, which `--help`
+//! prints and the docs page is generated from.
 
 use std::path::PathBuf;
 
 use crabployd::auth;
 use crabployd::config::{Config, DEFAULT_CONFIG_PATH};
-
-const HELP: &str = "crabployd: the Crabploy daemon (API, deploy engine and proxy in one process)
-
-USAGE:
-  crabployd run  [--config PATH]      run the daemon (default config: /etc/crabploy/server.toml)
-  crabployd init --host HOST [--email EMAIL] [--config PATH] [--data-dir DIR] [--public-ip IP] [--no-tls] [--force]
-                                      write server.toml; print the bootstrap key and the setup code (once)
-  crabployd create-owner --email EMAIL [--config PATH]
-                                      create the first account (the Owner); the password is read
-                                      from standard input; refused once an Owner exists
-  crabployd reset-admin --email EMAIL [--revoke-keys] [--config PATH]
-                                      set a new random admin password on this server (account created if missing)
-  crabployd restore --bucket B --endpoint URL --identity FILE [--access-key K --secret-key S]
-                    [--prefix P] [--region R] [--key OBJECT] [--config PATH] [--yes]
-                                      rebuild a fresh server from its newest state backup (stop crabployd first);
-                                      shows the backup and asks first unless --yes
-  crabployd auth google set --client-id ID [--client-secret-stdin | --client-secret-file FILE]
-                          [--issuer URL] [--force] [--config PATH]
-                                      turn on Sign in with Google with your own OAuth client; the
-                                      secret is asked without echo (or read from stdin or a file)
-  crabployd auth google show [--config PATH]   the client ID and the redirect URL (never the secret)
-  crabployd auth google remove [--yes] [--config PATH]
-  crabployd upgrade [--check] [--version TAG] [--force] [--wait SECS] [--config PATH]
-                                      upgrade this server to the newest release (as root): download and
-                                      check it, back up the store, swap the binary, migrate, restart,
-                                      and put everything back if the new version fails (ADR 0036)
-  crabployd upgrade token set|remove  the GitHub token for releases while the repository is private
-                                      (set reads it from standard input; stored sealed)
-  crabployd migrate [--config PATH]   run the store migrations this build has, and say what changed
-  crabployd generated-host NAME IPV4  print the generated domain for an app name and a public IP
-  crabployd --version
-";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -167,7 +132,9 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_err()
     {
-        return Err(format!("cannot create {name}: another account has that email"));
+        return Err(format!(
+            "cannot create {name}: another account has that email"
+        ));
     }
     // recovery gives the account back the whole server: it becomes the Owner, and is the only one
     store.make_owner(&name).map_err(|e| e.to_string())?;
@@ -255,7 +222,9 @@ fn create_owner(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_err()
     {
-        return Err(format!("cannot create {name}: another account has that email"));
+        return Err(format!(
+            "cannot create {name}: another account has that email"
+        ));
     }
     store.make_owner(&name).map_err(|e| e.to_string())?;
     // the bootstrap key and the setup code are no longer a way in once an admin exists
@@ -489,6 +458,21 @@ fn migrate(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `crabployd config path`: where this server's settings are, so nobody has to guess.
+fn config_cmd(args: &[String]) -> Result<(), String> {
+    match args.get(1).map(String::as_str) {
+        Some("path") => {
+            let path = config_path(args);
+            match Config::load(&path) {
+                Ok(_) => println!("{}", path.display()),
+                Err(e) => println!("{} ({e})", path.display()),
+            }
+            Ok(())
+        }
+        _ => Err("usage: crabployd config path [--config PATH]".into()),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -520,11 +504,15 @@ fn main() {
                 .map_err(|e| e.to_string())?
                 .block_on(crabployd::daemon::run(cfg))
         }),
+        Some("config") => config_cmd(&args),
         Some("--help") | Some("-h") | None => {
-            print!("{HELP}");
+            print!("{}", crabployd::cli_help::help_text());
             Ok(())
         }
-        Some(other) => Err(format!("unknown command {other:?}\n\n{HELP}")),
+        Some(other) => Err(format!(
+            "unknown command {other:?}\n\n{}",
+            crabployd::cli_help::help_text()
+        )),
     };
     if let Err(e) = result {
         eprintln!("crabployd: {e}");

@@ -76,7 +76,10 @@ async fn rig() -> Rig {
     let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
     assert_eq!(l.role, Role::Owner);
     let owner = l.token;
-    for (name, role) in [("ada@example.com", "admin"), ("dev@example.com", "developer")] {
+    for (name, role) in [
+        ("ada@example.com", "admin"),
+        ("dev@example.com", "developer"),
+    ] {
         let r = call_as(
             addr,
             Method::POST,
@@ -128,7 +131,11 @@ async fn each_role_gets_what_the_table_says_and_a_developer_never_sees_a_value()
     .await;
     assert_eq!(put.status, 200, "{}", put.body);
     // every role lists names and scope
-    for (who, token) in [("owner", &r.owner), ("admin", &r.admin), ("dev@example.com", &r.dev)] {
+    for (who, token) in [
+        ("owner", &r.owner),
+        ("admin", &r.admin),
+        ("dev@example.com", &r.dev),
+    ] {
         let l = call_as(r.addr, Method::GET, "/v1/apps/shop/envs", token, None).await;
         assert_eq!(l.status, 200, "{who}: {}", l.body);
         assert!(

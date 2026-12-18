@@ -134,7 +134,11 @@ fn roles_from_the_command_line() {
         bin: bin.clone(),
         cfg: dir.join(format!("cfg-{n}")),
     };
-    let (owner, admin, dev) = (machine("owner"), machine("admin"), machine("dev@example.com"));
+    let (owner, admin, dev) = (
+        machine("owner"),
+        machine("admin"),
+        machine("dev@example.com"),
+    );
     let pw = "a long enough password";
 
     // the setup code makes the Owner
@@ -158,7 +162,10 @@ fn roles_from_the_command_line() {
     assert_eq!(me["role"], "owner");
 
     // user add: developer by default, admin on request, never owner
-    for (name, extra) in [("dev@example.com", vec![]), ("ada@example.com", vec!["--role", "admin"])] {
+    for (name, extra) in [
+        ("dev@example.com", vec![]),
+        ("ada@example.com", vec!["--role", "admin"]),
+    ] {
         let mut args = vec!["user", "add", name, "--json"];
         args.extend(extra);
         let r = owner.run(
@@ -171,7 +178,14 @@ fn roles_from_the_command_line() {
     let r = owner.run(
         &[("CRABPLOY_NEW_PASSWORD", "teammate password 1")],
         "",
-        &["user", "add", "boss@example.com", "--role", "owner", "--json"],
+        &[
+            "user",
+            "add",
+            "boss@example.com",
+            "--role",
+            "owner",
+            "--json",
+        ],
     );
     assert_eq!(
         r.code, 2,
@@ -179,7 +193,11 @@ fn roles_from_the_command_line() {
         r.stdout
     );
     assert!(r.stdout.contains("transfer-owner"), "{}", r.stdout);
-    let r = owner.run(&[], "", &["user", "add", "x@example.com", "--role", "root", "--json"]);
+    let r = owner.run(
+        &[],
+        "",
+        &["user", "add", "x@example.com", "--role", "root", "--json"],
+    );
     assert_eq!(r.code, 2, "{}", r.stdout);
     let (c, v) = owner.json(&["user", "ls", "--json"]);
     assert_eq!(c, 0);
@@ -193,7 +211,11 @@ fn roles_from_the_command_line() {
             .unwrap()
     };
     assert_eq!(
-        (role_of("carlo@example.com"), role_of("ada@example.com"), role_of("dev@example.com")),
+        (
+            role_of("carlo@example.com"),
+            role_of("ada@example.com"),
+            role_of("dev@example.com")
+        ),
         ("owner".into(), "admin".into(), "developer".into()),
         "{v}"
     );
@@ -235,7 +257,11 @@ fn roles_from_the_command_line() {
     assert_eq!(dev.run(&[], "", &["status", "--json"]).code, 0);
 
     // an Admin: invites Developers, makes keys, cannot set roles or hand over
-    let r = admin.run(&[], "", &["user", "set-role", "dev@example.com", "admin", "--json"]);
+    let r = admin.run(
+        &[],
+        "",
+        &["user", "set-role", "dev@example.com", "admin", "--json"],
+    );
     assert_eq!(r.code, 3, "{}", r.stdout);
     assert!(r.stdout.contains("Owner role"), "{}", r.stdout);
     let r = admin.run(
@@ -269,25 +295,44 @@ fn roles_from_the_command_line() {
             .run(
                 &[("CRABPLOY_NEW_PASSWORD", "teammate password 1")],
                 "",
-                &["user", "add", "ada2@example.com", "--role", "admin", "--json"]
+                &[
+                    "user",
+                    "add",
+                    "ada2@example.com",
+                    "--role",
+                    "admin",
+                    "--json"
+                ]
             )
             .code,
         3
     );
     // the Owner changes a role; the Developer's own machine sees it on the next call
-    let r = owner.run(&[], "", &["user", "set-role", "dev@example.com", "admin", "--json"]);
+    let r = owner.run(
+        &[],
+        "",
+        &["user", "set-role", "dev@example.com", "admin", "--json"],
+    );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let (_, me) = dev.json(&["whoami", "--json"]);
     assert_eq!(me["role"], "admin", "no new login needed: {me}");
     assert_eq!(dev.run(&[], "", &["user", "ls", "--json"]).code, 0);
-    let r = owner.run(&[], "", &["user", "set-role", "dev@example.com", "developer", "--json"]);
+    let r = owner.run(
+        &[],
+        "",
+        &["user", "set-role", "dev@example.com", "developer", "--json"],
+    );
     assert_eq!(r.code, 0);
     assert_eq!(
         dev.run(&[], "", &["user", "ls", "--json"]).code,
         3,
         "demoted at once"
     );
-    let r = owner.run(&[], "", &["user", "set-role", "carlo@example.com", "admin", "--json"]);
+    let r = owner.run(
+        &[],
+        "",
+        &["user", "set-role", "carlo@example.com", "admin", "--json"],
+    );
     assert_eq!(
         r.code, 2,
         "demoting the Owner through set-role is refused: {}",

@@ -928,7 +928,12 @@ async fn login_checks_the_key_then_saves_the_profile_and_the_profile_commands_wo
                 v["profiles"][0]["user"].as_str(),
                 v["profiles"][0]["role"].as_str()
             ),
-            (Some("prod"), Some("prod"), Some("carlo@example.com"), Some("admin")),
+            (
+                Some("prod"),
+                Some("prod"),
+                Some("carlo@example.com"),
+                Some("admin")
+            ),
             "{args:?}: {v}"
         );
     }
@@ -1340,7 +1345,14 @@ async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usag
             &d,
             &[],
             "wrong password here\n",
-            &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
+            &[
+                "login",
+                &url,
+                "-e",
+                "carlo@example.com",
+                "--password-stdin",
+                "--json",
+            ],
         )
     })
     .await
@@ -1361,7 +1373,14 @@ async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usag
             &d,
             &[],
             "x\n",
-            &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
+            &[
+                "login",
+                &url,
+                "-e",
+                "carlo@example.com",
+                "--password-stdin",
+                "--json",
+            ],
         )
     })
     .await
@@ -1372,7 +1391,12 @@ async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usag
     let (addr, seen) = mock(fixed(200, LOGIN_OK)).await;
     let (d, url) = (workdir("nopw"), format!("http://{addr}"));
     let r = tokio::task::spawn_blocking(move || {
-        run_with(&d, &[], "", &["login", &url, "-e", "carlo@example.com", "--json"])
+        run_with(
+            &d,
+            &[],
+            "",
+            &["login", &url, "-e", "carlo@example.com", "--json"],
+        )
     })
     .await
     .unwrap();
@@ -1525,7 +1549,12 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
             .code,
         2
     );
-    let r = run(vec![], vec!["user", "rm", "dev@example.com", "--yes", "--json"], "").await;
+    let r = run(
+        vec![],
+        vec!["user", "rm", "dev@example.com", "--yes", "--json"],
+        "",
+    )
+    .await;
     assert_eq!(r.code, 0, "{}", r.stderr);
     golden("user_rm.json", &r.stdout);
 
@@ -1538,7 +1567,14 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
     golden("session_revoke.json", &r.stdout);
     let r = run(
         vec![],
-        vec!["session", "revoke", "--user", "dev@example.com", "--all", "--json"],
+        vec![
+            "session",
+            "revoke",
+            "--user",
+            "dev@example.com",
+            "--all",
+            "--json",
+        ],
         "",
     )
     .await;

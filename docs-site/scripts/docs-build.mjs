@@ -5,7 +5,7 @@
 // its scripts stop working after the first page. So: take a lock across worktrees, build into an empty folder, and check
 // that the result is one consistent build; retry when it is not (a build run without this script can still collide).
 import { spawnSync } from "node:child_process"
-import { rmSync, mkdirSync, cpSync } from "node:fs"
+import { rmSync, mkdirSync, cpSync, copyFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { withLock } from "./lock.mjs"
 import { checkDist } from "./check-dist.mjs"
@@ -22,6 +22,8 @@ export async function buildDocs({ out, repo = process.cwd(), lock = true }) {
       }
       // Scripts the pages load on demand (gittydocs' [static] folder only copies media): docs-site/vendor -> /static/vendor
       cpSync(resolve(repo, "docs-site/vendor"), resolve(out, "static/vendor"), { recursive: true })
+      // Moved pages: Workers static assets read `_redirects` from the root of the assets folder
+      copyFileSync(resolve(repo, "docs-site/redirects"), resolve(out, "_redirects"))
       const { problems, pages } = checkDist(out)
       if (problems.length === 0) {
         console.log(`built ${pages} pages, one consistent build`)

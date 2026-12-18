@@ -40,4 +40,4 @@ The logo files and their rules are in [assets/brand](assets/brand).
 
 ## Contributing: the CLI reference
 
-The CLI reference page (`docs-site/docs/cli.mdx`) is generated from the clap definition in `crates/crabploy/src/cli.rs`. Add a command or a flag there with a doc comment and run `just cli-docs`; CI fails if the committed page is stale.
+The CLI reference pages are generated: `docs-site/docs/crabploy-cli.mdx` from the clap definition in `crates/crabploy/src/cli.rs`, and `docs-site/docs/crabployd-cli.mdx` from `crates/crabployd/src/cli_help.rs`. Add a command or a flag there and run `just cli-docs`; CI fails if a committed page is stale.

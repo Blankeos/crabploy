@@ -60,7 +60,10 @@ async fn rig() -> Rig {
         serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD}),
     )
     .await;
-    for (name, role) in [("ada@example.com", "admin"), ("dev@example.com", "developer")] {
+    for (name, role) in [
+        ("ada@example.com", "admin"),
+        ("dev@example.com", "developer"),
+    ] {
         let r = send(
             addr,
             Method::POST,
@@ -135,10 +138,9 @@ async fn only_the_owner_may_upgrade_or_set_the_token_and_a_refusal_is_audited() 
     )
     .unwrap();
     assert!(
-        audit
-            .entries
-            .iter()
-            .any(|e| e.action == "upgrade-request" && e.result == "denied" && e.actor == "dev@example.com"),
+        audit.entries.iter().any(|e| e.action == "upgrade-request"
+            && e.result == "denied"
+            && e.actor == "dev@example.com"),
         "a refused upgrade request is in the audit log"
     );
 }

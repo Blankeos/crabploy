@@ -114,7 +114,10 @@ async fn the_setup_code_is_checked_validated_and_spent_once() {
     let r = attempt("ZZZZZ-ZZZZZ", "carlo@example.com", PASSWORD).await;
     assert_eq!((r.status, error_code(&r).as_str()), (401, "unauthorized"));
     // right code but a weak password or a bad username: rejected, and the code is NOT spent
-    assert_eq!(attempt(CODE, "carlo@example.com", "short").await.status, 400);
+    assert_eq!(
+        attempt(CODE, "carlo@example.com", "short").await.status,
+        400
+    );
     assert_eq!(attempt(CODE, "Not Valid!", PASSWORD).await.status, 400);
     // typed sloppily (lower case, no dash) it still works
     let r = attempt("abcde23456", "carlo@example.com", PASSWORD).await;
@@ -139,7 +142,12 @@ async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are
     );
     // 5 failures per account in a window: the 6th attempt is refused, even with the right password
     for _ in 0..4 {
-        assert_eq!(login(addr, "carlo@example.com", "not the password").await.status, 401);
+        assert_eq!(
+            login(addr, "carlo@example.com", "not the password")
+                .await
+                .status,
+            401
+        );
     }
     let r = login(addr, "carlo@example.com", PASSWORD).await;
     assert_eq!(r.status, 429, "{}", r.body);
@@ -299,7 +307,8 @@ async fn setup_code_guessing_from_one_address_does_not_block_another() {
     )
     .await;
     assert_eq!(r.status, 429, "the guesser is stopped: {}", r.body);
-    let real = json(serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD}));
+    let real =
+        json(serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD}));
     let r = call_from(
         addr,
         Some("198.51.100.7"),
@@ -317,7 +326,8 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
     let (addr, _) = server().await;
     let admin = first_admin(addr, "carlo@example.com").await;
     add_member(addr, &admin, "dev@example.com").await;
-    let l: LoginResponse = serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
+    let l: LoginResponse =
+        serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
     let member = l.token;
     assert_eq!(l.role, Role::Developer);
 
@@ -560,7 +570,9 @@ async fn passwords_users_and_the_last_admin() {
     );
     assert_eq!(login(addr, "dev@example.com", PASSWORD).await.status, 401);
     assert_eq!(
-        login(addr, "dev@example.com", "another long password").await.status,
+        login(addr, "dev@example.com", "another long password")
+            .await
+            .status,
         200
     );
     // an admin can set anyone's password without the current one
@@ -586,19 +598,43 @@ async fn passwords_users_and_the_last_admin() {
     );
 
     // the last admin cannot be removed; a member can
-    let r = call(addr, Method::DELETE, "/v1/users/carlo@example.com", Some(&admin), None).await;
+    let r = call(
+        addr,
+        Method::DELETE,
+        "/v1/users/carlo@example.com",
+        Some(&admin),
+        None,
+    )
+    .await;
     assert_eq!((r.status, error_code(&r).as_str()), (409, "conflict"));
     assert_eq!(
-        call(addr, Method::DELETE, "/v1/users/dev@example.com", Some(&admin), None)
-            .await
-            .status,
+        call(
+            addr,
+            Method::DELETE,
+            "/v1/users/dev@example.com",
+            Some(&admin),
+            None
+        )
+        .await
+        .status,
         200
     );
-    assert_eq!(login(addr, "dev@example.com", "set by the admin ok").await.status, 401);
     assert_eq!(
-        call(addr, Method::DELETE, "/v1/users/dev@example.com", Some(&admin), None)
+        login(addr, "dev@example.com", "set by the admin ok")
             .await
             .status,
+        401
+    );
+    assert_eq!(
+        call(
+            addr,
+            Method::DELETE,
+            "/v1/users/dev@example.com",
+            Some(&admin),
+            None
+        )
+        .await
+        .status,
         404
     );
 }
@@ -745,7 +781,11 @@ async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one(
     let r = login(addr, "carlo", PASSWORD).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
-    assert_eq!((l.user.as_str(), l.email.as_deref()), ("carlo", None), "asked to add an email");
+    assert_eq!(
+        (l.user.as_str(), l.email.as_deref()),
+        ("carlo", None),
+        "asked to add an email"
+    );
     let token = l.token;
 
     let r = call(
@@ -758,14 +798,21 @@ async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one(
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
     // the session keeps working, now under the new name
-    let w: WhoAmI =
-        serde_json::from_str(&call(addr, Method::GET, "/v1/whoami", Some(&token), None).await.body)
-            .unwrap();
+    let w: WhoAmI = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/whoami", Some(&token), None)
+            .await
+            .body,
+    )
+    .unwrap();
     assert_eq!(
         (w.user.as_str(), w.email.as_deref()),
         ("carlo@example.com", Some("carlo@example.com"))
     );
-    assert_eq!(login(addr, "carlo", PASSWORD).await.status, 401, "the old name no longer signs in");
+    assert_eq!(
+        login(addr, "carlo", PASSWORD).await.status,
+        401,
+        "the old name no longer signs in"
+    );
     assert_eq!(login(addr, "CARLO@example.com", PASSWORD).await.status, 200);
 
     // people are named by email from then on, in paths too (as browsers encode them)
@@ -777,7 +824,12 @@ async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one(
         Some(r#"{"email":"dev","password":"a long enough password"}"#),
     )
     .await;
-    assert_eq!((r.status, error_code(&r).as_str()), (400, "bad_request"), "{}", r.body);
+    assert_eq!(
+        (r.status, error_code(&r).as_str()),
+        (400, "bad_request"),
+        "{}",
+        r.body
+    );
     add_member(addr, &token, "Dev@Example.com").await;
     let r = call(
         addr,
@@ -788,22 +840,41 @@ async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one(
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let users: UsersResponse =
-        serde_json::from_str(&call(addr, Method::GET, "/v1/users", Some(&token), None).await.body)
-            .unwrap();
-    let names: Vec<_> = users.users.iter().map(|u| (u.user.as_str(), u.role)).collect();
-    assert_eq!(
-        names,
-        [("carlo@example.com", Role::Owner), ("dev@example.com", Role::Admin)]
-    );
-    let audit: AuditResponse = serde_json::from_str(
-        &call(addr, Method::GET, "/v1/audit?actor=carlo%40example.com", Some(&token), None)
+    let users: UsersResponse = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/users", Some(&token), None)
             .await
             .body,
     )
     .unwrap();
+    let names: Vec<_> = users
+        .users
+        .iter()
+        .map(|u| (u.user.as_str(), u.role))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("carlo@example.com", Role::Owner),
+            ("dev@example.com", Role::Admin)
+        ]
+    );
+    let audit: AuditResponse = serde_json::from_str(
+        &call(
+            addr,
+            Method::GET,
+            "/v1/audit?actor=carlo%40example.com",
+            Some(&token),
+            None,
+        )
+        .await
+        .body,
+    )
+    .unwrap();
     assert!(
-        audit.entries.iter().any(|e| e.action == "login" && e.result == "ok"),
+        audit
+            .entries
+            .iter()
+            .any(|e| e.action == "login" && e.result == "ok"),
         "its earlier sign-in is in its history under the new name: {:?}",
         audit.entries
     );

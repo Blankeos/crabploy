@@ -52,11 +52,14 @@ dpreview *args:
 tag bump="":
     sh scripts/tag_and_release.sh {{ bump }}
 
-# Regenerate the CLI reference page (docs-site/docs/cli.mdx) from the clap definition in crates/crabploy.
+# Regenerate the two CLI reference pages: crabploy (from the clap definition in crates/crabploy) and
+# crabployd (from crates/crabployd/src/cli_help.rs).
 # Add a command or flag in clap with a doc comment and it shows up. CI fails if the page is stale.
 cli-docs:
-    cargo run -q -p crabploy --example gen_cli_docs > docs-site/docs/cli.mdx.tmp
-    mv docs-site/docs/cli.mdx.tmp docs-site/docs/cli.mdx
+    cargo run -q -p crabploy --example gen_cli_docs > docs-site/docs/crabploy-cli.mdx.tmp
+    mv docs-site/docs/crabploy-cli.mdx.tmp docs-site/docs/crabploy-cli.mdx
+    cargo run -q -p crabployd --example gen_cli_docs > docs-site/docs/crabployd-cli.mdx.tmp
+    mv docs-site/docs/crabployd-cli.mdx.tmp docs-site/docs/crabployd-cli.mdx
 
 # Check our .env.schema reader against varlock's own loader (needs Node). varlock (the version pinned in
 # scripts/env-spec-check/package.json) rewrites crates/crabploy-appfile/tests/env-spec/varlock.json, then the
