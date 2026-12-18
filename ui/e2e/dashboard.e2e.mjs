@@ -51,8 +51,11 @@ async function apiAs(token, method, path, body) {
   } catch {}
   return { status: r.status, json, text };
 }
-const login = async (username, label, password = PASSWORD) =>
-  (await apiAs(null, "POST", "login", { username, password, ...(label ? { label } : {}) })).json.token;
+const login = async (email, label, password = PASSWORD) =>
+  (await apiAs(null, "POST", "login", { email, password, ...(label ? { label } : {}) })).json.token;
+// The accounts dashboard-e2e.sh makes: people sign in with their email (ADR 0038).
+const OWNER = "carlo@example.com";
+const DEV = "dev@example.com";
 
 // Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation.
 async function axe(page, screen) {
@@ -96,7 +99,7 @@ async function session(browserType, opts, label) {
 
 async function signIn(page, user) {
   await page.goto(BASE + "/");
-  await page.getByLabel("Username").fill(user);
+  await page.getByLabel("Email").fill(user);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
@@ -132,12 +135,12 @@ for (const [browserType, opts, label, b] of [
 
   await check(`${label}: the sign-in screen passes the accessibility scan`, async () => {
     await page.goto(BASE + "/");
-    await page.getByLabel("Username").waitFor();
+    await page.getByLabel("Email").waitFor();
     await axe(page, "sign in");
   });
 
   await check(`${label}: a Developer signs in, sees the apps and what needs them`, async () => {
-    await signIn(page, "dev");
+    await signIn(page, DEV);
     await row(shop).waitFor();
     await page.getByText(/\d+ apps? needs? you/).waitFor();
     const cookies = await context.cookies();
@@ -198,7 +201,7 @@ for (const [browserType, opts, label, b] of [
     const json = await (await answer).json();
     expect(json.entries.length > 0, "an empty feed");
     expect(json.entries.every((e) => !e.ip && !e.token_id), "IPs or token ids for a Developer");
-    await page.getByText(new RegExp(`carlo deployed ${shop}`)).first().waitFor();
+    await page.getByText(new RegExp(`carlo@example\\.com deployed ${shop}`)).first().waitFor();
     await axe(page, "activity (developer)");
     await page.goto(`${BASE}/people`);
     await page.getByText("Your sessions only").waitFor();
@@ -208,7 +211,7 @@ for (const [browserType, opts, label, b] of [
 
   await check(`${label}: the Owner rolls back from the history, with a confirm sheet`, async () => {
     await signOut(page);
-    await signIn(page, "carlo");
+    await signIn(page, OWNER);
     await page.goto(`${BASE}/apps/${shop}`);
     await page.getByRole("heading", { name: "Deploy history" }).waitFor();
     await page.getByRole("button", { name: "Roll back" }).first().click();
@@ -284,7 +287,7 @@ for (const [browserType, opts, label, b] of [
     await dialog.getByRole("button", { name: "Close" }).click();
     await page.getByText("Restart needed").waitFor({ state: "detached" });
     // the new value is the one stored
-    const owner = await login("carlo");
+    const owner = await login(OWNER);
     const v = await apiAs(owner, "GET", `apps/${shop}/envs/STRIPE_KEY?target=production`);
     expect(v.json.value === `sk_test_${b}_2`, `stored: ${v.text}`);
   });
@@ -306,7 +309,7 @@ for (const [browserType, opts, label, b] of [
     await dialog.getByRole("button", { name: "Extend" }).click();
     await dialog.waitFor({ state: "detached" });
     await page.getByText(/expires in 30d/).waitFor();
-    const st = await apiAs(await login("carlo"), "GET", "status");
+    const st = await apiAs(await login(OWNER), "GET", "status");
     const pv = st.json.apps.find((a) => a.name === `${shop}--pr-7`);
     expect(pv && Date.parse(pv.expires_at) > Date.now() + 29 * 86_400_000, `expiry: ${pv?.expires_at}`);
   });
@@ -325,7 +328,7 @@ for (const [browserType, opts, label, b] of [
     await dialog.getByRole("button", { name: "Save" }).click();
     await dialog.waitFor({ state: "detached" });
     await page.getByText("Missing MAILER_KEY").waitFor({ state: "detached" });
-    const v = await apiAs(await login("carlo"), "GET", `apps/${scratch}/envs/MAILER_KEY?target=production`);
+    const v = await apiAs(await login(OWNER), "GET", `apps/${scratch}/envs/MAILER_KEY?target=production`);
     expect(v.json.value === `mk_${b}`, `stored: ${v.text}`);
     // a preview's missing name is on the Preview side of Env, naming the preview
     await page.goto(`${BASE}/apps/${shop}/env`);
@@ -349,16 +352,16 @@ for (const [browserType, opts, label, b] of [
     await dialog.getByRole("button", { name: "Delete preview" }).click();
     await dialog.waitFor({ state: "detached" });
     await page.getByRole("list", { name: "Recently removed previews" }).getByText("pr-7").waitFor();
-    const st = await apiAs(await login("carlo"), "GET", "status");
+    const st = await apiAs(await login(OWNER), "GET", "status");
     expect(!st.json.apps.some((a) => a.name === `${shop}--pr-7`), "the preview is still there");
   });
 
   await check(`${label}: the Owner invites someone and makes them an Admin`, async () => {
-    const sam = `sam-${b}`;
+    const sam = `sam-${b}@example.com`;
     await page.goto(`${BASE}/people`);
     await page.getByRole("button", { name: "Invite someone" }).first().click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Username or email").fill(sam);
+    await dialog.getByLabel("Email").fill(sam);
     const password = await dialog.getByLabel("Password").inputValue();
     await dialog.getByRole("button", { name: "Invite" }).click();
     await dialog.getByText(`${sam} can sign in`).waitFor();
@@ -399,10 +402,10 @@ for (const [browserType, opts, label, b] of [
   });
 
   await check(`${label}: a session is signed out from People and its token stops working`, async () => {
-    const token = await login("dev", `ci-runner-${b}`);
+    const token = await login(DEV, `ci-runner-${b}`);
     expect((await apiAs(token, "GET", "whoami")).status === 200, "the CLI session does not work");
     await page.goto(`${BASE}/people`);
-    const out = page.getByRole("button", { name: `Sign out crabploy CLI · ci-runner-${b} of dev` });
+    const out = page.getByRole("button", { name: `Sign out crabploy CLI · ci-runner-${b} of ${DEV}` });
     await out.click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Sign out" }).click();
@@ -412,11 +415,11 @@ for (const [browserType, opts, label, b] of [
 
   await check(`${label}: the activity feed says what happened in plain words, and filters`, async () => {
     await page.goto(`${BASE}/activity`);
-    await page.getByText(new RegExp(`carlo rolled back ${shop}`)).first().waitFor();
-    await page.getByText(new RegExp(`carlo extended preview pr-7 of ${shop}`)).first().waitFor();
-    await page.getByText(new RegExp(`carlo deleted preview pr-7 of ${shop}`)).first().waitFor();
+    await page.getByText(new RegExp(`carlo@example\\.com rolled back ${shop}`)).first().waitFor();
+    await page.getByText(new RegExp(`carlo@example\\.com extended preview pr-7 of ${shop}`)).first().waitFor();
+    await page.getByText(new RegExp(`carlo@example\\.com deleted preview pr-7 of ${shop}`)).first().waitFor();
     await page.getByRole("button", { name: "Access" }).click();
-    await page.getByText(/carlo signed in/).first().waitFor();
+    await page.getByText(/carlo@example\.com signed in/).first().waitFor();
     expect((await page.getByText(new RegExp(`rolled back ${shop}`)).count()) === 0, "Access shows deploys");
     await page.getByRole("button", { name: "Everything" }).click();
     await page.getByRole("button", { name: "Filter by app or person" }).click();
@@ -498,7 +501,7 @@ for (const [browserType, opts, label, b] of [
 // Reduced motion: the sheet opens with no transition.
 await check("reduced motion: the sheet opens without animation", async () => {
   const s = await session(chromium, { ...desktop, reducedMotion: "reduce" }, "reduced");
-  await signIn(s.page, "carlo");
+  await signIn(s.page, OWNER);
   await s.page.goto(BASE + "/apps/shop-desk");
   await s.page.getByRole("button", { name: "Restart" }).click();
   const d = s.page.locator(".sheet");

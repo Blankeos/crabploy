@@ -35,7 +35,7 @@ for (const [type, opts, label] of [
     await page.getByRole("link", { name: "Continue with Google" }).click();
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
     const me = await page.evaluate(() => fetch("/v1/me").then((r) => r.json()));
-    if (me.username !== "mia") throw new Error(`signed in as ${JSON.stringify(me)}`);
+    if (me.user !== "mia@example.com") throw new Error(`signed in as ${JSON.stringify(me)}`);
     const c = (await context.cookies()).find((x) => x.name === "crabploy_session");
     if (!c?.httpOnly || c.sameSite !== "Strict") throw new Error(`cookie ${JSON.stringify(c)}`);
   });
@@ -54,7 +54,7 @@ for (const [type, opts, label] of [
   });
   await check(`${label}: a password sign-in and sign-out work through the proxy on a non-default port`, async () => {
     await page.goto(BASE + "/");
-    await page.getByLabel("Username").fill("carlo");
+    await page.getByLabel("Email").fill("carlo@example.com");
     await page.getByLabel("Password").fill("a long enough password");
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();

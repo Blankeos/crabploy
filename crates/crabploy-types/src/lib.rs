@@ -1155,7 +1155,8 @@ pub struct HealthResponse {
 // Slice 2: accounts, tokens, audit (ADR 0010)
 // ---------------------------------------------------------------------------------------------
 
-/// Longest username and the allowed characters, shared by the client and the daemon.
+/// The name rule of accounts made before emails (ADR 0038): such an account signs in with this
+/// name until it has an email. Shared by the client and the daemon.
 pub fn valid_username(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 32 {
         return Err("a username has 1 to 32 characters".into());
@@ -1169,6 +1170,27 @@ pub fn valid_username(name: &str) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// An account as people name it (ADR 0038): its email, or the old username of an account from
+/// before emails that has none yet.
+pub fn valid_account(name: &str) -> Result<(), String> {
+    if name.contains('@') {
+        valid_email(name)
+    } else {
+        valid_username(name).map_err(|_| format!("{name:?} is not an email address"))
+    }
+}
+
+/// The store key of an account named `name`: an email in lowercase (emails are one account
+/// whatever their case), or an old username as it is.
+pub fn account_key(name: &str) -> String {
+    let name = name.trim();
+    if name.contains('@') {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
+    }
 }
 
 /// Passwords must be at least this long. Length is the only rule (no composition rules).
@@ -1189,11 +1211,13 @@ pub fn valid_password(pw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `POST /v1/login`. Either `username` + `password` for an existing account, or `code` +
-/// `username` + `password` to create the first admin with the one-time setup code.
+/// `POST /v1/login`. Either `email` + `password` for an existing account, or `code` + `email` +
+/// `password` to create the first Owner with the one-time setup code. An account from before
+/// emails that has none yet gives its old username as `email` (ADR 0038).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LoginRequest {
-    pub username: String,
+    #[serde(alias = "username")]
+    pub email: String,
     pub password: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -1206,7 +1230,12 @@ pub struct LoginRequest {
 pub struct LoginResponse {
     pub ok: bool,
     pub token: String,
-    pub username: String,
+    /// The account: its email (ADR 0038), or the old username of one that has no email yet.
+    #[serde(alias = "username")]
+    pub user: String,
+    /// `None` for an account from before emails: it should add one (`crabploy user email`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub role: Role,
     /// RFC 3339; the session slides forward each time it is used.
     pub expires_at: String,
@@ -1219,8 +1248,13 @@ pub struct LoginResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WhoAmI {
     pub ok: bool,
-    /// The account name; for the slice 1 bootstrap key this is `bootstrap`.
-    pub username: String,
+    /// The account: its email, the old username of one that has no email yet, or `bootstrap`
+    /// for the slice 1 bootstrap key.
+    #[serde(alias = "username")]
+    pub user: String,
+    /// `None` for the bootstrap key and for an account from before emails (ADR 0038).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub role: Role,
     /// `session`, `api_key` or `bootstrap`.
     pub kind: String,
@@ -1234,32 +1268,37 @@ pub struct WhoAmI {
 /// `POST /v1/users`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NewUser {
-    /// A username, or an email address: then the email is stored for Google sign-in and the
-    /// username is made from the part before the `@`.
-    pub username: String,
+    /// The new account's email: it signs in with it (ADR 0038).
+    #[serde(alias = "username")]
+    pub email: String,
     /// Empty for an account that signs in with Google only (ADR 0032).
     #[serde(default)]
     pub password: String,
     #[serde(default = "default_role")]
     pub role: Role,
-    /// The email a Google sign-in must match to link this account.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
 }
 
-/// `PUT /v1/users/{name}/email`: set or clear (`null`) the email used to link Google sign-in.
+/// `PUT /v1/users/{account}/email`: give an account a new email (ADR 0038). It is renamed, and
+/// signs in with the new one.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetEmail {
-    pub email: Option<String>,
+    pub email: String,
 }
 
-/// The answer to `POST /v1/users`: the account that was made (its name when an email was given).
+/// The answer to `PUT /v1/users/{account}/email`: the account under its new name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EmailSet {
+    pub ok: bool,
+    pub user: String,
+}
+
+/// The answer to `POST /v1/users`: the account that was made.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserCreated {
     pub ok: bool,
-    pub username: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
+    /// Its email, in lowercase.
+    #[serde(alias = "username")]
+    pub user: String,
     /// False for a Google-only account.
     pub password: bool,
 }
@@ -1342,7 +1381,9 @@ pub struct SetPassword {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserInfo {
-    pub username: String,
+    /// The account: its email, or the old username of one from before emails (ADR 0038).
+    #[serde(alias = "username")]
+    pub user: String,
     pub role: Role,
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

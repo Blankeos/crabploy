@@ -5,19 +5,19 @@ description: How people and CI sign in, and what each role may do.
 
 ## 👤 For people
 
-The first account, the **Owner**, is created on the server by the install wizard: you choose its username and password there. Then log in from your laptop:
+The first account, the **Owner**, is created on the server by the install wizard: you give your email and choose a password there. Then log in from your laptop:
 
 ```bash
 crabploy login https://deploy.example.com
 ```
 
-An automated install without `--admin` prints a one-time setup code instead; the first `crabploy login https://deploy.example.com --code <setup-code>` creates the Owner (you choose the username and password then).
+An automated install without `--admin` prints a one-time setup code instead; the first `crabploy login https://deploy.example.com --code <setup-code>` creates the Owner (you give your email and choose a password then).
 
-After that, anyone you add signs in with a username and password, or with Google if the Owner turned it on ([Sign in with Google](/roles#-sign-in-with-google)). Each login is a *session*; you can see them and end them:
+After that, anyone you add signs in with their email and a password, or with Google if the Owner turned it on ([Sign in with Google](/roles#-sign-in-with-google)). Each login is a *session*; you can see them and end them:
 
 ```bash
-crabploy user add dev                      # a Developer; an Admin or the Owner runs this; it asks for the password
-crabploy login https://deploy.example.com --username dev
+crabploy user add dev@example.com                       # a Developer; an Admin or the Owner runs this; it asks for the password
+crabploy login https://deploy.example.com --email dev@example.com
 crabploy whoami
 ```
 
@@ -29,9 +29,11 @@ crabploy session revoke <id>              # sign one out: its next request fails
 crabploy session revoke --all --keep-current   # sign out everywhere else
 ```
 
-An Admin can do the same for Developers (the Owner for anyone but themselves): `crabploy session ls --user dev`, `crabploy session revoke --user dev --all`. Removing an account (`crabploy user rm dev`) or changing a password ends that account's sessions on the next request. A Developer sees and ends only their own.
+An Admin can do the same for Developers (the Owner for anyone but themselves): `crabploy session ls --user dev@example.com`, `crabploy session revoke --user dev@example.com --all`. Removing an account (`crabploy user rm dev@example.com`) or changing a password ends that account's sessions on the next request. A Developer sees and ends only their own.
 
-A lost Owner password is reset on the server itself: `crabployd reset-admin --username <name>`. That account becomes the Owner, and its Google sign-in is unlinked (it links again on the next Google sign-in). After a break-in, add `--revoke-keys` to end every API key too ([Security](/security)).
+A lost Owner password is reset on the server itself: `crabployd reset-admin --email <email>`. That account becomes the Owner, and its Google sign-in is unlinked (it links again on the next Google sign-in). After a break-in, add `--revoke-keys` to end every API key too ([Security](/security)).
+
+**Accounts from before emails.** Older servers named accounts with a username. After the upgrade, an account that already had an email signs in with it. One without keeps signing in with its old username and password until it adds an email, and the CLI and the dashboard ask it to: `crabploy user email <old name> you@example.com` (or **Add email** in the dashboard). From then on it signs in with the email only; its sessions, keys and history move with it.
 
 ## 🤖 For CI
 
@@ -40,7 +42,7 @@ Create a key with an Admin or Owner account. It is shown once:
 ```bash
 crabploy key add --label github-ci --expires 90d
 crabploy key revoke <id>        # its next call fails
-crabploy key revoke --label github-ci --yes    # every live key with that label (or --user NAME)
+crabploy key revoke --label github-ci --yes    # every live key with that label (or --user EMAIL)
 ```
 
 Roll a key when it may have leaked, or on a schedule. The new secret is shown once; the old one stops at once, or after a grace period so CI can be updated first:

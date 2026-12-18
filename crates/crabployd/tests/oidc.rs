@@ -229,7 +229,7 @@ async fn invite(s: &Setup, email: &str) -> UserCreated {
         Method::POST,
         "/v1/users",
         Some(KEY),
-        Some(&json!({"username": email, "role": "developer"}).to_string()),
+        Some(&json!({"email": email, "role": "developer"}).to_string()),
     )
     .await;
     assert_eq!(r.status, 201, "{}", r.body);
@@ -240,7 +240,7 @@ async fn invite(s: &Setup, email: &str) -> UserCreated {
 async fn an_invited_email_signs_in_with_google_and_gets_an_ordinary_session() {
     let s = setup().await;
     let made = invite(&s, "Carlo.Taleon@Example.com").await;
-    assert_eq!(made.username, "carlo.taleon");
+    assert_eq!(made.user, "carlo.taleon@example.com");
     assert!(!made.password);
     let d = start(&s).await;
     assert!(d
@@ -254,13 +254,13 @@ async fn an_invited_email_signs_in_with_google_and_gets_an_ordinary_session() {
     let r = poll(&s, &d).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let login: LoginResponse = serde_json::from_str(&r.body).unwrap();
-    assert_eq!(login.username, "carlo.taleon");
+    assert_eq!(login.user, "carlo.taleon@example.com");
     // the token works like any session
     let me = call(s.addr, Method::GET, "/v1/whoami", Some(&login.token), None).await;
     let me: WhoAmI = serde_json::from_str(&me.body).unwrap();
     assert_eq!(
-        (me.username.as_str(), me.kind.as_str()),
-        ("carlo.taleon", "session")
+        (me.user.as_str(), me.kind.as_str()),
+        ("carlo.taleon@example.com", "session")
     );
     // handed out once
     assert_eq!(poll(&s, &d).await.status, 401);
@@ -274,7 +274,7 @@ async fn an_invited_email_signs_in_with_google_and_gets_an_ordinary_session() {
     let u = users
         .users
         .iter()
-        .find(|u| u.username == "carlo.taleon")
+        .find(|u| u.user == "carlo.taleon@example.com")
         .unwrap();
     assert!(u.google && !u.password);
     let audit = call(s.addr, Method::GET, "/v1/audit", Some(KEY), None)
@@ -299,7 +299,7 @@ async fn once_linked_the_subject_id_wins_over_the_email() {
     let d = start(&s).await;
     browser(&s, &d, person("g-dana", "dana.new@example.com")).await;
     let login: LoginResponse = serde_json::from_str(&poll(&s, &d).await.body).unwrap();
-    assert_eq!(login.username, "dana");
+    assert_eq!(login.user, "dana@example.com");
     // someone else who now holds the old address cannot take the account over
     let d = start(&s).await;
     let page = browser(&s, &d, person("g-stranger", "dana@example.com")).await;
@@ -438,7 +438,7 @@ async fn a_google_only_account_cannot_log_in_with_a_password_but_can_add_one() {
         Method::POST,
         "/v1/login",
         None,
-        Some(r#"{"username":"gina","password":""}"#),
+        Some(r#"{"email":"gina@example.com","password":""}"#),
     )
     .await;
     assert_eq!(r.status, 401);
@@ -449,7 +449,7 @@ async fn a_google_only_account_cannot_log_in_with_a_password_but_can_add_one() {
     let r = call(
         s.addr,
         Method::PUT,
-        "/v1/users/gina/password",
+        "/v1/users/gina@example.com/password",
         Some(&login.token),
         Some(r#"{"password":"a brand new password"}"#),
     )
@@ -460,61 +460,39 @@ async fn a_google_only_account_cannot_log_in_with_a_password_but_can_add_one() {
         Method::POST,
         "/v1/login",
         None,
-        Some(r#"{"username":"gina","password":"a brand new password"}"#),
+        Some(r#"{"email":"gina@example.com","password":"a brand new password"}"#),
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
 }
 
 #[tokio::test]
-async fn an_existing_account_links_google_by_setting_its_email() {
+async fn a_password_account_links_google_on_its_first_google_sign_in() {
     let s = setup().await;
-    // a password account (like the Owner the install wizard made) gets an email
+    // a password account (like the Owner the install wizard made): its email is its name
     let r = call(
         s.addr,
         Method::POST,
         "/v1/users",
         Some(KEY),
-        Some(r#"{"username":"carlo","password":"a long enough password","role":"developer"}"#),
+        Some(r#"{"email":"carlo@example.com","password":"a long enough password","role":"developer"}"#),
     )
     .await;
     assert_eq!(r.status, 201, "{}", r.body);
-    // he sets his own email with his password session
-    let pw: LoginResponse = serde_json::from_str(
-        &call(
-            s.addr,
-            Method::POST,
-            "/v1/login",
-            None,
-            Some(r#"{"username":"carlo","password":"a long enough password"}"#),
-        )
-        .await
-        .body,
-    )
-    .unwrap();
-    let r = call(
-        s.addr,
-        Method::PUT,
-        "/v1/users/carlo/email",
-        Some(&pw.token),
-        Some(r#"{"email":"carlo@example.com"}"#),
-    )
-    .await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    // two accounts cannot share an email
-    let r = call(s.addr, Method::POST, "/v1/users", Some(KEY), Some(r#"{"username":"other","role":"developer","email":"CARLO@example.com","password":"another long password"}"#)).await;
+    // two accounts cannot share an email, whatever its case
+    let r = call(s.addr, Method::POST, "/v1/users", Some(KEY), Some(r#"{"email":"CARLO@example.com","role":"developer","password":"another long password"}"#)).await;
     assert_eq!(r.status, 409, "{}", r.body);
     let d = start(&s).await;
     browser(&s, &d, person("g-carlo", "carlo@example.com")).await;
     let login: LoginResponse = serde_json::from_str(&poll(&s, &d).await.body).unwrap();
-    assert_eq!(login.username, "carlo");
-    // a passwordless account needs an email
+    assert_eq!(login.user, "carlo@example.com");
+    // an account is always an email
     let r = call(
         s.addr,
         Method::POST,
         "/v1/users",
         Some(KEY),
-        Some(r#"{"username":"nopass","role":"developer"}"#),
+        Some(r#"{"email":"nopass","role":"developer"}"#),
     )
     .await;
     assert_eq!(r.status, 400, "{}", r.body);
@@ -621,7 +599,7 @@ async fn the_dashboard_signs_in_with_google_into_a_cookie_session_for_the_browse
     // the cookie is a session like a password sign-in's
     let me = get_cookie(s.addr, "/v1/me", Some(pair(session))).await.0;
     let me: WhoAmI = serde_json::from_str(&me.body).unwrap();
-    assert_eq!((me.username.as_str(), me.kind.as_str()), ("mia", "session"));
+    assert_eq!((me.user.as_str(), me.kind.as_str()), ("mia@example.com", "session"));
 
     // a Google account nobody invited goes back to the sign-in screen, signed out
     let (go, set) = get_cookie(s.addr, "/auth/oidc/google/dashboard", None).await;

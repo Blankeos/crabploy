@@ -41,7 +41,7 @@ async fn login_as(addr: std::net::SocketAddr, user: &str) -> String {
         Method::POST,
         "/v1/login",
         None,
-        Some(&serde_json::json!({"username": user, "password": PASSWORD}).to_string()),
+        Some(&serde_json::json!({"email": user, "password": PASSWORD}).to_string()),
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -68,7 +68,7 @@ async fn rig() -> Rig {
         "/v1/login",
         None,
         Some(
-            &serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD})
+            &serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD})
                 .to_string(),
         ),
     )
@@ -76,19 +76,19 @@ async fn rig() -> Rig {
     let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
     assert_eq!(l.role, Role::Owner);
     let owner = l.token;
-    for (name, role) in [("ada", "admin"), ("dev", "developer")] {
+    for (name, role) in [("ada@example.com", "admin"), ("dev@example.com", "developer")] {
         let r = call_as(
             addr,
             Method::POST,
             "/v1/users",
             &owner,
-            Some(serde_json::json!({"username": name, "password": PASSWORD, "role": role})),
+            Some(serde_json::json!({"email": name, "password": PASSWORD, "role": role})),
         )
         .await;
         assert_eq!(r.status, 201, "{}", r.body);
     }
-    let admin = login_as(addr, "ada").await;
-    let dev = login_as(addr, "dev").await;
+    let admin = login_as(addr, "ada@example.com").await;
+    let dev = login_as(addr, "dev@example.com").await;
     Rig {
         addr,
         state,
@@ -128,7 +128,7 @@ async fn each_role_gets_what_the_table_says_and_a_developer_never_sees_a_value()
     .await;
     assert_eq!(put.status, 200, "{}", put.body);
     // every role lists names and scope
-    for (who, token) in [("owner", &r.owner), ("admin", &r.admin), ("dev", &r.dev)] {
+    for (who, token) in [("owner", &r.owner), ("admin", &r.admin), ("dev@example.com", &r.dev)] {
         let l = call_as(r.addr, Method::GET, "/v1/apps/shop/envs", token, None).await;
         assert_eq!(l.status, 200, "{who}: {}", l.body);
         assert!(
@@ -276,7 +276,7 @@ async fn the_audit_log_says_who_changed_which_name_and_never_a_value() {
     assert_eq!(set.len(), 1);
     assert_eq!(
         (set[0].actor.as_str(), set[0].target.as_str()),
-        ("ada", "shop")
+        ("ada@example.com", "shop")
     );
     assert!(
         set[0].detail.contains("API_KEY (runtime, all)")
@@ -293,7 +293,7 @@ async fn the_audit_log_says_who_changed_which_name_and_never_a_value() {
     assert!(
         find("env.read")
             .iter()
-            .any(|e| e.result == "denied" && e.actor == "dev"),
+            .any(|e| e.result == "denied" && e.actor == "dev@example.com"),
         "a refused read is audited"
     );
 }

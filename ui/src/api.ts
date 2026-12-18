@@ -5,7 +5,10 @@ export type Role = "owner" | "admin" | "developer";
 export type Health = "healthy" | "unhealthy" | "unknown";
 
 export interface Me {
-  username: string;
+  /** The account: its email, or the old username of one from before emails (ADR 0038). */
+  user: string;
+  /** Missing for an account from before emails: it should add one. */
+  email?: string;
   role: Role;
 }
 
@@ -112,7 +115,8 @@ export interface EnvChanges {
 }
 
 export interface UserInfo {
-  username: string;
+  /** The account: its email, or the old username of one from before emails (ADR 0038). */
+  user: string;
   role: Role;
   created_at: string;
   last_login?: string;
@@ -254,8 +258,8 @@ const qs = (o: Record<string, string | number | boolean | undefined>) =>
 export const api = {
   me: () => call<Me & { kind: string }>("GET", "me"),
   health: () => call<{ ok: boolean; version: string }>("GET", "health"),
-  signIn: (username: string, password: string) =>
-    call<Me>("POST", "session", { username, password }),
+  signIn: (email: string, password: string) =>
+    call<Me>("POST", "session", { email, password }),
   signOut: () => call<{ ok: boolean }>("DELETE", "session"),
   status: () => call<{ apps: AppStatus[] }>("GET", "status"),
   deploys: (app: string) =>
@@ -274,8 +278,11 @@ export const api = {
     call<{ needs?: string; warnings?: string[] }>("PUT", `apps/${enc(app)}/envs`, changes),
 
   users: () => call<{ users: UserInfo[] }>("GET", "users"),
-  addUser: (body: { username: string; password?: string; role: Role; email?: string }) =>
-    call<{ username: string; email?: string; password: boolean }>("POST", "users", body),
+  addUser: (body: { email: string; password?: string; role: Role }) =>
+    call<{ user: string; password: boolean }>("POST", "users", body),
+  /** A new email for an account: it is renamed, and signs in with it (ADR 0038). */
+  setEmail: (name: string, email: string) =>
+    call<{ user: string }>("PUT", `users/${enc(name)}/email`, { email }),
   setRole: (name: string, role: Role) => call<unknown>("PUT", `users/${enc(name)}/role`, { role }),
   removeUser: (name: string) => call<unknown>("DELETE", `users/${enc(name)}`),
 

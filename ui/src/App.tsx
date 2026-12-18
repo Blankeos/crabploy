@@ -38,7 +38,7 @@ export function App() {
   useEffect(() => {
     api
       .me()
-      .then((m) => setMe({ username: m.username, role: m.role }))
+      .then((m) => setMe({ user: m.user, email: m.email, role: m.role }))
       .catch(() => setMe(null));
   }, []);
 
@@ -110,11 +110,11 @@ export function App() {
       />
     );
   } else if (path === "/" || path === "/signin") {
-    screen = <Apps apps={apps} error={error} onSignOut={signOut} usage={usage} />;
+    screen = <Apps apps={apps} error={error} onSignOut={signOut} usage={usage} onAddEmail={me.email ? undefined : () => go("/people")} />;
   } else if (path === "/activity") {
     screen = <Activity apps={apps} />;
   } else if (path === "/people") {
-    screen = <People me={me} onSignOut={signOut} />;
+    screen = <People me={me} onSignOut={signOut} onMe={setMe} />;
   } else if (path === "/server") {
     screen = <Server me={me} />;
   } else {
@@ -136,7 +136,7 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <span className="note">{`${me.username} · ${me.role}`}</span>
+          <span className="note sidebar-who">{`${me.user} · ${me.role}`}</span>
           <button type="button" className="sideitem" onClick={signOut}>
             <Icon name="log-out" small />
             Sign out

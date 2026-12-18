@@ -7,10 +7,10 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use crabploy_types::{
-    code, exit, valid_password, valid_username, AuditResponse, DevicePoll, DeviceStart,
+    code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart,
     DeviceStarted, Done, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse,
     NewUser, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse,
-    SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
+    EmailSet, SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
     MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
@@ -153,7 +153,7 @@ fn save_login(
             "ok": true,
             "profile": name,
             "server": server,
-            "username": who.map(|w| w.username.clone()),
+            "user": who.map(|w| w.user.clone()),
             "role": who.map(|w| w.role),
             "expires_at": who.map(|w| w.expires_at.clone()),
             "first_admin": who.is_some_and(|w| w.first_admin),
@@ -163,7 +163,7 @@ fn save_login(
         match who {
             Some(w) => println!(
                 "Logged in to {server} as {} ({}). Saved as {name:?} and now current; the token is in {}.",
-                w.username,
+                w.user,
                 w.role.as_str(),
                 stored.describe()
             ),
@@ -173,10 +173,33 @@ fn save_login(
             ),
         }
         if who.is_some_and(|w| w.first_admin) {
-            println!("You are the first admin. Add teammates with `crabploy user add <name>` and CI keys with `crabploy key add --label <name>`.");
+            println!("You are the Owner. Add teammates with `crabploy user add <email>` and CI keys with `crabploy key add --label <name>`.");
+        }
+        if let Some(w) = who.filter(|w| w.email.is_none()) {
+            println!("{}", add_email_hint(&w.user));
         }
     }
     exit::OK
+}
+
+/// After an account got a new email: saved profiles that show it show the new one.
+fn rename_in_profiles(store: &Store, old: &str, new: &str) {
+    let Ok(mut config) = store.load() else { return };
+    let mut changed = false;
+    for p in config.profiles.values_mut() {
+        if p.username.as_deref() == Some(old) {
+            p.username = Some(new.to_owned());
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = store.save(&config);
+    }
+}
+
+/// What an account from before emails (ADR 0038) is told: it signs in with its email from then on.
+fn add_email_hint(account: &str) -> String {
+    format!("Your account has no email yet. Add yours: `crabploy user email {account} you@example.com`, then sign in with it.")
 }
 
 /// `crabploy login <url>`: with a password (or the first-admin setup code), or with a token.
@@ -185,7 +208,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
         Ok(s) => s,
         Err(m) => return out.fail("usage", m, None),
     };
-    let wants_password = a.code.is_some() || a.username.is_some() || a.password;
+    let wants_password = a.code.is_some() || a.email.is_some() || a.password;
     // 1. a ready-made token (an API key, or the slice 1 bootstrap key)
     if !wants_password {
         if let Some(token) = a.token.clone().filter(|t| !t.is_empty()) {
@@ -204,13 +227,13 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
                 &server,
                 &token,
                 None,
-                Some((who.username.as_str(), who.role.as_str())),
+                Some((who.user.as_str(), who.role.as_str())),
             );
             if code == exit::OK && !out.json {
                 println!(
                     "It is a {} for {} ({}).",
                     who.kind,
-                    who.username,
+                    who.user,
                     who.role.as_str()
                 );
             }
@@ -225,7 +248,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
                     return out.fail(
                         code::NOT_FOUND,
                         "Google sign-in is not set up on this server",
-                        Some("Log in with a username and password, or ask the Owner to run `sudo crabployd auth google set` on the server."),
+                        Some("Log in with your email and password, or ask the Owner to run `sudo crabployd auth google set` on the server."),
                     )
                 }
                 GoogleOutcome::NotConfigured => {}
@@ -235,32 +258,39 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
             return out.fail(
                 "usage",
                 "nothing to log in with",
-                Some("Use --username with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>, or --google."),
+                Some("Use --email with --password-stdin (or CRABPLOY_PASSWORD), or --code for a new server, or --token <api key>, or --google."),
             );
         }
     }
-    // 3. username and password, or the setup code for the first admin
+    // 3. email and password, or the setup code for the first Owner
     let first_admin = a.code.is_some();
-    let username = match a.username.clone().or_else(|| {
-        std::env::var("CRABPLOY_USERNAME")
-            .ok()
-            .filter(|v| !v.is_empty())
+    let email = match a.email.clone().or_else(|| {
+        ["CRABPLOY_EMAIL", "CRABPLOY_USERNAME"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
     }) {
         Some(u) => u,
         None if interactive() => prompt_line(if first_admin {
-            "Choose an admin username: "
+            "Your email (the Owner's account): "
         } else {
-            "Username: "
+            "Email: "
         }),
         None => {
             return out.fail(
                 "usage",
-                "a username is needed: pass --username (or set CRABPLOY_USERNAME)",
+                "an email is needed: pass --email (or set CRABPLOY_EMAIL)",
                 None,
             )
         }
     };
-    if let Err(m) = valid_username(&username) {
+    let email = crabploy_types::account_key(&email);
+    // an account from before emails still signs in with its old name until it has one (ADR 0038)
+    let checked = if first_admin {
+        crabploy_types::valid_email(&email)
+    } else {
+        crabploy_types::valid_account(&email)
+    };
+    if let Err(m) = checked {
         return out.fail("usage", m, None);
     }
     let password = if first_admin {
@@ -292,7 +322,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
             Method::POST,
             "/v1/login",
             Some(&LoginRequest {
-                username,
+                email,
                 password,
                 code: a.code.clone(),
                 label,
@@ -310,7 +340,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
         &server,
         &resp.token,
         Some(&resp),
-        Some((resp.username.as_str(), resp.role.as_str())),
+        Some((resp.user.as_str(), resp.role.as_str())),
     )
 }
 
@@ -439,7 +469,7 @@ async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> 
                     server,
                     &resp.token,
                     Some(&resp),
-                    Some((resp.username.as_str(), resp.role.as_str())),
+                    Some((resp.user.as_str(), resp.role.as_str())),
                 ));
             }
             Ok(_) => continue,
@@ -541,14 +571,14 @@ pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
         Ok(w) => {
             if out.json {
                 out.json_value(&serde_json::json!({
-                    "ok": true, "server": t.server, "profile": t.name, "username": w.username,
-                    "role": w.role, "kind": w.kind, "token_id": w.token_id, "label": w.label,
+                    "ok": true, "server": t.server, "profile": t.name, "user": w.user,
+                    "email": w.email, "role": w.role, "kind": w.kind, "token_id": w.token_id, "label": w.label,
                     "expires_at": w.expires_at
                 }));
             } else {
                 println!(
                     "{} ({}) on {}, using a {}{}",
-                    w.username,
+                    w.user,
                     w.role.as_str(),
                     t.server,
                     w.kind,
@@ -557,6 +587,9 @@ pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
                         .map(|e| format!(", valid until {e}"))
                         .unwrap_or_default()
                 );
+                if w.email.is_none() && w.kind == "session" {
+                    println!("{}", add_email_hint(&w.user));
+                }
             }
             exit::OK
         }
@@ -578,29 +611,33 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 if out.json {
                     out.json_value(&r);
                 } else {
+                    let wide = r.users.iter().map(|u| u.user.len()).max().unwrap_or(0).clamp(7, 40);
                     println!(
-                        "{:<20} {:<10} {:<16} {:<22} LAST LOGIN",
-                        "NAME", "ROLE", "SIGN-IN", "CREATED"
+                        "{:<wide$} {:<10} {:<16} {:<22} LAST LOGIN",
+                        "ACCOUNT", "ROLE", "SIGN-IN", "CREATED"
                     );
+                    let mut old = Vec::new();
                     for u in r.users {
-                        let method = match (u.password, u.google, u.email.is_some()) {
-                            (true, true, _) => "password+google",
-                            (false, true, _) => "google",
-                            (false, false, true) => "google (invited)",
-                            (true, false, _) => "password",
-                            (false, false, false) => "none",
+                        let method = match (u.password, u.google) {
+                            (true, true) => "password+google",
+                            (false, true) => "google",
+                            (false, false) => "google (invited)",
+                            (true, false) => "password",
                         };
                         println!(
-                            "{:<20} {:<10} {:<16} {:<22} {}",
-                            u.username,
+                            "{:<wide$} {:<10} {:<16} {:<22} {}",
+                            u.user,
                             u.role.as_str(),
                             method,
                             u.created_at,
                             u.last_login.as_deref().unwrap_or("never")
                         );
-                        if let Some(e) = &u.email {
-                            println!("{:<20} {e}", "");
+                        if u.email.is_none() {
+                            old.push(u.user);
                         }
+                    }
+                    for name in old {
+                        println!("{name} has no email yet: `crabploy user email {name} <their email>` (they sign in with it from then on).");
                     }
                 }
                 exit::OK
@@ -608,89 +645,73 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
             Err(e) => api_failure(out, e),
         },
         UserAction::Add {
-            name,
+            email,
             role,
             password_stdin,
-            email,
             no_password,
         } => {
-            let invite = name.contains('@');
-            if invite {
-                if let Err(m) = crabploy_types::valid_email(name) {
-                    return out.fail("usage", m, None);
-                }
-            } else if let Err(m) = valid_username(name) {
+            let email = email.trim().to_lowercase();
+            if let Err(m) = crabploy_types::valid_email(&email) {
                 return out.fail("usage", m, None);
-            }
-            if let Some(e) = email {
-                if let Err(m) = crabploy_types::valid_email(e) {
-                    return out.fail("usage", m, None);
-                }
             }
             let role = match user_role(out, role) {
                 Ok(r) => r,
                 Err(c) => return c,
             };
-            // an email invitation signs in with Google: no password unless one is piped in
-            let passwordless = *no_password || (invite && !*password_stdin);
-            if passwordless && !invite && email.is_none() {
-                return out.fail(
-                    "usage",
-                    "--no-password needs an email to sign in with Google: pass --email or use the email as the name",
-                    None,
-                );
-            }
+            // Google only with --no-password, or by default when the server has Google sign-in
+            // and no password is piped in (ADR 0032): nothing to share with the new person
+            let google = !*password_stdin
+                && std::env::var("CRABPLOY_NEW_PASSWORD").map_or(true, |v| v.is_empty())
+                && api
+                    .json::<AuthMethods>(Method::GET, "/v1/auth/methods", None::<&()>)
+                    .await
+                    .is_ok_and(|m| m.google);
+            let passwordless = *no_password || google;
             let password = if passwordless {
                 String::new()
             } else {
                 match new_password(
-                    &format!("Password for {name} (at least 10 characters): "),
+                    &format!("Password for {email} (at least 10 characters): "),
                     "CRABPLOY_NEW_PASSWORD",
                     *password_stdin,
-                    "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal (or --no-password with an email for Google sign-in).",
+                    "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal (or --no-password for Google sign-in only).",
                 ) {
                     Ok(p) => p,
                     Err(m) => return out.fail("usage", m, None),
                 }
             };
-            // an older server answers `{"ok":true}` only: fall back to what was asked for
             match api
-                .json::<serde_json::Value>(
+                .json::<UserCreated>(
                     Method::POST,
                     "/v1/users",
                     Some(&NewUser {
-                        username: name.clone(),
+                        email: email.clone(),
                         password,
                         role,
-                        email: email.clone(),
                     }),
                 )
                 .await
             {
-                Ok(v) => {
-                    let made = serde_json::from_value::<UserCreated>(v).unwrap_or(UserCreated {
-                        ok: true,
-                        username: name.clone(),
-                        email: email.clone(),
-                        password: !passwordless,
-                    });
+                Ok(made) => {
                     if out.json {
                         out.json_value(&serde_json::json!({
                             "ok": true,
-                            "username": made.username,
-                            "email": made.email,
+                            "user": made.user,
                             "role": role,
                             "password": made.password,
                         }));
                     } else if !made.password {
                         println!(
-                            "Invited {} as {} (username {}). They sign in with Google: `crabploy login <this server>`.",
-                            made.email.as_deref().unwrap_or(name),
+                            "Invited {} as {}. They sign in with Google: `crabploy login <this server>`.",
+                            made.user,
                             role.as_str(),
-                            made.username
                         );
                     } else {
-                        println!("Added {} as {}.", made.username, role.as_str());
+                        println!(
+                            "Added {} as {}. They sign in with this email and the password you chose.",
+                            made.user,
+                            role.as_str()
+                        );
                     }
                     exit::OK
                 }
@@ -698,8 +719,12 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
             }
         }
         UserAction::Email { name, email } => {
+            let email = email.trim().to_lowercase();
+            if let Err(m) = crabploy_types::valid_email(&email) {
+                return out.fail("usage", m, None);
+            }
             match api
-                .json::<Done>(
+                .json::<EmailSet>(
                     Method::PUT,
                     &format!("/v1/users/{name}/email"),
                     Some(&SetEmail {
@@ -708,16 +733,13 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 )
                 .await
             {
-                Ok(_) => {
+                Ok(r) => {
+                    // the saved profile shows who you are: keep it right when it is you
+                    rename_in_profiles(store, name, &r.user);
                     if out.json {
-                        out.json_value(
-                            &serde_json::json!({"ok": true, "username": name, "email": email}),
-                        );
+                        out.json_value(&serde_json::json!({"ok": true, "was": name, "user": r.user}));
                     } else {
-                        match email {
-                            Some(e) => println!("{name} now signs in with Google as {e}."),
-                            None => println!("Cleared the email of {name}."),
-                        }
+                        println!("{name} now signs in as {}.", r.user);
                     }
                     exit::OK
                 }
@@ -727,9 +749,9 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
         UserAction::Rm { name, revoke_keys } => {
             if !cli.yes && interactive() {
                 let a = prompt_line(&format!(
-                    "Remove {name} and end their sessions? Type the name to confirm: "
+                    "Remove {name} and end their sessions? Type the email to confirm: "
                 ));
-                if a != *name {
+                if !a.trim().eq_ignore_ascii_case(name) {
                     return out.fail("usage", "not confirmed, nothing was removed", None);
                 }
             } else if !cli.yes {
@@ -790,7 +812,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Ok(_) => {
                     if out.json {
                         out.json_value(
-                            &serde_json::json!({"ok": true, "username": name, "role": role}),
+                            &serde_json::json!({"ok": true, "user": name, "role": role}),
                         );
                     } else {
                         println!("{name} is now {}.", role.as_str());
@@ -817,7 +839,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 let a = prompt_line(&format!(
                     "{name} becomes the Owner and you become an Admin. Type {name} to confirm: "
                 ));
-                if a != *name {
+                if !a.trim().eq_ignore_ascii_case(name) {
                     return out.fail("usage", "not confirmed, nothing changed", None);
                 }
             } else if !cli.yes {
@@ -860,7 +882,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                     .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
                     .await
                 {
-                    Ok(w) => (true, w.username),
+                    Ok(w) => (true, w.user),
                     Err(e) => return api_failure(out, e),
                 },
             };
@@ -896,7 +918,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
             {
                 Ok(_) => {
                     if out.json {
-                        out.json_value(&serde_json::json!({"ok": true, "username": name, "sessions_revoked": true}));
+                        out.json_value(&serde_json::json!({"ok": true, "user": name, "sessions_revoked": true}));
                     } else {
                         println!("Password changed for {name}. Their sessions ended, so log in again with `crabploy login`.");
                     }
@@ -1301,7 +1323,7 @@ pub async fn session(cli: &Cli, out: &Out, store: &Store, action: &SessionAction
                         .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
                         .await
                     {
-                        Ok(w) => w.username,
+                        Ok(w) => w.user,
                         Err(e) => return api_failure(out, e),
                     },
                 };

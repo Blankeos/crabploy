@@ -38,7 +38,7 @@ data_dir = "$D"
 docker_socket = "$DOCKER_SOCK"
 T
 PASSWORD="a long enough password"
-printf '%s\n' "$PASSWORD" | "$BIN" create-owner --username carlo --config "$D/server.toml" >/dev/null
+printf '%s\n' "$PASSWORD" | "$BIN" create-owner --email carlo@example.com --config "$D/server.toml" >/dev/null
 printf '%s\n' "GOCSPX-dash-e2e-not-a-secret" | "$BIN" auth google set --client-id dash-e2e.apps.example \
   --issuer "$ISSUER" --client-secret-stdin --force --config "$D/server.toml" >/dev/null
 "$BIN" run --config "$D/server.toml" > "$D/daemon.log" 2>&1 &
@@ -50,9 +50,9 @@ until curl -s -m 1 "$BASE/v1/health" >/dev/null 2>&1; do
   sleep 0.1
 done
 TOKEN=$(curl -s "$BASE/v1/login" -H 'content-type: application/json' \
-  -d "{\"username\":\"carlo\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  -d "{\"email\":\"carlo@example.com\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 curl -s -o /dev/null "$BASE/v1/users" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"username":"mia@example.com","role":"developer"}'
+  -d '{"email":"mia@example.com","role":"developer"}'
 
 cd ui
 CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_ISSUER="$ISSUER" node e2e/google.e2e.mjs

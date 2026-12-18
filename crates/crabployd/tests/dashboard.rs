@@ -95,7 +95,7 @@ async fn owner(addr: std::net::SocketAddr) -> String {
         "/v1/login",
         None,
         Some(
-            &serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD})
+            &serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD})
                 .to_string(),
         ),
     )
@@ -118,7 +118,7 @@ async fn browser_login(addr: std::net::SocketAddr, user: &str) -> (Resp, String)
         Method::POST,
         "/v1/session",
         &[("origin", o.as_str()), ("content-type", "application/json")],
-        Some(&serde_json::json!({"username": user, "password": PASSWORD}).to_string()),
+        Some(&serde_json::json!({"email": user, "password": PASSWORD}).to_string()),
     )
     .await;
     let cookie = r
@@ -246,7 +246,7 @@ async fn with_the_dashboard_off_the_host_answers_only_the_api() {
 async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
     let (addr, _) = server(true).await;
     owner(addr).await;
-    let (r, cookie) = browser_login(addr, "carlo").await;
+    let (r, cookie) = browser_login(addr, "carlo@example.com").await;
     assert_eq!(r.status, 200, "{}", r.text());
     let set = r.header("set-cookie");
     assert!(set.starts_with("crabploy_session=cbs_"), "{set}");
@@ -261,7 +261,7 @@ async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
         r.text()
     );
     let me: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
-    assert_eq!(me["username"], "carlo");
+    assert_eq!(me["email"], "carlo@example.com");
     assert_eq!(me["role"], "owner");
 
     let who = send(
@@ -273,7 +273,7 @@ async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
     )
     .await;
     assert_eq!(who.status, 200, "{}", who.text());
-    assert!(who.text().contains("\"username\":\"carlo\""));
+    assert!(who.text().contains("\"email\":\"carlo@example.com\""));
 
     // a wrong password is refused like `crabploy login` refuses it
     let o = origin(addr);
@@ -282,7 +282,7 @@ async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
         Method::POST,
         "/v1/session",
         &[("origin", o.as_str())],
-        Some(r#"{"username":"carlo","password":"not the password"}"#),
+        Some(r#"{"email":"carlo@example.com","password":"not the password"}"#),
     )
     .await;
     assert_eq!(bad.status, 401);
@@ -293,10 +293,10 @@ async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
 async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pages() {
     let (addr, _) = server(true).await;
     let bearer = owner(addr).await;
-    let (_, cookie) = browser_login(addr, "carlo").await;
+    let (_, cookie) = browser_login(addr, "carlo@example.com").await;
     let o = origin(addr);
     let add = |name: &str| {
-        serde_json::json!({"username": name, "password": PASSWORD, "role": "developer"}).to_string()
+        serde_json::json!({"email": name, "password": PASSWORD, "role": "developer"}).to_string()
     };
 
     let evil = send(
@@ -307,7 +307,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
             ("cookie", cookie.as_str()),
             ("origin", "https://evil.example"),
         ],
-        Some(&add("dev1")),
+        Some(&add("dev1@example.com")),
     )
     .await;
     assert_eq!(evil.status, 403, "{}", evil.text());
@@ -316,7 +316,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
         Method::POST,
         "/v1/users",
         &[("cookie", cookie.as_str())],
-        Some(&add("dev1")),
+        Some(&add("dev1@example.com")),
     )
     .await;
     assert_eq!(no_origin.status, 403, "{}", no_origin.text());
@@ -329,7 +329,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
             ("origin", o.as_str()),
             ("sec-fetch-site", "cross-site"),
         ],
-        Some(&add("dev1")),
+        Some(&add("dev1@example.com")),
     )
     .await;
     assert_eq!(other_site.status, 403);
@@ -339,7 +339,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
         Method::POST,
         "/v1/session",
         &[("origin", "https://evil.example")],
-        Some(&serde_json::json!({"username": "carlo", "password": PASSWORD}).to_string()),
+        Some(&serde_json::json!({"email": "carlo@example.com", "password": PASSWORD}).to_string()),
     )
     .await;
     assert_eq!((planted.status, planted.header("set-cookie")), (403, ""));
@@ -354,7 +354,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
             ("origin", o.as_str()),
             ("sec-fetch-site", "same-origin"),
         ],
-        Some(&add("dev1")),
+        Some(&add("dev1@example.com")),
     )
     .await;
     assert_eq!(same.status, 201, "{}", same.text());
@@ -376,7 +376,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
         Method::POST,
         "/v1/users",
         Some(&bearer),
-        Some(&add("dev2")),
+        Some(&add("dev2@example.com")),
     )
     .await;
     assert_eq!(cli.status, 201, "{}", cli.body);
@@ -386,7 +386,7 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
 async fn signing_out_ends_the_session_and_clears_the_cookie() {
     let (addr, _) = server(true).await;
     owner(addr).await;
-    let (_, cookie) = browser_login(addr, "carlo").await;
+    let (_, cookie) = browser_login(addr, "carlo@example.com").await;
     let o = origin(addr);
     let out = send(
         addr,
@@ -419,7 +419,7 @@ async fn a_developer_signed_in_to_the_dashboard_cannot_destroy_a_real_app() {
         "/v1/users",
         Some(&bearer),
         Some(
-            &serde_json::json!({"username": "dev", "password": PASSWORD, "role": "developer"})
+            &serde_json::json!({"email": "dev@example.com", "password": PASSWORD, "role": "developer"})
                 .to_string(),
         ),
     )
@@ -429,7 +429,7 @@ async fn a_developer_signed_in_to_the_dashboard_cannot_destroy_a_real_app() {
         .store
         .upsert_app(&spec("shop", "shop.example.com"))
         .unwrap();
-    let (login, cookie) = browser_login(addr, "dev").await;
+    let (login, cookie) = browser_login(addr, "dev@example.com").await;
     let me: serde_json::Value = serde_json::from_slice(&login.body).unwrap();
     assert_eq!(me["role"], serde_json::to_value(Role::Developer).unwrap());
     let o = origin(addr);
@@ -575,7 +575,7 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
         "/v1/users",
         Some(&bearer),
         Some(
-            &serde_json::json!({"username": "dev", "password": PASSWORD, "role": "developer"})
+            &serde_json::json!({"email": "dev@example.com", "password": PASSWORD, "role": "developer"})
                 .to_string(),
         ),
     )
@@ -587,7 +587,7 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
             Method::POST,
             "/v1/login",
             None,
-            Some(&serde_json::json!({"username": "dev", "password": PASSWORD}).to_string()),
+            Some(&serde_json::json!({"email": "dev@example.com", "password": PASSWORD}).to_string()),
         )
         .await
         .body,
@@ -628,18 +628,18 @@ async fn the_activity_feed_filters_by_app_person_and_kind_and_pages_without_gaps
     assert_eq!(
         pairs(&feed("app=shop").await),
         vec![
-            ("dev".into(), "restart".into(), "shop".into()),
-            ("carlo".into(), "rollback".into(), "shop--pr-1".into()),
-            ("carlo".into(), "destroy".into(), "shop".into()),
+            ("dev@example.com".into(), "restart".into(), "shop".into()),
+            ("carlo@example.com".into(), "rollback".into(), "shop--pr-1".into()),
+            ("carlo@example.com".into(), "destroy".into(), "shop".into()),
         ]
     );
     // `_` is a literal character, not "any one character"
     assert_eq!(
         pairs(&feed("app=sho_").await),
-        vec![("carlo".into(), "destroy".into(), "sho_".into())]
+        vec![("carlo@example.com".into(), "destroy".into(), "sho_".into())]
     );
-    let by_dev = feed("actor=dev").await;
-    assert!(by_dev.iter().all(|e| e.actor == "dev"), "{by_dev:?}");
+    let by_dev = feed("actor=dev%40example.com").await;
+    assert!(by_dev.iter().all(|e| e.actor == "dev@example.com"), "{by_dev:?}");
     assert!(by_dev.iter().any(|e| e.action == "login"), "{by_dev:?}");
     let apps = feed("kind=apps").await;
     assert_eq!(apps.len(), 5, "{apps:?}");
@@ -711,13 +711,13 @@ async fn every_role_reads_the_last_day_of_cpu_and_memory_in_compact_arrays() {
         "/v1/users",
         Some(&bearer),
         Some(
-            &serde_json::json!({"username": "dev", "password": PASSWORD, "role": "developer"})
+            &serde_json::json!({"email": "dev@example.com", "password": PASSWORD, "role": "developer"})
                 .to_string(),
         ),
     )
     .await;
     assert_eq!(r.status, 201, "{}", r.body);
-    let (_, cookie) = browser_login(addr, "dev").await;
+    let (_, cookie) = browser_login(addr, "dev@example.com").await;
     // two minutes of what the sampler would have seen
     let now = state.now();
     for (ago, cpu) in [(60, 120u16), (0, 340)] {

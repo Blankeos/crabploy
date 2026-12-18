@@ -13,7 +13,7 @@ const GOOGLE_ERRORS: Record<string, string> = {
 };
 
 export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
-  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(() => GOOGLE_ERRORS[new URLSearchParams(window.location.search).get("google") ?? ""] ?? "");
   const [busy, setBusy] = useState(false);
@@ -30,7 +30,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
     setBusy(true);
     setError("");
     try {
-      onSignedIn(await api.signIn(username.trim(), password));
+      onSignedIn(await api.signIn(email.trim(), password));
     } catch (err) {
       setError(err instanceof HttpError ? err.body.message : "Could not reach the server.");
     } finally {
@@ -50,16 +50,19 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
       </div>
       <form className="form" onSubmit={submit} noValidate>
         <div className="field">
-          <label htmlFor="username">Username</label>
+          <label htmlFor="email">Email</label>
+          {/* noValidate on the form: an account from before emails still types its old name (ADR 0038) */}
           <input
-            id="username"
-            name="username"
+            id="email"
+            name="email"
+            type="email"
+            inputMode="email"
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
             required
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
           />
         </div>
         <div className="field">
@@ -77,7 +80,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
         <div aria-live="polite" className="form-error">
           {error}
         </div>
-        <Button type="submit" block disabled={busy || !username || !password}>
+        <Button type="submit" block disabled={busy || !email || !password}>
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>

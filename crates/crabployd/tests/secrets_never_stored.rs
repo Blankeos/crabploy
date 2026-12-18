@@ -126,7 +126,7 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
             .token
     };
     let boss =
-        login(serde_json::json!({"code": CODE, "username": "boss", "password": PASSWORD})).await;
+        login(serde_json::json!({"code": CODE, "email": "boss@example.com", "password": PASSWORD})).await;
     secrets.push(boss.clone());
     let r = call(
         addr,
@@ -134,14 +134,14 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
         "/v1/users",
         Some(&boss),
         Some(&j(
-            serde_json::json!({"username": "dev", "password": PASSWORD2, "role": "member"}),
+            serde_json::json!({"email": "dev@example.com", "password": PASSWORD2, "role": "member"}),
         )),
     )
     .await;
     assert_eq!(r.status, 201);
     for label in ["laptop", "phone"] {
         secrets.push(
-            login(serde_json::json!({"username": "dev", "password": PASSWORD2, "label": label}))
+            login(serde_json::json!({"email": "dev@example.com", "password": PASSWORD2, "label": label}))
                 .await,
         );
     }
@@ -188,7 +188,7 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
     let sessions = call(
         addr,
         Method::GET,
-        "/v1/sessions?user=dev",
+        "/v1/sessions?user=dev@example.com",
         Some(&boss),
         None,
     )
@@ -209,7 +209,7 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
     call(
         addr,
         Method::DELETE,
-        "/v1/users/dev/sessions",
+        "/v1/users/dev@example.com/sessions",
         Some(&boss),
         None,
     )
@@ -217,7 +217,7 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
     let r = call(
         addr,
         Method::PUT,
-        "/v1/users/dev/password",
+        "/v1/users/dev@example.com/password",
         Some(&boss),
         Some(&j(serde_json::json!({"password": PASSWORD3}))),
     )
@@ -238,14 +238,14 @@ async fn no_secret_is_in_the_store_a_snapshot_the_backup_archive_or_any_list_or_
         "/v1/login",
         None,
         Some(&j(
-            serde_json::json!({"username": "dev", "password": "wrong guess password"}),
+            serde_json::json!({"email": "dev@example.com", "password": "wrong guess password"}),
         )),
     )
     .await;
     assert_eq!(r.status, 401);
     secrets.push("wrong guess password".into());
     // the admin's session may have idled out of the clock jump; log in again to read the lists
-    let reader = login(serde_json::json!({"username": "boss", "password": PASSWORD})).await;
+    let reader = login(serde_json::json!({"email": "boss@example.com", "password": PASSWORD})).await;
     secrets.push(reader.clone());
 
     // ---- what the API shows ----

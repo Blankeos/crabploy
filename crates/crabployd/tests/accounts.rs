@@ -35,7 +35,7 @@ async fn login(addr: std::net::SocketAddr, user: &str, pw: &str) -> Reply {
         Method::POST,
         "/v1/login",
         None,
-        Some(&json(serde_json::json!({"username": user, "password": pw}))),
+        Some(&json(serde_json::json!({"email": user, "password": pw}))),
     )
     .await
 }
@@ -48,7 +48,7 @@ async fn first_admin(addr: std::net::SocketAddr, name: &str) -> String {
         "/v1/login",
         None,
         Some(&json(
-            serde_json::json!({"code": CODE, "username": name, "password": PASSWORD}),
+            serde_json::json!({"code": CODE, "email": name, "password": PASSWORD}),
         )),
     )
     .await;
@@ -65,7 +65,7 @@ async fn add_member(addr: std::net::SocketAddr, admin: &str, name: &str) {
         "/v1/users",
         Some(admin),
         Some(&json(
-            serde_json::json!({"username": name, "password": PASSWORD, "role": "member"}),
+            serde_json::json!({"email": name, "password": PASSWORD, "role": "member"}),
         )),
     )
     .await;
@@ -88,13 +88,13 @@ async fn the_bootstrap_key_works_until_the_first_admin_exists_then_stops() {
             .status,
         200
     );
-    let admin = first_admin(addr, "carlo").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
     // the admin's session works
     let r = call(addr, Method::GET, "/v1/whoami", Some(&admin), None).await;
     let w: WhoAmI = serde_json::from_str(&r.body).unwrap();
     assert_eq!(
-        (w.username.as_str(), w.role, w.kind.as_str()),
-        ("carlo", Role::Owner, "session")
+        (w.user.as_str(), w.role, w.kind.as_str()),
+        ("carlo@example.com", Role::Owner, "session")
     );
     assert!(w.expires_at.is_some());
     // the bootstrap key no longer does, and the message says why
@@ -107,31 +107,31 @@ async fn the_bootstrap_key_works_until_the_first_admin_exists_then_stops() {
 async fn the_setup_code_is_checked_validated_and_spent_once() {
     let (addr, _) = server().await;
     let attempt = |code: &str, user: &str, pw: &str| {
-        let body = json(serde_json::json!({"code": code, "username": user, "password": pw}));
+        let body = json(serde_json::json!({"code": code, "email": user, "password": pw}));
         async move { call(addr, Method::POST, "/v1/login", None, Some(&body)).await }
     };
     // wrong code
-    let r = attempt("ZZZZZ-ZZZZZ", "carlo", PASSWORD).await;
+    let r = attempt("ZZZZZ-ZZZZZ", "carlo@example.com", PASSWORD).await;
     assert_eq!((r.status, error_code(&r).as_str()), (401, "unauthorized"));
     // right code but a weak password or a bad username: rejected, and the code is NOT spent
-    assert_eq!(attempt(CODE, "carlo", "short").await.status, 400);
+    assert_eq!(attempt(CODE, "carlo@example.com", "short").await.status, 400);
     assert_eq!(attempt(CODE, "Not Valid!", PASSWORD).await.status, 400);
     // typed sloppily (lower case, no dash) it still works
-    let r = attempt("abcde23456", "carlo", PASSWORD).await;
+    let r = attempt("abcde23456", "carlo@example.com", PASSWORD).await;
     assert_eq!(r.status, 200, "{}", r.body);
     // a second use is refused
     let r = attempt(CODE, "mallory", PASSWORD).await;
     assert_eq!((r.status, error_code(&r).as_str()), (409, "already_exists"));
     // and the password of the new admin works for a normal login
-    assert_eq!(login(addr, "carlo", PASSWORD).await.status, 200);
+    assert_eq!(login(addr, "carlo@example.com", PASSWORD).await.status, 200);
 }
 
 #[tokio::test]
 async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are_rate_limited() {
     let (addr, _) = server().await;
-    first_admin(addr, "carlo").await;
-    let wrong = login(addr, "carlo", "not the password").await;
-    let unknown = login(addr, "nobody", "not the password").await;
+    first_admin(addr, "carlo@example.com").await;
+    let wrong = login(addr, "carlo@example.com", "not the password").await;
+    let unknown = login(addr, "nobody@example.com", "not the password").await;
     assert_eq!((wrong.status, unknown.status), (401, 401));
     assert_eq!(
         wrong.body, unknown.body,
@@ -139,13 +139,13 @@ async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are
     );
     // 5 failures per account in a window: the 6th attempt is refused, even with the right password
     for _ in 0..4 {
-        assert_eq!(login(addr, "carlo", "not the password").await.status, 401);
+        assert_eq!(login(addr, "carlo@example.com", "not the password").await.status, 401);
     }
-    let r = login(addr, "carlo", PASSWORD).await;
+    let r = login(addr, "carlo@example.com", PASSWORD).await;
     assert_eq!(r.status, 429, "{}", r.body);
     assert_eq!(error_code(&r), "rate_limited");
     // other accounts are not affected by that lockout
-    assert_eq!(login(addr, "nobody", "x").await.status, 401);
+    assert_eq!(login(addr, "nobody@example.com", "x").await.status, 401);
 }
 
 /// guessing at the Owner's name from elsewhere does not lock the
@@ -153,8 +153,8 @@ async fn wrong_password_and_unknown_user_look_the_same_and_repeated_failures_are
 #[tokio::test]
 async fn failed_logins_from_one_address_do_not_lock_the_account_out_elsewhere() {
     let (addr, _) = server().await;
-    first_admin(addr, "carlo").await;
-    let body = |pw: &str| json(serde_json::json!({"username": "carlo", "password": pw}));
+    first_admin(addr, "carlo@example.com").await;
+    let body = |pw: &str| json(serde_json::json!({"email": "carlo@example.com", "password": pw}));
     let from = |ip: &'static str, pw: &str| {
         let b = body(pw);
         async move { call_from(addr, Some(ip), Method::POST, "/v1/login", None, Some(&b)).await }
@@ -180,8 +180,8 @@ async fn failed_logins_from_one_address_do_not_lock_the_account_out_elsewhere() 
 #[tokio::test]
 async fn only_requests_marked_by_the_proxy_can_set_the_client_address() {
     let (addr, _) = server().await;
-    let owner = first_admin(addr, "carlo").await;
-    let b = json(serde_json::json!({"username": "carlo", "password": "wrong guess"}));
+    let owner = first_admin(addr, "carlo@example.com").await;
+    let b = json(serde_json::json!({"email": "carlo@example.com", "password": "wrong guess"}));
     let claim = |headers: &'static [(&'static str, &'static str)]| {
         let b = b.clone();
         async move { call_with_headers(addr, Method::POST, "/v1/login", headers, Some(&b)).await }
@@ -220,13 +220,13 @@ async fn only_requests_marked_by_the_proxy_can_set_the_client_address() {
 #[tokio::test]
 async fn junk_login_names_and_refused_tries_do_not_fill_the_audit_log() {
     let (addr, _) = server().await;
-    let owner = first_admin(addr, "carlo").await;
+    let owner = first_admin(addr, "carlo@example.com").await;
     let junk = format!(
         "x\n2026-01-01 carlo user.add eve ok\u{1b}[2J{}",
         "A".repeat(10_000)
     );
     for _ in 0..30 {
-        let b = json(serde_json::json!({"username": junk, "password": "nope"}));
+        let b = json(serde_json::json!({"email": junk, "password": "nope"}));
         call(addr, Method::POST, "/v1/login", None, Some(&b)).await;
     }
     let r = call(addr, Method::GET, "/v1/audit?limit=500", Some(&owner), None).await;
@@ -235,7 +235,7 @@ async fn junk_login_names_and_refused_tries_do_not_fill_the_audit_log() {
     // 5 failures for that name from this address, then refusals that are not written
     assert_eq!(logins.len(), 5, "{logins:?}");
     for e in logins {
-        assert_eq!(e.target, "(not a valid name)");
+        assert_eq!(e.target, "(not a valid email)");
     }
     assert!(!r.body.contains("user.add eve"), "{}", r.body);
 }
@@ -250,7 +250,7 @@ async fn setup_code_guessing_is_rate_limited() {
             "/v1/login",
             None,
             Some(&json(
-                serde_json::json!({"code": "AAAAA-AAAAA", "username": "x", "password": PASSWORD}),
+                serde_json::json!({"code": "AAAAA-AAAAA", "email": "x", "password": PASSWORD}),
             )),
         )
         .await;
@@ -263,7 +263,7 @@ async fn setup_code_guessing_is_rate_limited() {
         "/v1/login",
         None,
         Some(&json(
-            serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}),
+            serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD}),
         )),
     )
     .await;
@@ -276,7 +276,7 @@ async fn setup_code_guessing_is_rate_limited() {
 async fn setup_code_guessing_from_one_address_does_not_block_another() {
     let (addr, _) = server().await;
     let guess =
-        json(serde_json::json!({"code": "AAAAA-AAAAA", "username": "x", "password": PASSWORD}));
+        json(serde_json::json!({"code": "AAAAA-AAAAA", "email": "x", "password": PASSWORD}));
     for _ in 0..10 {
         let r = call_from(
             addr,
@@ -299,7 +299,7 @@ async fn setup_code_guessing_from_one_address_does_not_block_another() {
     )
     .await;
     assert_eq!(r.status, 429, "the guesser is stopped: {}", r.body);
-    let real = json(serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}));
+    let real = json(serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD}));
     let r = call_from(
         addr,
         Some("198.51.100.7"),
@@ -315,9 +315,9 @@ async fn setup_code_guessing_from_one_address_does_not_block_another() {
 #[tokio::test]
 async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_destroy() {
     let (addr, _) = server().await;
-    let admin = first_admin(addr, "carlo").await;
-    add_member(addr, &admin, "dev").await;
-    let l: LoginResponse = serde_json::from_str(&login(addr, "dev", PASSWORD).await.body).unwrap();
+    let admin = first_admin(addr, "carlo@example.com").await;
+    add_member(addr, &admin, "dev@example.com").await;
+    let l: LoginResponse = serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
     let member = l.token;
     assert_eq!(l.role, Role::Developer);
 
@@ -340,9 +340,9 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
         (
             Method::POST,
             "/v1/users",
-            Some(r#"{"username":"x","password":"a long enough password","role":"admin"}"#),
+            Some(r#"{"email":"x","password":"a long enough password","role":"admin"}"#),
         ),
-        (Method::DELETE, "/v1/users/carlo", None),
+        (Method::DELETE, "/v1/users/carlo@example.com", None),
         (Method::GET, "/v1/keys", None),
         (
             Method::POST,
@@ -360,7 +360,7 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
     let r = call(addr, Method::GET, "/v1/audit?limit=50", Some(&admin), None).await;
     let a: AuditResponse = serde_json::from_str(&r.body).unwrap();
     assert!(
-        a.entries.iter().any(|e| e.actor == "dev"
+        a.entries.iter().any(|e| e.actor == "dev@example.com"
             && e.action == "destroy"
             && e.target == "myapp"
             && e.result == "denied"),
@@ -372,7 +372,7 @@ async fn a_member_can_read_and_deploy_but_not_manage_accounts_keys_audit_or_dest
 #[tokio::test]
 async fn api_keys_are_created_listed_used_and_revoked_and_the_next_call_fails() {
     let (addr, _) = server().await;
-    let admin = first_admin(addr, "carlo").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
     let r = call(
         addr,
         Method::POST,
@@ -449,7 +449,7 @@ async fn api_keys_are_created_listed_used_and_revoked_and_the_next_call_fails() 
 #[tokio::test]
 async fn expired_tokens_fail_and_a_session_ends_at_logout() {
     let (addr, state) = server().await;
-    let admin = first_admin(addr, "carlo").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
     // an API key that expired a minute ago
     let key = crabployd::auth::new_api_key();
     state
@@ -458,7 +458,7 @@ async fn expired_tokens_fail_and_a_session_ends_at_logout() {
             id: "t_old",
             hash: &hash_key(&key),
             kind: "api_key",
-            owner: "carlo",
+            owner: "carlo@example.com",
             label: "old",
             role: Role::Developer,
             expires_at: Some(crabployd::util::now_secs() - 60),
@@ -475,7 +475,7 @@ async fn expired_tokens_fail_and_a_session_ends_at_logout() {
 
     // logout revokes this session only
     let other: LoginResponse =
-        serde_json::from_str(&login(addr, "carlo", PASSWORD).await.body).unwrap();
+        serde_json::from_str(&login(addr, "carlo@example.com", PASSWORD).await.body).unwrap();
     assert_eq!(
         call(addr, Method::POST, "/v1/logout", Some(&other.token), None)
             .await
@@ -499,8 +499,8 @@ async fn expired_tokens_fail_and_a_session_ends_at_logout() {
 #[tokio::test]
 async fn passwords_users_and_the_last_admin() {
     let (addr, _) = server().await;
-    let admin = first_admin(addr, "carlo").await;
-    add_member(addr, &admin, "dev").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
+    add_member(addr, &admin, "dev@example.com").await;
     // duplicate
     let r = call(
         addr,
@@ -508,16 +508,16 @@ async fn passwords_users_and_the_last_admin() {
         "/v1/users",
         Some(&admin),
         Some(&json(
-            serde_json::json!({"username": "dev", "password": PASSWORD, "role": "member"}),
+            serde_json::json!({"email": "dev@example.com", "password": PASSWORD, "role": "member"}),
         )),
     )
     .await;
     assert_eq!((r.status, error_code(&r).as_str()), (409, "already_exists"));
 
     let member: LoginResponse =
-        serde_json::from_str(&login(addr, "dev", PASSWORD).await.body).unwrap();
+        serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
     // a member changes their own password only with the current one, and not anyone else's
-    let path = "/v1/users/dev/password";
+    let path = "/v1/users/dev@example.com/password";
     let wrong = call(
         addr,
         Method::PUT,
@@ -532,7 +532,7 @@ async fn passwords_users_and_the_last_admin() {
     let other = call(
         addr,
         Method::PUT,
-        "/v1/users/carlo/password",
+        "/v1/users/carlo@example.com/password",
         Some(&member.token),
         Some(&json(
             serde_json::json!({"password": "another long password"}),
@@ -558,9 +558,9 @@ async fn passwords_users_and_the_last_admin() {
             .status,
         401
     );
-    assert_eq!(login(addr, "dev", PASSWORD).await.status, 401);
+    assert_eq!(login(addr, "dev@example.com", PASSWORD).await.status, 401);
     assert_eq!(
-        login(addr, "dev", "another long password").await.status,
+        login(addr, "dev@example.com", "another long password").await.status,
         200
     );
     // an admin can set anyone's password without the current one
@@ -586,17 +586,17 @@ async fn passwords_users_and_the_last_admin() {
     );
 
     // the last admin cannot be removed; a member can
-    let r = call(addr, Method::DELETE, "/v1/users/carlo", Some(&admin), None).await;
+    let r = call(addr, Method::DELETE, "/v1/users/carlo@example.com", Some(&admin), None).await;
     assert_eq!((r.status, error_code(&r).as_str()), (409, "conflict"));
     assert_eq!(
-        call(addr, Method::DELETE, "/v1/users/dev", Some(&admin), None)
+        call(addr, Method::DELETE, "/v1/users/dev@example.com", Some(&admin), None)
             .await
             .status,
         200
     );
-    assert_eq!(login(addr, "dev", "set by the admin ok").await.status, 401);
+    assert_eq!(login(addr, "dev@example.com", "set by the admin ok").await.status, 401);
     assert_eq!(
-        call(addr, Method::DELETE, "/v1/users/dev", Some(&admin), None)
+        call(addr, Method::DELETE, "/v1/users/dev@example.com", Some(&admin), None)
             .await
             .status,
         404
@@ -606,8 +606,8 @@ async fn passwords_users_and_the_last_admin() {
 #[tokio::test]
 async fn the_audit_log_records_logins_setup_and_key_changes_newest_first() {
     let (addr, _) = server().await;
-    let admin = first_admin(addr, "carlo").await;
-    let _ = login(addr, "carlo", "wrong wrong wrong").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
+    let _ = login(addr, "carlo@example.com", "wrong wrong wrong").await;
     let r = call(
         addr,
         Method::POST,
@@ -626,12 +626,12 @@ async fn the_audit_log_records_logins_setup_and_key_changes_newest_first() {
     };
     assert!(find("setup", "ok").is_some(), "{:?}", a.entries);
     let failed = find("login", "failed").expect("failed login is recorded");
-    assert_eq!(failed.target, "carlo");
+    assert_eq!(failed.target, "carlo@example.com");
     assert_eq!(failed.actor, "-", "an unauthenticated attempt has no actor");
     let added = find("key.add", "ok").expect("key creation is recorded");
     assert_eq!(
         (added.actor.as_str(), added.target.as_str()),
-        ("carlo", k.id.as_str())
+        ("carlo@example.com", k.id.as_str())
     );
     // newest first
     assert!(a.entries.windows(2).all(|w| w[0].id > w[1].id));
@@ -654,7 +654,7 @@ async fn the_audit_log_records_logins_setup_and_key_changes_newest_first() {
 #[tokio::test]
 async fn method_and_route_errors_keep_the_agreed_shape() {
     let (addr, _) = server().await;
-    let admin = first_admin(addr, "carlo").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
     // login needs no token but only accepts POST
     assert_eq!(
         call(addr, Method::GET, "/v1/login", Some(&admin), None)
@@ -678,10 +678,10 @@ async fn method_and_route_errors_keep_the_agreed_shape() {
 #[tokio::test]
 async fn a_member_may_destroy_a_preview_but_not_a_real_app() {
     let (addr, state) = server().await;
-    let admin = first_admin(addr, "carlo").await;
-    add_member(addr, &admin, "dev").await;
+    let admin = first_admin(addr, "carlo@example.com").await;
+    add_member(addr, &admin, "dev@example.com").await;
     let member: LoginResponse =
-        serde_json::from_str(&login(addr, "dev", PASSWORD).await.body).unwrap();
+        serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
     let mut real = spec("shop", "shop.example.com");
     real.protected = false;
     state.store.upsert_app(&real).unwrap();
@@ -711,4 +711,100 @@ async fn a_member_may_destroy_a_preview_but_not_a_real_app() {
     // an admin may destroy a real app: not forbidden either
     let r = call(addr, Method::DELETE, "/v1/apps/shop", Some(&admin), None).await;
     assert_ne!(r.status, 403, "{}", r.body);
+}
+
+/// A server upgraded from before ADR 0038: its Owner `carlo` has a password and no email.
+async fn server_with_an_account_without_email() -> std::net::SocketAddr {
+    let dir = std::env::temp_dir().join(format!("crabploy-old-account-{}", unique("t")));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("state.db");
+    drop(crabployd::store::Store::open(&path).unwrap());
+    let hash = crabployd::auth::hash_password(PASSWORD).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO users (username, role, password_hash, created_at) VALUES ('carlo', 'owner', ?1, 1)",
+            [hash],
+        )
+        .unwrap();
+    let socket =
+        std::env::var("CRABPLOY_DOCKER_SOCKET").unwrap_or_else(|_| "/var/run/docker.sock".into());
+    let state = crabployd::state::State::new(
+        test_config(18080),
+        crabployd::store::Store::open(&path).unwrap(),
+        crabployd::docker::Docker::new(socket),
+        std::sync::Arc::new(crabploy_proxy::router::Router::new()),
+        crabploy_proxy::tls::CertStore::new(),
+    );
+    start_api(state).await
+}
+
+#[tokio::test]
+async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one() {
+    let addr = server_with_an_account_without_email().await;
+    let r = login(addr, "carlo", PASSWORD).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!((l.user.as_str(), l.email.as_deref()), ("carlo", None), "asked to add an email");
+    let token = l.token;
+
+    let r = call(
+        addr,
+        Method::PUT,
+        "/v1/users/carlo/email",
+        Some(&token),
+        Some(r#"{"email":"Carlo@Example.com"}"#),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // the session keeps working, now under the new name
+    let w: WhoAmI =
+        serde_json::from_str(&call(addr, Method::GET, "/v1/whoami", Some(&token), None).await.body)
+            .unwrap();
+    assert_eq!(
+        (w.user.as_str(), w.email.as_deref()),
+        ("carlo@example.com", Some("carlo@example.com"))
+    );
+    assert_eq!(login(addr, "carlo", PASSWORD).await.status, 401, "the old name no longer signs in");
+    assert_eq!(login(addr, "CARLO@example.com", PASSWORD).await.status, 200);
+
+    // people are named by email from then on, in paths too (as browsers encode them)
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/users",
+        Some(&token),
+        Some(r#"{"email":"dev","password":"a long enough password"}"#),
+    )
+    .await;
+    assert_eq!((r.status, error_code(&r).as_str()), (400, "bad_request"), "{}", r.body);
+    add_member(addr, &token, "Dev@Example.com").await;
+    let r = call(
+        addr,
+        Method::PUT,
+        "/v1/users/dev%40example.com/role",
+        Some(&token),
+        Some(r#"{"role":"admin"}"#),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let users: UsersResponse =
+        serde_json::from_str(&call(addr, Method::GET, "/v1/users", Some(&token), None).await.body)
+            .unwrap();
+    let names: Vec<_> = users.users.iter().map(|u| (u.user.as_str(), u.role)).collect();
+    assert_eq!(
+        names,
+        [("carlo@example.com", Role::Owner), ("dev@example.com", Role::Admin)]
+    );
+    let audit: AuditResponse = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/audit?actor=carlo%40example.com", Some(&token), None)
+            .await
+            .body,
+    )
+    .unwrap();
+    assert!(
+        audit.entries.iter().any(|e| e.action == "login" && e.result == "ok"),
+        "its earlier sign-in is in its history under the new name: {:?}",
+        audit.entries
+    );
 }

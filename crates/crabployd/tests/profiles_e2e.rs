@@ -203,7 +203,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
             &url_a,
             "--code",
             &a.code,
-            "--username",
+            "--email",
             "alice",
             "--password-stdin",
             "--json",
@@ -235,7 +235,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
         .find(|p| p["name"] == host_a.as_str())
         .expect("a profile named after the host");
     assert_eq!(
-        (pa["username"].as_str(), pa["role"].as_str()),
+        (pa["email"].as_str(), pa["role"].as_str()),
         (Some("alice"), Some("owner"))
     );
     assert_eq!(
@@ -253,7 +253,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
     let (code, v) = me.json(&["whoami", "--json"]);
     assert_eq!((code, v["profile"].as_str()), (0, Some("bravo")));
     assert_eq!(
-        me.json(&["whoami", "--server", &host_a, "--json"]).1["username"],
+        me.json(&["whoami", "--server", &host_a, "--json"]).1["email"],
         "alice"
     );
 
@@ -363,7 +363,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
             &url_a,
             "--code",
             &a.code,
-            "--username",
+            "--email",
             "mallory",
             "--password-stdin",
             "--json",

@@ -71,13 +71,14 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
     );
     let api = start_api(state.clone()).await;
 
-    // the Owner logs in with the password the old build stored
+    // the Owner logs in with the password the old build stored, by its old name: accounts from
+    // before emails keep it until they add one (ADR 0038)
     let r = call(
         api,
         Method::POST,
         "/v1/login",
         None,
-        Some(&serde_json::json!({"username": "carlo", "password": OWNER_PASSWORD}).to_string()),
+        Some(&serde_json::json!({"email": "carlo", "password": OWNER_PASSWORD}).to_string()),
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -88,10 +89,14 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
     // accounts and roles
     let users: UsersResponse =
         serde_json::from_str(&as_(api, Method::GET, "/v1/users", &owner).await.body).unwrap();
-    let role = |n: &str| users.users.iter().find(|u| u.username == n).map(|u| u.role);
+    let role = |n: &str| users.users.iter().find(|u| u.user == n).map(|u| u.role);
     assert_eq!(
         (role("carlo"), role("ana"), role("dev")),
         (Some(Role::Owner), Some(Role::Admin), Some(Role::Developer))
+    );
+    assert!(
+        users.users.iter().all(|u| u.email.is_none()),
+        "none had an email, so each is asked to add one: {users:?}"
     );
 
     // the API key made by the old build still works, with its role; the revoked one does not

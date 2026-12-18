@@ -986,7 +986,7 @@ NEW_FROM_PUSH={SECRET}
             "developer password 1".into(),
         )],
         true,
-        ["user", "add", "dev", "--json"]
+        ["user", "add", "dev@example.com", "--json"]
             .iter()
             .map(|s| s.to_string())
             .collect(),
@@ -1000,8 +1000,8 @@ NEW_FROM_PUSH={SECRET}
         [
             "login",
             &format!("http://{api}"),
-            "--username",
-            "dev",
+            "--email",
+            "dev@example.com",
             "--json",
         ]
         .iter()

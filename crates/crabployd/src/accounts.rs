@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crabploy_types::{
-    can, can_assign, can_manage_account, code, key_role_allowed, valid_password, valid_username,
+    can, can_assign, can_manage_account, code, key_role_allowed, valid_password,
     Action, AuditEntry, AuditResponse, Done, ErrorBody, KeyInfo, KeysResponse, LoginRequest,
     LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
-    RollKeyResponse, SessionInfo, SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner,
+    RollKeyResponse, SessionInfo, SessionsResponse, EmailSet, SetEmail, SetPassword, SetRole, TransferOwner,
     UserCreated, UserInfo, UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::body::Incoming;
@@ -296,7 +296,8 @@ fn login_ok(
             &LoginResponse {
                 ok: true,
                 token,
-                username: username.to_owned(),
+                user: username.to_owned(),
+                email: email_of(username),
                 role,
                 expires_at: rfc3339(expires),
                 first_admin,
@@ -304,6 +305,22 @@ fn login_ok(
         ),
         Err(e) => error_for(e),
     }
+}
+
+/// The email of an account key (ADR 0038): the key itself, or `None` for an account from before
+/// emails (and the bootstrap key).
+fn email_of(key: &str) -> Option<String> {
+    key.contains('@').then(|| key.to_owned())
+}
+
+/// The account a sign-in names: by its email, or, for an account from before emails that has
+/// none yet, by its old username (ADR 0038). `None` when nothing may sign in under `name`.
+fn sign_in_account(state: &State, name: &str) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
+    let key = crabploy_types::account_key(name);
+    Ok(state
+        .store
+        .get_user(&key)?
+        .filter(|u| key.contains('@') || u.email.is_none()))
 }
 
 fn rate_limited(what: &str) -> Response<ApiBody> {
@@ -344,11 +361,12 @@ pub async fn login_with(
     }
     // A name that cannot be an account is never stored anywhere (counters, audit log): it could
     // be a megabyte long or hold terminal escapes meant for whoever reads `crabploy audit`.
-    let name_ok = valid_username(&body.username).is_ok();
+    let name_key = crabploy_types::account_key(&body.email);
+    let name_ok = crabploy_types::valid_account(&name_key).is_ok();
     let shown = if name_ok {
-        body.username.as_str()
+        name_key.as_str()
     } else {
-        "(not a valid name)"
+        "(not a valid email)"
     };
     let ip_s = ip.0.as_deref().unwrap_or("?");
     let ip_key = format!("ip:{ip_s}");
@@ -371,7 +389,7 @@ pub async fn login_with(
         return rate_limited("logins");
     }
     let user = if name_ok && body.password.len() <= 1024 {
-        match state.store.get_user(&body.username) {
+        match sign_in_account(&state, &name_key) {
             Ok(u) => u,
             Err(e) => return internal(e),
         }
@@ -422,12 +440,12 @@ pub async fn login_with(
                 "login",
                 shown,
                 "failed",
-                "wrong username or password",
+                "wrong email or password",
             );
             // the same answer for a wrong password and a missing account
             error(
                 StatusCode::UNAUTHORIZED,
-                ErrorBody::new(code::UNAUTHORIZED, "wrong username or password"),
+                ErrorBody::new(code::UNAUTHORIZED, "wrong email or password"),
             )
         }
     }
@@ -476,7 +494,7 @@ async fn first_admin(
                 code::UNAUTHORIZED,
                 "this server has no setup code, so no first admin can be created this way",
             )
-            .hint("On the server run `crabployd reset-admin --username <name>` to create or recover an admin."),
+            .hint("On the server run `crabployd reset-admin --email <your email>` to create or recover the Owner."),
         );
     };
     if !auth::verify(expected, &code_in) {
@@ -488,28 +506,29 @@ async fn first_admin(
             ErrorBody::new(code::UNAUTHORIZED, "wrong setup code"),
         );
     }
-    if let Err(m) = valid_username(&body.username).and_then(|_| valid_password(&body.password)) {
+    let email = body.email.trim().to_lowercase();
+    if let Err(m) = crabploy_types::valid_email(&email).and_then(|_| valid_password(&body.password)) {
         return bad(m);
     }
     let hash = match hash_blocking(&state, body.password.clone()).await {
         Ok(h) => h,
         Err(e) => return error_for(e),
     };
-    match state.store.create_user(&body.username, Role::Owner, &hash) {
+    match state.store.create_user(&email, Role::Owner, &hash) {
         Ok(Ok(())) => {}
         Ok(Err(_)) => {
             return error(
                 StatusCode::CONFLICT,
-                ErrorBody::new(code::ALREADY_EXISTS, "that username is taken"),
+                ErrorBody::new(code::ALREADY_EXISTS, "an account already has that email"),
             )
         }
         Err(e) => return internal(e),
     }
     let _ = state.store.meta_set("setup_code_spent", &rfc3339(now));
-    let _ = state.store.touch_login(&body.username);
+    let _ = state.store.touch_login(&email);
     let r = login_ok(
         &state,
-        &body.username,
+        &email,
         Role::Owner,
         body.label.as_deref(),
         true,
@@ -519,7 +538,7 @@ async fn first_admin(
         },
     );
     let who = Identity {
-        username: body.username.clone(),
+        username: email.clone(),
         role: Role::Owner,
         token_id: "-".into(),
         kind: "session".into(),
@@ -531,7 +550,7 @@ async fn first_admin(
         Some(&who),
         &ip,
         "setup",
-        &body.username,
+        &email,
         "ok",
         "the Owner was created with the setup code",
     );
@@ -554,7 +573,8 @@ pub fn whoami(who: &Identity) -> Response<ApiBody> {
         StatusCode::OK,
         &WhoAmI {
             ok: true,
-            username: who.username.clone(),
+            user: who.username.clone(),
+            email: email_of(&who.username),
             role: who.role,
             kind: who.kind.clone(),
             token_id: who.token_id.clone(),
@@ -577,7 +597,7 @@ pub fn list_users(state: &State) -> Response<ApiBody> {
                     .map(|u| UserInfo {
                         password: u.has_password(),
                         google: u.oidc_sub.is_some(),
-                        username: u.username,
+                        user: u.username,
                         role: u.role,
                         created_at: rfc3339(u.created_at),
                         last_login: u.last_login.map(rfc3339),
@@ -596,35 +616,14 @@ pub async fn add_user(
     ip: &PeerIp,
     req: Request<Incoming>,
 ) -> Response<ApiBody> {
-    let mut body: NewUser = match read_json(req).await {
+    let body: NewUser = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
-    // `crabploy user add carlo@example.com`: an invitation by email (ADR 0032)
-    if body.username.contains('@') {
-        if body.email.is_some() {
-            return bad("give either an email as the name or --email, not both");
-        }
-        let email = body.username.trim().to_lowercase();
-        if let Err(m) = crabploy_types::valid_email(&email) {
-            return bad(m);
-        }
-        body.username = match free_username_for(&state, &email) {
-            Ok(u) => u,
-            Err(e) => return internal(e),
-        };
-        body.email = Some(email);
-    }
-    if let Some(e) = &body.email {
-        if let Err(m) = crabploy_types::valid_email(e) {
-            return bad(m);
-        }
-    }
+    // `crabploy user add ana@example.com`: the email is the account (ADR 0038)
+    let email = body.email.trim().to_lowercase();
     let passwordless = body.password.is_empty();
-    if passwordless && body.email.is_none() {
-        return bad("an account without a password needs an email to sign in with Google: `crabploy user add <email>` or --email");
-    }
-    if let Err(m) = valid_username(&body.username).and_then(|_| {
+    if let Err(m) = crabploy_types::valid_email(&email).and_then(|_| {
         if passwordless {
             Ok(())
         } else {
@@ -634,7 +633,7 @@ pub async fn add_user(
         return bad(m);
     }
     if body.role == Role::Owner {
-        return bad("the Owner role is not given to a new account: make the account, then `crabploy user transfer-owner <name>`");
+        return bad("the Owner role is not given to a new account: make the account, then `crabploy user transfer-owner <email>`");
     }
     if !can_assign(who.role, body.role) {
         return refuse(
@@ -642,7 +641,7 @@ pub async fn add_user(
             who,
             ip,
             "user.add",
-            &body.username,
+            &email,
             Action::ManageAdmins,
         );
     }
@@ -654,33 +653,14 @@ pub async fn add_user(
             Err(e) => return error_for(e),
         }
     };
-    match state.store.create_user(&body.username, body.role, &hash) {
+    match state.store.create_user(&email, body.role, &hash) {
         Ok(Ok(())) => {
-            if let Some(email) = &body.email {
-                match state.store.set_email(&body.username, Some(email)) {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(_)) => {
-                        let _ = state.store.delete_user(&body.username);
-                        return error(
-                            StatusCode::CONFLICT,
-                            ErrorBody::new(
-                                code::ALREADY_EXISTS,
-                                format!("another account already has the email {email}"),
-                            ),
-                        );
-                    }
-                    Err(e) => {
-                        let _ = state.store.delete_user(&body.username);
-                        return internal(e);
-                    }
-                }
-            }
             record(
                 &state,
                 Some(who),
                 ip,
                 "user.add",
-                &body.username,
+                &email,
                 "ok",
                 &format!(
                     "{}{}",
@@ -696,15 +676,17 @@ pub async fn add_user(
                 StatusCode::CREATED,
                 &UserCreated {
                     ok: true,
-                    username: body.username.clone(),
-                    email: body.email.clone(),
+                    user: email.clone(),
                     password: !passwordless,
                 },
             )
         }
         Ok(Err(_)) => error(
             StatusCode::CONFLICT,
-            ErrorBody::new(code::ALREADY_EXISTS, "that username is taken"),
+            ErrorBody::new(
+                code::ALREADY_EXISTS,
+                format!("an account already has the email {email}"),
+            ),
         ),
         Err(e) => internal(e),
     }
@@ -722,7 +704,7 @@ pub fn remove_user(
         Ok(None) => {
             return error(
                 StatusCode::NOT_FOUND,
-                ErrorBody::new(code::NOT_FOUND, format!("no user named {name}")),
+                ErrorBody::new(code::NOT_FOUND, format!("no account {name}")),
             )
         }
         Err(e) => return internal(e),
@@ -732,7 +714,7 @@ pub fn remove_user(
             StatusCode::CONFLICT,
             ErrorBody::new(
                 code::STATE_CONFLICT,
-                "that is the Owner, and there is always an Owner: hand the server over first with `crabploy user transfer-owner <name>`",
+                "that is the Owner, and there is always an Owner: hand the server over first with `crabploy user transfer-owner <email>`",
             ),
         );
     }
@@ -819,7 +801,7 @@ pub async fn set_password(
         Ok(None) => {
             return error(
                 StatusCode::NOT_FOUND,
-                ErrorBody::new(code::NOT_FOUND, format!("no user named {name}")),
+                ErrorBody::new(code::NOT_FOUND, format!("no account {name}")),
             )
         }
         Err(e) => return internal(e),
@@ -880,7 +862,7 @@ pub async fn set_role(
     };
     if body.role == Role::Owner {
         return bad(
-            "the Owner role moves with `crabploy user transfer-owner <name>`, not with set-role",
+            "the Owner role moves with `crabploy user transfer-owner <email>`, not with set-role",
         );
     }
     let user = match state.store.get_user(name) {
@@ -888,7 +870,7 @@ pub async fn set_role(
         Ok(None) => {
             return error(
                 StatusCode::NOT_FOUND,
-                ErrorBody::new(code::NOT_FOUND, format!("no user named {name}")),
+                ErrorBody::new(code::NOT_FOUND, format!("no account {name}")),
             )
         }
         Err(e) => return internal(e),
@@ -898,7 +880,7 @@ pub async fn set_role(
             StatusCode::CONFLICT,
             ErrorBody::new(
                 code::STATE_CONFLICT,
-                "that is the Owner, and there is always an Owner: hand the server over first with `crabploy user transfer-owner <name>`",
+                "that is the Owner, and there is always an Owner: hand the server over first with `crabploy user transfer-owner <email>`",
             ),
         );
     }
@@ -939,10 +921,11 @@ pub async fn transfer_owner(
     ip: &PeerIp,
     req: Request<Incoming>,
 ) -> Response<ApiBody> {
-    let body: TransferOwner = match read_json(req).await {
+    let mut body: TransferOwner = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
+    body.to = crabploy_types::account_key(&body.to);
     if who.role != Role::Owner || who.kind != "session" {
         record(
             &state,
@@ -994,7 +977,7 @@ pub async fn transfer_owner(
         Ok(None) => {
             return error(
                 StatusCode::NOT_FOUND,
-                ErrorBody::new(code::NOT_FOUND, format!("no user named {}", body.to)),
+                ErrorBody::new(code::NOT_FOUND, format!("no account {}", body.to)),
             )
         }
         Err(e) => return internal(e),
@@ -1638,43 +1621,8 @@ pub fn audit(state: &State, who: &Identity, query: Option<&str>) -> Response<Api
     }
 }
 
-/// A free username made from an email's local part: `carlo.taleon@x.com` -> `carlo.taleon`,
-/// then `-2`, `-3`... when taken.
-fn free_username_for(state: &State, email: &str) -> Result<String, crate::store::StoreError> {
-    let local = email.split('@').next().unwrap_or("");
-    let mut base: String = local
-        .chars()
-        .map(|c| {
-            let c = c.to_ascii_lowercase();
-            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_' || c == '-' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    base = base
-        .trim_matches(|c| c == '-' || c == '.')
-        .chars()
-        .take(28)
-        .collect();
-    if base.is_empty() {
-        base = "user".into();
-    }
-    if state.store.get_user(&base)?.is_none() {
-        return Ok(base);
-    }
-    for n in 2..1000 {
-        let cand = format!("{base}-{n}");
-        if state.store.get_user(&cand)?.is_none() {
-            return Ok(cand);
-        }
-    }
-    Ok(format!("{base}-{}", crate::util::random_hex(2)))
-}
-
-/// `PUT /v1/users/{name}/email`: set or clear the email that links Google sign-in. Your own
-/// account, or one your role manages.
+/// `PUT /v1/users/{account}/email`: give an account a new email (ADR 0038). Your own account, or
+/// one your role manages. The account is renamed, and signs in with the new email.
 pub async fn set_email(
     state: Arc<State>,
     who: &Identity,
@@ -1696,41 +1644,28 @@ pub async fn set_email(
             manage_action(&state, name),
         );
     }
-    let email = body
-        .email
-        .map(|e| e.trim().to_lowercase())
-        .filter(|e| !e.is_empty());
-    if let Some(e) = &email {
-        if let Err(m) = crabploy_types::valid_email(e) {
-            return bad(m);
-        }
+    let email = body.email.trim().to_lowercase();
+    if let Err(m) = crabploy_types::valid_email(&email) {
+        return bad(m);
     }
-    let user = match state.store.get_user(name) {
-        Ok(Some(u)) => u,
-        Ok(None) => {
-            return error(
-                StatusCode::NOT_FOUND,
-                ErrorBody::new(code::NOT_FOUND, format!("no user named {name}")),
-            )
+    match state.store.set_email(name, &email) {
+        Ok(Ok(Some(user))) => {
+            // recorded under the new name, so the account's history reads as one person
+            let me = Identity {
+                username: if who.username == name {
+                    user.clone()
+                } else {
+                    who.username.clone()
+                },
+                ..who.clone()
+            };
+            record(&state, Some(&me), ip, "user.email", &user, "ok", &format!("was {name}"));
+            json(StatusCode::OK, &EmailSet { ok: true, user })
         }
-        Err(e) => return internal(e),
-    };
-    if email.is_none() && !user.has_password() {
-        return bad("this account has no password, so it needs its email to sign in: set a password first with `crabploy user passwd`");
-    }
-    match state.store.set_email(name, email.as_deref()) {
-        Ok(Ok(_)) => {
-            record(
-                &state,
-                Some(who),
-                ip,
-                "user.email",
-                name,
-                "ok",
-                email.as_deref().unwrap_or("cleared"),
-            );
-            json(StatusCode::OK, &Done { ok: true })
-        }
+        Ok(Ok(None)) => error(
+            StatusCode::NOT_FOUND,
+            ErrorBody::new(code::NOT_FOUND, format!("no account {name}")),
+        ),
         Ok(Err(_)) => error(
             StatusCode::CONFLICT,
             ErrorBody::new(
@@ -1778,7 +1713,8 @@ pub(crate) fn google_session(
     Ok(LoginResponse {
         ok: true,
         token,
-        username: user.username.clone(),
+        user: user.username.clone(),
+        email: email_of(&user.username),
         role: user.role,
         expires_at: rfc3339(expires),
         first_admin: false,

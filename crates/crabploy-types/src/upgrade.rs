@@ -23,7 +23,7 @@ pub struct UpgradeStatus {
     pub from: String,
     #[serde(default)]
     pub to: String,
-    /// Who asked: a username, or `root` for `crabployd upgrade` on the server.
+    /// Who asked: an account (its email), or `root` for `crabployd upgrade` on the server.
     #[serde(default)]
     pub by: String,
     #[serde(default)]

@@ -568,7 +568,7 @@ pub fn redirect_problem(cfg: &crate::config::Config) -> Option<String> {
 
 fn not_configured() -> ErrorBody {
     ErrorBody::new(code::NOT_FOUND, "Google sign-in is not set up on this server")
-        .hint("Log in with a username and password, or ask the Owner to run `sudo crabployd auth google set` on the server.")
+        .hint("Log in with your email and password, or ask the Owner to run `sudo crabployd auth google set` on the server.")
 }
 
 fn peer(req: &Request<Incoming>) -> PeerIp {

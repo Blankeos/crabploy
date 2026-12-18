@@ -35,11 +35,11 @@ A read-only **Viewer** role may come later.
 ## ➕ Invite someone and create keys
 
 ```bash
-crabploy user add dev                          # a Developer (the default); it asks for a password
-crabploy user add dana@example.com             # invite by email: she signs in with Google, no password
-crabploy user add ada --role admin             # an Admin (Owner only)
-crabploy user set-role dev admin               # change a role (Owner only); applies on their next request
-crabploy user ls                               # who has which role
+crabploy user add dev@example.com                # a Developer (the default); it asks for a password to pass on
+crabploy user add dana@example.com               # with Google sign-in on: she signs in with Google, no password
+crabploy user add ada@example.com --role admin   # an Admin (Owner only)
+crabploy user set-role dev@example.com admin     # change a role (Owner only); applies on their next request
+crabploy user ls                                 # who has which role
 crabploy key add --label github-ci --expires 90d   # a key for CI, shown once (Admin and Owner)
 crabploy key add --label ops --role admin          # a key never has more power than you, and is never an Owner
 ```
@@ -51,10 +51,10 @@ crabploy key add --label ops --role admin          # a key never has more power 
 The Owner role is never given to a new account. The Owner hands it over, and becomes an Admin:
 
 ```bash
-crabploy user transfer-owner ada       # asks for your password again
+crabploy user transfer-owner ada@example.com   # asks for your password again
 ```
 
-It needs a login session (not an API key) and the Owner's password, and the swap is one step: there is no moment with no Owner. If the Owner's password is lost, `crabployd reset-admin --username <name>` on the server makes that account the Owner (any other Owner becomes an Admin).
+It needs a login session (not an API key) and the Owner's password, and the swap is one step: there is no moment with no Owner. If the Owner's password is lost, `crabployd reset-admin --email <email>` on the server makes that account the Owner (any other Owner becomes an Admin).
 
 ## 🔑 Sign in with Google
 
@@ -72,8 +72,8 @@ sudo crabployd auth google set --client-id 1234-abc.apps.googleusercontent.com
 **2. Invite by email:**
 
 ```bash
-crabploy user add dev@example.com --role developer   # nothing is sent, no password is asked for
-crabploy user email carlo dev@example.com            # or give an existing account its Google email
+crabploy user add ana@example.com --role developer          # nothing is sent, no password is asked for
+crabploy user email ana@example.com ana.lima@example.com     # change an account's email (it signs in with the new one)
 ```
 
 **3. They log in:**
@@ -108,7 +108,7 @@ The link works on any device, so it also works over SSH: open it on your phone. 
 - 🌐 **Needs your own domain.** Google only redirects to HTTPS on a real domain, so a server on a generated `sslip.io` address or an IP cannot use it.
 - 🧭 **Same roles, same sessions.** Google only replaces the password step. Roles, `crabploy session ls`, and API keys for CI do not change. The audit log records `login.google`.
 - 🔐 **The client secret is encrypted** on the server with its master key and travels inside the encrypted backups. It is never printed or logged.
-- 🛟 **No lock-out.** Anyone can add a password later with `crabploy user passwd`. If Google is down or misconfigured, `sudo crabployd reset-admin --username <name>` on the server gets the Owner back in. `auth google remove` refuses to leave every Owner without a password unless you pass `--yes`.
+- 🛟 **No lock-out.** Anyone can add a password later with `crabploy user passwd`. If Google is down or misconfigured, `sudo crabployd reset-admin --email <email>` on the server gets the Owner back in. `auth google remove` refuses to leave every Owner without a password unless you pass `--yes`.
 
 The design is in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md).
 

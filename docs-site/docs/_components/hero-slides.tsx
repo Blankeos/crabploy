@@ -249,7 +249,7 @@ const SLIDES: Slide[] = [
         <Out kind="h" text={`▸ Checking DNS for ${DOMAIN}`} />
         <Out kind="ok" text={`  ✓ ${DOMAIN} points to this server`} hold={900} />
         <Out kind="h" text="▸ Create your admin account" />
-        <Prompt prompt="  Username [carlo] " answer="carlo" />
+        <Prompt prompt="  Your email: " answer="you@example.com" />
         {/* the real prompt echoes nothing; the dots only show that something was typed */}
         <Prompt prompt="  Password (10+ characters, or Enter to generate one): " answer="••••••••••••" />
         <Prompt prompt="  Type it again: " answer="••••••••••••" />
@@ -283,12 +283,12 @@ const SLIDES: Slide[] = [
         {/* a new terminal picks up the new PATH; the cue is brief */}
         <Out kind="h" text="── new terminal ──" hold={500} />
         <CmdRow text={LOGIN_CMD} />
-        <Prompt prompt="Username: " answer="carlo" />
+        <Prompt prompt="Email: " answer="you@example.com" />
         <Prompt prompt="Password: " answer="••••••••••••" hold={600} />
         <Say kind="ok" hold={900}>
           {"Logged in to https://"}
           <b class="sl-hl">{DOMAIN}</b>
-          {' as carlo (owner). Saved as "'}
+          {' as you@example.com (owner). Saved as "'}
           {DOMAIN}
           {'" and now current; the token is in the macOS keychain.'}
         </Say>

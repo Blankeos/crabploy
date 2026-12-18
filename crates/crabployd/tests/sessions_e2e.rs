@@ -177,8 +177,8 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
             &url,
             "--code",
             &setup_code,
-            "--username",
-            "boss",
+            "--email",
+            "boss@example.com",
             "--password-stdin",
             "--json",
         ],
@@ -190,8 +190,8 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
         &[
             "login",
             &url,
-            "--username",
-            "boss",
+            "--email",
+            "boss@example.com",
             "--password-stdin",
             "--json",
         ],
@@ -207,7 +207,7 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
     assert_eq!(list.len(), 2, "{v}");
     assert_eq!(list.iter().filter(|s| s["current"] == true).count(), 1);
     assert!(
-        list.iter().all(|s| s["user"] == "boss"
+        list.iter().all(|s| s["user"] == "boss@example.com"
             && s["ip"] == "127.0.0.1"
             && s["user_agent"]
                 .as_str()
@@ -248,7 +248,7 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
     let o = laptop.run(
         &[("CRABPLOY_NEW_PASSWORD", dev_pw)],
         "",
-        &["user", "add", "dev", "--json"],
+        &["user", "add", "dev@example.com", "--json"],
     );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     for m in [&devbox, &devphone] {
@@ -258,8 +258,8 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
             &[
                 "login",
                 &url,
-                "--username",
-                "dev",
+                "--email",
+                "dev@example.com",
                 "--password-stdin",
                 "--json",
             ],
@@ -273,15 +273,15 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
         .as_array()
         .unwrap()
         .iter()
-        .all(|s| s["user"] == "dev"));
+        .all(|s| s["user"] == "dev@example.com"));
     // a member may not look at, or end, an admin's session
     assert_eq!(
         devbox
-            .json(&["session", "ls", "--user", "boss", "--json"])
+            .json(&["session", "ls", "--user", "boss@example.com", "--json"])
             .0,
         3
     );
-    let (_, all) = laptop.json(&["session", "ls", "--user", "boss", "--json"]);
+    let (_, all) = laptop.json(&["session", "ls", "--user", "boss@example.com", "--json"]);
     let boss_id = all["sessions"][0]["id"].as_str().unwrap().to_owned();
     assert_eq!(devbox.json(&["session", "revoke", &boss_id, "--json"]).0, 3);
     assert_eq!(
@@ -295,7 +295,7 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
     assert_eq!(devphone.json(&["whoami", "--json"]).0, 3);
     assert_eq!(devbox.json(&["whoami", "--json"]).0, 0);
     // the admin signs the member out everywhere
-    let (code, v) = laptop.json(&["session", "revoke", "--user", "dev", "--all", "--json"]);
+    let (code, v) = laptop.json(&["session", "revoke", "--user", "dev@example.com", "--all", "--json"]);
     assert_eq!((code, v["revoked"].as_u64()), (0, Some(1)), "{v}");
     assert_eq!(devbox.json(&["whoami", "--json"]).0, 3);
 

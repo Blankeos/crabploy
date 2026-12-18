@@ -27,7 +27,7 @@ async fn setup() -> (std::net::SocketAddr, String, String) {
         "/v1/login",
         None,
         Some(&j(
-            serde_json::json!({"code": CODE, "username": "boss", "password": PASSWORD}),
+            serde_json::json!({"code": CODE, "email": "boss@example.com", "password": PASSWORD}),
         )),
     )
     .await;
@@ -40,7 +40,7 @@ async fn setup() -> (std::net::SocketAddr, String, String) {
         "/v1/users",
         Some(&admin),
         Some(&j(
-            serde_json::json!({"username": "dev", "password": PASSWORD, "role": "member"}),
+            serde_json::json!({"email": "dev@example.com", "password": PASSWORD, "role": "member"}),
         )),
     )
     .await;
@@ -51,7 +51,7 @@ async fn setup() -> (std::net::SocketAddr, String, String) {
         "/v1/login",
         None,
         Some(&j(
-            serde_json::json!({"username": "dev", "password": PASSWORD}),
+            serde_json::json!({"email": "dev@example.com", "password": PASSWORD}),
         )),
     )
     .await;

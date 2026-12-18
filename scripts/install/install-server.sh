@@ -16,7 +16,8 @@ Crabploy server installer
 Flags:   --host HOST        the server's address. 'auto' makes a free generated one (no DNS needed).
                             Given, the installer never asks anything (needed the first time without the wizard).
          --email EMAIL      contact address for Let's Encrypt (optional)
-         --admin NAME       the first account (the Owner), made here. Its password comes from
+         --admin EMAIL      the first account (the Owner), made here; you sign in with this
+                            email. Its password comes from
                             --admin-password-stdin, --admin-password-file or CRABPLOY_ADMIN_PASSWORD;
                             without one a strong password is generated and printed once.
                             (The wizard asks for both. Automated installs without --admin get a
@@ -89,7 +90,7 @@ main() {
     IFS= read -r admin_pw < "$admin_pw_file" || [ -n "$admin_pw" ] || pre_fail "$admin_pw_file is empty" "Put the password on its first line."
   fi
   if [ -n "$admin_pw" ] && [ -z "$admin" ]; then
-    pre_fail "an admin password was given without --admin NAME" "Add --admin <username>."
+    pre_fail "an admin password was given without --admin EMAIL" "Add --admin <your email>."
   fi
   if [ -n "$admin_pw" ] && [ "${#admin_pw}" -lt 10 ]; then
     pre_fail "the admin password needs at least 10 characters" "Choose a longer one."
@@ -233,15 +234,12 @@ main() {
   # --- 3. the first admin and backups (first install only) ---------------------------------------
   if [ "$wiz" = 1 ] && [ "$fresh" = 1 ] && [ -z "$admin" ]; then
     step "Create your admin account"
-    say "  You log in with it from your laptop. It is the Owner: it can do everything on this server."
-    # suggest the name of the person who ran sudo, when it is a valid username
-    suggest="admin"
-    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && valid_username "$SUDO_USER"; then suggest="$SUDO_USER"; fi
+    say "  You sign in with your email and a password. It is the Owner: it can do everything on this server."
     n=0
     while [ -z "$admin" ]; do
-      n=$((n+1)); [ "$n" -le 3 ] || fail "no valid username was given" "Run this again, or use --admin NAME."
-      ask "Username" "$suggest"
-      if valid_username "$REPLY"; then admin="$REPLY"; else bad "a username uses lowercase letters, digits, dashes, underscores and dots (1 to 32)"; fi
+      n=$((n+1)); [ "$n" -le 3 ] || fail "no valid email was given" "Run this again, or use --admin EMAIL."
+      ask "Your email" ""
+      if valid_email "$REPLY"; then admin="$(lower "$REPLY")"; else bad "that is not an email address, like you@example.com"; fi
     done
     n=0
     while :; do
@@ -255,9 +253,10 @@ main() {
       first=""; bad "the two passwords do not match, try again"
     done
   fi
-  if [ -n "$admin" ] && ! valid_username "$admin"; then
-    fail "--admin $admin is not a valid username" "Use lowercase letters, digits, dashes, underscores and dots (1 to 32)."
+  if [ -n "$admin" ] && ! valid_email "$admin"; then
+    fail "--admin $admin is not an email address" "Accounts sign in with an email: --admin you@example.com."
   fi
+  [ -z "$admin" ] || admin="$(lower "$admin")"
   if [ "$wiz" = 1 ] && [ "$fresh" = 1 ]; then
     step "Backups"
     say "  Crabploy can send an encrypted daily copy of this server's state to S3-compatible storage"
@@ -419,13 +418,13 @@ UNIT
   if [ -n "$admin" ] && [ -n "$key" ]; then
     if [ -n "$admin_pw" ]; then
       # the password goes in on standard input (printf is a shell builtin), never on a command line
-      admin_out="$(printf '%s\n' "$admin_pw" | as_crabploy "$bin" create-owner --username "$admin" --config "$conf" 2>&1)" \
+      admin_out="$(printf '%s\n' "$admin_pw" | as_crabploy "$bin" create-owner --email "$admin" --config "$conf" 2>&1)" \
         || fail "could not create the admin $admin" "$admin_out"
     else
-      admin_out="$(as_crabploy "$bin" reset-admin --username "$admin" --config "$conf" 2>&1)" \
-        || fail "could not create the admin $admin" "Try by hand: $bin reset-admin --username $admin   ($admin_out)"
+      admin_out="$(as_crabploy "$bin" reset-admin --email "$admin" --config "$conf" 2>&1)" \
+        || fail "could not create the admin $admin" "Try by hand: $bin reset-admin --email $admin   ($admin_out)"
       admin_pw_shown="$(printf '%s\n' "$admin_out" | sed -n 's/.*after logging in): \(.*\)$/\1/p' | head -n1)"
-      [ -n "$admin_pw_shown" ] || fail "the admin was created but its password could not be read" "Set a new one: $bin reset-admin --username $admin"
+      [ -n "$admin_pw_shown" ] || fail "the admin was created but its password could not be read" "Set a new one: $bin reset-admin --email $admin"
     fi
     admin_pw="" admin_out=""
     admin_made=1
@@ -477,7 +476,7 @@ UNIT
     say ""
     say "Your admin account:"
     say ""
-    say "  username  $admin"
+    say "  email     $admin"
     if [ -n "$admin_pw_shown" ] && [ -t 1 ]; then
       say "  password  $admin_pw_shown"
       say ""
@@ -487,7 +486,7 @@ UNIT
       # password goes to a file only root can read instead
       pw_file=/root/crabploy-admin-password
       if ! ( umask 077; rm -f "$pw_file"; printf '%s\n' "$admin_pw_shown" > "$pw_file" ); then
-        fail "could not save the generated password" "Set a new one: $bin reset-admin --username $admin"
+        fail "could not save the generated password" "Set a new one: $bin reset-admin --email $admin"
       fi
       say "  password  in $pw_file (readable by root only; not printed, because this output may be logged)"
       say ""
@@ -496,13 +495,13 @@ UNIT
     admin_pw_shown=""
     laptop_steps ""
     say ""
-    say "The login asks for the username and password."
+    say "The login asks for your email and password."
     say "Optional: Google sign-in -> sudo crabployd auth google set"
   elif [ -n "$key" ]; then
     if [ -n "$code" ]; then
       say ""
       say "No admin account was made (an automated install without --admin). The login below creates it:"
-      say "you choose the username and password there. The setup code works once."
+      say "you give your email and choose a password there. The setup code works once."
       laptop_steps " --code $code"
     else
       say ""
@@ -514,7 +513,7 @@ UNIT
     say "The setup code and key were shown when this server was first set up and are not printed again."
     say "Already have an admin? Log in with: crabploy login https://$host"
     say "No admin yet and lost the code? Make a new one: re-run this command with --new-key (the old key and code stop working)."
-    say "Lost the admin password? On this server: crabployd reset-admin --username <name>"
+    say "Lost the admin password? On this server: crabployd reset-admin --email <your email>"
   fi
   if [ -n "$key" ]; then
     say ""
@@ -572,7 +571,8 @@ read_line() { # sets REPLY; Ctrl-D (end of input) cancels
 }
 
 ask() { # ask QUESTION DEFAULT -> REPLY
-  printf '  %s%s%s [%s] ' "$c_bold" "$1" "$c_off" "$2" >/dev/tty
+  if [ -n "$2" ]; then printf '  %s%s%s [%s] ' "$c_bold" "$1" "$c_off" "$2" >/dev/tty
+  else printf '  %s%s%s: ' "$c_bold" "$1" "$c_off" >/dev/tty; fi
   read_line
   [ -n "$REPLY" ] || REPLY="$2"
 }
@@ -625,9 +625,11 @@ valid_hostname() { # a DNS name with at least one dot (not 'auto', not an IP add
     { exit 0 }'
 }
 
-valid_username() { # the same rule as the server: lowercase letters, digits, - _ . ; 1 to 32
-  [ "${#1}" -ge 1 ] && [ "${#1}" -le 32 ] && printf '%s' "$1" | grep -Eq '^[a-z0-9._-]+$'
+valid_email() { # the same rule as the server: one @, something before it, a dotted domain after
+  [ "${#1}" -le 254 ] && printf '%s' "$1" | grep -Eq '^[^@[:space:][:cntrl:]]+@[^@.[:space:][:cntrl:]][^@[:space:][:cntrl:]]*\.[^@[:space:][:cntrl:]]*[^@.[:space:][:cntrl:]]$'
 }
+
+lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 
 # --- helpers --------------------------------------------------------------------------------
 docker_ok() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }

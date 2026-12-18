@@ -11,7 +11,7 @@ You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at
 <Steps>
   <Step title="Install the server">
 
-On the VPS, as root. One command. In a terminal it asks a few questions (press Enter to accept the answer in brackets), creates your admin account (a username and a password you choose), installs the daemon as a service and prints the two laptop steps.
+On the VPS, as root. One command. In a terminal it asks a few questions (press Enter to accept the answer in brackets), creates your admin account (your email and a password you choose), installs the daemon as a service and prints the two laptop steps.
 
 ```bash
 curl -fsSL <release-url>/install-server.sh | sudo sh
@@ -28,7 +28,7 @@ On your laptop:
 curl -fsSL <release-url>/crabploy-installer.sh | sh
 ```
 
-Then, in a new terminal (it picks up the new `PATH`), log in with the username and password you chose on the server:
+Then, in a new terminal (it picks up the new `PATH`), log in with the email and password you gave on the server:
 
 ```bash
 crabploy login https://deploy.example.com

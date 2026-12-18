@@ -147,7 +147,7 @@ async fn google_sign_in_from_the_command_line() {
         &daemon,
         &[],
         &format!("{pw}\n"),
-        &["create-owner", "--username", "carlo", "--config", &cfg],
+        &["create-owner", "--email", "carlo@example.com", "--config", &cfg],
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
 
@@ -230,8 +230,8 @@ async fn google_sign_in_from_the_command_line() {
         &[
             "login",
             &url,
-            "--username",
-            "carlo",
+            "--email",
+            "carlo@example.com",
             "--password-stdin",
             "--json",
         ],
@@ -240,7 +240,7 @@ async fn google_sign_in_from_the_command_line() {
     let r = owner("", &["user", "add", "dev@example.com", "--json"]);
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert!(
-        r.stdout.contains("\"username\":\"dev\"") && r.stdout.contains("\"password\":false"),
+        r.stdout.contains("\"user\":\"dev@example.com\"") && r.stdout.contains("\"password\":false"),
         "{}",
         r.stdout
     );
@@ -304,7 +304,7 @@ async fn google_sign_in_from_the_command_line() {
     let stdout = String::from_utf8_lossy(&done.stdout);
     assert_eq!(done.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("\"username\":\"dev\"") && stdout.contains("\"role\":\"developer\""),
+        stdout.contains("\"user\":\"dev@example.com\"") && stdout.contains("\"role\":\"developer\""),
         "{stdout}"
     );
     let me = run(
@@ -313,7 +313,7 @@ async fn google_sign_in_from_the_command_line() {
         "",
         &["whoami", "--json"],
     );
-    assert!(me.stdout.contains("\"username\":\"dev\""), "{}", me.stdout);
+    assert!(me.stdout.contains("\"email\":\"dev@example.com\""), "{}", me.stdout);
 
     // turning Google off would leave the Owner without a way in: refused unless --yes
     let r = owner(
@@ -322,7 +322,7 @@ async fn google_sign_in_from_the_command_line() {
             "--yes",
             "user",
             "transfer-owner",
-            "dev",
+            "dev@example.com",
             "--password-stdin",
             "--json",
         ],
@@ -336,7 +336,7 @@ async fn google_sign_in_from_the_command_line() {
     );
     assert_eq!(r.code, 1);
     assert!(
-        r.stderr.contains("reset-admin --username dev"),
+        r.stderr.contains("reset-admin --email dev"),
         "{}",
         r.stderr
     );

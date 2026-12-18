@@ -20,7 +20,7 @@ Every command and option is in the **[CLI reference](/cli)**. It is generated fr
 - **`rollback <app>`**: back to the previous version through the same health-checked swap.
 - **`env init`**: write a local `.env` from a template's `vars.toml`. **`env ls | get | set | rm | edit | pull | push`** and **`restart <app>`** work on the [server envs](/server-envs).
 - **`backup`**, **`restore`**: encrypted backups off the server, and getting data back (see [Backups and recovery](/recovery)).
-- **`user`**, **`key`**, **`session`**: accounts, API keys and login sessions. Roles (Owner, Admin, Developer) are on [Roles and access](/roles): `user add NAME --role developer|admin`, `user set-role`, `user transfer-owner`, `key add --role`.
+- **`user`**, **`key`**, **`session`**: accounts, API keys and login sessions. Roles (Owner, Admin, Developer) are on [Roles and access](/roles): `user add EMAIL --role developer|admin`, `user set-role`, `user transfer-owner`, `key add --role`.
 
 ## 🔀 Which server a command uses
 
@@ -33,7 +33,7 @@ You can be logged in to as many servers as you like. The first rule that matches
 
 If `crabploy.toml` names a server you are not logged in to, the command stops, sends nothing, and prints the `crabploy login <host>` to run. The list of saved logins holds no secrets: tokens are in the macOS keychain, or in a file only you can read.
 
-On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), `crabployd reset-admin --username <name>` recovers a lost admin password, and `crabployd restore` rebuilds a fresh server's state from a backup.
+On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), `crabployd reset-admin --email <email>` recovers a lost admin password, and `crabployd restore` rebuilds a fresh server's state from a backup.
 
 ## 🧪 Status of each command
 

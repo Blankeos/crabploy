@@ -67,7 +67,7 @@ health_deadline_secs = 15
 # samples every 5 s (points stay one a minute) so the Server screen has data quickly
 metrics_interval_secs = 5
 EOF
-    printf '$PASSWORD\n' | /target/debug/crabployd create-owner --username carlo --config \$D/server.toml
+    printf '$PASSWORD\n' | /target/debug/crabployd create-owner --email carlo@example.com --config \$D/server.toml
     exec /target/debug/crabployd run --config \$D/server.toml
   " >/dev/null
 
@@ -81,10 +81,10 @@ until curl -s -m 2 "$BASE/v1/health" >/dev/null 2>&1; do
 done
 
 TOKEN=$(curl -s "$BASE/v1/login" -H 'content-type: application/json' \
-  -d "{\"username\":\"carlo\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  -d "{\"email\":\"carlo@example.com\",\"password\":\"$PASSWORD\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 [ -n "$TOKEN" ] || { echo "could not log in as the Owner" >&2; exit 1; }
 api() { curl -s -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' "$@"; }
-api "$BASE/v1/users" -d "{\"username\":\"dev\",\"password\":\"$PASSWORD\",\"role\":\"developer\"}" >/dev/null
+api "$BASE/v1/users" -d "{\"email\":\"dev@example.com\",\"password\":\"$PASSWORD\",\"role\":\"developer\"}" >/dev/null
 
 deploy() { # app tag [shell command] [more of the app definition]
   cmd=${3:-"echo hello-from-$1; exec httpd -f -vv -p 3000 -h /www"}

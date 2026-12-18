@@ -1,6 +1,6 @@
 //! `crabployd`: the Crabploy daemon. Subcommands:
 //!   crabployd run  [--config PATH]
-//!   crabployd create-owner --username NAME [--config PATH]   (password on stdin)
+//!   crabployd create-owner --email EMAIL [--config PATH]   (password on stdin)
 //!   crabployd init --host HOST [--email E] [--config PATH] [--data-dir D] [--no-tls] [--force]
 //!   crabployd --version
 
@@ -15,10 +15,10 @@ USAGE:
   crabployd run  [--config PATH]      run the daemon (default config: /etc/crabploy/server.toml)
   crabployd init --host HOST [--email EMAIL] [--config PATH] [--data-dir DIR] [--public-ip IP] [--no-tls] [--force]
                                       write server.toml; print the bootstrap key and the setup code (once)
-  crabployd create-owner --username NAME [--config PATH]
+  crabployd create-owner --email EMAIL [--config PATH]
                                       create the first account (the Owner); the password is read
                                       from standard input; refused once an Owner exists
-  crabployd reset-admin --username NAME [--revoke-keys] [--config PATH]
+  crabployd reset-admin --email EMAIL [--revoke-keys] [--config PATH]
                                       set a new random admin password on this server (account created if missing)
   crabployd restore --bucket B --endpoint URL --identity FILE [--access-key K --secret-key S]
                     [--prefix P] [--region R] [--key OBJECT] [--config PATH] [--yes]
@@ -132,13 +132,32 @@ fn init(args: &[String]) -> Result<(), String> {
 /// it does not exist; any other Owner becomes an Admin), revoking its sessions. Needs read and write access to the data directory,
 /// which is the same trust as root on this machine.
 fn reset_admin(args: &[String]) -> Result<(), String> {
-    let name = flag(args, "--username").ok_or("--username is required, e.g. --username carlo")?;
-    crabploy_types::valid_username(&name)?;
+    // `--email` names the account (ADR 0038); `--username` only finds an account from before
+    // emails that has none yet, which cannot be created any more
+    let (name, legacy) = match (flag(args, "--email"), flag(args, "--username")) {
+        (Some(e), _) => {
+            let e = e.trim().to_lowercase();
+            crabploy_types::valid_email(&e)?;
+            (e, false)
+        }
+        (None, Some(u)) => {
+            crabploy_types::valid_username(&u)?;
+            (u, true)
+        }
+        (None, None) => {
+            return Err("--email is required, e.g. --email you@example.com".into());
+        }
+    };
     let cfg = Config::load(&config_path(args))?;
     let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
+    let existed = store.get_user(&name).map_err(|e| e.to_string())?.is_some();
+    if legacy && !existed {
+        return Err(format!(
+            "no account {name}: accounts are named by email now, so give --email you@example.com"
+        ));
+    }
     let password = auth::new_password();
     let hash = auth::hash_password(&password)?;
-    let existed = store.get_user(&name).map_err(|e| e.to_string())?.is_some();
     if existed {
         store
             .set_password(&name, &hash)
@@ -148,7 +167,7 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_err()
     {
-        return Err(format!("cannot create {name}"));
+        return Err(format!("cannot create {name}: another account has that email"));
     }
     // recovery gives the account back the whole server: it becomes the Owner, and is the only one
     store.make_owner(&name).map_err(|e| e.to_string())?;
@@ -190,12 +209,10 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
             "Google sign-in for {name} was unlinked; it links again on the next Google sign-in."
         );
     }
-    if let Some(email) = store
-        .get_user(&name)
-        .map_err(|e| e.to_string())?
-        .and_then(|u| u.email)
-    {
-        println!("Its email is {email}: Google sign-in uses it, so check it is yours (`crabploy user email {name} ...`).");
+    if legacy {
+        println!("{name} has no email yet: sign in with {name} and this password, then add yours with `crabploy user email {name} you@example.com` (it signs in with the email from then on).");
+    } else if unlinked {
+        println!("Google sign-in uses {name}, so check it is yours.");
     }
     match revoked_keys {
         Some(n) => println!("Revoked {n} API keys."),
@@ -205,13 +222,16 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The first account, made on the server by the install wizard: `crabployd create-owner --username
-/// NAME` reads the password from standard input (first line), so it never shows up in the process
+/// The first account, made on the server by the install wizard: `crabployd create-owner --email
+/// EMAIL` reads the password from standard input (first line), so it never shows up in the process
 /// list, the shell history or a log. It becomes the Owner. Refused once an Owner exists, so a
 /// re-run or an upgrade cannot replace the account (`reset-admin` is the recovery path).
 fn create_owner(args: &[String]) -> Result<(), String> {
-    let name = flag(args, "--username").ok_or("--username is required, e.g. --username carlo")?;
-    crabploy_types::valid_username(&name)?;
+    let name = flag(args, "--email")
+        .ok_or("--email is required, e.g. --email you@example.com")?
+        .trim()
+        .to_lowercase();
+    crabploy_types::valid_email(&name)?;
     let mut line = String::new();
     std::io::stdin()
         .read_line(&mut line)
@@ -226,7 +246,7 @@ fn create_owner(args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         return Err(format!(
-            "this server already has an Owner ({owner}); to set a new password use: crabployd reset-admin --username {owner}"
+            "this server already has an Owner ({owner}); to set a new password use: crabployd reset-admin --email {owner}"
         ));
     }
     let hash = auth::hash_password(password)?;
@@ -235,7 +255,7 @@ fn create_owner(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_err()
     {
-        return Err(format!("cannot create {name}: the name is taken"));
+        return Err(format!("cannot create {name}: another account has that email"));
     }
     store.make_owner(&name).map_err(|e| e.to_string())?;
     // the bootstrap key and the setup code are no longer a way in once an admin exists
@@ -378,7 +398,7 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                     .map_err(|e| e.to_string())?
                     .unwrap_or_else(|| "<name>".into());
                 return Err(format!(
-                    "no Owner has a password, so without Google nobody could sign in as the Owner.\nSet one first (`crabploy user passwd`), or pass --yes and recover later on this server with:\n  sudo crabployd reset-admin --username {owner}"
+                    "no Owner has a password, so without Google nobody could sign in as the Owner.\nSet one first (`crabploy user passwd`), or pass --yes and recover later on this server with:\n  sudo crabployd reset-admin --email {owner}"
                 ));
             }
             store.oidc_remove().map_err(|e| e.to_string())?;

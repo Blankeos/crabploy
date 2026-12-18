@@ -54,7 +54,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Log in to a server with your username and password (or an API key), and save it.
+    /// Log in to a server with your email and password (or Google, or an API key), and save it.
     Login(LoginArgs),
     /// Log out of a server: end the session there and forget the saved login.
     Logout {
@@ -89,8 +89,8 @@ pub enum Command {
         /// Only what happened to this app and its previews.
         #[arg(long)]
         app: Option<String>,
-        /// Only what this person (or key's maker) did.
-        #[arg(long)]
+        /// Only what this person (or key's maker) did: their email.
+        #[arg(long, value_name = "EMAIL")]
         user: Option<String>,
     },
     /// List the servers you are logged in to, and which one is current.
@@ -221,9 +221,9 @@ pub struct LoginArgs {
     /// Name for the saved profile (default: the host name).
     #[arg(long)]
     pub name: Option<String>,
-    /// Your username (asked for when you are in a terminal).
-    #[arg(long, short = 'u')]
-    pub username: Option<String>,
+    /// Your email (asked for when you are in a terminal).
+    #[arg(long, short = 'e', alias = "username", value_name = "EMAIL")]
+    pub email: Option<String>,
     /// Read the password from one line of standard input (for scripts and agents).
     #[arg(long)]
     pub password_stdin: bool,
@@ -233,7 +233,7 @@ pub struct LoginArgs {
     /// An API key (made with `crabploy key add`, for CI) instead of a password.
     #[arg(long, env = "CRABPLOY_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
-    /// Use a username and password even when the server has Google sign-in.
+    /// Use your email and password even when the server has Google sign-in.
     #[arg(long, conflicts_with = "google")]
     pub password: bool,
     /// Sign in with Google (the default in a terminal when the server has it): prints a link
@@ -249,11 +249,13 @@ pub struct LoginArgs {
 pub enum UserAction {
     /// List accounts.
     Ls,
-    /// Add an account. The password comes from a prompt, --password-stdin or CRABPLOY_NEW_PASSWORD.
+    /// Add an account: the person signs in with this email. With a password (from a prompt,
+    /// --password-stdin or CRABPLOY_NEW_PASSWORD), or with Google only (--no-password, the
+    /// default when the server has Google sign-in and no password is piped in).
     Add {
-        /// The new account's username, or an email address to invite someone who signs in with
-        /// Google (no password; the username is made from the part before the @).
-        name: String,
+        /// The new account's email.
+        #[arg(value_name = "EMAIL")]
+        email: String,
         /// developer (default) or admin. `member` is the old name of developer. The Owner role
         /// is handed over with `user transfer-owner`, never given to a new account.
         #[arg(long, default_value = "developer")]
@@ -261,19 +263,23 @@ pub enum UserAction {
         /// Read the password from one line of standard input (for scripts and agents).
         #[arg(long)]
         password_stdin: bool,
-        /// The email a Google sign-in must match to link this account.
-        #[arg(long)]
-        email: Option<String>,
-        /// No password: the account signs in with Google only (needs an email).
+        /// No password: the account signs in with Google only.
         #[arg(long)]
         no_password: bool,
     },
-    /// Set the email that links an account to Google sign-in (yours, or one you manage).
-    /// Without EMAIL it is cleared.
-    Email { name: String, email: Option<String> },
+    /// Change an account's email (yours, or one you manage): it signs in with the new one.
+    /// Also how an account from before emails gets one.
+    Email {
+        /// The account: its current email (or old username).
+        #[arg(value_name = "ACCOUNT")]
+        name: String,
+        /// The new email.
+        email: String,
+    },
     /// Remove an account and end its sessions (its next request fails).
     Rm {
-        /// The account to remove.
+        /// The account to remove (its email).
+        #[arg(value_name = "EMAIL")]
         name: String,
         /// Also revoke the API keys this user created. Without it they keep working: they belong
         /// to CI, not to a login.
@@ -283,6 +289,8 @@ pub enum UserAction {
     /// Change an account's role: developer or admin (Owner only). Takes effect at once; a demoted
     /// account's API keys are lowered to match.
     SetRole {
+        /// The account's email.
+        #[arg(value_name = "EMAIL")]
         name: String,
         /// developer or admin.
         role: String,
@@ -290,13 +298,16 @@ pub enum UserAction {
     /// Hand the Owner role to another account and become an Admin (Owner only). Asks for your
     /// password again: from a prompt, --password-stdin or CRABPLOY_PASSWORD.
     TransferOwner {
+        /// The new Owner's email.
+        #[arg(value_name = "EMAIL")]
         name: String,
         #[arg(long)]
         password_stdin: bool,
     },
-    /// Change a password (yours, if no name is given). Ends that account's sessions.
+    /// Change a password (yours, if no email is given). Ends that account's sessions.
     Passwd {
-        /// The account (default: yours).
+        /// The account's email (default: yours).
+        #[arg(value_name = "EMAIL")]
         name: Option<String>,
         /// Read the new password from one line of standard input (for scripts and agents).
         #[arg(long)]
@@ -329,8 +340,8 @@ pub enum KeyAction {
     Revoke {
         /// The key's id (see `key ls`).
         id: Option<String>,
-        /// Revoke every live key this user created.
-        #[arg(long, conflicts_with = "id")]
+        /// Revoke every live key this person (their email) created.
+        #[arg(long, conflicts_with = "id", value_name = "EMAIL")]
         user: Option<String>,
         /// Revoke every live key with this label.
         #[arg(long, conflicts_with = "id")]
@@ -355,8 +366,8 @@ pub enum KeyAction {
 pub enum SessionAction {
     /// List login sessions: yours, or (admin) anyone's with --user, or everyone's.
     Ls {
-        /// Only this user's sessions (admin).
-        #[arg(long)]
+        /// Only this person's sessions (admin): their email.
+        #[arg(long, value_name = "EMAIL")]
         user: Option<String>,
         /// Include revoked and expired sessions.
         #[arg(long)]
@@ -366,8 +377,8 @@ pub enum SessionAction {
     Revoke {
         /// The session id (see `session ls`).
         id: Option<String>,
-        /// Whose sessions (default: yours). Needs --all.
-        #[arg(long, requires = "all", conflicts_with = "id")]
+        /// Whose sessions, by email (default: yours). Needs --all.
+        #[arg(long, requires = "all", conflicts_with = "id", value_name = "EMAIL")]
         user: Option<String>,
         /// Sign the user out everywhere.
         #[arg(long, conflicts_with = "id")]
@@ -960,7 +971,7 @@ fn profiles(out: &Out, store: &Store) -> i32 {
             .iter()
             .map(|(n, p)| {
                 serde_json::json!({
-                    "name": n, "server": p.server, "username": p.username, "role": p.role,
+                    "name": n, "server": p.server, "user": p.username, "role": p.role,
                     "current": config.current.as_deref() == Some(n)
                 })
             })

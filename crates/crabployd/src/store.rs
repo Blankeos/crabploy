@@ -365,6 +365,35 @@ CREATE TABLE github_pr_comments (
 -- The commit a deploy was built from (JSON CommitInfo), for deploys GitHub started.
 ALTER TABLE deploys ADD COLUMN commit_json TEXT NOT NULL DEFAULT '';
 ",
+    "
+-- Sign in with an email (ADR 0038): an account's key is its email, in lowercase. Accounts that
+-- have one are renamed to it, with every record that names them, so the activity log stays one
+-- person. An account without an email keeps its old name, and signs in with it, until it adds one.
+UPDATE users SET email = lower(email) WHERE email IS NOT NULL;
+CREATE TEMP TABLE account_renames AS
+    SELECT username AS old, email AS new FROM users WHERE email IS NOT NULL AND username <> email;
+UPDATE tokens SET owner = (SELECT new FROM account_renames WHERE old = owner)
+    WHERE owner IN (SELECT old FROM account_renames);
+UPDATE audit SET actor = (SELECT new FROM account_renames WHERE old = actor)
+    WHERE actor IN (SELECT old FROM account_renames);
+UPDATE deploys SET created_by = (SELECT new FROM account_renames WHERE old = created_by)
+    WHERE created_by IN (SELECT old FROM account_renames);
+UPDATE server_envs SET updated_by = (SELECT new FROM account_renames WHERE old = updated_by)
+    WHERE updated_by IN (SELECT old FROM account_renames);
+UPDATE github_connections SET created_by = (SELECT new FROM account_renames WHERE old = created_by)
+    WHERE created_by IN (SELECT old FROM account_renames);
+UPDATE users SET username = email WHERE email IS NOT NULL;
+DROP TABLE account_renames;
+",
+];
+
+/// The records that name an account by its key (ADR 0038), renamed with it.
+const ACCOUNT_REFS: &[(&str, &str)] = &[
+    ("tokens", "owner"),
+    ("audit", "actor"),
+    ("deploys", "created_by"),
+    ("server_envs", "updated_by"),
+    ("github_connections", "created_by"),
 ];
 
 /// Internal apps have no domain. The column is UNIQUE and NOT NULL, so they are stored under a
@@ -1157,17 +1186,19 @@ impl Store {
         Ok(true)
     }
 
-    /// `Ok(Err(Exists))` when the username is taken.
+    /// A new account named by its email (ADR 0038), which is stored in lowercase as its key.
+    /// `Ok(Err(Exists))` when an account has that email.
     pub fn create_user(
         &self,
-        username: &str,
+        email: &str,
         role: crabploy_types::Role,
         password_hash: &str,
     ) -> Result<std::result::Result<(), Exists>> {
+        let email = email.trim().to_lowercase();
         let conn = self.conn.lock().expect("store lock");
         match conn.execute(
-            "INSERT INTO users (username, role, password_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![username, role.as_str(), password_hash, now_secs()],
+            "INSERT INTO users (username, role, password_hash, created_at, email) VALUES (?1, ?2, ?3, ?4, ?1)",
+            params![email, role.as_str(), password_hash, now_secs()],
         ) {
             Ok(_) => Ok(Ok(())),
             Err(rusqlite::Error::SqliteFailure(e, _))
@@ -1303,28 +1334,49 @@ impl Store {
             .optional()?)
     }
 
-    /// Set (or clear) an account's email. `Ok(Err(Exists))` when another account has it.
-    /// Changing the email also unlinks a Google identity, so the new address must sign in again.
+    /// Give an account a new email (ADR 0038): the account is renamed to it, in lowercase, with
+    /// its sessions, keys and every record that names it, in one transaction. A Google identity
+    /// linked to another address is unlinked, so the new one links on its next Google sign-in.
+    /// `Ok(Ok(None))` when there is no such account, `Ok(Err(Exists))` when another has the email.
     pub fn set_email(
         &self,
-        username: &str,
-        email: Option<&str>,
-    ) -> Result<std::result::Result<bool, Exists>> {
-        let conn = self.conn.lock().expect("store lock");
-        match conn.execute(
-            "UPDATE users SET email = ?2,
-                    oidc_sub = CASE WHEN lower(coalesce(email, '')) = lower(coalesce(?2, '')) THEN oidc_sub ELSE NULL END
-             WHERE username = ?1",
-            params![username, email],
-        ) {
-            Ok(n) => Ok(Ok(n > 0)),
-            Err(rusqlite::Error::SqliteFailure(e, _))
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                Ok(Err(Exists))
-            }
-            Err(e) => Err(e.into()),
+        key: &str,
+        email: &str,
+    ) -> Result<std::result::Result<Option<String>, Exists>> {
+        let new = email.trim().to_lowercase();
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let found: Option<Option<String>> = tx
+            .query_row("SELECT email FROM users WHERE username = ?1", [key], |r| r.get(0))
+            .optional()?;
+        let Some(old_email) = found else {
+            return Ok(Ok(None));
+        };
+        let taken: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE username <> ?1 AND (username = ?2 OR lower(email) = ?2))",
+            params![key, new],
+            |r| r.get(0),
+        )?;
+        if taken {
+            return Ok(Err(Exists));
         }
+        let keep_google = old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
+        tx.execute(
+            "UPDATE users SET username = ?2, email = ?2,
+                    oidc_sub = CASE WHEN ?3 THEN oidc_sub ELSE NULL END
+             WHERE username = ?1",
+            params![key, new, keep_google],
+        )?;
+        if key != new {
+            for (table, column) in ACCOUNT_REFS {
+                tx.execute(
+                    &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
+                    params![key, new],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(Ok(Some(new)))
     }
 
     /// Link a provider subject id to an account that has none yet. False when the account is
@@ -3049,5 +3101,120 @@ mod tests {
         assert!(s.set_preview_expiry("a--pr-2", 700).unwrap());
         assert_eq!(s.get_app("a--pr-2").unwrap().unwrap().expires_at, Some(900));
         assert_eq!(s.list_previews().unwrap().len(), 1);
+    }
+
+    /// The records that name a person, by table: (owner of token t1, actor of the audit row,
+    /// who made deploy d1, who last set the env, who connected the repository).
+    fn names_in_records(s: &Store) -> (String, String, String, String, String) {
+        let c = s.conn.lock().unwrap();
+        let one = |sql: &str| c.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        (
+            one("SELECT owner FROM tokens WHERE id = 't1'"),
+            one("SELECT actor FROM audit ORDER BY id LIMIT 1"),
+            one("SELECT created_by FROM deploys WHERE id = 'd1'"),
+            one("SELECT updated_by FROM server_envs"),
+            one("SELECT created_by FROM github_connections"),
+        )
+    }
+
+    /// One record of each kind, all made by `who`.
+    fn records_by(c: &Connection, who: &str) {
+        c.execute(
+            "INSERT INTO tokens (id, hash, kind, owner, label, role, created_at) VALUES ('t1', 'h1', 'session', ?1, '', 'admin', 1)",
+            [who],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO audit (at, actor, action, target, result) VALUES (1, ?1, 'deploy', 'shop', 'ok')",
+            [who],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO apps (name, image, domain, port, health, created_at) VALUES ('shop', 'img', 'shop.example.com', 80, '/', 1)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO deploys (id, app, image, spec_json, env_json, status, created_at, created_by) VALUES ('d1', 'shop', 'img', '{}', '{}', 'live', 1, ?1)",
+            [who],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO server_envs (app, key, target, scope, value_enc, updated_by, updated_at) VALUES ('shop', 'K', 'all', 'runtime', 'enc1:x', ?1, 1)",
+            [who],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO github_connections (app, repo, branch, path, installation_id, created_by, created_at) VALUES ('shop', 'o/r', 'main', '.', 1, ?1, 1)",
+            [who],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn upgrading_names_accounts_by_their_email_and_keeps_the_ones_without() {
+        let dir = std::env::temp_dir().join(format!("crabploy-emails-{}", crate::util::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            // a database as the build before ADR 0038 left it
+            let c = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64).unwrap();
+            c.execute_batch(
+                "INSERT INTO users (username, role, password_hash, created_at, email) VALUES
+                    ('ana', 'admin', 'h', 1, 'Ana@Example.com'),
+                    ('carlo', 'owner', 'h', 2, NULL);",
+            )
+            .unwrap();
+            records_by(&c, "ana");
+        }
+        let s = Store::open(&path).unwrap();
+        let ana = s.get_user("ana@example.com").unwrap().expect("ana is named by her email");
+        assert_eq!(ana.email.as_deref(), Some("ana@example.com"));
+        assert!(s.get_user("ana").unwrap().is_none());
+        let all = "ana@example.com".to_string();
+        assert_eq!(names_in_records(&s), (all.clone(), all.clone(), all.clone(), all.clone(), all));
+        // an account without an email keeps its name until it adds one
+        let carlo = s.get_user("carlo").unwrap().unwrap();
+        assert_eq!((carlo.email, carlo.role), (None, crabploy_types::Role::Owner));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_email_renames_the_account_and_everything_that_names_it() {
+        let s = Store::open_memory().unwrap();
+        {
+            let c = s.conn.lock().unwrap();
+            c.execute(
+                "INSERT INTO users (username, role, password_hash, created_at, oidc_sub) VALUES ('carlo', 'owner', 'h', 1, 'google-sub')",
+                [],
+            )
+            .unwrap();
+            records_by(&c, "carlo");
+        }
+        s.create_user("ana@example.com", crabploy_types::Role::Admin, "h").unwrap().unwrap();
+        assert!(s.set_email("carlo", "ana@example.com").unwrap().is_err(), "another account has it");
+        assert!(s.set_email("carlo", "ANA@example.com").unwrap().is_err(), "whatever its case");
+        assert_eq!(s.set_email("nobody", "x@example.com").unwrap().unwrap(), None);
+
+        let new = s.set_email("carlo", "Carlo@Example.com").unwrap().unwrap();
+        assert_eq!(new.as_deref(), Some("carlo@example.com"));
+        assert!(s.get_user("carlo").unwrap().is_none());
+        let u = s.get_user("carlo@example.com").unwrap().unwrap();
+        assert_eq!(u.role, crabploy_types::Role::Owner);
+        assert_eq!(u.oidc_sub, None, "a Google identity linked before is unlinked");
+        let all = "carlo@example.com".to_string();
+        assert_eq!(names_in_records(&s), (all.clone(), all.clone(), all.clone(), all.clone(), all));
+        // and again: an account that has an email moves to the next one the same way
+        s.link_sub("carlo@example.com", "google-sub").unwrap();
+        s.set_email("carlo@example.com", "CARLO@example.com").unwrap().unwrap();
+        assert_eq!(
+            s.get_user("carlo@example.com").unwrap().unwrap().oidc_sub.as_deref(),
+            Some("google-sub"),
+            "the same address in another case keeps its Google link"
+        );
     }
 }

@@ -193,6 +193,28 @@ pub enum Route {
     MethodNotAllowed,
 }
 
+/// An account in a path (`/v1/users/ana%40example.com/role`): percent-decoded, and keyed as the
+/// store keys it (ADR 0038). Something that does not decode is kept as it is: no account has it.
+fn account_segment(seg: &str) -> String {
+    let bytes = seg.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    crabploy_types::account_key(&String::from_utf8(out).unwrap_or_else(|_| seg.to_owned()))
+}
+
 pub fn route(method: &Method, path: &str) -> Route {
     let Some(rest) = path.strip_prefix("/v1/") else {
         return Route::NotFound;
@@ -252,16 +274,16 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["session"], &Method::DELETE) => Route::SessionLogout,
         (["users"], &Method::GET | &Method::POST) => Route::Users,
         (["users", name], &Method::DELETE) => Route::UserOne {
-            name: name.to_string(),
+            name: account_segment(name),
         },
         (["users", name, "password"], &Method::PUT) => Route::UserPassword {
-            name: name.to_string(),
+            name: account_segment(name),
         },
         (["users", name, "role"], &Method::PUT) => Route::UserRole {
-            name: name.to_string(),
+            name: account_segment(name),
         },
         (["users", name, "email"], &Method::PUT) => Route::UserEmail {
-            name: name.to_string(),
+            name: account_segment(name),
         },
         (["owner", "transfer"], &Method::POST) => Route::OwnerTransfer,
         (["keys"], &Method::GET | &Method::POST) => Route::Keys,
@@ -271,7 +293,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["sessions"], &Method::GET) => Route::Sessions,
         (["sessions", id], &Method::DELETE) => Route::SessionOne { id: id.to_string() },
         (["users", name, "sessions"], &Method::DELETE) => Route::UserSessions {
-            name: name.to_string(),
+            name: account_segment(name),
         },
         (["audit"], &Method::GET) => Route::Audit,
         (["backups"], &Method::GET) => Route::BackupsList,

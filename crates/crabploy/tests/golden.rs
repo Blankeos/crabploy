@@ -835,7 +835,7 @@ async fn login_checks_the_key_then_saves_the_profile_and_the_profile_commands_wo
         if path == "/v1/whoami" {
             (
                 200,
-                "{\"ok\":true,\"username\":\"carlo\",\"role\":\"admin\",\"kind\":\"api_key\",\"token_id\":\"t_1\"}".into(),
+                "{\"ok\":true,\"user\":\"carlo@example.com\",\"role\":\"admin\",\"kind\":\"api_key\",\"token_id\":\"t_1\"}".into(),
             )
         } else {
             (200, "{\"apps\":[]}".into())
@@ -925,10 +925,10 @@ async fn login_checks_the_key_then_saves_the_profile_and_the_profile_commands_wo
             (
                 v["current"].as_str(),
                 v["profiles"][0]["name"].as_str(),
-                v["profiles"][0]["username"].as_str(),
+                v["profiles"][0]["user"].as_str(),
                 v["profiles"][0]["role"].as_str()
             ),
-            (Some("prod"), Some("prod"), Some("carlo"), Some("admin")),
+            (Some("prod"), Some("prod"), Some("carlo@example.com"), Some("admin")),
             "{args:?}: {v}"
         );
     }
@@ -941,7 +941,7 @@ async fn login_checks_the_key_then_saves_the_profile_and_the_profile_commands_wo
 /// A mock server that answers `whoami` as `user` and everything else with a good deploy.
 async fn named_server(user: &str, role: &str) -> (SocketAddr, Seen) {
     let who = format!(
-        "{{\"ok\":true,\"username\":\"{user}\",\"role\":\"{role}\",\"kind\":\"api_key\",\"token_id\":\"t_1\"}}"
+        "{{\"ok\":true,\"user\":\"{user}\",\"role\":\"{role}\",\"kind\":\"api_key\",\"token_id\":\"t_1\"}}"
     );
     mock(Arc::new(move |_, path| {
         if path == "/v1/whoami" {
@@ -998,7 +998,7 @@ async fn several_servers_are_remembered_switched_and_chosen_per_command() {
         let get = |n: &str| list.iter().find(|p| p["name"] == n).unwrap().clone();
         assert_eq!(
             (
-                get("second")["username"].as_str(),
+                get("second")["user"].as_str(),
                 get("second")["role"].as_str(),
                 get("second")["current"].as_bool()
             ),
@@ -1006,7 +1006,7 @@ async fn several_servers_are_remembered_switched_and_chosen_per_command() {
         );
         assert_eq!(
             (
-                get(&name_a1)["username"].as_str(),
+                get(&name_a1)["user"].as_str(),
                 get(&name_a1)["current"].as_bool()
             ),
             (Some("alice"), Some(false))
@@ -1018,7 +1018,7 @@ async fn several_servers_are_remembered_switched_and_chosen_per_command() {
             a.extend_from_slice(args);
             let r = cli(&d, envs, &a);
             assert_eq!(r.code, 0, "{args:?} {envs:?}: {}{}", r.stdout, r.stderr);
-            json_of(&r)["username"].as_str().unwrap().to_owned()
+            json_of(&r)["user"].as_str().unwrap().to_owned()
         };
         assert_eq!(who(&[], &[]), "bob");
         assert_eq!(who(&[], &["--profile", &name_a1]), "alice");
@@ -1188,8 +1188,8 @@ async fn a_config_from_an_earlier_version_keeps_its_logins() {
 
 // ---- slice 2: accounts, keys, audit ----------------------------------------------------------
 
-const WHOAMI: &str = "{\"ok\":true,\"username\":\"carlo\",\"role\":\"admin\",\"kind\":\"session\",\"token_id\":\"t_ab12\",\"expires_at\":\"2027-01-16T03:48:19Z\"}";
-const LOGIN_OK: &str = "{\"ok\":true,\"token\":\"cbs_secret_session_token\",\"username\":\"carlo\",\"role\":\"admin\",\"expires_at\":\"2027-01-16T03:48:19Z\",\"first_admin\":false}";
+const WHOAMI: &str = "{\"ok\":true,\"user\":\"carlo@example.com\",\"email\":\"carlo@example.com\",\"role\":\"admin\",\"kind\":\"session\",\"token_id\":\"t_ab12\",\"expires_at\":\"2027-01-16T03:48:19Z\"}";
+const LOGIN_OK: &str = "{\"ok\":true,\"token\":\"cbs_secret_session_token\",\"user\":\"carlo@example.com\",\"role\":\"admin\",\"expires_at\":\"2027-01-16T03:48:19Z\",\"first_admin\":false}";
 
 /// Run the CLI with the given environment and (optionally) lines on stdin.
 fn run_with(dir: &std::path::Path, envs: &[(&str, &str)], stdin: &str, args: &[&str]) -> Run {
@@ -1235,8 +1235,8 @@ async fn password_login_sends_the_credentials_saves_the_token_and_never_prints_i
             &[
                 "login",
                 &url,
-                "--username",
-                "carlo",
+                "--email",
+                "carlo@example.com",
                 "--password-stdin",
                 "--name",
                 "prod",
@@ -1263,7 +1263,7 @@ async fn password_login_sends_the_credentials_saves_the_token_and_never_prints_i
         ("POST", "/v1/login")
     );
     let body: serde_json::Value = serde_json::from_str(&reqs[0].3).unwrap();
-    assert_eq!(body["username"], "carlo");
+    assert_eq!(body["email"], "carlo@example.com");
     assert_eq!(body["password"], "correct horse battery");
     assert!(body.get("code").is_none());
 }
@@ -1285,8 +1285,8 @@ async fn the_first_admin_logs_in_with_the_setup_code_and_the_code_is_sent() {
                 &url,
                 "--code",
                 "ABCDE-23456",
-                "--username",
-                "carlo",
+                "--email",
+                "carlo@example.com",
                 "--password-stdin",
                 "--json",
             ],
@@ -1313,8 +1313,8 @@ async fn the_first_admin_logs_in_with_the_setup_code_and_the_code_is_sent() {
                 &url2,
                 "--code",
                 "ABCDE-23456",
-                "--username",
-                "carlo",
+                "--email",
+                "carlo@example.com",
                 "--password-stdin",
                 "--json",
             ],
@@ -1330,7 +1330,7 @@ async fn the_first_admin_logs_in_with_the_setup_code_and_the_code_is_sent() {
 async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usage_error() {
     let (addr, _) = mock(fixed(
         401,
-        "{\"ok\":false,\"error\":{\"code\":\"unauthorized\",\"message\":\"wrong username or password\"}}",
+        "{\"ok\":false,\"error\":{\"code\":\"unauthorized\",\"message\":\"wrong email or password\"}}",
     ))
     .await;
     let dir = workdir("badpw");
@@ -1340,13 +1340,13 @@ async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usag
             &d,
             &[],
             "wrong password here\n",
-            &["login", &url, "-u", "carlo", "--password-stdin", "--json"],
+            &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
         )
     })
     .await
     .unwrap();
     assert_eq!(r.code, 3);
-    assert!(r.stdout.contains("wrong username or password"));
+    assert!(r.stdout.contains("wrong email or password"));
     assert!(!dir.join("cfg/config.toml").exists());
 
     // rate limited is also exit 3
@@ -1361,7 +1361,7 @@ async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usag
             &d,
             &[],
             "x\n",
-            &["login", &url, "-u", "carlo", "--password-stdin", "--json"],
+            &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
         )
     })
     .await
@@ -1372,7 +1372,7 @@ async fn a_rejected_login_exits_3_saves_nothing_and_a_missing_password_is_a_usag
     let (addr, seen) = mock(fixed(200, LOGIN_OK)).await;
     let (d, url) = (workdir("nopw"), format!("http://{addr}"));
     let r = tokio::task::spawn_blocking(move || {
-        run_with(&d, &[], "", &["login", &url, "-u", "carlo", "--json"])
+        run_with(&d, &[], "", &["login", &url, "-e", "carlo@example.com", "--json"])
     })
     .await
     .unwrap();
@@ -1385,19 +1385,19 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
     let handler: Handler = Arc::new(|m, path| {
         match (m, path) {
         ("GET", "/v1/whoami") => (200, WHOAMI.into()),
-        ("GET", "/v1/users") => (200, "{\"ok\":true,\"users\":[{\"username\":\"carlo\",\"role\":\"admin\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_login\":\"2026-12-18T02:00:00Z\"},{\"username\":\"dev\",\"role\":\"member\",\"created_at\":\"2026-12-18T01:30:00Z\"}]}".into()),
-        ("POST", "/v1/users") => (201, "{\"ok\":true}".into()),
-        ("DELETE", "/v1/users/dev") => (200, "{\"ok\":true,\"sessions_ended\":2,\"keys_revoked\":0,\"keys_left\":1}".into()),
-        ("GET", "/v1/sessions") => (200, "{\"ok\":true,\"sessions\":[{\"id\":\"t_ab12\",\"user\":\"carlo\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_used\":\"2026-12-18T02:00:00Z\",\"expires_at\":\"2027-01-17T02:00:00Z\",\"label\":\"laptop\",\"user_agent\":\"crabploy/0.0.1\",\"ip\":\"203.0.113.9\",\"current\":true,\"revoked\":false},{\"id\":\"t_cd34\",\"user\":\"dev\",\"created_at\":\"2026-12-17T01:00:00Z\",\"expires_at\":\"2027-01-16T01:00:00Z\",\"current\":false,\"revoked\":false}]}".into()),
+        ("GET", "/v1/users") => (200, "{\"ok\":true,\"users\":[{\"user\":\"carlo@example.com\",\"role\":\"admin\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_login\":\"2026-12-18T02:00:00Z\"},{\"user\":\"dev@example.com\",\"role\":\"member\",\"created_at\":\"2026-12-18T01:30:00Z\"}]}".into()),
+        ("POST", "/v1/users") => (201, "{\"ok\":true,\"user\":\"dev@example.com\",\"password\":true}".into()),
+        ("DELETE", "/v1/users/dev@example.com") => (200, "{\"ok\":true,\"sessions_ended\":2,\"keys_revoked\":0,\"keys_left\":1}".into()),
+        ("GET", "/v1/sessions") => (200, "{\"ok\":true,\"sessions\":[{\"id\":\"t_ab12\",\"user\":\"carlo@example.com\",\"created_at\":\"2026-12-18T01:00:00Z\",\"last_used\":\"2026-12-18T02:00:00Z\",\"expires_at\":\"2027-01-17T02:00:00Z\",\"label\":\"laptop\",\"user_agent\":\"crabploy/0.0.1\",\"ip\":\"203.0.113.9\",\"current\":true,\"revoked\":false},{\"id\":\"t_cd34\",\"user\":\"dev@example.com\",\"created_at\":\"2026-12-17T01:00:00Z\",\"expires_at\":\"2027-01-16T01:00:00Z\",\"current\":false,\"revoked\":false}]}".into()),
         ("DELETE", "/v1/sessions/t_cd34") => (200, "{\"ok\":true}".into()),
-        ("DELETE", "/v1/users/dev/sessions") => (200, "{\"ok\":true,\"revoked\":3}".into()),
+        ("DELETE", "/v1/users/dev@example.com/sessions") => (200, "{\"ok\":true,\"revoked\":3}".into()),
         ("POST", "/v1/keys/t_9f8e7d6c5b/roll") => (201, "{\"ok\":true,\"id\":\"t_1a2b3c4d5e\",\"key\":\"cbk_rolled_secret\",\"label\":\"github-ci\",\"role\":\"member\",\"expires_at\":\"2027-03-18T00:00:00Z\",\"rolled_from\":\"t_9f8e7d6c5b\",\"old_revoked\":false,\"old_valid_until\":\"2026-12-18T01:10:00Z\"}".into()),
         ("POST", "/v1/keys/revoke") => (200, "{\"ok\":true,\"revoked\":2,\"ids\":[\"t_1\",\"t_2\"]}".into()),
         ("POST", "/v1/keys") => (201, "{\"ok\":true,\"id\":\"t_9f8e7d6c5b\",\"key\":\"cbk_new_key_secret\",\"label\":\"github-ci\",\"role\":\"member\",\"expires_at\":\"2027-03-18T00:00:00Z\"}".into()),
         ("GET", "/v1/keys") => (200, "{\"ok\":true,\"keys\":[{\"id\":\"t_9f8e7d6c5b\",\"label\":\"github-ci\",\"role\":\"member\",\"kind\":\"api_key\",\"owner\":\"carlo\",\"created_at\":\"2026-12-18T01:00:00Z\",\"revoked\":false}]}".into()),
         ("DELETE", "/v1/keys/t_9f8e7d6c5b") => (200, "{\"ok\":true}".into()),
         ("POST", "/v1/logout") => (200, "{\"ok\":true}".into()),
-        (_, p) if p.starts_with("/v1/audit") => (200, "{\"ok\":true,\"entries\":[{\"id\":2,\"at\":\"2026-12-18T02:00:00Z\",\"actor\":\"dev\",\"action\":\"destroy\",\"target\":\"myapp\",\"result\":\"denied\",\"detail\":\"admin only\"},{\"id\":1,\"at\":\"2026-12-18T01:00:00Z\",\"actor\":\"-\",\"action\":\"login\",\"target\":\"carlo\",\"result\":\"failed\",\"detail\":\"wrong username or password\",\"ip\":\"203.0.113.9\"}]}".into()),
+        (_, p) if p.starts_with("/v1/audit") => (200, "{\"ok\":true,\"entries\":[{\"id\":2,\"at\":\"2026-12-18T02:00:00Z\",\"actor\":\"dev@example.com\",\"action\":\"destroy\",\"target\":\"myapp\",\"result\":\"denied\",\"detail\":\"admin only\"},{\"id\":1,\"at\":\"2026-12-18T01:00:00Z\",\"actor\":\"-\",\"action\":\"login\",\"target\":\"carlo@example.com\",\"result\":\"failed\",\"detail\":\"wrong email or password\",\"ip\":\"203.0.113.9\"}]}".into()),
         _ => (404, "{\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"no such route\"}}".into()),
     }
     });
@@ -1500,14 +1500,14 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
     // user add: the password comes from the environment, a weak one never reaches the server
     let r = run(
         vec![("CRABPLOY_NEW_PASSWORD", "a long enough password".into())],
-        vec!["user", "add", "dev", "--json"],
+        vec!["user", "add", "dev@example.com", "--json"],
         "",
     )
     .await;
     assert_eq!(r.code, 0, "{}", r.stderr);
     let r = run(
         vec![("CRABPLOY_NEW_PASSWORD", "short".into())],
-        vec!["user", "add", "dev2", "--json"],
+        vec!["user", "add", "dev2@example.com", "--json"],
         "",
     )
     .await;
@@ -1520,12 +1520,12 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
         .any(|x| x.3.contains("dev2")));
     // removing needs --yes when there is no terminal
     assert_eq!(
-        run(vec![], vec!["user", "rm", "dev", "--json"], "")
+        run(vec![], vec!["user", "rm", "dev@example.com", "--json"], "")
             .await
             .code,
         2
     );
-    let r = run(vec![], vec!["user", "rm", "dev", "--yes", "--json"], "").await;
+    let r = run(vec![], vec!["user", "rm", "dev@example.com", "--yes", "--json"], "").await;
     assert_eq!(r.code, 0, "{}", r.stderr);
     golden("user_rm.json", &r.stdout);
 
@@ -1538,7 +1538,7 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
     golden("session_revoke.json", &r.stdout);
     let r = run(
         vec![],
-        vec!["session", "revoke", "--user", "dev", "--all", "--json"],
+        vec!["session", "revoke", "--user", "dev@example.com", "--all", "--json"],
         "",
     )
     .await;
@@ -1554,7 +1554,7 @@ async fn whoami_users_keys_and_audit_have_stable_json() {
     assert_eq!(
         run(
             vec![],
-            vec!["session", "revoke", "--user", "dev", "--json"],
+            vec!["session", "revoke", "--user", "dev@example.com", "--json"],
             ""
         )
         .await

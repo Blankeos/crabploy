@@ -57,28 +57,28 @@ async fn rig() -> Rig {
     let addr = start_api(state.clone()).await;
     let owner = login(
         addr,
-        serde_json::json!({"code": CODE, "username": "carlo", "password": PASSWORD}),
+        serde_json::json!({"code": CODE, "email": "carlo@example.com", "password": PASSWORD}),
     )
     .await;
-    for (name, role) in [("ada", "admin"), ("dev", "developer")] {
+    for (name, role) in [("ada@example.com", "admin"), ("dev@example.com", "developer")] {
         let r = send(
             addr,
             Method::POST,
             "/v1/users",
             &owner,
-            Some(serde_json::json!({"username": name, "password": PASSWORD, "role": role})),
+            Some(serde_json::json!({"email": name, "password": PASSWORD, "role": role})),
         )
         .await;
         assert_eq!(r.status, 201, "{}", r.body);
     }
     let admin = login(
         addr,
-        serde_json::json!({"username": "ada", "password": PASSWORD}),
+        serde_json::json!({"email": "ada@example.com", "password": PASSWORD}),
     )
     .await;
     let dev = login(
         addr,
-        serde_json::json!({"username": "dev", "password": PASSWORD}),
+        serde_json::json!({"email": "dev@example.com", "password": PASSWORD}),
     )
     .await;
     Rig {
@@ -138,7 +138,7 @@ async fn only_the_owner_may_upgrade_or_set_the_token_and_a_refusal_is_audited() 
         audit
             .entries
             .iter()
-            .any(|e| e.action == "upgrade-request" && e.result == "denied" && e.actor == "dev"),
+            .any(|e| e.action == "upgrade-request" && e.result == "denied" && e.actor == "dev@example.com"),
         "a refused upgrade request is in the audit log"
     );
 }

@@ -22,7 +22,7 @@ In a terminal this is a short wizard. Press Enter to accept the answer in [brack
 
 1. **Check this machine.** Linux, Docker (it offers to install it), ports 80 and 443.
 2. **Where will your server live?** A free generated address (no domain, no DNS) or your own domain. With your own domain, [point it at the server first](#point-your-domain-first).
-3. **Create your admin account.** A username (it suggests yours) and a password, typed twice and never shown. Press Enter at the password to get a strong generated one, shown once. This account is the Owner.
+3. **Create your admin account.** Your email (you sign in with it) and a password, typed twice and never shown. Press Enter at the password to get a strong generated one, shown once. This account is the Owner.
 4. **Backups.** A pointer to set up encrypted off-server backups after you log in.
 5. **Install.** A summary, then it installs, starts the service and waits for the certificate.
 6. **The last screen** shows the two laptop steps: install the CLI, then log in from a new terminal.
@@ -50,7 +50,7 @@ curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example
 | `--host HOST` | The API hostname. Given, the installer asks nothing. `auto` makes a [generated name](/domains) from the server IP. |
 | `--public-ip IP` | The server's public IPv4, if detection fails. |
 | `--email EMAIL` | Contact address for Let's Encrypt. |
-| `--admin NAME` | Create the admin account (the Owner) on the server. Its password comes from `--admin-password-file PATH`, `--admin-password-stdin` (when the script is run from a file) or `CRABPLOY_ADMIN_PASSWORD`; without one a strong password is generated and shown once. Without `--admin`, an automated install prints a one-time setup code instead, and the first `crabploy login --code` creates the account. |
+| `--admin EMAIL` | Create the admin account (the Owner) on the server; you sign in with this email. Its password comes from `--admin-password-file PATH`, `--admin-password-stdin` (when the script is run from a file) or `CRABPLOY_ADMIN_PASSWORD`; without one a strong password is generated and shown once. Without `--admin`, an automated install prints a one-time setup code instead, and the first `crabploy login --code` creates the account. |
 | `--yes`, `--non-interactive` | Never ask. This is also the case when there is no terminal. |
 | `--verbose` | Show the output of the steps (the Docker install, for example). |
 | `--version vX.Y.Z` | Pin a release instead of the latest. |
@@ -83,7 +83,7 @@ Then, **in a new terminal**:
 crabploy login https://deploy.example.com
 ```
 
-It asks for the username and password you chose on the server. If the Owner turned on [Sign in with Google](/roles#-sign-in-with-google) (`sudo crabployd auth google set` on the server), it opens Google instead and prints a link you can open on any device. Why a new terminal: the installer puts `crabploy` in `~/.cargo/bin` and adds that folder to your `PATH` for new terminals, so the one you pasted into does not know the command yet (or run the `source` line the installer prints). If `~/.cargo/bin` is already on your `PATH` (Rust users), it works right away.
+It asks for the email and password you gave on the server. If the Owner turned on [Sign in with Google](/roles#-sign-in-with-google) (`sudo crabployd auth google set` on the server), it opens Google instead and prints a link you can open on any device. Why a new terminal: the installer puts `crabploy` in `~/.cargo/bin` and adds that folder to your `PATH` for new terminals, so the one you pasted into does not know the command yet (or run the `source` line the installer prints). If `~/.cargo/bin` is already on your `PATH` (Rust users), it works right away.
 
 Logging in is also how a server is added: log in to as many as you like, list them with `crabploy profiles`, and switch with `crabploy use <name>`. There is no uninstall command: delete the `crabploy` binary and, to forget saved servers, the config folder `~/.config/crabploy`.
 

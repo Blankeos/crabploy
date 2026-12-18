@@ -68,6 +68,7 @@ What we didn't pick, and why.
 | 0035 | The web dashboard: phone-first scope, React on accessible primitives, cost | ✅ |
 | 0036 | Safe upgrades: one mechanism in the daemon, for the server CLI, the API and the dashboard | ✅ |
 | 0037 | Push to deploy from GitHub, through the server's own GitHub App | ✅ |
+| 0038 | Sign in with an email and a password; no usernames | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

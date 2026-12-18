@@ -164,8 +164,8 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
             &url,
             "--code",
             &setup_code,
-            "--username",
-            "carlo",
+            "--email",
+            "carlo@example.com",
             "--password-stdin",
             "--json",
         ],
@@ -179,8 +179,8 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     );
     let r = laptop.run(&[], "", &["whoami", "--json"]);
     assert_eq!(
-        (r.code, field(&r.stdout, "username").as_str()),
-        (0, "carlo"),
+        (r.code, field(&r.stdout, "email").as_str()),
+        (0, "carlo@example.com"),
         "{}",
         r.stdout
     );
@@ -194,7 +194,7 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
             &url,
             "--code",
             &setup_code,
-            "--username",
+            "--email",
             "mallory",
             "--password-stdin",
             "--json",
@@ -213,13 +213,13 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     let r = laptop.run(
         &[("CRABPLOY_NEW_PASSWORD", "teammate password 1")],
         "",
-        &["user", "add", "dev", "--role", "member", "--json"],
+        &["user", "add", "dev@example.com", "--role", "member", "--json"],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     let r = phone.run(
         &[("CRABPLOY_PASSWORD", "teammate password 1")],
         "",
-        &["login", &url, "--username", "dev", "--json"],
+        &["login", &url, "--email", "dev@example.com", "--json"],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     assert_eq!(phone.run(&[], "", &["status", "--json"]).code, 0);
@@ -303,8 +303,8 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     let reset = Command::new(env!("CARGO_BIN_EXE_crabployd"))
         .args([
             "reset-admin",
-            "--username",
-            "carlo",
+            "--email",
+            "carlo@example.com",
             "--config",
             config.to_str().unwrap(),
         ])
@@ -328,13 +328,13 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     let r = laptop.run(
         &[],
         &format!("{pw}\n"),
-        &["login", &url, "-u", "carlo", "--password-stdin", "--json"],
+        &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
     );
     assert_eq!(r.code, 3, "{}", r.stdout);
     let r = laptop.run(
         &[],
         &format!("{new_pw}\n"),
-        &["login", &url, "-u", "carlo", "--password-stdin", "--json"],
+        &["login", &url, "-e", "carlo@example.com", "--password-stdin", "--json"],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
     // and logout ends the session on the server

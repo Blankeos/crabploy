@@ -12,13 +12,14 @@ const ROLE: Record<Role, string> = { owner: "Owner", admin: "Admin", developer: 
 
 type Open =
   | { kind: "invite" }
+  | { kind: "my-email" }
   | { kind: "manage"; user: UserInfo }
   | { kind: "new-key" }
   | { kind: "roll"; key: KeyInfo }
   | { kind: "delete-key"; key: KeyInfo }
   | { kind: "end-session"; session: SessionInfo };
 
-export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void; onMe: (m: Me) => void }) {
   const admin = me.role !== "developer";
   const [users, setUsers] = useState<UserInfo[] | null>(null);
   const [keys, setKeys] = useState<KeyInfo[] | null>(null);
@@ -39,7 +40,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   useEffect(load, [load]);
 
   const mayManage = (u: UserInfo) =>
-    u.username !== me.username && u.role !== "owner" && (me.role === "owner" || (me.role === "admin" && u.role === "developer"));
+    u.user !== me.user && u.role !== "owner" && (me.role === "owner" || (me.role === "admin" && u.role === "developer"));
   const counts = [
     users && `${users.length} people`,
     keys && `${keys.length} keys`,
@@ -56,6 +57,11 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         trail={admin && <IconButton icon="user-plus" label="Invite someone" onClick={() => setOpen({ kind: "invite" })} />}
       />
       {error && <Banner title="Something went wrong">{error}</Banner>}
+      {!me.email && (
+        <Banner tone="warn" title="Add your email" action="Add email" onAction={() => setOpen({ kind: "my-email" })}>
+          You sign in with it from then on, instead of {me.user}.
+        </Banner>
+      )}
       {!admin && (
         <Banner tone="ok" title="Your sessions only">
           Inviting people and API keys are for Admins and the Owner.
@@ -72,20 +78,25 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           ) : (
             <ul className="list" aria-label="People">
               {users.map((u) => {
-                const you = u.username === me.username;
+                const you = u.user === me.user;
                 const seen = u.last_login ? `signed in ${ago(u.last_login)}` : `added ${ago(u.created_at)}, not signed in yet`;
                 const body = (
                   <>
                     <span className="row-main">
-                      <span className="row-name">{you ? `${u.username} (you)` : u.username}</span>
-                      <span className="row-meta">{[u.email, u.google ? "Google" : null, seen].filter(Boolean).join(" · ")}</span>
+                      <span className="row-name">{you ? `${u.user} (you)` : u.user}</span>
+                      <span className="row-meta">{[u.email ? null : "no email yet", u.google ? "Google" : null, seen].filter(Boolean).join(" · ")}</span>
                     </span>
                     <span className="row-trail note">{ROLE[u.role]}</span>
                   </>
                 );
                 return (
-                  <li key={u.username}>
-                    {mayManage(u) ? (
+                  <li key={u.user}>
+                    {you ? (
+                      <button type="button" className="row row-button" onClick={() => setOpen({ kind: "my-email" })}>
+                        <span className="sr-only">Change your email: </span>
+                        {body}
+                      </button>
+                    ) : mayManage(u) ? (
                       <button type="button" className="row row-button" onClick={() => setOpen({ kind: "manage", user: u })}>
                         {/* the name is the row's own text, so it says what a sighted person sees */}
                         <span className="sr-only">Manage </span>
@@ -160,7 +171,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                   <span className="row-main">
                     <span className="row-name">{device(s)}</span>
                     <span className="row-meta">
-                      {[s.current ? "this device" : null, admin && s.user !== me.username ? s.user : null, s.last_used ? `last seen ${ago(s.last_used)}` : `signed in ${ago(s.created_at)}`, s.ip]
+                      {[s.current ? "this device" : null, admin && s.user !== me.user ? s.user : null, s.last_used ? `last seen ${ago(s.last_used)}` : `signed in ${ago(s.created_at)}`, s.ip]
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
@@ -169,7 +180,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                     {s.current ? (
                       <span className="note">This one</span>
                     ) : (
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Sign out ${device(s)}${s.user !== me.username ? ` of ${s.user}` : ""}`} onClick={() => setOpen({ kind: "end-session", session: s })}>
+                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Sign out ${device(s)}${s.user !== me.user ? ` of ${s.user}` : ""}`} onClick={() => setOpen({ kind: "end-session", session: s })}>
                         Sign out
                       </Button>
                     )}
@@ -184,7 +195,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         </Button>
       </section>
 
-      <PeopleSheet me={me} google={google} open={open} close={() => setOpen(null)} changed={load} />
+      <PeopleSheet me={me} google={google} open={open} close={() => setOpen(null)} changed={load} onMe={onMe} />
     </div>
   );
 }
@@ -206,7 +217,7 @@ function newPassword(): string {
   return `${pick(4).join("-")}-${String(digits).padStart(2, "0")}`;
 }
 
-function PeopleSheet({ me, google, open, close, changed }: { me: Me; google: boolean; open: Open | null; close: () => void; changed: () => void }) {
+function PeopleSheet({ me, google, open, close, changed, onMe }: { me: Me; google: boolean; open: Open | null; close: () => void; changed: () => void; onMe: (m: Me) => void }) {
   const [kept, setKept] = useState<Open | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -228,8 +239,8 @@ function PeopleSheet({ me, google, open, close, changed }: { me: Me; google: boo
     setRole(open.kind === "manage" ? open.user.role : open.kind === "roll" || open.kind === "delete-key" ? open.key.role : "developer");
   }
   const o = open ?? kept;
-  const isEmail = name.includes("@");
-  const googleOnly = isEmail && google;
+  const isEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(name);
+  const googleOnly = google;
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -258,13 +269,13 @@ function PeopleSheet({ me, google, open, close, changed }: { me: Me; google: boo
   if (o?.kind === "invite") {
     title = "Invite someone";
     desc = google
-      ? "With an email, they sign in with Google using that address. With a username, give them the password below."
-      : "Give them their username and the password below. They can change it after signing in.";
+      ? "They sign in with Google using this email. Nothing to pass on."
+      : "They sign in with this email and the password below. They can change it after signing in.";
     body = (
       <div className="form">
         <div className="field">
-          <label htmlFor="inv-name">Username or email</label>
-          <input id="inv-name" ref={first} autoCapitalize="none" autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value.trim())} />
+          <label htmlFor="inv-name">Email</label>
+          <input id="inv-name" ref={first} type="email" inputMode="email" autoCapitalize="none" autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value.trim())} />
         </div>
         <div className="field">
           <label htmlFor="inv-role">Role</label>
@@ -284,23 +295,23 @@ function PeopleSheet({ me, google, open, close, changed }: { me: Me; google: boo
     );
     primary = {
       label: "Invite",
-      disabled: !name,
+      disabled: !isEmail,
       run: () =>
         act(async () => {
-          const r = await api.addUser({ username: name, role, password: googleOnly ? "" : password });
+          const r = await api.addUser({ email: name, role, password: googleOnly ? "" : password });
           setSecret({
-            title: `${r.username} can sign in`,
-            lines: googleOnly ? [["Google account", r.email ?? name]] : [["Username", r.username], ["Password", password]],
+            title: `${r.user} can sign in`,
+            lines: googleOnly ? [["Google account", r.user]] : [["Email", r.user], ["Password", password]],
             note: googleOnly ? "They choose Continue with Google on the sign-in screen." : "Pass these on privately. The password is not shown again.",
           });
         }),
     };
   } else if (o?.kind === "manage") {
     const u = o.user;
-    title = `Manage ${u.username}`;
+    title = `Manage ${u.user}`;
     desc = removing
-      ? `Removes ${u.username}'s account and signs them out everywhere. API keys they made keep working until you delete them.`
-      : `${ROLE[u.role]}${u.email ? ` · ${u.email}` : ""}${u.last_login ? ` · signed in ${ago(u.last_login)}` : ""}`;
+      ? `Removes ${u.user}'s account and signs them out everywhere. API keys they made keep working until you delete them.`
+      : `${ROLE[u.role]}${u.last_login ? ` · signed in ${ago(u.last_login)}` : ""}`;
     body = removing ? null : me.role === "owner" ? (
       <div className="form">
         <div className="field">
@@ -314,10 +325,32 @@ function PeopleSheet({ me, google, open, close, changed }: { me: Me; google: boo
       </div>
     ) : null;
     primary = removing
-      ? { label: `Remove ${u.username}`, danger: true, run: () => act(async () => void (await api.removeUser(u.username), close())) }
+      ? { label: `Remove ${u.user}`, danger: true, run: () => act(async () => void (await api.removeUser(u.user), close())) }
       : me.role === "owner"
-        ? { label: "Save role", disabled: role === u.role, run: () => act(async () => void (await api.setRole(u.username, role), close())) }
+        ? { label: "Save role", disabled: role === u.role, run: () => act(async () => void (await api.setRole(u.user, role), close())) }
         : null;
+  } else if (o?.kind === "my-email") {
+    title = me.email ? "Change your email" : "Add your email";
+    desc = me.email ? "You sign in with the new one from then on. You stay signed in here." : `You sign in with it from then on, instead of ${me.user}. You stay signed in here.`;
+    body = (
+      <div className="form">
+        <div className="field">
+          <label htmlFor="my-email">Email</label>
+          <input id="my-email" ref={first} type="email" inputMode="email" autoCapitalize="none" autoComplete="email" spellCheck={false} placeholder={me.email} value={name} onChange={(e) => setName(e.target.value.trim())} />
+          {google && <span className="hint">Google sign-in uses this address too.</span>}
+        </div>
+      </div>
+    );
+    primary = {
+      label: "Save email",
+      disabled: !isEmail || name.toLowerCase() === me.email,
+      run: () =>
+        act(async () => {
+          const r = await api.setEmail(me.user, name);
+          onMe({ ...me, user: r.user, email: r.user });
+          close();
+        }),
+    };
   } else if (o?.kind === "new-key") {
     title = "New API key";
     desc = "For CI and agents. The key is shown once.";
@@ -350,7 +383,7 @@ function PeopleSheet({ me, google, open, close, changed }: { me: Me; google: boo
   } else if (o?.kind === "end-session") {
     const s = o.session;
     title = "Sign this session out?";
-    desc = `${device(s)}${s.user !== me.username ? ` (${s.user})` : ""} needs to sign in again.`;
+    desc = `${device(s)}${s.user !== me.user ? ` (${s.user})` : ""} needs to sign in again.`;
     primary = { label: "Sign out", danger: true, run: () => act(async () => void (await api.endSession(s.id), close())) };
   }
 

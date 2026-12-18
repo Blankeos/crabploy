@@ -70,7 +70,7 @@ async fn login_as(addr: SocketAddr, user: &str, ua: &str, label: &str) -> LoginR
         "/v1/login",
         None,
         Some(&j(
-            serde_json::json!({"username": user, "password": PASSWORD, "label": label}),
+            serde_json::json!({"email": user, "password": PASSWORD, "label": label}),
         )),
         ua,
     )
@@ -86,7 +86,7 @@ async fn first_admin(addr: SocketAddr, name: &str) -> LoginResponse {
         "/v1/login",
         None,
         Some(&j(
-            serde_json::json!({"code": CODE, "username": name, "password": PASSWORD}),
+            serde_json::json!({"code": CODE, "email": name, "password": PASSWORD}),
         )),
         "crabploy/test",
     )
@@ -102,7 +102,7 @@ async fn add_user(addr: SocketAddr, admin: &str, name: &str, role: &str) {
         "/v1/users",
         Some(admin),
         Some(&j(
-            serde_json::json!({"username": name, "password": PASSWORD, "role": role}),
+            serde_json::json!({"email": name, "password": PASSWORD, "role": role}),
         )),
     )
     .await;
@@ -150,19 +150,19 @@ async fn new_key(addr: SocketAddr, admin: &str, label: &str, days: Option<u32>) 
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_show_where_they_came_from_and_who_may_see_and_end_them() {
     let (addr, _) = server().await;
-    let boss = first_admin(addr, "boss").await;
-    add_user(addr, &boss.token, "dev", "member").await;
-    add_user(addr, &boss.token, "ops", "member").await;
-    let laptop = login_as(addr, "dev", "crabploy/0.0.1 (laptop)", "dev-laptop").await;
-    let phone = login_as(addr, "dev", "crabploy/0.0.1 (phone)", "dev-phone").await;
-    let ops = login_as(addr, "ops", "crabploy/0.0.1", "ops-box").await;
+    let boss = first_admin(addr, "boss@example.com").await;
+    add_user(addr, &boss.token, "dev@example.com", "member").await;
+    add_user(addr, &boss.token, "ops@example.com", "member").await;
+    let laptop = login_as(addr, "dev@example.com", "crabploy/0.0.1 (laptop)", "dev-laptop").await;
+    let phone = login_as(addr, "dev@example.com", "crabploy/0.0.1 (phone)", "dev-phone").await;
+    let ops = login_as(addr, "ops@example.com", "crabploy/0.0.1", "ops-box").await;
 
     // an admin sees everyone's; the one used for the request is marked current
     let all = sessions(addr, &boss.token, "").await;
     assert_eq!(all.len(), 4, "{all:?}");
     assert_eq!(all.iter().filter(|s| s.current).count(), 1);
-    assert!(all.iter().find(|s| s.current).unwrap().user == "boss");
-    let dev_only = sessions(addr, &boss.token, "?user=dev").await;
+    assert!(all.iter().find(|s| s.current).unwrap().user == "boss@example.com");
+    let dev_only = sessions(addr, &boss.token, "?user=dev@example.com").await;
     assert_eq!(dev_only.len(), 2);
     // what is shown about a session: client label, user agent, source address, times
     let s = dev_only
@@ -183,12 +183,12 @@ async fn sessions_show_where_they_came_from_and_who_may_see_and_end_them() {
     // a member sees only their own, whatever they ask for
     let mine = sessions(addr, &laptop.token, "").await;
     assert_eq!(mine.len(), 2);
-    assert!(mine.iter().all(|s| s.user == "dev"));
+    assert!(mine.iter().all(|s| s.user == "dev@example.com"));
     assert_eq!(
         call(
             addr,
             Method::GET,
-            "/v1/sessions?user=ops",
+            "/v1/sessions?user=ops@example.com",
             Some(&laptop.token),
             None
         )
@@ -196,10 +196,10 @@ async fn sessions_show_where_they_came_from_and_who_may_see_and_end_them() {
         .status,
         403
     );
-    assert_eq!(sessions(addr, &laptop.token, "?user=dev").await.len(), 2);
+    assert_eq!(sessions(addr, &laptop.token, "?user=dev@example.com").await.len(), 2);
 
     // a member cannot end someone else's session, an admin can; the next request fails
-    let ops_id = all.iter().find(|s| s.user == "ops").unwrap().id.clone();
+    let ops_id = all.iter().find(|s| s.user == "ops@example.com").unwrap().id.clone();
     let r = call(
         addr,
         Method::DELETE,
@@ -284,21 +284,21 @@ async fn sessions_show_where_they_came_from_and_who_may_see_and_end_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
     let (addr, _) = server().await;
-    let boss = first_admin(addr, "boss").await;
-    add_user(addr, &boss.token, "dev", "member").await;
-    add_user(addr, &boss.token, "other", "member").await;
+    let boss = first_admin(addr, "boss@example.com").await;
+    add_user(addr, &boss.token, "dev@example.com", "member").await;
+    add_user(addr, &boss.token, "other@example.com", "member").await;
     let (a, b, c) = (
-        login_as(addr, "dev", "ua", "a").await,
-        login_as(addr, "dev", "ua", "b").await,
-        login_as(addr, "dev", "ua", "c").await,
+        login_as(addr, "dev@example.com", "ua", "a").await,
+        login_as(addr, "dev@example.com", "ua", "b").await,
+        login_as(addr, "dev@example.com", "ua", "c").await,
     );
-    let other = login_as(addr, "other", "ua", "o").await;
+    let other = login_as(addr, "other@example.com", "ua", "o").await;
 
     // a member may sign themselves out everywhere, keeping the session they use
     let r = call(
         addr,
         Method::DELETE,
-        "/v1/users/dev/sessions?keep_current=1",
+        "/v1/users/dev@example.com/sessions?keep_current=1",
         Some(&a.token),
         None,
     )
@@ -322,7 +322,7 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
     let r = call(
         addr,
         Method::DELETE,
-        "/v1/users/other/sessions",
+        "/v1/users/other@example.com/sessions",
         Some(&a.token),
         None,
     )
@@ -333,7 +333,7 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
     let r = call(
         addr,
         Method::DELETE,
-        "/v1/users/dev/sessions",
+        "/v1/users/dev@example.com/sessions",
         Some(&boss.token),
         None,
     )
@@ -349,13 +349,13 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
 
     // a password reset ends the account's sessions, and the next request fails
     let (d, e) = (
-        login_as(addr, "dev", "ua", "d").await,
-        login_as(addr, "dev", "ua", "e").await,
+        login_as(addr, "dev@example.com", "ua", "d").await,
+        login_as(addr, "dev@example.com", "ua", "e").await,
     );
     let r = call(
         addr,
         Method::PUT,
-        "/v1/users/dev/password",
+        "/v1/users/dev@example.com/password",
         Some(&boss.token),
         Some(&j(
             serde_json::json!({"password": "a different long password"}),
@@ -376,7 +376,7 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
             "/v1/login",
             None,
             Some(&j(
-                serde_json::json!({"username": "dev", "password": "a different long password"}),
+                serde_json::json!({"email": "dev@example.com", "password": "a different long password"}),
             )),
         )
         .await;
@@ -386,7 +386,7 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
     let r = call(
         addr,
         Method::DELETE,
-        "/v1/users/dev",
+        "/v1/users/dev@example.com",
         Some(&boss.token),
         None,
     )
@@ -401,13 +401,13 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
     );
 
     // keys the user made: kept by default, revoked with revoke_keys
-    add_user(addr, &boss.token, "temp", "admin").await;
-    let temp = login_as(addr, "temp", "ua", "t").await;
+    add_user(addr, &boss.token, "temp@example.com", "admin").await;
+    let temp = login_as(addr, "temp@example.com", "ua", "t").await;
     let k = new_key(addr, &temp.token, "temps-ci", None).await;
     let r = call(
         addr,
         Method::DELETE,
-        "/v1/users/temp",
+        "/v1/users/temp@example.com",
         Some(&boss.token),
         None,
     )
@@ -419,13 +419,13 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
         200,
         "the key belongs to CI and keeps working"
     );
-    add_user(addr, &boss.token, "temp2", "admin").await;
-    let temp2 = login_as(addr, "temp2", "ua", "t2").await;
+    add_user(addr, &boss.token, "temp2@example.com", "admin").await;
+    let temp2 = login_as(addr, "temp2@example.com", "ua", "t2").await;
     let k2 = new_key(addr, &temp2.token, "temp2-ci", None).await;
     let r = call(
         addr,
         Method::DELETE,
-        "/v1/users/temp2?revoke_keys=1",
+        "/v1/users/temp2@example.com?revoke_keys=1",
         Some(&boss.token),
         None,
     )
@@ -438,21 +438,21 @@ async fn signing_a_user_out_everywhere_and_what_else_ends_sessions() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_expires_after_its_idle_time_and_sliding_use_keeps_it_alive() {
     let (addr, state) = server().await;
-    let boss = first_admin(addr, "boss").await;
+    let boss = first_admin(addr, "boss@example.com").await;
     // used every 20 days, it is still good after 60
     for _ in 0..3 {
         state.advance_clock(20 * 86_400);
         assert_eq!(whoami(addr, &boss.token).await, 200);
     }
     // left alone for longer than the idle time, it expires
-    let idle = login_as(addr, "boss", "ua", "idle").await;
+    let idle = login_as(addr, "boss@example.com", "ua", "idle").await;
     state.advance_clock(SESSION_SECS + 5);
     let r = call(addr, Method::GET, "/v1/whoami", Some(&idle.token), None).await;
     assert_eq!(r.status, 401);
     assert!(r.body.contains("expired"), "{}", r.body);
     // the expired session no longer shows in the list by default (log in again: the admin's own
     // session was idle for just as long)
-    let boss = login_as(addr, "boss", "ua", "again").await;
+    let boss = login_as(addr, "boss@example.com", "ua", "again").await;
     let live = sessions(addr, &boss.token, "").await;
     assert!(live.iter().all(|s| s.label.as_deref() != Some("idle")));
 }
@@ -460,7 +460,7 @@ async fn a_session_expires_after_its_idle_time_and_sliding_use_keeps_it_alive() 
 #[tokio::test(flavor = "multi_thread")]
 async fn rolling_a_key_revokes_the_old_secret_at_once_and_keeps_label_role_and_expiry_policy() {
     let (addr, state) = server().await;
-    let boss = first_admin(addr, "boss").await;
+    let boss = first_admin(addr, "boss@example.com").await;
     let old = new_key(addr, &boss.token, "github-ci", Some(90)).await;
     assert_eq!(whoami(addr, &old.key).await, 200);
 
@@ -498,7 +498,7 @@ async fn rolling_a_key_revokes_the_old_secret_at_once_and_keeps_label_role_and_e
     );
 
     // the lineage is visible in the list (the admin's own session idled out during the jump)
-    let boss = login_as(addr, "boss", "ua", "again").await;
+    let boss = login_as(addr, "boss@example.com", "ua", "again").await;
     let r = call(addr, Method::GET, "/v1/keys?all=1", Some(&boss.token), None).await;
     let keys = serde_json::from_str::<KeysResponse>(&r.body).unwrap().keys;
     let new_row = keys.iter().find(|k| k.id == rolled.id).unwrap();
@@ -537,7 +537,7 @@ async fn rolling_a_key_revokes_the_old_secret_at_once_and_keeps_label_role_and_e
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grace_period_keeps_both_secrets_working_until_it_ends() {
     let (addr, state) = server().await;
-    let boss = first_admin(addr, "boss").await;
+    let boss = first_admin(addr, "boss@example.com").await;
     let old = new_key(addr, &boss.token, "ci", None).await;
     let r = call(
         addr,
@@ -597,9 +597,9 @@ async fn a_grace_period_keeps_both_secrets_working_until_it_ends() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rolls_and_bulk_revokes_are_admin_only_and_refuse_bad_input() {
     let (addr, _) = server().await;
-    let boss = first_admin(addr, "boss").await;
-    add_user(addr, &boss.token, "dev", "member").await;
-    let dev = login_as(addr, "dev", "ua", "d").await;
+    let boss = first_admin(addr, "boss@example.com").await;
+    add_user(addr, &boss.token, "dev@example.com", "member").await;
+    let dev = login_as(addr, "dev@example.com", "ua", "d").await;
     let k = new_key(addr, &boss.token, "ci", None).await;
 
     // a member can do none of it
@@ -716,7 +716,7 @@ async fn rolls_and_bulk_revokes_are_admin_only_and_refuse_bad_input() {
         Method::POST,
         "/v1/keys/revoke",
         Some(&boss.token),
-        Some(r#"{"user":"boss"}"#),
+        Some(r#"{"user":"boss@example.com"}"#),
     )
     .await;
     assert_eq!(
@@ -732,7 +732,7 @@ async fn rolls_and_bulk_revokes_are_admin_only_and_refuse_bad_input() {
         Method::POST,
         "/v1/keys/revoke",
         Some(&boss.token),
-        Some(r#"{"user":"boss"}"#),
+        Some(r#"{"user":"boss@example.com"}"#),
     )
     .await;
     assert_eq!(
@@ -746,9 +746,9 @@ async fn rolls_and_bulk_revokes_are_admin_only_and_refuse_bad_input() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_audit_log_records_rolls_and_revokes_but_never_a_secret() {
     let (addr, _) = server().await;
-    let boss = first_admin(addr, "boss").await;
-    add_user(addr, &boss.token, "dev", "member").await;
-    let dev = login_as(addr, "dev", "ua", "d").await;
+    let boss = first_admin(addr, "boss@example.com").await;
+    add_user(addr, &boss.token, "dev@example.com", "member").await;
+    let dev = login_as(addr, "dev@example.com", "ua", "d").await;
     let k = new_key(addr, &boss.token, "ci", None).await;
     let rolled: RollKeyResponse = serde_json::from_str(
         &call(
@@ -762,7 +762,7 @@ async fn the_audit_log_records_rolls_and_revokes_but_never_a_secret() {
         .body,
     )
     .unwrap();
-    let sid = sessions(addr, &boss.token, "?user=dev").await[0].id.clone();
+    let sid = sessions(addr, &boss.token, "?user=dev@example.com").await[0].id.clone();
     call(
         addr,
         Method::DELETE,

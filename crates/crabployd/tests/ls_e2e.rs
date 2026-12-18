@@ -300,7 +300,7 @@ async fn ls_lists_apps_previews_failures_and_every_server() {
             .cloned()
             .chain([("CRABPLOY_NEW_PASSWORD", "developer password 1".to_owned())])
             .collect::<Vec<_>>(),
-        &["user", "add", "dev", "--json"],
+        &["user", "add", "dev@example.com", "--json"],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.out, r.err);
     let dev_cfg = dir.join("dev-cfg");
@@ -309,7 +309,7 @@ async fn ls_lists_apps_previews_failures_and_every_server() {
         &dev_cfg,
         &home,
         &[("CRABPLOY_PASSWORD", "developer password 1".to_owned())],
-        &["login", &url_a, "--username", "dev", "--json"],
+        &["login", &url_a, "--email", "dev@example.com", "--json"],
     );
     assert_eq!(r.code, 0, "{}\n{}", r.out, r.err);
     let r = cli(&client, &dev_cfg, &home, &[], &["ls", "--json"]);

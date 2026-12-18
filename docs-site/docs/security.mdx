@@ -24,6 +24,6 @@ Found a security issue? **Please don't open a public issue or post it anywhere p
 - 👥 **Give out the smallest role.** Developers for people who ship, Admins for people who run projects, one Owner. CI gets a Developer key with an expiry, rolled now and then (`crabploy key roll`).
 - 🔐 **Turn on Google sign-in** (`sudo crabployd auth google set`) if your team uses Google: no shared passwords, and removing someone ends their access.
 - 🧾 **Read the audit log** (`crabploy audit`) after anything odd. Every sign-in, deploy, env read and refused attempt is there, with the address it came from.
-- 🛟 **If you think the server was broken into**, on the server run `sudo crabployd reset-admin --username <you> --revoke-keys`, then roll your env secrets.
+- 🛟 **If you think the server was broken into**, on the server run `sudo crabployd reset-admin --email <your email> --revoke-keys`, then roll your env secrets.
 - 💾 **Keep backups in a bucket only the server can write to**, ideally with object lock or versioning, and keep the age identity off the server.
 - 📦 **Install from releases.** The installers download over HTTPS only and check each file's SHA-256 before installing.
