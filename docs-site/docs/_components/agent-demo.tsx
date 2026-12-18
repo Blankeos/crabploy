@@ -1,6 +1,6 @@
 import { For, onMount } from "solid-js"
 import { typingGaps } from "./hero-slides"
-import { demoCue } from "./sound"
+import { demoCue, demoLine, demoMotif } from "./sound"
 
 /**
  * "Built for agents": a terminal where a little agent (the pixel crab wearing a headset) runs Crabploy. It types real
@@ -12,8 +12,8 @@ import { demoCue } from "./sound"
  * - With motion, the window is a fixed height (nothing on the page moves), the animation is aria-hidden and a hidden
  *   copy of the same transcript is there for screen readers.
  * - It starts when about half of it is on screen, and stops (keeping its place) when it scrolls away or the tab is hidden.
- * - Keystrokes and the "live" line make a quiet sound only once the visitor has turned sound on or used the show above
- *   (the same rule as the show's own sounds, in sound.ts).
+ * - Keystrokes, output lines and the "live" line (the done motif) make a quiet sound only once the visitor has turned
+ *   sound on or used the show above (the same rule as the show's own sounds, in sound.ts).
  */
 
 type Kind = "note" | "cmd" | "mode" | "step" | "out" | "ok" | "warn"
@@ -244,8 +244,10 @@ export function AgentDemo() {
               row(l)
               if (l.k === "ok") {
                 cheer()
-                demoCue("success", { emphasis: "subtle" })
-              }
+                // a deploy that went live gets the done motif; other good news a warm note
+                if (l.t.includes(" is live at ")) demoMotif("short")
+                else demoLine("ok")
+              } else demoLine(l.k === "warn" ? "warn" : "out")
             }
           }
           await wait(1300)

@@ -2,7 +2,7 @@ import { For, onMount, type JSX } from "solid-js"
 import { CopyButton, useCopy } from "./copy"
 import { withBasePath } from "@/utils/base-path"
 import { DrawnCheck, Icon } from "./icons"
-import { cue, demoCue, onSoundChange, setSound, soundOn, wakeDemo } from "./sound"
+import { cue, demoCue, demoLine, demoMotif, onSoundChange, setSound, soundOn, wakeDemo } from "./sound"
 
 /*
  * The "How it works" slideshow: eight steps from installing the server to a live site, pasted and typed into a terminal,
@@ -1065,7 +1065,7 @@ export function Slides() {
       const q = (sel: string) => s.querySelector<HTMLElement>(sel)!
       const ease = "cubic-bezier(0.2, 0.9, 0.25, 1.15)"
       calm(q(".sl-done__crab"), [{ transform: "scale(0.3) rotate(-180deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 520, delay: d, easing: ease, fill: "backwards" })
-      void wait(d + 360).then(() => my === run && demoCue("success", { emphasis: "strong" }))
+      void wait(d + 360).then(() => my === run && demoMotif("full"))
       calm(q("[data-ring]"), [{ transform: "scale(0.6)", opacity: 0.55 }, { transform: "scale(1.9)", opacity: 0 }], { duration: 950, delay: d + 220, easing: "ease-out", fill: "backwards" })
       q("[data-ck]").classList.add("is-in")
       calm(q("[data-ck]"), [{ transform: "scale(0) rotate(-120deg)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 440, delay: d + 360, easing: ease, fill: "backwards" })
@@ -1155,7 +1155,14 @@ export function Slides() {
           await wait(gap())
           await wait(restOf(e))
         } else {
+          if (e.classList.contains("sl-toast")) {
+            // "Deployed" is a beat of its own: it waits for the window to finish arriving (see toastBeat)
+            await toastBeat()
+            await wait(gap())
+            continue
+          }
           e.classList.remove("is-hid")
+          if (e.classList.contains("sl-out")) demoLine(e.classList.contains("sl-out--warn") ? "warn" : e.classList.contains("sl-out--ok") ? "ok" : "out")
           follow(s, e)
           if (e.dataset.steps) {
             // A progress line ticks through a few quick steps.
@@ -1169,8 +1176,7 @@ export function Slides() {
           // The result card and the toast scale in; other lines just appear.
           if (e.dataset.anim !== undefined) {
             e.classList.add("is-in")
-            if (e.classList.contains("sl-toast")) demoCue("success")
-            else demoCue("ready", { emphasis: "subtle" })
+            demoLine("ok") // the deploy result card
           }
           await wait(gap())
           // The end of a section of the wizard: a rest, so the eye can read it before the next lines come. (A prompt that has an
@@ -1267,6 +1273,49 @@ export function Slides() {
       await sleep(120)
     }
 
+    /**
+     * "Deployed" on the live window is a beat of its own: it is held back while the window arrives (opening over the
+     * terminal, panning in, or simply shown), and pops in once every entry animation of that slide has finished, with
+     * the done motif. Reduced motion: it is simply there.
+     */
+    const toastOf = () => slides[I.live].querySelector<HTMLElement>(".sl-toast")
+    let toastRun = 0
+    const holdToast = () => {
+      const t = toastOf()
+      if (!t || reduced) return
+      toastRun++
+      t.classList.remove("is-in")
+      t.classList.add("is-hid")
+    }
+    const toastBeat = async () => {
+      const t = toastOf()
+      if (!t) return
+      const my = ++toastRun
+      if (reduced) {
+        t.classList.remove("is-hid")
+        return
+      }
+      t.classList.remove("is-in")
+      t.classList.add("is-hid")
+      const s = slides[I.live]
+      for (let k = 0; k < 4; k++) {
+        const entering = s
+          .getAnimations({ subtree: true })
+          .filter((a) => {
+            const el = a.effect instanceof KeyframeEffect ? (a.effect.target as Element | null) : null
+            // the autoplay meter's countdown and endless loops are not part of the step arriving
+            return a.playState === "running" && !!el && !t.contains(el) && !el.closest(".sl-meter") && a.effect?.getTiming().iterations !== Infinity
+          })
+        if (!entering.length) break
+        await Promise.all(entering.map((a) => a.finished.catch(() => undefined)))
+      }
+      if (my !== toastRun || idx !== I.live) return
+      t.classList.remove("is-hid")
+      void t.offsetWidth // restart the pop
+      t.classList.add("is-in")
+      demoMotif("short")
+    }
+
     const frameOf = (s: HTMLElement) => s.querySelector<HTMLElement>(".sl-frame")!
     const capOf = (s: HTMLElement) => s.querySelector<HTMLElement>(".sl-cap")!
 
@@ -1279,6 +1328,7 @@ export function Slides() {
       const b = slides[to]
       finish(b)
       finish(a)
+      if (to === I.live) holdToast()
       mark(to)
       treeFinal(to)
       idx = to
@@ -1324,6 +1374,7 @@ export function Slides() {
       const a = slides[from]
       const b = slides[to]
       finish(b)
+      if (to === I.live) holdToast()
       mark(to)
       treeFinal(to)
       const gap = 24
@@ -1406,8 +1457,8 @@ export function Slides() {
             if (cursor) void anim(cursor, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" })
           }
           if (!(await openWindow(I.deploy, I.live, user ? 320 : 420, id, true))) return
-          slides[I.live].querySelector(".sl-toast")?.classList.add("is-in")
-          demoCue("success")
+          await toastBeat()
+          if (id !== fx) return
           schedule()
         })()
         return
@@ -1431,7 +1482,10 @@ export function Slides() {
       }
       if (animated && ((idx === I.preview && target === I.live) || (idx === I.laptop && target === I.server) || (idx === I.done && target === I.preview)) && user) {
         void (async () => {
-          if (await pan(idx, target, -1, 440, id, false)) schedule()
+          if (await pan(idx, target, -1, 440, id, false)) {
+            if (target === I.live) void toastBeat()
+            schedule()
+          }
         })()
         return
       }
@@ -1440,6 +1494,10 @@ export function Slides() {
       const s = slides[idx]
       if (reduced || skip || back) {
         finish(s)
+        if (idx === I.live) {
+          holdToast()
+          void toastBeat()
+        }
         schedule()
         return
       }
@@ -1534,6 +1592,11 @@ export function Slides() {
     stage.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
       if (t.closest("button, a, .sl-cmdrow")) return
+      if (swiped) {
+        // the click a mouse drag ends with: the swipe has already moved the show on
+        swiped = false
+        return
+      }
       cancelFx()
       show(idx)
       lastUser = Date.now()
@@ -1544,6 +1607,7 @@ export function Slides() {
     // Swipe
     let sx = 0
     let sy = 0
+    let swiped = false
     stage.addEventListener("pointerdown", (e) => {
       sx = e.clientX
       sy = e.clientY
@@ -1551,7 +1615,8 @@ export function Slides() {
     stage.addEventListener("pointerup", (e) => {
       const dx = e.clientX - sx
       const dy = e.clientY - sy
-      if (Math.abs(dx) > 48 && Math.abs(dy) < 40) step(dx < 0 ? idx + 1 : idx - 1)
+      swiped = Math.abs(dx) > 48 && Math.abs(dy) < 40
+      if (swiped) step(dx < 0 ? idx + 1 : idx - 1)
     })
 
     /**

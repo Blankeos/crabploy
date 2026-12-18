@@ -7,8 +7,13 @@
 //  2. a copy is answered with a sound (the module is fetched on that first press, and only then)
 //  3. the show's own sounds (keystrokes) stay silent while it plays by itself, until the visitor uses one of its controls;
 //     then a step makes a sound, and typing does too
-//  4. the speaker button: aria-pressed, off is silent, and the choice survives a reload
-//  5. no page errors
+//  4. terminal output once the visitor opted in: a light tick per line, never closer than 90 ms nor more than 4 in
+//     700 ms (a burst streams, it does not rattle); a warm note for a success line and a mallet fifth for a warning (in
+//     the agent demo); and the "tun tununun" motif, four rising notes, when "Deployed" pops in on the live step
+//  5. the speaker button: aria-pressed, off is silent, and the choice survives a reload
+//  6. no page errors
+// Which cue the page asked cuelume for is recorded by serving the page a thin wrapper of the real module (the page
+// itself is unchanged); the motif is recognised by the notes its oscillators start.
 import { createRequire } from "node:module"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -34,7 +39,7 @@ if (!pw) {
 // Runs in the page before its own scripts: counts audio contexts and started sources.
 const PROBE = () => {
   const w = window
-  w.__snd = { contexts: 0, starts: 0 }
+  w.__snd = { contexts: 0, starts: 0, notes: [] }
   for (const name of ["AudioContext", "webkitAudioContext"]) {
     const C = w[name]
     if (typeof C !== "function") continue
@@ -51,6 +56,7 @@ const PROBE = () => {
     const start = P.start
     P.start = function (...a) {
       w.__snd.starts++
+      if (w.OscillatorNode && this instanceof w.OscillatorNode) w.__snd.notes.push(Math.round(this.frequency.value * 100) / 100)
       return start.apply(this, a)
     }
   }
@@ -70,7 +76,18 @@ async function run(kind) {
   const errors = []
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)))
   const fetched = []
-  page.on("request", (r) => r.url().includes("/static/vendor/cuelume") && fetched.push(r.url()))
+  page.on("request", (r) => r.url().includes("/static/vendor/cuelume") && !r.url().includes("?real") && fetched.push(r.url()))
+  // the real module, wrapped so the test can see which cue was asked for
+  await page.route((u) => u.pathname.endsWith("/static/vendor/cuelume-0.2.10.js") && !u.search, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `import * as real from "${new URL(route.request().url()).pathname}?real"
+export const setEnabled = real.setEnabled, setVolume = real.setVolume, unlock = real.unlock
+export function play(name, o) { (window.__cues ||= []).push({ name, volume: o?.volume, t: performance.now() }); return real.play(name, o) }`,
+    }),
+  )
+  const cues = () => page.evaluate(() => window.__cues ?? [])
+  const isTick = (c) => c.name === "select" && c.volume === 0.18
   const snd = () => page.evaluate(() => ({ ...window.__snd }))
   const until = (fn, arg, ms = 15000) => page.waitForFunction(fn, arg, { timeout: ms })
   /** The text typed so far in the active step (it grows while the show types). */
@@ -124,13 +141,51 @@ async function run(kind) {
     )
     ok(`${L}: after that the show's own typing is heard`)
 
-    // 4. the speaker: off is silent and remembered
+    // 4. output lines: ticks (throttled), a note for success, the motif when the deploy lands
+    await until(() => (window.__cues ?? []).some((c) => c.name === "select" && c.volume === 0.18), null, 30000)
+    ok(`${L}: output lines tick as they print`)
+    await until(() => (window.__cues ?? []).some((c) => c.name === "ready"), null, 40000)
+    ok(`${L}: a success line plays its warm note`)
+    const motif = [523.25, 659.25, 783.99, 1046.5]
+    const hasMotif = () =>
+      page.evaluate((m) => {
+        const n = window.__snd.notes
+        let k = 0
+        for (const f of n) if (f === m[k] && ++k === m.length) return true
+        return false
+      }, motif)
+    await page.locator("[data-dot]").nth(6).click() // step 7: the live site, where "Deployed" pops in
+    await page.mouse.move(2, 2)
+    await until(() => document.querySelector(".sl-toast")?.classList.contains("is-in"), null, 15000)
+    await until((m) => {
+      const n = window.__snd.notes
+      let k = 0
+      for (const f of n) if (f === m[k] && ++k === m.length) return true
+      return false
+    }, motif, 5000)
+    check(await hasMotif(), `${L}: "Deployed" plays the rising four-note motif`)
+    // the agent demo's warning line
+    await page.evaluate(() => document.querySelector("[data-agent-demo]").scrollIntoView({ block: "center" }))
+    await until(() => (window.__cues ?? []).some((c) => c.name === "warning"), null, 60000)
+    ok(`${L}: a warning line plays its own cue (the agent demo's missing env)`)
+    const t = (await cues()).filter(isTick).map((c) => c.t)
+    let worst = 0
+    let closest = Infinity
+    for (let i = 0; i < t.length; i++) {
+      worst = Math.max(worst, t.filter((x) => x >= t[i] && x - t[i] < 700).length)
+      if (i) closest = Math.min(closest, t[i] - t[i - 1])
+    }
+    check(t.length >= 4 && worst <= 4 && closest >= 89, `${L}: bursts of output stream rather than rattle (${t.length} ticks, at most ${worst} in 700 ms, closest ${Math.round(closest)} ms apart)`)
+
+    // 5. the speaker: off is silent and remembered
     await spk.click()
     check((await spk.getAttribute("aria-pressed")) === "false", `${L}: the speaker button turns sound off (aria-pressed=false)`)
     check((await page.evaluate(() => localStorage.getItem("crabploy.sound"))) === "off", `${L}: the choice is stored`)
     await page.reload({ waitUntil: "networkidle" })
     await until(() => document.querySelectorAll("[data-dot]").length >= 3)
-    check((await spk.getAttribute("aria-pressed")) === "false", `${L}: sound is still off after a reload`)
+    // the served HTML says "on"; the page reads the stored choice when it starts up
+    const kept = await until(() => document.querySelector("[data-spk]")?.getAttribute("aria-pressed") === "false", null, 8000).then(() => true, () => false)
+    check(kept, `${L}: sound is still off after a reload`)
     await page.locator(".cp-copy").first().click()
     await page.locator("[data-next]").click()
     await until(() => document.querySelector(".cp-copy")?.getAttribute("data-state") === "done")
@@ -142,7 +197,7 @@ async function run(kind) {
     await until(() => window.__snd.starts > 0)
     ok(`${L}: turning sound on answers with a sound`)
 
-    // 5. no page errors
+    // 6. no page errors
     check(errors.length === 0, `${L}: no page errors${errors.length ? ": " + errors.join(" | ") : ""}`)
   } catch (e) {
     fail(`${L}: ${String(e).split("\n")[0]}`)

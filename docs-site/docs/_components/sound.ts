@@ -8,10 +8,15 @@
  * - One speaker button turns all of it off (or on again); the choice is remembered in localStorage.
  * - Nothing is loaded up front: the 8 KB module is fetched on the visitor's first pointer or key press, and if it fails
  *   to load, or the browser has no Web Audio, every call is a silent no-op.
- * - Reduced motion is taken as a wish for a calmer page: everything is quieter and the keystrokes are left out.
+ * - Reduced motion is taken as a wish for a calmer page: everything is quieter, and the keystrokes and the ticks of
+ *   output lines are left out.
+ * - Terminal output: a very light tick per line, throttled so a burst streams rather than rattles; a warm note for a
+ *   success line, a mallet fifth for a warning. A deploy that lands plays a short rising motif ("tun tununun"); the
+ *   end of the show plays a fuller one. The motif is the one sound not from cuelume (it has no custom notes): a few
+ *   soft oscillator notes, made here.
  */
 
-type Cue = "tap" | "type" | "select" | "toggle" | "open" | "close" | "success" | "navigate" | "ready"
+type Cue = "tap" | "type" | "select" | "toggle" | "open" | "close" | "success" | "navigate" | "ready" | "warning" | "error"
 type Options = {
   volume?: number
   emphasis?: "subtle" | "normal" | "strong"
@@ -84,12 +89,108 @@ export function demoCue(name: Cue, options?: Options) {
   void mod.then((m) => m?.play(name, options))
 }
 
-/** The visitor used the show (a step, the arrows, pause): its own sounds may play from now on. */
+/** The visitor used the show (a step, the arrows, pause): its own sounds may play from now on. Call it from the
+ *  visitor's own click or key, so the motif's audio can start. */
 export function wakeDemo() {
+  if (soundOn()) motifAudio()
   if (demoOn) return
   demoOn = true
   void load()
   watchers.forEach((f) => f())
+}
+
+// ---- output lines ---------------------------------------------------------------------------------------------
+
+let ticks: number[] = []
+const TICK_GAP = 90 // ms: never two ticks closer than this
+const TICK_WINDOW = 700 // ms: and no more than TICK_MAX of them in this long
+const TICK_MAX = 4
+
+/** A line of terminal output appeared in the show (once the visitor opted in). */
+export function demoLine(kind: "out" | "ok" | "warn" | "bad") {
+  if (!demoOn || !soundOn() || !mod) return
+  if (kind === "out") {
+    if (calm()) return
+    const now = performance.now()
+    ticks = ticks.filter((t) => now - t < TICK_WINDOW)
+    if (ticks.length >= TICK_MAX || (ticks.length && now - ticks[ticks.length - 1] < TICK_GAP)) return
+    ticks.push(now)
+    void mod.then((m) => m?.play("select", { emphasis: "subtle", volume: 0.18 }))
+  } else if (kind === "ok") void mod.then((m) => m?.play("ready", { emphasis: "subtle", volume: 0.45 }))
+  else if (kind === "warn") void mod.then((m) => m?.play("warning", { emphasis: "subtle", volume: 0.4 }))
+  else void mod.then((m) => m?.play("error", { emphasis: "subtle", volume: 0.4 }))
+}
+
+// ---- the done motif ---------------------------------------------------------------------------------------------
+
+let fctx: AudioContext | null = null
+/** The motif's own audio, made (and resumed) from a click or key of the visitor's. */
+function motifAudio(): AudioContext | null {
+  try {
+    if (!fctx) {
+      const C = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!C) return null
+      fctx = new C()
+    }
+    if (fctx.state === "suspended") void fctx.resume().catch(() => undefined)
+    return fctx
+  } catch {
+    return null
+  }
+}
+
+const NOTE = { G4: 392, C5: 523.25, E5: 659.25, G5: 783.99, C6: 1046.5, E6: 1318.51 }
+/** "tun tununun": one held note, then three quick ones resolving upward. The end of the show: a fuller version that
+ *  lands on a soft chord. [frequencies, start s, length s] */
+export const MOTIFS = {
+  short: [
+    [[NOTE.C5], 0, 0.24],
+    [[NOTE.E5], 0.27, 0.09],
+    [[NOTE.G5], 0.36, 0.09],
+    [[NOTE.C6], 0.45, 0.55],
+  ],
+  full: [
+    [[NOTE.G4], 0, 0.26],
+    [[NOTE.C5], 0.29, 0.09],
+    [[NOTE.E5], 0.38, 0.09],
+    [[NOTE.G5], 0.47, 0.09],
+    [[NOTE.C6, NOTE.E6, NOTE.G5], 0.57, 0.9],
+  ],
+} as const
+
+/** The motif for a deploy that went live ("short") or the end of the show ("full"). Never loud; silent until opted in. */
+export function demoMotif(which: keyof typeof MOTIFS) {
+  if (!demoOn || !soundOn()) return
+  const c = fctx
+  if (!c || c.state !== "running") return
+  try {
+    const out = c.createGain()
+    out.gain.value = (calm() ? CALM : VOLUME) * 0.16
+    const soft = c.createBiquadFilter()
+    soft.type = "lowpass"
+    soft.frequency.value = 2600
+    soft.connect(out).connect(c.destination)
+    const t0 = c.currentTime + 0.02
+    for (const [freqs, at, len] of MOTIFS[which]) {
+      for (const f of freqs) {
+        for (const [type, mult, level] of [["triangle", 1, 1], ["sine", 2, 0.22]] as const) {
+          const o = c.createOscillator()
+          o.type = type
+          o.frequency.value = f * mult
+          const g = c.createGain()
+          const start = t0 + at
+          g.gain.setValueAtTime(0, start)
+          g.gain.linearRampToValueAtTime(level / freqs.length ** 0.5, start + 0.008)
+          g.gain.exponentialRampToValueAtTime(0.0001, start + len + 0.25)
+          o.connect(g).connect(soft)
+          o.start(start)
+          o.stop(start + len + 0.3)
+        }
+      }
+    }
+  } catch {
+    // never let a sound get in the way
+  }
 }
 
 export function demoAwake(): boolean {
@@ -104,7 +205,10 @@ export function setSound(on: boolean) {
   } catch {
     // storage blocked: the choice lasts for this page
   }
-  if (on) demoOn = true
+  if (on) {
+    demoOn = true
+    motifAudio()
+  } else void fctx?.suspend().catch(() => undefined)
   void load().then((m) => {
     if (!m) return
     m.setEnabled(on)
