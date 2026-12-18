@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
-import { api, HttpError, runAction, type AppStatus, type DeployInfo, type Me, type Metrics, type StreamLine } from "@/api";
+import { api, HttpError, runAction, type AppStatus, type DeployInfo, type EnvList, type Me, type Metrics, type StreamLine } from "@/api";
 import { Sparkline } from "@/components/Sparkline";
 import { Banner, Button, Chip, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Tabs, TabsItem, TabsPanel } from "@/components/ui/tabs";
 import { address, ago, appState, bytes, deployLine, imageTag, pct, shortId } from "@/format";
 import { useRouter } from "@/router";
-import { Env } from "@/screens/Env";
+import { Env, EnvSheet, envAppOf, MissingBanners, missingFor, type Editing } from "@/screens/Env";
 import { Logs } from "@/screens/Logs";
 import { Previews } from "@/screens/Previews";
 
@@ -111,6 +111,15 @@ function Overview({
     api.deploys(app.name).then((r) => setDeploys(r.deploys)).catch(() => setDeploys([]));
   }, [app.name]);
   useEffect(load, [load]);
+  // required names with no value (declared in .env.schema), with the same add sheet as Env
+  const envApp = envAppOf(app);
+  const [envs, setEnvs] = useState<EnvList | null>(null);
+  const [adding, setAdding] = useState<Editing | null>(null);
+  const loadEnvs = useCallback(() => {
+    api.envs(envApp).then(setEnvs).catch(() => setEnvs(null));
+  }, [envApp]);
+  useEffect(loadEnvs, [loadEnvs]);
+  const target = app.preview ? "preview" : "production";
 
   const s = appState(app);
   const live = deploys?.find((d) => d.status === "live");
@@ -137,6 +146,22 @@ function Overview({
           )}
         </Banner>
       )}
+
+      <MissingBanners
+        missing={missingFor(app, envs, target)}
+        canAdd={me.role !== "developer"}
+        onAdd={(m) => setAdding({ add: m.key, target: m.target })}
+      />
+      <EnvSheet
+        app={app}
+        tab={target}
+        editing={adding}
+        close={() => setAdding(null)}
+        saved={() => {
+          loadEnvs();
+          refresh();
+        }}
+      />
 
       <div className="btnrow">
         {failed ? (

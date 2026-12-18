@@ -34,7 +34,7 @@ The clickable prototype lives in [`dashboard-prototype/`](dashboard-prototype/).
 | Apps | `GET /v1/status`, `crabploy ls` data | Per-app memory and a small CPU history (see Metrics below). |
 | Overview | `GET /v1/apps/{app}/deploys`, `POST .../rollback`, `POST .../restart`, `POST .../redeploy`, `DELETE /v1/apps/{app}` | Built in v1: `created_by`, `live_since`, `error` and a failed deploy's `last_logs`; the redeploy endpoint. |
 | Logs | `GET /v1/apps/{app}/logs?format=ndjson&follow=1` | Built in v1: one `{ts, stream, line}` per line; a group's services are switched by app name. |
-| Env | The server envs API behind `crabploy env ls/get/set/rm` | Nothing new beyond the cookie. |
+| Env | The server envs API behind `crabploy env ls/get/set/rm` | `missing` (required names with no value) in the list; `env_from` in status for a preview's page. |
 | Previews | `GET /v1/status` (previews), `crabploy cleanup`, destroy a preview | `label` and `expires_at` in status (gap 7). |
 | Activity | `GET /v1/audit` | Plain-language rendering in the UI only. Developers may read it; the daemon blanks IPs and token ids for them (done in v1). |
 | People | `/v1/users`, `/v1/keys`, `/v1/sessions` (all built) | Invite links (today accounts are created with a password by an Admin). |
@@ -84,6 +84,6 @@ ADR 0024 capped the UI at four screens. [ADR 0035](../adr/0035-web-dashboard-sco
 ## 🪜 Build plan
 
 1. ✅ **v1, the rescue kit (built):** sign in (cookie session), Apps, App page with deploy history, Roll back, Restart, Redeploy, Destroy, and live Logs. API: the cookie login and `/v1/me`, NDJSON logs, `actor` and `error` on deploys, static serving.
-2. ✅ **v2, everyday (built):** Env (Production and Preview), Previews with expiry, People (invite, keys, sessions), Activity. Not built: extending a preview's expiry (no API for it yet), and a "Missing: VAR (required by .env.schema)" notice, which needs the CLI to send the schema's required names with each deploy.
+2. ✅ **v2, everyday (built):** Env (Production and Preview), Previews with expiry, People (invite, keys, sessions), Activity. Built later: **Extend** on a preview (`POST /v1/apps/{preview}/extend`), and the "Missing VAR (required by .env.schema)" notice is built: `crabploy deploy` and GitHub pushes send the schema's required names with each deploy (`AppSpec.required_env`, names only), and `GET /v1/apps/{app}/envs` returns `missing` per target.
 3. ✅ **v3, the box (built):** the Server screen (metrics ring buffer, backups, update), only if v1 and v2 stay within the size and RAM budget.
 4. Each step ships behind the daemon's `ui` switch and must not add idle work to the daemon beyond the metrics sampler in v3.

@@ -1007,3 +1007,82 @@ async fn restart_and_rebuild_are_tracked_per_target() {
         "both targets have their own MODE row"
     );
 }
+
+#[tokio::test]
+async fn a_required_name_is_missing_until_a_deploy_sends_it_or_a_server_env_holds_it() {
+    let r = rig().await;
+    let deploy = |id: &str, app: &str, preview: &str, sent: &[&str]| {
+        let mut s = spec(app, &format!("{app}.test"));
+        s.preview = preview.into();
+        s.required_env = vec!["STRIPE_KEY".into(), "DATABASE_URL".into()];
+        r.state.store.upsert_app(&s).unwrap();
+        let sent: std::collections::BTreeMap<String, String> = sent
+            .iter()
+            .map(|k| (k.to_string(), "v".to_string()))
+            .collect();
+        r.state
+            .store
+            .create_deploy_with(id, &s, "img:1", &sent, &sent, 0, 0)
+            .unwrap();
+    };
+    let missing = |l: EnvListResponse| -> Vec<(String, EnvTarget, Vec<String>)> {
+        l.missing
+            .into_iter()
+            .map(|m| (m.key, m.target, m.previews))
+            .collect()
+    };
+    // production sent DATABASE_URL with the deploy; two previews sent nothing
+    deploy("d1", "shop", "", &["DATABASE_URL"]);
+    deploy("p1", "shop--pr-1", "pr-1", &[]);
+    deploy("p2", "shop--pr-2", "pr-2", &["DATABASE_URL"]);
+    let prs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // a Developer sees the names too: they are names, never values
+    assert_eq!(
+        missing(list(&r, &r.dev, "shop", false).await),
+        [
+            ("STRIPE_KEY".into(), EnvTarget::Production, vec![]),
+            (
+                "STRIPE_KEY".into(),
+                EnvTarget::Preview,
+                prs(&["pr-1", "pr-2"])
+            ),
+            ("DATABASE_URL".into(), EnvTarget::Preview, prs(&["pr-1"])),
+        ]
+    );
+    // a server env for previews covers the previews, not production
+    set_for(&r, &r.admin, "shop", "STRIPE_KEY", "sk", None, "preview").await;
+    assert_eq!(
+        missing(list(&r, &r.admin, "shop", false).await),
+        [
+            ("STRIPE_KEY".into(), EnvTarget::Production, vec![]),
+            ("DATABASE_URL".into(), EnvTarget::Preview, prs(&["pr-1"])),
+        ]
+    );
+    // a preview's own page lists only itself
+    assert_eq!(
+        missing(list(&r, &r.admin, "shop--pr-1", false).await),
+        [("DATABASE_URL".into(), EnvTarget::Preview, prs(&["pr-1"]))]
+    );
+    // one for both targets covers the rest; the newest deploy decides what is required
+    set_for(&r, &r.admin, "shop", "DATABASE_URL", "u", None, "all").await;
+    set_for(&r, &r.admin, "shop", "STRIPE_KEY", "sk", None, "production").await;
+    assert!(list(&r, &r.admin, "shop", false).await.missing.is_empty());
+    let mut s = spec("shop", "shop.test");
+    s.required_env = vec!["MAILER_KEY".into()];
+    r.state
+        .store
+        .create_deploy_with(
+            "d2",
+            &s,
+            "img:2",
+            &Default::default(),
+            &Default::default(),
+            0,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        missing(list(&r, &r.admin, "shop", false).await),
+        [("MAILER_KEY".into(), EnvTarget::Production, vec![])]
+    );
+}

@@ -944,6 +944,40 @@ NEW_FROM_PUSH={SECRET}
     .await;
     assert_eq!(c, 0, "{o}");
 
+    // ---- 9b. a name the .env.schema requires, with no value anywhere, is named as missing ---------
+    std::fs::write(work.join(".env.schema"), "STRIPE_KEY=\nMAILER_KEY=\n").unwrap();
+    let (c, o, e) = cli_with(
+        work.clone(),
+        vec![("MAILER_KEY".into(), "sent-with-the-deploy".into())],
+        true,
+        ["deploy", "--json"].iter().map(|s| s.to_string()).collect(),
+    )
+    .await;
+    assert_eq!(c, 0, "the deploy still goes out: {o}\n{e}");
+    let (_, text, _) = cli(&work, &["env", "ls"]).await;
+    assert!(
+        text.contains(
+            "missing: STRIPE_KEY is required by .env.schema, with no value for production"
+        ) && !text.contains("MAILER_KEY is"),
+        "only the name nothing gave a value: {text}"
+    );
+    let (c, o, _) = cli(
+        &work,
+        &[
+            "env",
+            "set",
+            "STRIPE_KEY=sk",
+            "--target",
+            "production",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(c, 0, "{o}");
+    let (_, text, _) = cli(&work, &["env", "ls"]).await;
+    assert!(!text.contains("missing:"), "a server env fills it: {text}");
+    std::fs::remove_file(work.join(".env.schema")).unwrap();
+
     // ---- 10. a Developer sees names only and is told what role is needed ---------------------------------------------
     let (c, o, e) = cli_with(
         work.clone(),

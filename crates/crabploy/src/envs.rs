@@ -280,6 +280,38 @@ fn needs_line(needs: &str, app: &str, preview: Option<&str>) -> Option<String> {
     }
 }
 
+/// One line per target for the names the app's `.env.schema` marks as required that have no
+/// value there (the newest deploy sent none and no server env holds one).
+fn missing_lines(missing: &[crabploy_types::MissingEnv]) -> Vec<String> {
+    let mut out = Vec::new();
+    for target in EnvTarget::EACH {
+        let here: Vec<&crabploy_types::MissingEnv> =
+            missing.iter().filter(|m| m.target == target).collect();
+        if here.is_empty() {
+            continue;
+        }
+        let names: Vec<&str> = here.iter().map(|m| m.key.as_str()).collect();
+        let mut labels: Vec<&str> = here
+            .iter()
+            .flat_map(|m| m.previews.iter().map(String::as_str))
+            .collect();
+        labels.sort_unstable();
+        labels.dedup();
+        let whose = match target {
+            EnvTarget::Preview => format!("previews ({})", labels.join(", ")),
+            _ => "production".to_owned(),
+        };
+        out.push(format!(
+            "missing: {} {} required by .env.schema, with no value for {whose}. `crabploy env set {}=... --target {}` adds it.",
+            names.join(", "),
+            if names.len() == 1 { "is" } else { "are" },
+            names[0],
+            target.as_str()
+        ));
+    }
+    out
+}
+
 /// The `--target` words as one target, or `None` when none were given.
 fn parse_targets(out: &Out, t: &EnvApp) -> Result<Option<EnvTarget>, i32> {
     if t.targets.is_empty() {
@@ -471,6 +503,7 @@ async fn ls(out: &Out, api: &Api, t: &EnvApp, reveal: bool) -> i32 {
             EnvTarget::All => e.target == EnvTarget::All,
             f => e.target.applies_to(f),
         });
+        r.missing.retain(|m| f == EnvTarget::All || m.target == f);
     }
     if out.json {
         out.json_value(&r);
@@ -518,6 +551,9 @@ async fn ls(out: &Out, api: &Api, t: &EnvApp, reveal: bool) -> i32 {
         if let Some(l) = needs_line(&p.needs, &app, Some(&p.preview)) {
             println!("{l}");
         }
+    }
+    for l in missing_lines(&r.missing) {
+        println!("{l}");
     }
     exit::OK
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crabploy_types::{
     build_secret_warning, can, code, default_scope, looks_secret, validate_build_arg_name,
     validate_env_key, Action, EnvChangeResponse, EnvChanges, EnvInfo, EnvListResponse, EnvScope,
-    EnvTarget, EnvValue, ErrorBody, PreviewNeeds, MAX_ENV_KEYS, MAX_ENV_TOTAL_BYTES,
+    EnvTarget, EnvValue, ErrorBody, MissingEnv, PreviewNeeds, MAX_ENV_KEYS, MAX_ENV_TOTAL_BYTES,
     MAX_ENV_VALUE_BYTES,
 };
 use hyper::body::Incoming;
@@ -16,7 +16,7 @@ use hyper::{Request, Response, StatusCode};
 use crate::accounts::{record, Identity, PeerIp};
 use crate::api::{error, error_for, json, read_json, refuse, ApiBody};
 use crate::state::State;
-use crate::store::DeployRow;
+use crate::store::{DeployRow, EnvRow};
 use crate::util::rfc3339;
 
 fn bad(msg: impl Into<String>) -> Response<ApiBody> {
@@ -97,6 +97,80 @@ fn previews_needing(state: &State, app: &str) -> Vec<PreviewNeeds> {
                 preview: row.spec.preview.clone(),
                 needs: n.to_owned(),
             });
+        }
+    }
+    out
+}
+
+/// The names `app`'s newest deploy was told are required (its `.env.schema`, sent with the
+/// deploy as names) that have no value for `target`: that deploy did not send one, and `server`
+/// (the server envs of the app it takes them from) has none that applies.
+fn unset_required(state: &State, app: &str, target: EnvTarget, server: &[EnvRow]) -> Vec<String> {
+    let Some(newest) = state
+        .store
+        .list_deploys(app)
+        .ok()
+        .and_then(|d| d.into_iter().next())
+    else {
+        return Vec::new();
+    };
+    newest
+        .spec
+        .required_env
+        .iter()
+        .filter(|k| {
+            !newest.sent_env.contains_key(*k)
+                && !server
+                    .iter()
+                    .any(|r| &r.key == *k && r.target.applies_to(target))
+        })
+        .cloned()
+        .collect()
+}
+
+/// What `GET /v1/apps/{app}/envs` reports as missing: for an app, its production and its
+/// preview deployments; for a preview deployment, itself. Only names declared as required.
+fn missing_of(state: &State, app: &str) -> Vec<MissingEnv> {
+    let Some(row) = state.store.get_app(app).ok().flatten() else {
+        return Vec::new();
+    };
+    if !row.spec.preview.is_empty() {
+        let source = crabploy_types::env_source_name(&row.spec);
+        let server = state.store.env_list(&source).unwrap_or_default();
+        return unset_required(state, app, EnvTarget::Preview, &server)
+            .into_iter()
+            .map(|key| MissingEnv {
+                key,
+                target: EnvTarget::Preview,
+                previews: vec![row.spec.preview.clone()],
+            })
+            .collect();
+    }
+    let server = state.store.env_list(app).unwrap_or_default();
+    let mut out: Vec<MissingEnv> = unset_required(state, app, EnvTarget::Production, &server)
+        .into_iter()
+        .map(|key| MissingEnv {
+            key,
+            target: EnvTarget::Production,
+            previews: Vec::new(),
+        })
+        .collect();
+    let mut previews = state.store.list_previews().unwrap_or_default();
+    previews.retain(|p| crabploy_types::env_source_name(&p.spec) == app);
+    previews.sort_by(|a, b| a.spec.preview.cmp(&b.spec.preview));
+    for p in previews {
+        for key in unset_required(state, &p.spec.name, EnvTarget::Preview, &server) {
+            match out
+                .iter_mut()
+                .find(|m| m.key == key && m.target == EnvTarget::Preview)
+            {
+                Some(m) => m.previews.push(p.spec.preview.clone()),
+                None => out.push(MissingEnv {
+                    key,
+                    target: EnvTarget::Preview,
+                    previews: vec![p.spec.preview.clone()],
+                }),
+            }
         }
     }
     out
@@ -196,6 +270,7 @@ pub fn list(
             envs,
             needs: needs_of_app(state, app),
             previews: previews_needing(state, app),
+            missing: missing_of(state, app),
         },
     )
 }

@@ -158,7 +158,7 @@ a { color: inherit; }
   background: var(--color-bad-bg);
 }
 .banner-text { flex: 1; min-width: 0; }
-.banner-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); color: var(--color-bad); }
+.banner-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); color: var(--color-bad); overflow-wrap: anywhere; }
 .banner-body { margin-top: var(--label-gap); font: 400 var(--text-sm) / var(--leading-normal) var(--font-sans); color: var(--color-ink-2); }
 .banner-act {
   font: 600 var(--text-sm) / 1 var(--font-sans); color: var(--color-ink);

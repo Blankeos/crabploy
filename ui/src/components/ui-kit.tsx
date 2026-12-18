@@ -69,12 +69,15 @@ export function Banner({
   title,
   children,
   action,
+  actionLabel,
   onAction,
 }: {
   tone?: "bad" | "warn" | "ok";
   title: string;
   children?: ReactNode;
   action?: string;
+  /** The action's accessible name when its visible word is short ("Add" → "Add STRIPE_KEY"). */
+  actionLabel?: string;
   onAction?: () => void;
 }) {
   return (
@@ -84,7 +87,7 @@ export function Banner({
         {children && <div className="banner-body">{children}</div>}
       </div>
       {action && (
-        <button type="button" className="banner-act" onClick={onAction}>
+        <button type="button" className="banner-act" aria-label={actionLabel} onClick={onAction}>
           {action}
         </button>
       )}

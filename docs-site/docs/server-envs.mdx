@@ -62,6 +62,7 @@ Names starting `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` default to build. Override w
 - A **build** change shows `rebuild needed`. A restart cannot change what is in the image, so the marker stays until `crabploy deploy` rebuilds.
 - Setting a value to the text it already has changes nothing and asks for nothing.
 - A rollback brings back the values that version ran with, and the app shows `restart needed` if the server envs have changed since.
+- A name the app's `.env.schema` requires, with no value from the deploy or a server env, shows as `missing: STRIPE_KEY is required by .env.schema, with no value for production` in `crabploy env ls` (and as a notice in the dashboard). [Required names](/env#required-names).
 
 In a test, a restart took about 12 seconds (most of it the health check and the drain of the old version) and never rebuilt; a deploy for a build change took about 13 seconds with the layer cache.
 

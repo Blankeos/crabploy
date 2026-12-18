@@ -620,7 +620,7 @@ pub enum EnvAction {
         #[arg(long = "set", value_name = "NAME=value")]
         set: Vec<String>,
     },
-    /// List the server envs of this app: names and scope, never values (--reveal shows values if your role may read them).
+    /// List the server envs of this app: names and scope, never values (--reveal shows values if your role may read them), and the names its .env.schema requires that have no value.
     Ls {
         #[command(flatten)]
         target: EnvApp,
@@ -1254,6 +1254,8 @@ struct EnvFiles {
     varlock_schema: bool,
     /// The keys the schema defines, when there is one.
     schema_keys: Vec<String>,
+    /// The ones it marks as required with no value of its own (sent as names, never values).
+    schema_required: Vec<String>,
 }
 
 impl EnvFiles {
@@ -1266,6 +1268,10 @@ impl EnvFiles {
             schema_keys: schema
                 .as_deref()
                 .map(crate::appfile::schema_keys)
+                .unwrap_or_default(),
+            schema_required: schema
+                .as_deref()
+                .map(crate::appfile::schema_required)
                 .unwrap_or_default(),
         };
         let per_env = if preview {
@@ -1294,7 +1300,10 @@ impl EnvFiles {
         } else {
             self.values.keys().cloned().collect()
         };
-        crate::appfile::SharedEnv { names }
+        crate::appfile::SharedEnv {
+            names,
+            required: self.schema_required.clone(),
+        }
     }
 
     /// Where the names came from, for `--dry-run`.

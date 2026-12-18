@@ -1,9 +1,12 @@
 // The app page's Env tab (ADR 0035, v2): the server envs of ADR 0029 for production and previews.
 // Names, targets and scopes for every role; values only for a role that may read them, one at a
 // time on Reveal (each read is in the audit log). A Developer's page never asks for a value, and
-// the daemon would refuse it.
+// the daemon would refuse it. A preview's page shows the envs of the app it runs with.
+//
+// "Missing X" comes only from declared data: a name the app's .env.schema marks as required (sent
+// with the deploy as a name) that has no value for the target. Never from reading logs.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, HttpError, runAction, type AppStatus, type EnvInfo, type EnvList, type EnvScope, type EnvTarget, type Me } from "@/api";
+import { api, HttpError, runAction, type AppStatus, type EnvInfo, type EnvList, type EnvScope, type EnvTarget, type Me, type MissingEnv } from "@/api";
 import { Banner, Button, Chip, FilterPill, IconButton, SectionLabel } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago } from "@/format";
@@ -12,24 +15,67 @@ type Tab = "production" | "preview";
 
 const TARGET_LABEL: Record<EnvTarget, string> = { production: "production", preview: "preview", all: "both" };
 
+/** What the add sheet edits: a row, a new one, or a new one for a missing required name. */
+export type Editing = EnvInfo | "new" | { add: string; target: EnvTarget };
+
+/** The app whose server envs this page shows and changes: a preview's own app, else itself. */
+export const envAppOf = (app: AppStatus) => app.env_from || app.name;
+
+/** The missing names that concern this page: a preview's page only its own. */
+export function missingFor(app: AppStatus, list: EnvList | null, target: "production" | "preview"): MissingEnv[] {
+  return (list?.missing ?? []).filter((m) => m.target === target && (!app.preview || (m.previews ?? []).includes(app.preview)));
+}
+
+function andList(xs: string[]): string {
+  return xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+}
+
+/** One notice per required name with no value. Admins and Owners get an Add action. */
+export function MissingBanners({ missing, canAdd, onAdd }: { missing: MissingEnv[]; canAdd: boolean; onAdd: (m: MissingEnv) => void }) {
+  return (
+    <>
+      {missing.map((m) => {
+        const who = m.previews ?? [];
+        return (
+          <Banner
+            key={`${m.key}@${m.target}`}
+            tone="warn"
+            title={`Missing ${m.key}`}
+            action={canAdd ? "Add" : undefined}
+            actionLabel={canAdd ? `Add ${m.key}` : undefined}
+            onAction={() => onAdd(m)}
+          >
+            Required by <span className="mono">.env.schema</span>.{" "}
+            {m.target === "production"
+              ? "Production has no value for it."
+              : `${andList(who)} ${who.length === 1 ? "runs" : "run"} without it.`}
+            {!canAdd && " Ask an Admin to add it."}
+          </Banner>
+        );
+      })}
+    </>
+  );
+}
+
 export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () => void }) {
   const [list, setList] = useState<EnvList | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>("production");
+  const [tab, setTab] = useState<Tab>(app.preview ? "preview" : "production");
   const [shown, setShown] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<EnvInfo | "new" | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [applying, setApplying] = useState(false);
   const canRead = me.role !== "developer";
+  const envApp = envAppOf(app);
 
   const load = useCallback(() => {
     api
-      .envs(app.name)
+      .envs(envApp)
       .then((l) => {
         setList(l);
         setError("");
       })
       .catch((e) => setError(e instanceof HttpError ? e.body.message : "Could not load the variables."));
-  }, [app.name]);
+  }, [envApp]);
   useEffect(load, [load]);
 
   const rows = (list?.envs ?? []).filter((e) => e.target === tab || e.target === "all");
@@ -43,7 +89,7 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
       return;
     }
     try {
-      const v = await api.envValue(app.name, e.key, e.target);
+      const v = await api.envValue(envApp, e.key, e.target);
       setShown((s) => ({ ...s, [id]: v.value }));
     } catch (err) {
       setError(err instanceof HttpError ? err.body.message : "Could not read the value.");
@@ -63,6 +109,8 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
       </div>
 
       {error && <Banner title="Something went wrong">{error}</Banner>}
+
+      <MissingBanners missing={missingFor(app, list, tab)} canAdd={canRead} onAdd={(m) => setEditing({ add: m.key, target: m.target })} />
 
       {needs === "restart" && (
         <Banner
@@ -163,7 +211,7 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
   );
 }
 
-function EnvSheet({
+export function EnvSheet({
   app,
   tab,
   editing,
@@ -172,11 +220,11 @@ function EnvSheet({
 }: {
   app: AppStatus;
   tab: Tab;
-  editing: EnvInfo | "new" | null;
+  editing: Editing | null;
   close: () => void;
   saved: (rowId?: string) => void;
 }) {
-  const [kept, setKept] = useState<EnvInfo | "new" | null>(null);
+  const [kept, setKept] = useState<Editing | null>(null);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
   const [target, setTarget] = useState<EnvTarget>("production");
@@ -188,21 +236,25 @@ function EnvSheet({
   const valueField = useRef<HTMLTextAreaElement>(null);
   if (editing && editing !== kept) {
     setKept(editing);
-    setKey(editing === "new" ? "" : editing.key);
+    setKey(editing === "new" ? "" : "add" in editing ? editing.add : editing.key);
     setValue("");
     setTarget(editing === "new" ? tab : editing.target);
-    setScope(editing === "new" ? "runtime" : editing.scope);
+    // like the server: names a framework inlines at build time are build values
+    setScope(editing === "new" ? "runtime" : "add" in editing ? (/^(NEXT_PUBLIC_|VITE_|PUBLIC_)/.test(editing.add) ? "build" : "runtime") : editing.scope);
     setError("");
     setConfirmDelete(false);
   }
-  const e = editing ?? kept;
-  const isNew = e === "new";
+  const held = editing ?? kept;
+  const prefilled = held !== null && held !== "new" && "add" in held ? held.add : "";
+  // a row being edited; null for a new one
+  const e: EnvInfo | null = held !== null && held !== "new" && !("add" in held) ? held : null;
+  const isNew = held !== null && e === null;
 
   const save = async () => {
     setBusy(true);
     setError("");
     try {
-      await api.changeEnvs(app.name, { set: [{ key: key.trim(), value, scope, target }] });
+      await api.changeEnvs(envAppOf(app), { set: [{ key: key.trim(), value, scope, target }] });
       saved(isNew || !e ? undefined : `${e.key}@${e.target}`);
       close();
     } catch (err) {
@@ -216,7 +268,7 @@ function EnvSheet({
     setBusy(true);
     setError("");
     try {
-      await api.changeEnvs(app.name, { remove: [{ key: e.key, target: e.target }] });
+      await api.changeEnvs(envAppOf(app), { remove: [{ key: e.key, target: e.target }] });
       saved(`${e.key}@${e.target}`);
       close();
     } catch (err) {
@@ -230,11 +282,11 @@ function EnvSheet({
     <Sheet
       open={editing !== null}
       onOpenChange={(o) => !o && !busy && close()}
-      title={e && e !== "new" ? `Edit ${e.key}` : "Add variable"}
+      title={e ? `Edit ${e.key}` : prefilled ? `Add ${prefilled}` : "Add variable"}
       description="Stored encrypted on the server. Runtime values apply after a restart, build values after a redeploy."
-      initialFocus={isNew ? keyField : valueField}
+      initialFocus={isNew && !prefilled ? keyField : valueField}
     >
-      {confirmDelete && e && e !== "new" ? (
+      {confirmDelete && e ? (
         <Banner title={`Delete ${e.key} for ${TARGET_LABEL[e.target]}?`}>
           Running containers keep the old value until they restart.
         </Banner>
@@ -341,7 +393,7 @@ function ApplySheet({
     setWasOpen(open);
     if (open) setResult(null);
   }
-  const targets = tab === "production" ? [app.name] : previews;
+  const targets = tab === "production" ? [envAppOf(app)] : previews;
 
   const run = async () => {
     setBusy(true);

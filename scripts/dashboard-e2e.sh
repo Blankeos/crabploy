@@ -86,9 +86,9 @@ TOKEN=$(curl -s "$BASE/v1/login" -H 'content-type: application/json' \
 api() { curl -s -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' "$@"; }
 api "$BASE/v1/users" -d "{\"username\":\"dev\",\"password\":\"$PASSWORD\",\"role\":\"developer\"}" >/dev/null
 
-deploy() { # app tag [shell command]
+deploy() { # app tag [shell command] [more of the app definition]
   cmd=${3:-"echo hello-from-$1; exec httpd -f -vv -p 3000 -h /www"}
-  api "$BASE/v1/apps/$1/deploys" -d "{\"app\":{\"name\":\"$1\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"$1.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"$cmd\"]},\"tag\":\"$2\",\"env\":{}}" | tail -1
+  api "$BASE/v1/apps/$1/deploys" -d "{\"app\":{${4:-}\"name\":\"$1\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"$1.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"$cmd\"]},\"tag\":\"$2\",\"env\":{}}" | tail -1
 }
 echo "deploying the test apps" >&2
 # one set per browser, so neither sees what the other changed
@@ -97,11 +97,12 @@ for b in ios desk; do
   deploy shop-$b v2 >/dev/null
   # a version that never goes live, with its own last words on stderr
   deploy shop-$b v3 "echo starting checkout; echo Error: missing STRIPE_KEY >&2; exit 1" >/dev/null || true
-  deploy scratch-$b v1 >/dev/null
+  # the names its .env.schema requires, as `crabploy deploy` sends them: MAILER_KEY has no value
+  deploy scratch-$b v1 "" '"required_env":["MAILER_KEY"],' >/dev/null
   # v2: server envs (a secret per browser, one build value, one for previews only), then a
   # preview that picks them up
   api -X PUT "$BASE/v1/apps/shop-$b/envs" -d "{\"set\":[{\"key\":\"STRIPE_KEY\",\"value\":\"sk_test_${b}_1\",\"target\":\"production\"},{\"key\":\"NEXT_PUBLIC_API_URL\",\"value\":\"https://shop.test/api\",\"scope\":\"build\",\"target\":\"all\"},{\"key\":\"DATABASE_URL\",\"value\":\"postgres://preview-db-$b\",\"target\":\"preview\"}]}" >/dev/null
-  api "$BASE/v1/apps/shop-$b--pr-7/deploys" -d "{\"app\":{\"name\":\"shop-$b--pr-7\",\"preview\":\"pr-7\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"pr-7.shop-$b.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"exec httpd -f -vv -p 3000 -h /www\"]},\"tag\":\"v2\",\"env\":{}}" | tail -1 >/dev/null
+  api "$BASE/v1/apps/shop-$b--pr-7/deploys" -d "{\"app\":{\"required_env\":[\"DATABASE_URL\",\"SENTRY_DSN\"],\"name\":\"shop-$b--pr-7\",\"preview\":\"pr-7\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"pr-7.shop-$b.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"exec httpd -f -vv -p 3000 -h /www\"]},\"tag\":\"v2\",\"env\":{}}" | tail -1 >/dev/null
 done
 
 cd ui

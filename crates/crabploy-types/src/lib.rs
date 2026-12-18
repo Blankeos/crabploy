@@ -245,6 +245,11 @@ pub struct AppSpec {
     /// empty and the server names the image it builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildSpec>,
+    /// Names the app's varlock `.env.schema` marks as required and gives no default value (names
+    /// only, never values). The server compares them with what a deploy sent and its server envs,
+    /// to say which have no value: the only source of a "Missing X" notice (ADR 0035).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_env: Vec<String>,
 }
 
 /// What the server needs to know about a build; the context itself is uploaded separately
@@ -719,6 +724,15 @@ impl AppSpec {
 
     pub fn validate(&self) -> Result<(), String> {
         validate_app_name(&self.name)?;
+        if self.required_env.len() > envs::MAX_ENV_KEYS {
+            return Err(format!(
+                "required_env: at most {} names",
+                envs::MAX_ENV_KEYS
+            ));
+        }
+        for k in &self.required_env {
+            envs::validate_env_key(k).map_err(|m| format!("required_env: {m}"))?;
+        }
         if !self.domain.is_empty() && self.domain != AUTO_DOMAIN {
             validate_domain(&self.domain)?;
         }
@@ -1052,6 +1066,10 @@ pub struct AppStatus {
     /// pull request (ADR 0037).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<CommitInfo>,
+    /// For a preview deployment: the app whose server envs it runs with (a change goes there).
+    /// Empty for anything else, which uses its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub env_from: String,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.

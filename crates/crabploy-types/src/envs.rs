@@ -241,6 +241,22 @@ pub struct EnvListResponse {
     /// The preview deployments of this app that are behind, with what each needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<PreviewNeeds>,
+    /// Names the app's `.env.schema` marks as required that have no value for a target: the
+    /// newest deploy did not send one and there is no server env for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<MissingEnv>,
+}
+
+/// A required name with no value, from declared data only: the `.env.schema` the newest deploy
+/// was made with (`AppSpec::required_env`), never a guess from logs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MissingEnv {
+    pub key: String,
+    /// `production` or `preview`.
+    pub target: EnvTarget,
+    /// For `preview`: the preview deployments (`pr-4`) that run without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<String>,
 }
 
 /// A preview deployment whose server envs changed since it started.

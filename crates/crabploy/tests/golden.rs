@@ -434,6 +434,12 @@ async fn only_schema_keys_and_named_shell_variables_are_sent() {
     assert_eq!(env["EXPLICIT"], "two words");
     assert_eq!(env["ON_THE_COMMAND_LINE"], "named with --env");
     assert!(!body.contains("must-not-leave-the-laptop") && !body.contains("PATH"));
+    // the schema's required names go along as names (varlock: required unless it says
+    // otherwise), set or not: the server tells which have no value
+    assert_eq!(
+        sent["app"]["required_env"],
+        serde_json::json!(["FROM_SCHEMA", "OPTIONAL_UNSET"])
+    );
 
     // a forwarded name that is not set is an error, before anything is sent
     let (addr2, seen2) = mock(fixed(200, OK_STREAM)).await;

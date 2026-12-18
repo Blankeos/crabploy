@@ -437,6 +437,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         routes: vec![],
         ports: vec![],
         build: None,
+        required_env: Vec::new(),
     }
 }
 

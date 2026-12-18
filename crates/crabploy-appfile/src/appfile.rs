@@ -707,11 +707,12 @@ impl AppFile {
         let mut missing = Vec::new();
         let mut planned: Vec<(String, Vec<String>, PlannedService)> = Vec::new();
         for (key, sf) in &written {
-            let shared_names: &[String] = if grouped && is_infrastructure(sf) {
-                &[]
-            } else {
-                &shared.names
-            };
+            let (shared_names, required): (&[String], &[String]) =
+                if grouped && is_infrastructure(sf) {
+                    (&[], &[])
+                } else {
+                    (&shared.names, &shared.required)
+                };
             let svc = plan_service(
                 &self.name,
                 grouped,
@@ -721,6 +722,7 @@ impl AppFile {
                 lookup,
                 &declared,
                 shared_names,
+                required,
                 &mut missing,
             )
             .map_err(|m| {
@@ -808,6 +810,9 @@ impl Plan {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SharedEnv {
     pub names: Vec<String>,
+    /// Of those, the ones the `.env.schema` marks as required with no value of its own
+    /// ([`schema_required`]). Sent as names with each deploy (`AppSpec::required_env`).
+    pub required: Vec<String>,
 }
 
 /// Images of databases, caches and queues: in a multi-service app they only get the variables
@@ -980,6 +985,7 @@ fn plan_service(
     lookup: &dyn Fn(&str) -> Option<String>,
     declared: &[String],
     shared_names: &[String],
+    required: &[String],
     missing: &mut Vec<String>,
 ) -> Result<PlannedService, String> {
     let mut miss = Vec::new();
@@ -1141,6 +1147,7 @@ fn plan_service(
         routes,
         ports,
         build: build_spec,
+        required_env: required.to_vec(),
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
     if missing.is_empty() {
@@ -1364,6 +1371,137 @@ pub fn schema_keys(text: &str) -> Vec<String> {
         decorators.clear();
     }
     keys
+}
+
+/// The keys a varlock `.env.schema` marks as required that it gives no value the server could
+/// see: an empty value or a varlock function such as `op(...)` (which only `varlock run` resolves).
+/// A key with a plain default (`PORT=3000`) has a value. Required follows varlock: the header's
+/// `@defaultRequired` (`true` when absent, `false`, or `infer`: required when the schema gives a
+/// value), then the item's own `@required` / `@optional`. A conditional one
+/// (`@required=forEnv(prod)`) cannot be decided here and is left out, as are `@internal` keys.
+pub fn schema_required(text: &str) -> Vec<String> {
+    #[derive(Clone, Copy)]
+    enum Req {
+        Yes,
+        No,
+        Infer,
+    }
+    let mut default = Req::Yes;
+    let mut seen_item = false;
+    let mut block = String::new();
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        let divider = line.starts_with('#')
+            && matches!(line[1..].trim_start().get(..3), Some("---") | Some("==="));
+        if line.is_empty() || divider {
+            if !seen_item {
+                if let Some(v) = decorator(&block, "defaultRequired") {
+                    default = match v.as_deref() {
+                        Some("false") => Req::No,
+                        Some("infer") => Req::Infer,
+                        _ => Req::Yes,
+                    };
+                }
+            }
+            block.clear();
+            continue;
+        }
+        if let Some(c) = line.strip_prefix('#') {
+            if c.trim_start().starts_with('@') {
+                block.push_str(c.split(" #").next().unwrap_or(""));
+                block.push(' ');
+            }
+            continue;
+        }
+        let Some(name) = names_from_schema(line).into_iter().next() else {
+            block.clear();
+            continue;
+        };
+        seen_item = true;
+        let rest = line.split_once('=').map(|(_, r)| r).unwrap_or("");
+        let (value, inline) = match rest.find(" #") {
+            Some(i) => (&rest[..i], &rest[i + 2..]),
+            None => (rest, ""),
+        };
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        let mut decs = std::mem::take(&mut block);
+        decs.push_str(inline);
+        if decorator(&decs, "internal").is_some_and(|v| v.as_deref() != Some("false")) {
+            continue;
+        }
+        // the item's own word, the last one written wins
+        let own = last_decorator(&decs, &["required", "optional"]);
+        let required = match own {
+            Some((word, v)) => {
+                let yes = match v.as_deref() {
+                    None | Some("true") => true,
+                    Some("false") => false,
+                    Some(_) => continue, // decided by varlock at run time
+                };
+                (word == "required") == yes
+            }
+            None => match default {
+                Req::Yes => true,
+                Req::No => false,
+                Req::Infer => !value.is_empty(),
+            },
+        };
+        let is_function = value.ends_with(')')
+            && value.split_once('(').is_some_and(|(f, _)| {
+                !f.is_empty() && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+        if required && (value.is_empty() || is_function) && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// `@name` or `@name=value` in decorator text: `Some(None)` for the bare word, `Some(Some(v))`
+/// with a value (a call such as `forEnv(a, b)` is kept whole), `None` when it is not there.
+fn decorator(text: &str, name: &str) -> Option<Option<String>> {
+    last_decorator(text, &[name]).map(|(_, v)| v)
+}
+
+fn last_decorator(text: &str, names: &[&str]) -> Option<(String, Option<String>)> {
+    let mut found = None;
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'@' {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let mut j = start;
+        while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+            j += 1;
+        }
+        let word = &text[start..j];
+        let mut value = None;
+        if j < b.len() && b[j] == b'=' {
+            let vstart = j + 1;
+            let mut k = vstart;
+            let mut depth = 0i32;
+            while k < b.len() {
+                match b[k] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    c if c.is_ascii_whitespace() && depth <= 0 => break,
+                    _ => {}
+                }
+                k += 1;
+            }
+            value = Some(text[vstart..k].to_owned());
+            j = k;
+        }
+        if names.contains(&word) {
+            found = Some((word.to_owned(), value));
+        }
+        i = j.max(i + 1);
+    }
+    found
 }
 
 /// Pick the values to send (ADR 0033), weakest first: the `shared` names (every key of the
@@ -1865,6 +2003,7 @@ no_equals_here
                 "OPTIONAL_UNSET".into(),
                 "EXPLICIT".into(),
             ],
+            ..Default::default()
         };
         let process_env: BTreeMap<&str, &str> = [
             ("FROM_FILE", "1"),
@@ -1920,6 +2059,7 @@ kind = "database"
         .unwrap();
         let shared = SharedEnv {
             names: vec!["DB_PASSWORD".into(), "STRIPE_KEY".into()],
+            ..Default::default()
         };
         let p = f
             .plan_with(
@@ -1970,6 +2110,78 @@ AFTER_DIVIDER=1
             schema_keys(schema),
             ["DATABASE_URL", "SHOWN", "AFTER_DIVIDER"]
         );
+    }
+
+    #[test]
+    fn required_follows_varlock_and_leaves_out_what_the_schema_or_varlock_decides() {
+        // no @defaultRequired: every item is required unless it says otherwise
+        let schema = "\
+# @currentEnv=$APP_ENV
+# ---
+
+# @sensitive
+STRIPE_KEY=
+DATABASE_URL=op(op://prod/db/url)
+PORT=3000
+# @optional
+SENTRY_DSN=
+FEATURE_FLAG= # @optional
+# @required=forEnv(prod)
+ONLY_IN_PROD=
+# @internal
+OP_TOKEN=
+";
+        assert_eq!(
+            schema_required(schema),
+            ["STRIPE_KEY", "DATABASE_URL"],
+            "a plain default (PORT) has a value; optional, conditional and internal items are left out"
+        );
+        // @defaultRequired=false: only what says @required
+        let schema = "\
+# @defaultRequired=false @generateTsTypes(path=env.d.ts)
+
+# @required
+STRIPE_KEY=
+SENTRY_DSN=
+# @optional=false
+MAILER_KEY=
+";
+        assert_eq!(schema_required(schema), ["STRIPE_KEY", "MAILER_KEY"]);
+        // infer: required when the schema gives a value, so only a function value is unset
+        let schema = "\
+# @defaultRequired=infer
+# ---
+API_KEY=op(op://vault/api/key)
+PORT=3000
+SENTRY_DSN=
+# @required
+STRIPE_KEY=''
+";
+        assert_eq!(schema_required(schema), ["API_KEY", "STRIPE_KEY"]);
+    }
+
+    #[test]
+    fn required_names_go_with_the_app_services_not_the_database() {
+        let f = parse(
+            "name = \"shop\"\n[services.web]\nimage = \"ghcr.io/x/web\"\n[services.db]\nimage = \"postgres:17\"\n",
+        )
+        .unwrap();
+        let shared = SharedEnv {
+            names: vec!["STRIPE_KEY".into()],
+            required: vec!["STRIPE_KEY".into()],
+        };
+        let p = f.plan_with(Path::new("."), &|_| None, &shared).unwrap();
+        let req = |k: &str| {
+            p.services
+                .iter()
+                .find(|s| s.key == k)
+                .unwrap()
+                .spec
+                .required_env
+                .clone()
+        };
+        assert_eq!(req("web"), ["STRIPE_KEY"]);
+        assert!(req("db").is_empty());
     }
 
     /// The file with its name changed the way `deploy --preview` does before planning.

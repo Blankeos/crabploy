@@ -256,6 +256,11 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 latest_at: newest.map(|n| rfc3339(n.1)).unwrap_or_default(),
                 deployed_by,
                 commit,
+                env_from: if app.spec.preview.is_empty() {
+                    String::new()
+                } else {
+                    crabploy_types::env_source_name(&app.spec)
+                },
                 build: building
                     .get(&app.spec.name)
                     .map(|s| (*s).to_owned())

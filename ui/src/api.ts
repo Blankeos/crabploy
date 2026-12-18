@@ -29,6 +29,8 @@ export interface AppStatus {
   latest?: string;
   latest_at?: string;
   deployed_by?: string;
+  /** For a preview: the app whose server envs it runs with (changes go there). */
+  env_from?: string;
 }
 
 export interface DeployInfo {
@@ -93,6 +95,15 @@ export interface EnvList {
   /** `restart`, `rebuild` or empty: what production needs to pick up a change. */
   needs?: string;
   previews?: { name: string; preview: string; needs: string }[];
+  /** Names the app's .env.schema marks as required that have no value for a target. */
+  missing?: MissingEnv[];
+}
+
+export interface MissingEnv {
+  key: string;
+  target: "production" | "preview";
+  /** For `preview`: the previews (`pr-4`) that run without it. */
+  previews?: string[];
 }
 
 export interface EnvChanges {

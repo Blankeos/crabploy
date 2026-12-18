@@ -184,6 +184,14 @@ for (const [browserType, opts, label, b] of [
     await shot("env-developer");
   });
 
+  await check(`${label}: a Developer is told a required name is missing, and who can add it`, async () => {
+    await page.goto(`${BASE}/apps/${scratch}`);
+    const banner = page.locator(".banner", { hasText: "Missing MAILER_KEY" });
+    await banner.waitFor();
+    await banner.getByText("Ask an Admin").waitFor();
+    expect((await page.getByRole("button", { name: /^Add / }).count()) === 0, "an Add action for a Developer");
+  });
+
   await check(`${label}: a Developer reads the activity feed, without where people signed in from`, async () => {
     const answer = page.waitForResponse((r) => r.url().includes("/v1/audit"));
     await page.goto(`${BASE}/activity`);
@@ -301,6 +309,32 @@ for (const [browserType, opts, label, b] of [
     const st = await apiAs(await login("carlo"), "GET", "status");
     const pv = st.json.apps.find((a) => a.name === `${shop}--pr-7`);
     expect(pv && Date.parse(pv.expires_at) > Date.now() + 29 * 86_400_000, `expiry: ${pv?.expires_at}`);
+  });
+
+  await check(`${label}: a name the .env.schema requires is added from its notice`, async () => {
+    await page.goto(`${BASE}/apps/${scratch}`);
+    await page.getByText("Missing MAILER_KEY").waitFor();
+    await axe(page, "overview (missing required name)");
+    await shot("missing-overview");
+    await page.getByRole("button", { name: "Add MAILER_KEY" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("heading", { name: "Add MAILER_KEY" }).waitFor();
+    expect((await dialog.getByLabel("Name").inputValue()) === "MAILER_KEY", "the name is filled in");
+    expect((await dialog.getByLabel("For").inputValue()) === "production", "for production");
+    await dialog.getByLabel("Value").fill(`mk_${b}`);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByText("Missing MAILER_KEY").waitFor({ state: "detached" });
+    const v = await apiAs(await login("carlo"), "GET", `apps/${scratch}/envs/MAILER_KEY?target=production`);
+    expect(v.json.value === `mk_${b}`, `stored: ${v.text}`);
+    // a preview's missing name is on the Preview side of Env, naming the preview
+    await page.goto(`${BASE}/apps/${shop}/env`);
+    await page.getByRole("group", { name: "Environment" }).getByRole("button", { name: /^Preview/ }).click();
+    const banner = page.locator(".banner", { hasText: "Missing SENTRY_DSN" });
+    await banner.getByText("pr-7 runs without it").waitFor();
+    expect((await page.getByText("Missing DATABASE_URL").count()) === 0, "a name with a preview value is called missing");
+    await axe(page, "env preview (missing required name)");
+    await shot("missing-env-preview");
   });
 
   await check(`${label}: a preview is deleted from the Previews tab`, async () => {

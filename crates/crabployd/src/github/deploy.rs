@@ -197,8 +197,16 @@ fn plan_at(
     if let Some(label) = target.label() {
         file.name = crabploy_types::preview_name(&file.name, &label);
     }
+    // the schema's required names travel with the deploy, so the dashboard can say which have
+    // no server env (a push has only the server's values)
+    let shared = SharedEnv {
+        names: Vec::new(),
+        required: std::fs::read_to_string(base.join(".env.schema"))
+            .map(|t| crabploy_appfile::appfile::schema_required(&t))
+            .unwrap_or_default(),
+    };
     let plan = file
-        .plan_with(&base, &lookup, &SharedEnv::default())
+        .plan_with(&base, &lookup, &shared)
         .map_err(|m| format!("crabploy.toml: {m}"))?;
     let plan = match target.label() {
         Some(label) => plan
