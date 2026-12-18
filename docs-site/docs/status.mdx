@@ -99,7 +99,7 @@ Crabploy is built and tested in Linux with real Docker, with a local image regis
 
 ## 🪶 Memory
 
-The daemon with its proxy used about 2 MB resident when idle after one deploy, and about 3.6 MB after 2,000 requests (Debian arm64, release build). The dashboard's minute sampler (on by default; `metrics = false` turns it off) added about 0.1 MB and 0.01 s of CPU over 5 idle minutes (release builds side by side on macOS), and one sample took about 22 ms with 3 apps through Docker's stats API (a debug build in Linux Docker; on a server it reads cgroup files instead). There is **no comparison with Haloy yet**: that needs one idle reading from a Haloy install.
+On Linux (static release build, 3 small apps, 2 minutes idle) the daemon with its proxy holds about 0.8 MB of its own memory; `ps` shows about 3 to 5.5 MB, because it also counts the program code that happens to be loaded, which the system can drop. Every feature since sign-in with Google together added about 0.2 MB (`scripts/measure-idle-memory.sh`). On macOS `ps` reads about 12.7 MB for the same build because it counts the program file differently; Activity Monitor shows 4.3 MB. The dashboard's minute sampler (on by default; `metrics = false` turns it off) added about 0.1 MB and 0.01 s of CPU over 5 idle minutes (release builds side by side on macOS), and one sample took about 22 ms with 3 apps through Docker's stats API (a debug build in Linux Docker; on a server it reads cgroup files instead). There is **no comparison with Haloy yet**: that needs one idle reading from a Haloy install.
 
 ## ⏭️ After milestone 1
 
