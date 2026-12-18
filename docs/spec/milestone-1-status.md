@@ -66,6 +66,34 @@ Where each part of milestone 1 stands, and what is left to check on a real serve
 - Added after milestone 1: session listing and revocation, key rolling with a grace period, bulk key revoke, a stated and tested no-usable-secret invariant, and a dependency policy (see docs/spec/milestone-1-tasks.md, "Session management, key rolling and supply-chain hygiene").
 - Out of milestone 1 by design: a web UI (ADR 0024 describes an optional one), automatic failover, and an overview across servers. Backups and restore were built right after the milestone: see backups-status.md.
 
+## ✅ First real server (2026-12-18)
+
+A small VPS (Debian 12, 2 vCPU, 3.8 GB RAM) that ran Dokploy was moved to Crabploy: Dokploy scaled to 0 (kept for a rollback), crabployd installed from a locally built release, four apps moved (two from their existing images, one built on the server from its folder, one three-service app with its database volume copied across), and a host firewall that leaves only 22, 80 and 443 open. Results against the checklist below:
+
+| # | Result |
+| --- | --- |
+| 1 | ✅ Installer with a real domain: real Let's Encrypt certificate within the installer's wait. |
+| 2 | ✅ Owner created by the installer (`--admin`, password from stdin). |
+| 3 | ✅ Four real apps healthy, three of them behind Cloudflare's proxy (orange cloud): HTTP-01 works through it. The first request to a new proxied host can get Cloudflare's 525 for ~20 s, until its certificate is in. |
+| 4 | ✅ Redeploy with a request loop running: only 200s. |
+| 5 | ✅ A version that cannot start, and one that starts but never gets healthy: exit 4 both times, the old version kept serving (74 of 74 requests 200). |
+| 6 | ✅ Rollback with the loop running: only 200s. |
+| 7 | ✅ A three-service app (app, Postgres, Redis) with its existing database volume copied in: its data was there. |
+| 8 | ✅ A Developer can list but not destroy; a CI key works, and fails right after `key revoke`; `audit` shows it all. |
+| 9 | ✅ A `--ttl 90s` preview removed itself on time, production untouched. |
+| 10 | ✅ Production Let's Encrypt for the server domain and every app host. |
+| 11 | ✅ `domain = "auto"` (sslip.io) got a real certificate too. |
+| 12 | ✅ crabployd 9.2 MB RSS (2.8 MB anonymous) with 7 containers, against ~756 MB for Dokploy's control plane (panel, Traefik, its Postgres and Redis) on the same box. |
+| 13 | ✅ `reboot`: SSH back in ~25 s, every site 200 again with no command, firewall still in place. |
+| 14 | ✅ `docker kill`: 503 "this app is restarting", 200 once started again. |
+| 15 | 🟡 `crabployd upgrade` against a stand-in release: 0.4 s without the proxy; a release whose binary fails rolled back by itself with the store as it was. Not yet run from the laptop (`crabploy server upgrade`). |
+
+Found and fixed on the way:
+- An image that exists only on the server (built there by another tool) could not be deployed: a normal deploy always pulls, and the pull is refused. It now runs from the local copy, but only for a plain name that no registry has; a registry host or a credentials error still fails.
+- Building on the server uploaded local `.env` files with the folder, so `COPY . .` put them in the image. They now stay on the laptop unless `.dockerignore` puts them back.
+
+Still to do on a real server: backups to R2 with a restore, Google sign-in, a GitHub push, and the dashboard's Upgrade and Back up now buttons from a phone.
+
 ## 🧑 Verification checklist for a real VPS
 
 Do these in order on a fresh Debian or Ubuntu VPS with Docker access, a DNS name pointing at it, and a laptop with `crabploy` installed. `<release-url>` is the base URL from `docs/guides/install.md`.

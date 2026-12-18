@@ -226,7 +226,7 @@ The rest is the same as any deploy: the new version starts next to the old one, 
 
 ## 🪜 What happens
 
-1. **Pack.** Your folder becomes one `.tar.gz`. `.dockerignore` is honoured the way Docker does it, and `.git` is left out unless you write `!.git`. The Dockerfile is always kept.
+1. **Pack.** Your folder becomes one `.tar.gz`. `.dockerignore` is honoured the way Docker does it, `.git` is left out unless you write `!.git`, and so are local env files with values (`.env`, `.env.production`, `.env.preview`, `.env.local`, ...), so a `COPY . .` never bakes your secrets into the image; `.env.example` and `.env.schema` are sent. Write `!.env.production` to send one on purpose. The Dockerfile is always kept.
 2. **Upload.** It goes to the server in small pieces, so a slow connection still works.
 3. **Build.** The server runs `docker build` (BuildKit) and streams the log to your terminal. Layers are cached between deploys.
 4. **Swap.** Health check, switch, drain: the normal zero-downtime deploy.
