@@ -87,3 +87,7 @@ The landing page answers the visitor's own actions with quiet sounds made by [cu
 
 cuelume is vendored, pinned and minified by `node docs-site/scripts/vendor-cuelume.mjs` into `docs-site/vendor/` (8 KB gzipped, fetched on the first press); the docs build copies that folder to `/static/vendor/`, since gittydocs' `[static]` folder only takes media. `node docs-site/scripts/sound-test.mjs [url]` checks it in WebKit (iPhone) and Chromium: silent before a touch, a sound for a copy and a step, the show's typing heard only after the visitor used it, and the speaker button off, remembered and keyboard-operable.
 
+## "Built for agents"
+
+The terminal in that section (`docs/_components/agent-demo.tsx`) plays a short run of real commands, `crabploy ls`, `deploy`, `logs`, `env ls` / `env set` / `restart` and `preview extend`, with the CLI's own output lines, typed by a little agent: the pixel crab wearing a headset, which hops along the window's top edge to each task. It starts when half of it is on screen, holds still off screen or in a hidden tab, keeps one height, and gives screen readers the transcript as text. With reduced motion (or without JavaScript) it shows the finished run, scrollable, with the agent standing still. Keep its lines in step with the CLI when the wording there changes. `node docs-site/scripts/agent-test.mjs [url]` checks all of that in WebKit (iPhone) and Chromium.
+

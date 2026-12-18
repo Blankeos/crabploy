@@ -5,6 +5,7 @@ import { Icon } from "./_components/icons"
 import { CopyButton, useCopy } from "./_components/copy"
 import { PixelCrab, RELEASE_URL, Slides, slidesCss } from "./_components/hero-slides"
 import { cue, warmOnFirstPress } from "./_components/sound"
+import { AgentDemo, agentCss } from "./_components/agent-demo"
 
 export const sidebar = false
 export const toc = false
@@ -48,7 +49,6 @@ const FEATURES = [
   { icon: "boxes", t: "Nodes", b: "Add machines under one primary.", badge: "Coming soon" },
 ]
 
-const AGENT_JSON = `{"app":{"build":{"dockerfile":"Dockerfile"},"domain":"my-app.example.com","health":"/up","image":"","name":"my-app","port":3000,"protected":false,"strategy":"bluegreen"},"build":{"args":[],"context":"./.","dockerfile":"Dockerfile"},"dry_run":true,"env_names":[],"env_not_set":[],"ok":true,"registry_auth":false,"tag":"latest"}`
 
 const WORKS_WITH = [
   { k: "docker", n: "Docker" },
@@ -108,6 +108,7 @@ export default function Page() {
       <link rel="preload" href={withBasePath("/static/fonts/fragment-mono-latin-400-normal.woff2")} as="font" type="font/woff2" crossorigin="anonymous" />
       <style>{css}</style>
       <style>{slidesCss}</style>
+      <style>{agentCss}</style>
       <noscript>
         <style>{noscriptCss}</style>
       </noscript>
@@ -289,18 +290,8 @@ export default function Page() {
             <Icon name="terminal" />
             Built for agents
           </h2>
-          <p class="cp-p">Predictable JSON. No prompts. API keys for CI.</p>
-          <figure class="cp-file cp-file--wrap cp-file--agent">
-            <figcaption>an agent deploys</figcaption>
-            <pre>
-              <code>
-                <span class="mut">$</span> crabploy deploy --dry-run --json{"\n"}
-                <span class="json">{breakable(AGENT_JSON, /([,:])/)}</span>{"\n"}
-                <span class="mut"># ok is true, so ship it</span>{"\n"}
-                <span class="mut">$</span> crabploy deploy --json --yes
-              </code>
-            </pre>
-          </figure>
+          <p class="cp-p">Plain commands with plain answers, and <code>--json</code> on every one. No prompts. API keys for CI.</p>
+          <AgentDemo />
         </div>
       </section>
 
@@ -526,6 +517,7 @@ const css = `
 .cp-h2 { display: flex; align-items: center; gap: 0.55rem; margin: 0 0 0.9rem; color: var(--ink); font-size: clamp(1.4rem, 4vw, 1.9rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
 .cp-h2 .cp-i { color: var(--accent); width: 1.1em; height: 1.1em; }
 .cp-p { margin: 0 0 1rem; max-width: 34rem; }
+.cp-p code { white-space: nowrap; }
 /* the slideshow is a 46rem column: its title sits on that column, not on the page edge */
 .cp .sl > .cp-h2 { max-width: 46rem; margin-left: auto; margin-right: auto; }
 .cp-small { margin: 0.9rem 0 0; font-size: 0.95rem; color: var(--mute); }
@@ -595,8 +587,6 @@ const css = `
 
 /* light callout and badge */
 .cp-badge { padding: 0.1rem 0.55rem; border-radius: 999px; background: transparent; border: 1.2px solid var(--line); color: var(--mute); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
-.cp-file--agent .mut { color: var(--term-mute); }
-.cp-file--agent .json { color: var(--term-str); }
 
 /* template gallery: one ruled grid (shared hairlines), not 15 separate tiles */
 .cp-tpl { list-style: none; margin: 1.3rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
