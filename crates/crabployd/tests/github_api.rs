@@ -324,10 +324,16 @@ async fn only_signed_new_deliveries_are_acted_on_and_each_goes_where_it_belongs(
         202
     );
     let wait = Deadline::new(
-        "the preview's failure status",
+        "the preview's failure status and its comment saying so",
         std::time::Duration::from_secs(60),
     );
-    while !fake.statuses(&pr_head).iter().any(|(s, _)| s == "failure") {
+    // the status and the comment are two requests: the comment can land just after the status
+    while !fake.statuses(&pr_head).iter().any(|(s, _)| s == "failure")
+        || !fake
+            .comments()
+            .last()
+            .is_some_and(|(_, body)| body.contains("did not deploy"))
+    {
         wait.tick().await;
     }
     let comments = fake.comments();
@@ -343,10 +349,6 @@ async fn only_signed_new_deliveries_are_acted_on_and_each_goes_where_it_belongs(
             .skip(1)
             .all(|(c, _)| c.starts_with("PATCH /repos/acme/shop/issues/comments/")),
         "one comment, edited: {comments:?}"
-    );
-    assert!(
-        comments.last().unwrap().1.contains("did not deploy"),
-        "{comments:?}"
     );
 
     // every delivery the server verified is in the app's log, with what it did
