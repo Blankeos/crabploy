@@ -24,7 +24,8 @@
         { "label": "Upgrading", "path": "/upgrading", "icon": "package" },
         { "label": "How it fits together", "path": "/how-it-fits", "icon": "folder" },
         { "label": "Failover philosophy", "path": "/failover", "icon": "hash" },
-        { "label": "Crabploy vs the rest", "path": "/compare", "icon": "file" }
+        { "label": "Crabploy vs the rest", "path": "/compare", "icon": "file" },
+        { "label": "Footprint", "path": "/footprint", "icon": "hash" }
       ]
     },
     {

@@ -15,7 +15,7 @@ description: The server, the client, and where the truth lives.
 
 ## 🖥️ Server: `crabployd`
 
-One static binary. It is the **daemon** and the **proxy** in one process: it terminates HTTPS, gets certificates from Let's Encrypt, routes by host and path, runs the health-checked swap, and keeps its records in an embedded SQLite file. It talks to Docker on the same machine. Idle, it uses a few megabytes of memory.
+One static binary. It is the **daemon** and the **proxy** in one process: it terminates HTTPS, gets certificates from Let's Encrypt, routes by host and path, runs the health-checked swap, and keeps its records in an embedded SQLite file. It talks to Docker on the same machine. On a real server with five apps it used about 9.5 MB of memory ([Footprint](/footprint)).
 
 ## 💻 Client: `crabploy`
 

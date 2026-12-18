@@ -1,0 +1,71 @@
+---
+title: Footprint
+description: What Crabploy itself costs on a real server, how it was measured, and how to check it yourself.
+---
+
+Measured on a real server on 2026-12-18:
+- **The server:** a small VPS with 2 vCPUs and 3.8 GB of RAM, running Debian 12.
+- **What ran on it:** five apps with real HTTPS certificates, plus two small test apps.
+
+These are Crabploy's own numbers. A comparison with other tools on the same machine is coming. Until then this page doesn't quote theirs, because numbers from different machines don't compare.
+
+## 🪶 The numbers
+
+| What | Measured |
+| --- | --- |
+| 🧠 Memory of the server program, `crabployd` | **about 9.5 MB** (PSS; `ps` shows 9.1 MB RSS, of which 3.0 MB is its own heap) |
+| 📦 Server program size | 8.2 MB, one static Linux file (x86_64, the dashboard included) |
+| 💻 CLI size, `crabploy` | 2.6 MB on macOS arm64 (1.6 MB to download), 3.9 MB static on Linux x86_64 |
+| ⚡ Redeploy, built on the server | 3.0 s |
+| ⚡ Redeploy, built on your machine and uploaded | 5.4 s |
+| ⚡ Redeploy, pulled from a registry | 4.5 to 5.1 s (the pull asks the registry each time) |
+| 📝 `crabploy.toml` for a typical app | 4 lines |
+| 🗄️ Image registry | none needed: images can be built on the server or uploaded from your machine |
+
+That one process does everything:
+- the API and the deploy engine
+- the HTTPS proxy and its certificates
+- backups
+- the dashboard and its charts
+
+There is nothing else of Crabploy's on the server: no database server, no separate proxy and no queue.
+
+**How the redeploys were timed:** a tiny app, with its image already on the server and nothing changed. The clock ran on the laptop, from the command to the new version answering.
+
+## 🧮 Where a server's memory goes
+
+Crabploy is a small part of a server's memory. On the same VPS:
+
+| What | Memory |
+| --- | --- |
+| `crabployd` (API, deploys, proxy, HTTPS, backups, charts) | about 9.5 MB |
+| Docker itself (`dockerd`, `containerd` and one small shim per container) | about 248 MB |
+| The operating system (kernel, logging, SSH, ...) | about 350 MB |
+| Your apps | whatever they use |
+
+> [!NOTE]
+> Docker, the operating system and your apps cost the same whichever deploy tool you use. The memory a tool can save is only its own control plane: its server program plus any database, cache or proxy it runs next to it. For Crabploy that is the single 9.5 MB process above.
+
+## 🔁 Check it yourself
+
+The idle numbers come from `scripts/measure-idle-memory.sh` in the repository:
+1. It builds the release server program for any commit.
+2. It starts the program fresh in a Linux container.
+3. It reads its memory from `/proc` after 2 minutes idle, then again after deploying 3 small apps:
+
+```bash
+scripts/measure-idle-memory.sh HEAD          # or several commits, to see what changed
+```
+
+On your own server, read the running daemon directly:
+
+```bash
+grep -E 'VmRSS|RssAnon' /proc/$(pidof crabployd)/status
+```
+
+**What the readings mean:**
+- **RSS** is what `ps` and `top` show. It also counts the parts of the program file that happen to be loaded. The system shares those and can drop them, so RSS moves a few MB up and down between readings without the daemon doing anything.
+- **RssAnon** is the daemon's own memory.
+- **PSS** splits shared pages fairly between processes, so it's the best single figure.
+
+The full method and every reading so far are in `docs/spec/footprint.md`.

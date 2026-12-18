@@ -42,7 +42,7 @@ const FEATURES = [
   { icon: "shield-check", t: "Ship without downtime", b: "Bad deploys never go live. Like Vercel, on your server.", badge: "" },
   { icon: "git-pull-request", t: "Push to deploy", b: "Every PR gets its own address. It cleans itself up.", badge: "" },
   { icon: "file-text", t: "Four lines to go live", b: "One small file. One command.", badge: "" },
-  { icon: "server", t: "Runs on a cheap VPS", b: "Idles at about 5 MB. Your RAM stays for your apps.", badge: "" },
+  { icon: "server", t: "Runs on a cheap VPS", b: "About 10 MB on a real server. Your RAM stays for your apps.", badge: "" },
   { icon: "package", t: "800+ templates", b: "Excalidraw, Directus, Ghost and more, ready to deploy.", badge: "" },
   { icon: "laptop", t: "One CLI, all your servers", b: "Log in to each. Switch with one flag.", badge: "" },
   { icon: "database-backup", t: "Back up, rebuild fast", b: "Encrypted backups. A wiped server came back in 56 seconds, in testing.", badge: "" },
@@ -235,7 +235,7 @@ export default function Page() {
         </ul>
         <p class="cp-proof">
           <Brand name="rust" />
-          <span>One Rust binary. About 5 MB of RAM at idle.</span>
+          <span>One Rust binary. About 10 MB of RAM on a real server.</span>
         </p>
       </section>
 

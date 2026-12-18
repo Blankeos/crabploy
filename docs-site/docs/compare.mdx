@@ -145,7 +145,7 @@ Kamal is a deploy tool from 37signals (the makers of Basecamp and HEY), and it i
 <h4>Memory use</h4>
 <div className="cmp-cols cmp-cols--2">
 <div className="cmp-cell"><i className="cmp-logo cmp-logo--kamal" aria-hidden="true"></i><b className="cmp-name">Kamal</b><span className="cmp-desc"><b>Not measured here.</b></span></div>
-<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">The server program idled at about 3 to 5.5 MB in our Linux tests, under 1 MB of it its own memory (it does not include your apps).</span></div>
+<div className="cmp-cell cmp-cell--us"><i className="cmp-logo cmp-logo--crabploy" aria-hidden="true"></i><b className="cmp-name">Crabploy</b><span className="cmp-desc">About 9.5 MB for the whole server program on a real VPS with five apps: API, deploys, proxy, HTTPS, backups and charts (your apps and Docker are extra). <a href="/footprint">How it was measured</a></span></div>
 </div></div>
 <div className="cmp-row">
 <h4>Failover stance</h4>
@@ -206,7 +206,7 @@ Dokploy is a great project, and a direct inspiration. Its **one-click templates*
 **Pick Crabploy if you:**
 
 - ⌨️ **Live in the terminal.** Everything is a command with `--json` output, no prompts you can't skip, API keys for CI and roles for people, so an agent can deploy safely. Nothing to run but the daemon: the [dashboard](/dashboard) is built in, and optional.
-- 🪶 **Want the lightest server.** The Crabploy server program idled at about 3 to 5.5 MB in our Linux tests, and under 1 MB of that is its own memory; the rest is its program code, which the system shares and can drop (your apps are extra). Dokploy's own docs say a UI install that only deploys to remote servers uses around 250 MB. That is not a like-for-like benchmark. For a real-world number, the author moved from Dokploy to Haloy and freed about 1.2 to 1.5 GB of RAM on a 10 GB VPS, and Crabploy is built to stay that light.
+- 🪶 **Want the lightest server.** The whole Crabploy server program used about 9.5 MB on a real VPS running five apps ([Footprint](/footprint)); your apps and Docker are extra, and cost the same with any tool. Dokploy's own docs say a UI install that only deploys to remote servers uses around 250 MB. That is not a like-for-like benchmark. For a real-world number, the author moved from Dokploy to Haloy and freed about 1.2 to 1.5 GB of RAM on a 10 GB VPS, and Crabploy is built to stay that light.
 - 📄 **Like config in your repo.** A service is four lines in `crabploy.toml`, deployed by `crabploy deploy` or a [GitHub Action](/github-actions), with [preview deployments](/previews) that remove themselves.
 - 🛟 **Want a rehearsed recovery.** Encrypted backups, `restore` on a fresh server, and a [failover philosophy](/failover) built on recovering fast.
 
