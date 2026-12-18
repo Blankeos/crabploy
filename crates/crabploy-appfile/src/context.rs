@@ -174,9 +174,28 @@ fn rule_hits(pattern: &str, path: &str) -> bool {
     false
 }
 
+/// A local env file with real values (`.env`, `.env.production`, `.env.local`, ...), which is
+/// how Crabploy itself tells people to keep their values next to `crabploy.toml`. It is never
+/// sent with the build context unless `.dockerignore` puts it back (`!.env`): a `COPY . .` would
+/// otherwise bake every secret into the image. Examples and schemas hold no values and are sent.
+fn local_env_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.strip_prefix(".env") {
+        Some("") => true,
+        Some(rest) => {
+            rest.starts_with('.')
+                && !matches!(
+                    &rest[1..],
+                    "example" | "sample" | "template" | "schema" | "dist" | "defaults"
+                )
+        }
+        None => false,
+    }
+}
+
 /// Is `path` (relative, `/`-separated) left out? Later lines win, the way Docker applies them.
 fn excluded(rules: &[Rule], path: &str) -> bool {
-    let mut out = false;
+    let mut out = local_env_file(path);
     for r in rules {
         if rule_hits(&r.pattern, path) {
             out = !r.negate;
@@ -372,6 +391,51 @@ mod tests {
         assert!(excluded(&rules, ".git/HEAD"));
         let rules = parse_rules("!.git\n");
         assert!(!excluded(&rules, ".git/HEAD"), "`!.git` undoes the default");
+    }
+
+    #[test]
+    fn local_env_files_stay_on_the_laptop_unless_dockerignore_puts_them_back() {
+        let d = tmpdir("envfiles");
+        put(&d, "Dockerfile", "FROM scratch\nCOPY . .\n");
+        for f in [
+            ".env",
+            ".env.production",
+            ".env.preview",
+            ".env.local",
+            "web/.env",
+            ".env.example",
+            ".env.schema",
+            ".envrc",
+            "src/env.ts",
+        ] {
+            put(&d, f, "SECRET=x\n");
+        }
+        let n = names(&pack(&d, "Dockerfile").unwrap());
+        for gone in [
+            ".env",
+            ".env.production",
+            ".env.preview",
+            ".env.local",
+            "web/.env",
+        ] {
+            assert!(
+                !n.contains(&gone.to_owned()),
+                "{gone} must stay home: {n:?}"
+            );
+        }
+        for sent in [".env.example", ".env.schema", ".envrc", "src/env.ts"] {
+            assert!(
+                n.contains(&sent.to_owned()),
+                "{sent} holds no values: {n:?}"
+            );
+        }
+        put(&d, ".dockerignore", "!.env.production\n");
+        let n = names(&pack(&d, "Dockerfile").unwrap());
+        assert!(
+            n.contains(&".env.production".to_owned()),
+            "put back on purpose: {n:?}"
+        );
+        assert!(!n.contains(&".env".to_owned()), "{n:?}");
     }
 
     #[test]
