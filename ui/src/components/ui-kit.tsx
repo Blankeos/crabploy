@@ -1,6 +1,6 @@
 // The dashboard's components, after the doop canvas (StatusDot, Chip, Button, Banner, TopBar,
 // IconButton, SearchField, FilterPill, SectionLabel, Brand). Styles live in styles/app.css.
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { Fragment, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { ICONS, type IconName } from "@/icon-paths";
 
 export type Tone = "ok" | "warn" | "off" | "bad";
@@ -148,6 +148,25 @@ export function FilterPill({ on, label, count, onClick }: { on: boolean; label: 
       {label}
       {count !== undefined && <span className="pill-count">{count}</span>}
     </button>
+  );
+}
+
+/** A row of [`Facts`]: the label, then its value. `false` or `null` leaves the row out. */
+export type Fact = [label: ReactNode, value: ReactNode] | false | null | undefined;
+
+/** Facts about one thing, a label and its value per row (Backups, an app's details). Every such
+ *  list in the dashboard is this one, so the rhythm is the same everywhere: one row gap, label
+ *  and value on one baseline, and a long value (a bucket host, an image, an email) wraps. */
+export function Facts({ rows, label }: { rows: Fact[]; label?: string }) {
+  return (
+    <dl className="facts" aria-label={label}>
+      {rows.filter((r): r is [ReactNode, ReactNode] => !!r).map(([k, v], i) => (
+        <Fragment key={i}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </Fragment>
+      ))}
+    </dl>
   );
 }
 

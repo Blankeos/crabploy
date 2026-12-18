@@ -224,6 +224,25 @@ async fn the_dashboard_is_served_on_the_api_host_with_its_security_headers() {
 }
 
 #[tokio::test]
+async fn old_dashboard_links_land_on_the_dashboard_at_the_root() {
+    let (addr, _) = server(true).await;
+    if !crabployd::ui::available() {
+        return; // a build without the dashboard files has no dashboard to send anyone to
+    }
+    for (from, to) in [
+        ("/dashboard", "/"),
+        ("/dashboard/", "/"),
+        ("/dashboard/people", "/people"),
+        ("/dashboard/apps/shop/logs/", "/apps/shop/logs"),
+    ] {
+        let r = send(addr, Method::GET, from, &[], None).await;
+        assert_eq!((r.status, r.header("location")), (301, to), "{from}");
+    }
+    // a name that only starts with it is an app route like any other
+    assert_eq!(send(addr, Method::GET, "/dashboards", &[], None).await.status, 200);
+}
+
+#[tokio::test]
 async fn with_the_dashboard_off_the_host_answers_only_the_api() {
     let (addr, _) = server(false).await;
     assert_eq!(send(addr, Method::GET, "/", &[], None).await.status, 404);

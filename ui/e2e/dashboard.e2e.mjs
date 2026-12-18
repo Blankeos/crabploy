@@ -57,7 +57,8 @@ const login = async (email, label, password = PASSWORD) =>
 const OWNER = "carlo@example.com";
 const DEV = "dev@example.com";
 
-// Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation.
+// Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation. The same
+// scan checks the layout (below), so every screen and sheet that is scanned is measured too.
 async function axe(page, screen) {
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
@@ -65,6 +66,44 @@ async function axe(page, screen) {
     bad.length === 0,
     `${screen}: ${bad.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")}`).join("; ")}`,
   );
+  await layout(page, screen);
+}
+
+// The layout on a phone: every visible text field, select and textarea is at least 16px (iOS
+// Safari zooms the page into a smaller one when it gets focus), and nothing makes the screen
+// wider than the phone (a value or a button row running off the edge).
+async function layout(page, screen) {
+  const r = await page.evaluate(() => {
+    const small = [...document.querySelectorAll("input, select, textarea")]
+      .filter((el) => el.getClientRects().length > 0 && !["checkbox", "radio", "hidden"].includes(el.type))
+      .map((el) => ({ control: el.id || el.getAttribute("aria-label") || el.placeholder || el.tagName, px: parseFloat(getComputedStyle(el).fontSize) }))
+      .filter((c) => c.px < 16);
+    // Something sticking out past the screen's edge, even where a container clips it (the page
+    // itself may not scroll sideways while a value or a button is cut off). Things inside a
+    // sideways scroller (the filter pills) and visually hidden text are fine.
+    const w = document.documentElement.clientWidth;
+    const scrolls = (el) => {
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const ox = getComputedStyle(a).overflowX;
+        if (ox === "auto" || ox === "scroll") return true;
+      }
+      return false;
+    };
+    const out = [...document.querySelectorAll("body *")]
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || (r.right <= w + 0.5 && r.left >= -0.5)) return false;
+        const cs = getComputedStyle(el);
+        if (cs.position === "fixed" || cs.clip === "rect(0px, 0px, 0px, 0px)" || cs.clipPath === "inset(50%)") return false;
+        return !scrolls(el);
+      })
+      // report the outermost offenders only
+      .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)))
+      .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} "${(el.textContent || "").trim().slice(0, 40)}" ${Math.round(el.getBoundingClientRect().right)}px`);
+    return { small, out };
+  });
+  expect(r.small.length === 0, `${screen}: form controls under 16px, iOS zooms into them: ${JSON.stringify(r.small)}`);
+  expect(r.out.length === 0, `${screen}: past the screen's edge: ${r.out.slice(0, 5).join("; ")}`);
 }
 
 const expect = (cond, msg) => {
@@ -490,6 +529,98 @@ for (const [browserType, opts, label, b] of [
     await page.goto(`${BASE}/`);
     await row(shop).locator(".row-usage").getByText(/^\d+(\.\d)? (KB|MB)$/).waitFor();
     await axe(page, "apps with usage");
+  });
+
+  await check(`${label}: an old /dashboard/ link signs in and lands on the apps`, async () => {
+    const fresh = await s.browser.newContext(opts);
+    const p = await fresh.newPage();
+    await p.goto(`${BASE}/dashboard/`);
+    // a focused field: its text is 16px, so iOS keeps the page at its size (no zoom-in)
+    await p.getByLabel("Email").focus();
+    await layout(p, "sign-in with a focused field");
+    await p.screenshot({ path: `${SHOTS}/${label}-focused-input.png`, caret: "initial" });
+    await p.getByLabel("Email").fill(OWNER);
+    await p.getByLabel("Password").fill(PASSWORD);
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await p.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    expect(new URL(p.url()).pathname === "/", `ended on ${p.url()}`);
+    await fresh.close();
+  });
+
+  for (const width of [390, 320]) await check(`${label}: long names, hosts and emails fit a ${width}px screen`, async () => {
+    // the worst real shapes (a Backblaze bucket host, long app names and domains, long emails,
+    // many apps), answered in place of the server's own data; the screens are the real ones
+    const narrow = await s.browser.newContext({ ...opts, viewport: { width, height: 844 } });
+    const p = await narrow.newPage();
+    const now = new Date().toISOString();
+    const long = (i) => `customer-portal-backend-${i}-production-eu-west`;
+    const apps = Array.from({ length: 14 }, (_, i) => ({
+      name: long(i),
+      kind: "app",
+      protected: false,
+      domain: `${long(i)}.apps.internal-tools.example-company.com`,
+      deploy_id: `d_${i}`,
+      image: `registry.example-company.com/platform/${long(i)}:sha-4f9c2e81d7a3b6`,
+      health: i === 0 ? "unhealthy" : "healthy",
+      since: now,
+      deployed_by: "very.long.first.name.last.name@engineering.example-company.com",
+    }));
+    await p.route("**/v1/status", (r) => r.fulfill({ json: { apps } }));
+    await p.route("**/v1/apps/*/deploys", (r) =>
+      r.fulfill({
+        json: {
+          deploys: [{ deploy_id: "d_0", image: apps[0].image, status: "live", created_at: now, live_since: now, created_by: apps[0].deployed_by }],
+        },
+      }),
+    );
+    await p.route("**/v1/backups", (r) =>
+      r.fulfill({
+        json: {
+          configured: true,
+          config: { endpoint: "https://s3.us-west-004.backblazeb2.com", bucket: "example-backups-with-a-much-longer-name", recipients: ["age1x"], interval_hours: 24 },
+          objects: [],
+          last_ok: Math.floor(Date.now() / 1000) - 5 * 3600,
+          last_error: null,
+          next_at: Math.floor(Date.now() / 1000) + 19 * 3600,
+        },
+      }),
+    );
+    await p.route("**/v1/users", (r) =>
+      r.request().method() === "GET"
+        ? r.fulfill({
+            json: {
+              users: [
+                { user: OWNER, role: "owner", created_at: now, last_login: now, email: OWNER, google: false, github: false, password: true },
+                { user: "very.long.first.name.last.name@engineering.example-company.com", role: "admin", created_at: now, email: "very.long.first.name.last.name@engineering.example-company.com", google: true, github: true, password: false },
+              ],
+            },
+          })
+        : r.continue(),
+    );
+    await signIn(p, OWNER);
+    for (const [path, name, ready] of [
+      ["/", "apps", () => p.getByRole("link", { name: new RegExp(`^${long(13)} `) }).waitFor()],
+      [`/apps/${long(0)}`, "app page", () => p.getByRole("heading", { name: long(0), level: 1 }).waitFor()],
+      ["/server", "server", () => p.getByText("example-backups-with-a-much-longer-name").waitFor()],
+      ["/people", "people", () => p.getByText("very.long.first.name.last.name@engineering.example-company.com").first().waitFor()],
+    ]) {
+      await p.goto(`${BASE}${path}`);
+      await ready();
+      await layout(p, `${name} with long data`);
+      await p.screenshot({ path: `${SHOTS}/${label}-${width}-long-${name.replace(" ", "-")}.png`, fullPage: true, caret: "initial" });
+    }
+    // a sheet titled with the long email
+    await p.getByRole("button", { name: /^Manage very\.long\.first/ }).click();
+    await p.getByRole("dialog").waitFor();
+    await layout(p, "manage sheet with a long email");
+    await p.screenshot({ path: `${SHOTS}/${label}-${width}-long-manage-sheet.png`, caret: "initial" });
+    await p.keyboard.press("Escape");
+    await p.getByRole("dialog").waitFor({ state: "detached" });
+    // the Backups section on its own, for the record
+    await p.goto(`${BASE}/server`);
+    await p.getByText("example-backups-with-a-much-longer-name").waitFor();
+    await p.locator("section", { has: p.getByRole("heading", { name: "Backups" }) }).screenshot({ path: `${SHOTS}/${label}-${width}-long-backups.png`, caret: "initial" });
+    await narrow.close();
   });
 
   await check(`${label}: no console errors or CSP violations`, async () => {

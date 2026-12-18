@@ -68,6 +68,9 @@
   --text-sm: 13px;
   --text-base: 15px;
   --text-lg: 17px;
+  /* every text field, select and textarea: iOS Safari zooms the page into a control whose text
+     is smaller than 16px when it gets focus (the viewport is never locked against zoom) */
+  --text-control: 16px;
   --text-xl: 22px;
   --text-2xl: 28px;
   --leading-tight: 1.2;

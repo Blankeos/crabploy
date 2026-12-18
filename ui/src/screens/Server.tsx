@@ -4,7 +4,7 @@
 // server's one upgrade feature (ADR 0036), never a path of the dashboard's own.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
-import { Banner, Button, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Facts, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Sparkline } from "@/components/Sparkline";
 import { MarkedMeter, MemoryRing, PartsMeter, memoryParts } from "@/components/Usage";
@@ -147,16 +147,24 @@ export function Server({ me }: { me: Me }) {
             {backups.last_error && (
               <Banner title="The last backup had a problem">{backups.last_error}</Banner>
             )}
-            <dl className="facts">
-              <dt>Last backup</dt>
-              <dd>{lastBackup ? `${ago(new Date(lastBackup * 1000).toISOString())} · ${bytes(lastRunSize)}` : "none yet"}</dd>
-              <dt>Where</dt>
-              <dd>{backups.config ? `${backups.config.bucket} (${hostOf(backups.config.endpoint)})` : "unknown"}</dd>
-              <dt>Encrypted</dt>
-              <dd>{backups.config?.recipients.length ? `yes, for ${backups.config.recipients.length} key${backups.config.recipients.length === 1 ? "" : "s"}` : "no"}</dd>
-              <dt>Next</dt>
-              <dd>{backups.next_at ? inTime(backups.next_at) : "not scheduled"}</dd>
-            </dl>
+            <Facts
+              rows={[
+                ["Last backup", lastBackup ? `${ago(new Date(lastBackup * 1000).toISOString())} · ${bytes(lastRunSize)}` : "none yet"],
+                [
+                  "Where",
+                  backups.config ? (
+                    <>
+                      {backups.config.bucket}
+                      <span className="fact-sub">{hostOf(backups.config.endpoint)}</span>
+                    </>
+                  ) : (
+                    "unknown"
+                  ),
+                ],
+                ["Encrypted", backups.config?.recipients.length ? `yes, for ${backups.config.recipients.length} key${backups.config.recipients.length === 1 ? "" : "s"}` : "no"],
+                ["Next", backups.next_at ? inTime(backups.next_at) : "not scheduled"],
+              ]}
+            />
             <div className="btnrow">
               <Button tone="secondary" onClick={() => setSheet("backup")}>
                 Back up now

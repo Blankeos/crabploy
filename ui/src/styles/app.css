@@ -36,6 +36,8 @@ a { color: inherit; }
 }
 .page > .stack-tight { margin-top: calc(var(--stack-gap-tight) - var(--stack-gap)); }
 .section { display: flex; flex-direction: column; margin-top: calc(var(--section-gap) - var(--stack-gap)); }
+/* a section's actions sit one stack gap under what they act on (facts, a list, a chart) */
+.section > * + .btnrow, .section > * + .btn { margin-top: var(--stack-gap); }
 
 /* Top bar: title + sub line, optional back, trailing icon buttons. Same height on every screen. */
 .topbar {
@@ -129,7 +131,8 @@ a { color: inherit; }
 .btn[data-size="sm"] { height: var(--size-control-sm); padding: 0 var(--space-3); font-size: var(--text-sm); }
 .btn[data-block="true"] { width: 100%; }
 .btnrow { display: flex; gap: var(--inline-gap); }
-.btnrow > .btn { flex: 1; }
+/* side by side when they fit; on a narrow screen the next one wraps and takes the full width */
+.btnrow > .btn { flex: 1 1 auto; }
 
 .dot {
   width: var(--size-dot); height: var(--size-dot); border-radius: var(--radius-full); flex: none;
@@ -179,9 +182,8 @@ a { color: inherit; }
 }
 .search input {
   flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--color-ink);
-  font: 400 var(--text-base) / 1 var(--font-sans);
+  font: 400 var(--text-control) / 1 var(--font-sans);
 }
-@media (pointer: coarse) { .search input, .field input { font-size: var(--text-lg); } }
 .search:focus-within { box-shadow: 0 0 0 2px var(--color-focus); }
 
 .pills {
@@ -240,9 +242,16 @@ a.row:hover { background: var(--color-ground-2); }
 .deploy-msg[data-failed="true"] { color: var(--color-bad); }
 
 /* Facts: label / value pairs */
-.facts { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--space-6); row-gap: var(--space-3); margin: 0; }
-.facts dt { color: var(--color-ink-3); font-size: var(--text-sm); }
-.facts dd { margin: 0; font: 400 var(--text-sm) / var(--leading-normal) var(--font-mono); overflow-wrap: anywhere; }
+/* Facts (ui-kit): label and value on one baseline, the same line height for both fonts, and a
+   value column that may shrink, so a long value wraps instead of widening the screen. */
+.facts {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline;
+  column-gap: var(--space-4); row-gap: var(--space-3); margin: 0;
+}
+.facts dt { color: var(--color-ink-3); font: 400 var(--text-sm) / var(--leading-normal) var(--font-sans); }
+.facts dd { margin: 0; min-width: 0; font: 400 var(--text-sm) / var(--leading-normal) var(--font-mono); overflow-wrap: anywhere; white-space: pre-line; }
+/* a second, quieter line in a value: a bucket's host under its name */
+.fact-sub { display: block; color: var(--color-ink-3); font-size: var(--text-xs); }
 
 /* The app's own words, quoted verbatim */
 .quote {
@@ -284,7 +293,7 @@ a.row:hover { background: var(--color-ground-2); }
 .term-toggle[aria-pressed="true"] { background: var(--color-term-ink); color: var(--color-term); }
 .term-select {
   height: var(--size-control-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full);
-  background: rgba(234, 223, 211, 0.08); color: var(--color-term-ink); font: 500 var(--text-sm) / 1 var(--font-sans);
+  background: rgba(234, 223, 211, 0.08); color: var(--color-term-ink); font: 500 var(--text-control) / 1 var(--font-sans);
 }
 .term-body { flex: 1; overflow: auto; padding: var(--space-2) 0 var(--space-6); overscroll-behavior: contain; }
 .term-status { padding: var(--space-2) var(--page-pad); font: 400 var(--text-xs) / 1 var(--font-sans); color: var(--color-term-dim); }
@@ -316,7 +325,7 @@ a.row:hover { background: var(--color-ground-2); }
 .field label { font: 600 var(--text-sm) / 1 var(--font-sans); }
 .field input {
   height: var(--size-control); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md);
-  background: var(--color-ground-2); color: var(--color-ink); font: 400 var(--text-base) / 1 var(--font-sans);
+  background: var(--color-ground-2); color: var(--color-ink); font: 400 var(--text-control) / 1 var(--font-sans);
   box-shadow: inset 0 0 0 var(--size-hairline) var(--color-line);
 }
 .field input:focus { outline: 0; box-shadow: 0 0 0 2px var(--color-focus); }
@@ -349,19 +358,18 @@ a.row:hover { background: var(--color-ground-2); }
 
 .page-flow { display: flex; flex-direction: column; gap: var(--stack-gap); padding-top: var(--space-2); }
 .page-flow > .section { margin-top: calc(var(--section-gap) - var(--stack-gap)); }
-.facts dd { white-space: pre-line; }
-.btnrow { align-items: center; }
+.btnrow { align-items: center; flex-wrap: wrap; }
 .btnrow > .chip, .btnrow > .note { flex: none; }
 
 /* ---- v2: Env, Previews, Activity, People, Google sign-in ------------------------------------ */
 .field textarea, .field select {
   padding: var(--space-3); border: 0; border-radius: var(--radius-md);
-  background: var(--color-ground-2); color: var(--color-ink); font: 400 var(--text-base) / var(--leading-tight) var(--font-sans);
+  background: var(--color-ground-2); color: var(--color-ink); font: 400 var(--text-control) / var(--leading-normal) var(--font-sans);
   box-shadow: inset 0 0 0 var(--size-hairline) var(--color-line);
 }
 .field select { height: var(--size-control); padding: 0 var(--space-3); }
 .field textarea { resize: vertical; min-height: var(--size-control); }
-.field textarea.mono, .field input.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+.field textarea.mono, .field input.mono { font-family: var(--font-mono); }
 .field textarea:focus, .field select:focus { outline: 0; box-shadow: 0 0 0 2px var(--color-focus); }
 .field input[readonly], .field select:disabled { color: var(--color-ink-2); }
 .hint { font-size: var(--text-xs); color: var(--color-ink-3); }
@@ -384,7 +392,6 @@ a.row:hover { background: var(--color-ground-2); }
 .list-end { padding: var(--space-4) 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
 
 /* the secret shown once after a key is made or rolled, or an invitation's password */
-.secret dd { margin-bottom: var(--space-3); }
 .secret-value { display: flex; align-items: center; justify-content: space-between; gap: var(--inline-gap); }
 .secret-value .mono { overflow-wrap: anywhere; user-select: all; }
 
@@ -470,3 +477,9 @@ a.row:hover { background: var(--color-ground-2); }
 /* the Apps list and the app page: CPU sparkline and memory beside the row */
 .row-usage { display: flex; flex-direction: column; align-items: flex-end; gap: var(--label-gap); }
 .row-usage .stat-value { font-size: var(--text-xs); }
+
+/* Words that cannot break (an email, a bucket host, an image name) wrap anywhere in running text,
+   so they never push a screen or a sheet wider than the phone. */
+.banner-body, .sheet-title, .sheet-desc, .row-meta, .danger-zone p, .form-error, .hint, .note, .field label, .signin-host {
+  overflow-wrap: anywhere;
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
 import { api, HttpError, runAction, type AppStatus, type DeployInfo, type EnvList, type Me, type Metrics, type StreamLine } from "@/api";
 import { Sparkline } from "@/components/Sparkline";
-import { Banner, Button, Chip, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Chip, Facts, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Tabs, TabsItem, TabsPanel } from "@/components/ui/tabs";
 import { address, ago, appState, bytes, deployLine, imageTag, pct, shortId } from "@/format";
@@ -263,28 +263,16 @@ function Overview({
         <SectionLabel>
           <span id="details">Details</span>
         </SectionLabel>
-        <dl className="facts">
-          <dt>Image</dt>
-          <dd>{app.image}</dd>
-          <dt>{app.hosts && app.hosts.length > 1 ? "Addresses" : "Address"}</dt>
-          <dd>{(app.hosts && app.hosts.length ? app.hosts : [address(app)]).join("\n")}</dd>
-          {app.ports && app.ports.length > 0 && (
-            <>
-              <dt>Ports</dt>
-              <dd>{app.ports.join(", ")}</dd>
-            </>
-          )}
-          {app.group && (
-            <>
-              <dt>Part of</dt>
-              <dd>{`${app.group} (service ${app.service})`}</dd>
-            </>
-          )}
-          <dt>Deployed by</dt>
-          <dd>{app.deployed_by || "unknown"}</dd>
-          <dt>Kind</dt>
-          <dd>{app.protected ? `${app.kind}, protected` : app.kind}</dd>
-        </dl>
+        <Facts
+          rows={[
+            ["Image", app.image],
+            [app.hosts && app.hosts.length > 1 ? "Addresses" : "Address", (app.hosts && app.hosts.length ? app.hosts : [address(app)]).join("\n")],
+            !!app.ports?.length && ["Ports", app.ports.join(", ")],
+            !!app.group && ["Part of", `${app.group} (service ${app.service})`],
+            ["Deployed by", app.deployed_by || "unknown"],
+            ["Kind", app.protected ? `${app.kind}, protected` : app.kind],
+          ]}
+        />
       </section>
 
       {canDestroy && (

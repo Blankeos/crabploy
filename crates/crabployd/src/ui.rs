@@ -18,7 +18,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST, ORIGIN,
-    SET_COOKIE, VARY,
+    LOCATION, SET_COOKIE, VARY,
 };
 use hyper::{HeaderMap, Method, Request, Response, StatusCode};
 use serde::Serialize;
@@ -127,6 +127,20 @@ pub fn serve(
     }
     if method != Method::GET && method != Method::HEAD {
         return None;
+    }
+    // The dashboard lives at `/`. Older links and docs said `/dashboard/`: send them there,
+    // keeping the screen they named (`/dashboard/people` -> `/people`).
+    if path == "/dashboard" || path.starts_with("/dashboard/") {
+        let rest = path.trim_start_matches("/dashboard").trim_end_matches('/');
+        let to = if rest.is_empty() { "/" } else { rest };
+        return Some(
+            Response::builder()
+                .status(StatusCode::MOVED_PERMANENTLY)
+                .header(LOCATION, to)
+                .header(CACHE_CONTROL, "no-cache")
+                .body(Full::new(Bytes::new()).boxed())
+                .expect("response"),
+        );
     }
     let rel = path.trim_start_matches('/');
     // A path that names a file (has an extension) must exist; anything else is an app route
