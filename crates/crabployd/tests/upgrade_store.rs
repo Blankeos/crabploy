@@ -56,6 +56,29 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
         "the fixture must predate migrations this build has, or it proves nothing ({before})"
     );
 
+    // its accounts have no email, which every account needs now (ADR 0038): the daemon refuses
+    // to start, names them and the fix, and changes nothing (a safe upgrade puts the old version
+    // back with this store as it was)
+    let refused = Store::open(&db).err().expect("refused");
+    let msg = refused.to_string();
+    assert!(
+        matches!(&refused, crabployd::store::StoreError::AccountsWithoutEmail(n) if n.len() == 3),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("ana, carlo, dev") && msg.contains("sudo crabployd user email ana you@example.com"),
+        "{msg}"
+    );
+    assert_eq!(Store::schema_of(&db).unwrap(), before, "nothing was migrated");
+    // `sudo crabployd user email <name> <email>` for each, as on the server
+    {
+        let fix = Store::open_to_add_emails(&db).unwrap();
+        for name in ["carlo", "ana", "dev"] {
+            let set = fix.set_email(name, &format!("{name}@example.com")).unwrap();
+            assert_eq!(set.unwrap(), Some(format!("{name}@example.com")));
+        }
+    }
+
     // the daemon's own start: open (migrations run), then serve
     let mut cfg = test_config(0);
     cfg.data_dir = dir.clone();
@@ -70,14 +93,13 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
     );
     let api = start_api(state.clone()).await;
 
-    // the Owner logs in with the password the old build stored, by its old name: accounts from
-    // before emails keep it until they add one (ADR 0038)
+    // the Owner logs in with the password the old build stored, by the email it now has
     let r = call(
         api,
         Method::POST,
         "/v1/login",
         None,
-        Some(&serde_json::json!({"email": "carlo", "password": OWNER_PASSWORD}).to_string()),
+        Some(&serde_json::json!({"email": "carlo@example.com", "password": OWNER_PASSWORD}).to_string()),
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -90,12 +112,12 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
         serde_json::from_str(&as_(api, Method::GET, "/v1/users", &owner).await.body).unwrap();
     let role = |n: &str| users.users.iter().find(|u| u.user == n).map(|u| u.role);
     assert_eq!(
-        (role("carlo"), role("ana"), role("dev")),
+        (
+            role("carlo@example.com"),
+            role("ana@example.com"),
+            role("dev@example.com")
+        ),
         (Some(Role::Owner), Some(Role::Admin), Some(Role::Developer))
-    );
-    assert!(
-        users.users.iter().all(|u| u.email.is_none()),
-        "none had an email, so each is asked to add one: {users:?}"
     );
 
     // the API key made by the old build still works, with its role; the revoked one does not

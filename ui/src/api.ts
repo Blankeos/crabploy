@@ -5,10 +5,8 @@ export type Role = "owner" | "admin" | "developer";
 export type Health = "healthy" | "unhealthy" | "unknown";
 
 export interface Me {
-  /** The account: its email, or the old username of one from before emails (ADR 0038). */
+  /** The account: its email (ADR 0038). */
   user: string;
-  /** Missing for an account from before emails: it should add one. */
-  email?: string;
   role: Role;
 }
 
@@ -115,12 +113,11 @@ export interface EnvChanges {
 }
 
 export interface UserInfo {
-  /** The account: its email, or the old username of one from before emails (ADR 0038). */
+  /** The account: its email (ADR 0038). */
   user: string;
   role: Role;
   created_at: string;
   last_login?: string;
-  email?: string;
   google: boolean;
   github?: boolean;
   password: boolean;
@@ -281,9 +278,6 @@ export const api = {
   users: () => call<{ users: UserInfo[] }>("GET", "users"),
   addUser: (body: { email: string; password?: string; role: Role }) =>
     call<{ user: string; password: boolean }>("POST", "users", body),
-  /** A new email for an account: it is renamed, and signs in with it (ADR 0038). */
-  setEmail: (name: string, email: string) =>
-    call<{ user: string }>("PUT", `users/${enc(name)}/email`, { email }),
   setRole: (name: string, role: Role) => call<unknown>("PUT", `users/${enc(name)}/role`, { role }),
   removeUser: (name: string) => call<unknown>("DELETE", `users/${enc(name)}`),
 

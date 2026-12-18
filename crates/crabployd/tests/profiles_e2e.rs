@@ -251,7 +251,7 @@ fn one_client_two_servers_login_switch_choose_deploy_and_log_out() {
     let (code, v) = me.json(&["whoami", "--json"]);
     assert_eq!((code, v["profile"].as_str()), (0, Some("bravo")));
     assert_eq!(
-        me.json(&["whoami", "--server", &host_a, "--json"]).1["email"],
+        me.json(&["whoami", "--server", &host_a, "--json"]).1["user"],
         "alice@example.com"
     );
 

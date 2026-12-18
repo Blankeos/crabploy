@@ -91,13 +91,19 @@ pub const GROUPS: &[Group] = &[
                 name: "reset-admin",
                 args: "--email EMAIL [--revoke-keys] [--config PATH]",
                 summary: "Set a new random password for that account and make it the only Owner. The account is created if missing.",
-                details: "Ends its sessions and unlinks its Google sign-in. `--username NAME` still finds an account from before emails that has none yet.",
+                details: "Ends its sessions and unlinks its Google and GitHub sign-in.",
                 options: &[
                     Opt { flag: "--email EMAIL", help: "The account to recover or create." },
-                    Opt { flag: "--username NAME", help: "Only for an account from before emails that has no email yet." },
                     Opt { flag: "--revoke-keys", help: "Also revoke every API key on the server (after a break-in)." },
                     CONFIG,
                 ],
+            },
+            ServerCommand {
+                name: "user email",
+                args: "<account> <email> [--config PATH]",
+                summary: "Give an account an email, on the server, without the daemon running.",
+                details: "Every account needs an email. A server whose store has an account without one does not start, and names the account and this command; after it, start crabployd or upgrade again. From a laptop, `crabploy user email` changes an email the usual way.",
+                options: &[CONFIG],
             },
             ServerCommand {
                 name: "auth set",
@@ -271,6 +277,10 @@ mod tests {
             }
             // `auth` and `upgrade` are checked by their own words below
             if w == "auth" || w == "upgrade" || w == "config" {
+                continue;
+            }
+            if w == "user" {
+                assert!(documented("user email"), "crabployd user email");
                 continue;
             }
             assert!(documented(&w), "crabployd {w} is not in cli_help.rs");

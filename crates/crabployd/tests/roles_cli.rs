@@ -205,7 +205,7 @@ fn roles_from_the_command_line() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|u| u["email"] == n)
+            .find(|u| u["user"] == n)
             .map(|u| u["role"].as_str().unwrap().to_owned())
             .unwrap()
     };

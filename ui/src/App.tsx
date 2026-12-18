@@ -38,7 +38,7 @@ export function App() {
   useEffect(() => {
     api
       .me()
-      .then((m) => setMe({ user: m.user, email: m.email, role: m.role }))
+      .then((m) => setMe({ user: m.user, role: m.role }))
       .catch(() => setMe(null));
   }, []);
 
@@ -110,11 +110,11 @@ export function App() {
       />
     );
   } else if (path === "/" || path === "/signin") {
-    screen = <Apps apps={apps} error={error} onSignOut={signOut} usage={usage} onAddEmail={me.email ? undefined : () => go("/people")} />;
+    screen = <Apps apps={apps} error={error} onSignOut={signOut} usage={usage} />;
   } else if (path === "/activity") {
     screen = <Activity apps={apps} />;
   } else if (path === "/people") {
-    screen = <People me={me} onSignOut={signOut} onMe={setMe} />;
+    screen = <People me={me} onSignOut={signOut} />;
   } else if (path === "/server") {
     screen = <Server me={me} />;
   } else {

@@ -12,14 +12,13 @@ const ROLE: Record<Role, string> = { owner: "Owner", admin: "Admin", developer: 
 
 type Open =
   | { kind: "invite" }
-  | { kind: "my-email" }
   | { kind: "manage"; user: UserInfo }
   | { kind: "new-key" }
   | { kind: "roll"; key: KeyInfo }
   | { kind: "delete-key"; key: KeyInfo }
   | { kind: "end-session"; session: SessionInfo };
 
-export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void; onMe: (m: Me) => void }) {
+export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const admin = me.role !== "developer";
   const [users, setUsers] = useState<UserInfo[] | null>(null);
   const [keys, setKeys] = useState<KeyInfo[] | null>(null);
@@ -61,11 +60,6 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
         trail={admin && <IconButton icon="user-plus" label="Invite someone" onClick={() => setOpen({ kind: "invite" })} />}
       />
       {error && <Banner title="Something went wrong">{error}</Banner>}
-      {!me.email && (
-        <Banner tone="warn" title="Add your email" action="Add email" onAction={() => setOpen({ kind: "my-email" })}>
-          You sign in with it from then on, instead of {me.user}.
-        </Banner>
-      )}
       {!admin && (
         <Banner tone="ok" title="Your sessions only">
           Inviting people and API keys are for Admins and the Owner.
@@ -88,19 +82,14 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
                   <>
                     <span className="row-main">
                       <span className="row-name">{you ? `${u.user} (you)` : u.user}</span>
-                      <span className="row-meta">{[u.email ? null : "no email yet", u.google ? "Google" : null, u.github ? "GitHub" : null, seen].filter(Boolean).join(" · ")}</span>
+                      <span className="row-meta">{[u.google ? "Google" : null, u.github ? "GitHub" : null, seen].filter(Boolean).join(" · ")}</span>
                     </span>
                     <span className="row-trail note">{ROLE[u.role]}</span>
                   </>
                 );
                 return (
                   <li key={u.user}>
-                    {you ? (
-                      <button type="button" className="row row-button" onClick={() => setOpen({ kind: "my-email" })}>
-                        <span className="sr-only">Change your email: </span>
-                        {body}
-                      </button>
-                    ) : mayManage(u) ? (
+                    {mayManage(u) ? (
                       <button type="button" className="row row-button" onClick={() => setOpen({ kind: "manage", user: u })}>
                         {/* the name is the row's own text, so it says what a sighted person sees */}
                         <span className="sr-only">Manage </span>
@@ -199,7 +188,7 @@ export function People({ me, onSignOut, onMe }: { me: Me; onSignOut: () => void;
         </Button>
       </section>
 
-      <PeopleSheet me={me} providers={providers} open={open} close={() => setOpen(null)} changed={load} onMe={onMe} />
+      <PeopleSheet me={me} providers={providers} open={open} close={() => setOpen(null)} changed={load} />
     </div>
   );
 }
@@ -221,7 +210,7 @@ function newPassword(): string {
   return `${pick(4).join("-")}-${String(digits).padStart(2, "0")}`;
 }
 
-function PeopleSheet({ me, providers, open, close, changed, onMe }: { me: Me; providers: string; open: Open | null; close: () => void; changed: () => void; onMe: (m: Me) => void }) {
+function PeopleSheet({ me, providers, open, close, changed }: { me: Me; providers: string; open: Open | null; close: () => void; changed: () => void }) {
   const [kept, setKept] = useState<Open | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -336,28 +325,6 @@ function PeopleSheet({ me, providers, open, close, changed, onMe }: { me: Me; pr
       : me.role === "owner"
         ? { label: "Save role", disabled: role === u.role, run: () => act(async () => void (await api.setRole(u.user, role), close())) }
         : null;
-  } else if (o?.kind === "my-email") {
-    title = me.email ? "Change your email" : "Add your email";
-    desc = me.email ? "You sign in with the new one from then on. You stay signed in here." : `You sign in with it from then on, instead of ${me.user}. You stay signed in here.`;
-    body = (
-      <div className="form">
-        <div className="field">
-          <label htmlFor="my-email">Email</label>
-          <input id="my-email" ref={first} type="email" inputMode="email" autoCapitalize="none" autoComplete="email" spellCheck={false} placeholder={me.email} value={name} onChange={(e) => setName(e.target.value.trim())} />
-          {googleOnly && <span className="hint">{providers} sign-in uses this address too.</span>}
-        </div>
-      </div>
-    );
-    primary = {
-      label: "Save email",
-      disabled: !isEmail || name.toLowerCase() === me.email,
-      run: () =>
-        act(async () => {
-          const r = await api.setEmail(me.user, name);
-          onMe({ ...me, user: r.user, email: r.user });
-          close();
-        }),
-    };
   } else if (o?.kind === "new-key") {
     title = "New API key";
     desc = "For CI and agents. The key is shown once.";

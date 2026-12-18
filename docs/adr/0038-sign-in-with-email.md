@@ -23,13 +23,16 @@ Everyone who signs in already has an email, and every other tool they use signs 
 ### 3. Invitations
 `crabploy user add <email>` (and Add person in the dashboard) is the only way to invite. With a password (prompted, or `--password-stdin`), the person signs in with that email and password. With `--no-password` they sign in with Google only, which needs Google sign-in set up. No email is sent by the server: you tell them.
 
-### 4. Existing servers
-A store migration gives every account that already has an email its email as its key, and renames the records that name it (as in section 2). An account made before this change **without** an email keeps working:
-- it still signs in with its old username and password, the only case where a name without `@` is accepted, and only until it has an email;
-- `crabploy login`, `crabploy whoami` and the dashboard ask it to add one, with the exact command (`crabploy user email <name> you@example.com`) or an Add email form;
-- once set, it signs in with the email only.
+### 4. Every account has an email
+Crabploy is not released yet, so there is no username left anywhere: an account always has an email, and the store requires it (the column is `NOT NULL`, and it is the account's key).
+
+A store from an older build is migrated on start:
+- every account that has an email gets it as its key, and every record that names it is renamed (as in section 2);
+- **if any account has no email, the new version does not start.** It changes nothing, and says which accounts and how to fix it: `crabploy user email <name> <email>` from a laptop with the version that still runs, or `sudo crabployd user email <name> <email>` on the server with the new one. A safe upgrade ([ADR 0036](0036-safe-upgrades.md)) runs this migration before it starts the new version, so it puts the previous version back with the store as it was.
 
 On the server, `crabployd reset-admin --email you@example.com` recovers or creates the Owner, as before.
+
+*Update 2026-12-19: the first version of this decision let an account without an email keep signing in with its old username until it added one, and the CLI and the dashboard asked it to. That path is gone: it only existed for servers that do not exist yet.*
 
 ### 5. Not done
 - Display names ("Ana Lima"). The email is enough for a small team; it can be added later without changing keys.

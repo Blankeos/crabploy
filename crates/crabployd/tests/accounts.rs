@@ -748,73 +748,28 @@ async fn a_member_may_destroy_a_preview_but_not_a_real_app() {
     assert_ne!(r.status, 403, "{}", r.body);
 }
 
-/// A server upgraded from before ADR 0038: its Owner `carlo` has a password and no email.
-async fn server_with_an_account_without_email() -> std::net::SocketAddr {
-    let dir = std::env::temp_dir().join(format!("crabploy-old-account-{}", unique("t")));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("state.db");
-    drop(crabployd::store::Store::open(&path).unwrap());
-    let hash = crabployd::auth::hash_password(PASSWORD).unwrap();
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute(
-            "INSERT INTO users (username, role, password_hash, created_at) VALUES ('carlo', 'owner', ?1, 1)",
-            [hash],
-        )
-        .unwrap();
-    let socket =
-        std::env::var("CRABPLOY_DOCKER_SOCKET").unwrap_or_else(|_| "/var/run/docker.sock".into());
-    let state = crabployd::state::State::new(
-        test_config(18080),
-        crabployd::store::Store::open(&path).unwrap(),
-        crabployd::docker::Docker::new(socket),
-        std::sync::Arc::new(crabploy_proxy::router::Router::new()),
-        crabploy_proxy::tls::CertStore::new(),
-    );
-    start_api(state).await
-}
-
 #[tokio::test]
-async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one() {
-    let addr = server_with_an_account_without_email().await;
-    let r = login(addr, "carlo", PASSWORD).await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    let l: LoginResponse = serde_json::from_str(&r.body).unwrap();
-    assert_eq!(
-        (l.user.as_str(), l.email.as_deref()),
-        ("carlo", None),
-        "asked to add an email"
-    );
-    let token = l.token;
-
+async fn a_new_email_renames_the_account_and_the_session_keeps_working() {
+    let (addr, _) = server().await;
+    let token = first_admin(addr, "carlo@example.com").await;
     let r = call(
         addr,
         Method::PUT,
-        "/v1/users/carlo/email",
+        "/v1/users/carlo@example.com/email",
         Some(&token),
-        Some(r#"{"email":"Carlo@Example.com"}"#),
+        Some(r#"{"email":"Carlo.T@Example.com"}"#),
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
     // the session keeps working, now under the new name
-    let w: WhoAmI = serde_json::from_str(
-        &call(addr, Method::GET, "/v1/whoami", Some(&token), None)
-            .await
-            .body,
-    )
-    .unwrap();
-    assert_eq!(
-        (w.user.as_str(), w.email.as_deref()),
-        ("carlo@example.com", Some("carlo@example.com"))
-    );
-    assert_eq!(
-        login(addr, "carlo", PASSWORD).await.status,
-        401,
-        "the old name no longer signs in"
-    );
-    assert_eq!(login(addr, "CARLO@example.com", PASSWORD).await.status, 200);
+    let w: WhoAmI =
+        serde_json::from_str(&call(addr, Method::GET, "/v1/whoami", Some(&token), None).await.body)
+            .unwrap();
+    assert_eq!(w.user, "carlo.t@example.com");
+    assert_eq!(login(addr, "carlo@example.com", PASSWORD).await.status, 401, "the old email no longer signs in");
+    assert_eq!(login(addr, "CARLO.T@example.com", PASSWORD).await.status, 200);
 
-    // people are named by email from then on, in paths too (as browsers encode them)
+    // people are named by email, in paths too (as browsers encode them), and nothing else is one
     let r = call(
         addr,
         Method::POST,
@@ -823,12 +778,8 @@ async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one(
         Some(r#"{"email":"dev","password":"a long enough password"}"#),
     )
     .await;
-    assert_eq!(
-        (r.status, error_code(&r).as_str()),
-        (400, "bad_request"),
-        "{}",
-        r.body
-    );
+    assert_eq!((r.status, error_code(&r).as_str()), (400, "bad_request"), "{}", r.body);
+    assert_eq!(login(addr, "carlo", PASSWORD).await.status, 401, "no name but an email signs in");
     add_member(addr, &token, "Dev@Example.com").await;
     let r = call(
         addr,
@@ -839,42 +790,23 @@ async fn an_account_without_an_email_signs_in_by_its_old_name_until_it_adds_one(
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let users: UsersResponse = serde_json::from_str(
-        &call(addr, Method::GET, "/v1/users", Some(&token), None)
+    let users: UsersResponse =
+        serde_json::from_str(&call(addr, Method::GET, "/v1/users", Some(&token), None).await.body)
+            .unwrap();
+    let names: Vec<_> = users.users.iter().map(|u| (u.user.as_str(), u.role)).collect();
+    assert_eq!(
+        names,
+        [("carlo.t@example.com", Role::Owner), ("dev@example.com", Role::Admin)]
+    );
+    let audit: AuditResponse = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/audit?actor=carlo.t%40example.com", Some(&token), None)
             .await
             .body,
     )
     .unwrap();
-    let names: Vec<_> = users
-        .users
-        .iter()
-        .map(|u| (u.user.as_str(), u.role))
-        .collect();
-    assert_eq!(
-        names,
-        [
-            ("carlo@example.com", Role::Owner),
-            ("dev@example.com", Role::Admin)
-        ]
-    );
-    let audit: AuditResponse = serde_json::from_str(
-        &call(
-            addr,
-            Method::GET,
-            "/v1/audit?actor=carlo%40example.com",
-            Some(&token),
-            None,
-        )
-        .await
-        .body,
-    )
-    .unwrap();
     assert!(
-        audit
-            .entries
-            .iter()
-            .any(|e| e.action == "login" && e.result == "ok"),
-        "its earlier sign-in is in its history under the new name: {:?}",
+        audit.entries.iter().any(|e| e.action == "setup" && e.result == "ok"),
+        "its earlier history moved to the new name: {:?}",
         audit.entries
     );
 }

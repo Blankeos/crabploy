@@ -175,9 +175,6 @@ fn save_login(
         if who.is_some_and(|w| w.first_admin) {
             println!("You are the Owner. Add teammates with `crabploy user add <email>` and CI keys with `crabploy key add --label <name>`.");
         }
-        if let Some(w) = who.filter(|w| w.email.is_none()) {
-            println!("{}", add_email_hint(&w.user));
-        }
     }
     exit::OK
 }
@@ -195,11 +192,6 @@ fn rename_in_profiles(store: &Store, old: &str, new: &str) {
     if changed {
         let _ = store.save(&config);
     }
-}
-
-/// What an account from before emails (ADR 0038) is told: it signs in with its email from then on.
-fn add_email_hint(account: &str) -> String {
-    format!("Your account has no email yet. Add yours: `crabploy user email {account} you@example.com`, then sign in with it.")
 }
 
 /// `crabploy login <url>`: with a password (or the first-admin setup code), or with a token.
@@ -287,13 +279,7 @@ pub async fn login(out: &Out, store: &Store, a: &LoginArgs) -> i32 {
         }
     };
     let email = crabploy_types::account_key(&email);
-    // an account from before emails still signs in with its old name until it has one (ADR 0038)
-    let checked = if first_admin {
-        crabploy_types::valid_email(&email)
-    } else {
-        crabploy_types::valid_account(&email)
-    };
-    if let Err(m) = checked {
+    if let Err(m) = crabploy_types::valid_email(&email) {
         return out.fail("usage", m, None);
     }
     let password = if first_admin {
@@ -594,7 +580,7 @@ pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
             if out.json {
                 out.json_value(&serde_json::json!({
                     "ok": true, "server": t.server, "profile": t.name, "user": w.user,
-                    "email": w.email, "role": w.role, "kind": w.kind, "token_id": w.token_id, "label": w.label,
+                    "role": w.role, "kind": w.kind, "token_id": w.token_id, "label": w.label,
                     "expires_at": w.expires_at
                 }));
             } else {
@@ -609,9 +595,6 @@ pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
                         .map(|e| format!(", valid until {e}"))
                         .unwrap_or_default()
                 );
-                if w.email.is_none() && w.kind == "session" {
-                    println!("{}", add_email_hint(&w.user));
-                }
             }
             exit::OK
         }
@@ -644,7 +627,6 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                         "{:<wide$} {:<10} {:<22} {:<22} LAST LOGIN",
                         "ACCOUNT", "ROLE", "SIGN-IN", "CREATED"
                     );
-                    let mut old = Vec::new();
                     for u in r.users {
                         // how they sign in: a password, and the providers they used
                         let mut ways: Vec<&str> = Vec::new();
@@ -670,12 +652,6 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                             u.created_at,
                             u.last_login.as_deref().unwrap_or("never")
                         );
-                        if u.email.is_none() {
-                            old.push(u.user);
-                        }
-                    }
-                    for name in old {
-                        println!("{name} has no email yet: `crabploy user email {name} <their email>` (they sign in with it from then on).");
                     }
                 }
                 exit::OK

@@ -1,1 +1,1 @@
-{"email":"carlo@example.com","expires_at":"2027-01-16T03:48:19Z","kind":"session","label":null,"ok":true,"profile":"env","role":"admin","server":"http://SERVER","token_id":"t_ab12","user":"carlo@example.com"}
+{"expires_at":"2027-01-16T03:48:19Z","kind":"session","label":null,"ok":true,"profile":"env","role":"admin","server":"http://SERVER","token_id":"t_ab12","user":"carlo@example.com"}

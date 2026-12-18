@@ -305,7 +305,7 @@ async fn google_sign_in_from_the_command_line() {
         &["whoami", "--json"],
     );
     assert!(
-        me.stdout.contains("\"email\":\"dev@example.com\""),
+        me.stdout.contains("\"user\":\"dev@example.com\""),
         "{}",
         me.stdout
     );

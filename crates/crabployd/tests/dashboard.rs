@@ -279,7 +279,7 @@ async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
         r.text()
     );
     let me: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
-    assert_eq!(me["email"], "carlo@example.com");
+    assert_eq!(me["user"], "carlo@example.com");
     assert_eq!(me["role"], "owner");
 
     let who = send(
@@ -291,7 +291,7 @@ async fn a_browser_session_lives_in_an_httponly_cookie_never_in_the_page() {
     )
     .await;
     assert_eq!(who.status, 200, "{}", who.text());
-    assert!(who.text().contains("\"email\":\"carlo@example.com\""));
+    assert!(who.text().contains("\"user\":\"carlo@example.com\""));
 
     // a wrong password is refused like `crabploy login` refuses it
     let o = origin(addr);

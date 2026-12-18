@@ -93,34 +93,60 @@ fn init(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `crabployd user email <account> <email>`: give an account an email on the server itself. Every
+/// account needs one (ADR 0038), and a store from before that with an account without one is not
+/// migrated (the daemon says so and stops); this fixes it without starting the daemon.
+fn user_email(args: &[String]) -> Result<(), String> {
+    let usage = "usage: crabployd user email <account> <email> [--config PATH]";
+    if args.get(1).map(String::as_str) != Some("email") {
+        return Err(usage.into());
+    }
+    let mut words = Vec::new();
+    let mut it = args.iter().skip(2);
+    while let Some(a) = it.next() {
+        if a == "--config" {
+            it.next();
+        } else {
+            words.push(a.clone());
+        }
+    }
+    let [account, email] = words.as_slice() else {
+        return Err(usage.into());
+    };
+    let email = email.trim().to_lowercase();
+    crabploy_types::valid_email(&email)?;
+    let cfg = Config::load(&config_path(args))?;
+    let store = crabployd::store::Store::open_to_add_emails(&cfg.db_path()).map_err(|e| e.to_string())?;
+    let key = crabploy_types::account_key(account);
+    match store.set_email(&key, &email).map_err(|e| e.to_string())? {
+        Ok(Some(new)) => {
+            let _ = store.add_audit("local-admin", None, "user.email", &new, "ok", &format!("was {key}"), None);
+            println!("{key} now signs in as {new}.");
+        }
+        Ok(None) => return Err(format!("no account {key}")),
+        Err(_) => return Err(format!("another account already has the email {email}")),
+    }
+    drop(store);
+    // the rest of the migration runs now if nothing else is missing an email
+    match crabployd::store::Store::open(&cfg.db_path()) {
+        Ok(_) => println!("Every account has an email: start crabployd (`sudo systemctl start crabployd`), or upgrade again."),
+        Err(e) => println!("{e}"),
+    }
+    Ok(())
+}
+
 /// Recovery on the server itself: set a new random password for the Owner (creating the account if
 /// it does not exist; any other Owner becomes an Admin), revoking its sessions. Needs read and write access to the data directory,
 /// which is the same trust as root on this machine.
 fn reset_admin(args: &[String]) -> Result<(), String> {
-    // `--email` names the account (ADR 0038); `--username` only finds an account from before
-    // emails that has none yet, which cannot be created any more
-    let (name, legacy) = match (flag(args, "--email"), flag(args, "--username")) {
-        (Some(e), _) => {
-            let e = e.trim().to_lowercase();
-            crabploy_types::valid_email(&e)?;
-            (e, false)
-        }
-        (None, Some(u)) => {
-            crabploy_types::valid_username(&u)?;
-            (u, true)
-        }
-        (None, None) => {
-            return Err("--email is required, e.g. --email you@example.com".into());
-        }
-    };
+    let name = flag(args, "--email")
+        .ok_or("--email is required, e.g. --email you@example.com")?
+        .trim()
+        .to_lowercase();
+    crabploy_types::valid_email(&name)?;
     let cfg = Config::load(&config_path(args))?;
     let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
     let existed = store.get_user(&name).map_err(|e| e.to_string())?.is_some();
-    if legacy && !existed {
-        return Err(format!(
-            "no account {name}: accounts are named by email now, so give --email you@example.com"
-        ));
-    }
     let password = auth::new_password();
     let hash = auth::hash_password(&password)?;
     if existed {
@@ -176,10 +202,8 @@ fn reset_admin(args: &[String]) -> Result<(), String> {
             "Google and GitHub sign-in for {name} were unlinked; each links again on the next sign-in there."
         );
     }
-    if legacy {
-        println!("{name} has no email yet: sign in with {name} and this password, then add yours with `crabploy user email {name} you@example.com` (it signs in with the email from then on).");
-    } else if unlinked {
-        println!("Google sign-in uses {name}, so check it is yours.");
+    if unlinked {
+        println!("Google and GitHub sign-in use {name}, so check it is yours.");
     }
     match revoked_keys {
         Some(n) => println!("Revoked {n} API keys."),
@@ -553,6 +577,7 @@ fn main() {
         }
         Some("init") => init(&args),
         Some("reset-admin") => reset_admin(&args),
+        Some("user") => user_email(&args),
         Some("create-owner") => create_owner(&args),
         Some("auth") => auth_cmd(&args),
         Some("upgrade") => crabployd::upgrade::cli(&args),

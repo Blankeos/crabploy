@@ -271,9 +271,8 @@ pub enum UserAction {
         no_password: bool,
     },
     /// Change an account's email (yours, or one you manage): it signs in with the new one.
-    /// Also how an account from before emails gets one.
     Email {
-        /// The account: its current email (or old username).
+        /// The account: its current email.
         #[arg(value_name = "ACCOUNT")]
         name: String,
         /// The new email.

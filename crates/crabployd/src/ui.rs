@@ -286,10 +286,8 @@ fn set_cookie(token: &str, max_age: i64, secure: bool) -> String {
 #[derive(Serialize)]
 struct SessionOk {
     ok: bool,
-    /// The account (ADR 0038): its email, or the old username of one that has none yet.
+    /// The account: its email (ADR 0038).
     user: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    email: Option<String>,
     role: crabploy_types::Role,
     expires_at: String,
 }
@@ -332,7 +330,6 @@ pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBod
         &SessionOk {
             ok: true,
             user: login.user,
-            email: login.email,
             role: login.role,
             expires_at: login.expires_at,
         },

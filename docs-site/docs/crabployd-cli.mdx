@@ -89,13 +89,26 @@ crabployd reset-admin --email EMAIL [--revoke-keys] [--config PATH]
 
 Set a new random password for that account and make it the only Owner. The account is created if missing.
 
-Ends its sessions and unlinks its Google sign-in. `--username NAME` still finds an account from before emails that has none yet.
+Ends its sessions and unlinks its Google and GitHub sign-in.
 
 **Options:**
 
 - `--email EMAIL`: The account to recover or create.
-- `--username NAME`: Only for an account from before emails that has no email yet.
 - `--revoke-keys`: Also revoke every API key on the server (after a break-in).
+- `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
+
+### user email
+
+```bash
+crabployd user email <account> <email> [--config PATH]
+```
+
+Give an account an email, on the server, without the daemon running.
+
+Every account needs an email. A server whose store has an account without one does not start, and names the account and this command; after it, start crabployd or upgrade again. From a laptop, `crabploy user email` changes an email the usual way.
+
+**Options:**
+
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
 ### auth set

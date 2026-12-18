@@ -176,7 +176,7 @@ fn setup_code_to_first_admin_teammate_ci_key_roles_revocation_audit_and_recovery
     );
     let r = laptop.run(&[], "", &["whoami", "--json"]);
     assert_eq!(
-        (r.code, field(&r.stdout, "email").as_str()),
+        (r.code, field(&r.stdout, "user").as_str()),
         (0, "carlo@example.com"),
         "{}",
         r.stdout

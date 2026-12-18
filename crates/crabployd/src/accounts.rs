@@ -297,7 +297,6 @@ fn login_ok(
                 ok: true,
                 token,
                 user: username.to_owned(),
-                email: email_of(username),
                 role,
                 expires_at: rfc3339(expires),
                 first_admin,
@@ -307,23 +306,9 @@ fn login_ok(
     }
 }
 
-/// The email of an account key (ADR 0038): the key itself, or `None` for an account from before
-/// emails (and the bootstrap key).
-fn email_of(key: &str) -> Option<String> {
-    key.contains('@').then(|| key.to_owned())
-}
-
-/// The account a sign-in names: by its email, or, for an account from before emails that has
-/// none yet, by its old username (ADR 0038). `None` when nothing may sign in under `name`.
-fn sign_in_account(
-    state: &State,
-    name: &str,
-) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
-    let key = crabploy_types::account_key(name);
-    Ok(state
-        .store
-        .get_user(&key)?
-        .filter(|u| key.contains('@') || u.email.is_none()))
+/// The account a sign-in names, by its email.
+fn sign_in_account(state: &State, email: &str) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
+    state.store.get_user(&crabploy_types::account_key(email))
 }
 
 fn rate_limited(what: &str) -> Response<ApiBody> {
@@ -365,7 +350,7 @@ pub async fn login_with(
     // A name that cannot be an account is never stored anywhere (counters, audit log): it could
     // be a megabyte long or hold terminal escapes meant for whoever reads `crabploy audit`.
     let name_key = crabploy_types::account_key(&body.email);
-    let name_ok = crabploy_types::valid_account(&name_key).is_ok();
+    let name_ok = crabploy_types::valid_email(&name_key).is_ok();
     let shown = if name_ok {
         name_key.as_str()
     } else {
@@ -578,7 +563,6 @@ pub fn whoami(who: &Identity) -> Response<ApiBody> {
         &WhoAmI {
             ok: true,
             user: who.username.clone(),
-            email: email_of(&who.username),
             role: who.role,
             kind: who.kind.clone(),
             token_id: who.token_id.clone(),
@@ -606,7 +590,6 @@ pub fn list_users(state: &State) -> Response<ApiBody> {
                         role: u.role,
                         created_at: rfc3339(u.created_at),
                         last_login: u.last_login.map(rfc3339),
-                        email: u.email,
                     })
                     .collect(),
             },
@@ -1721,7 +1704,6 @@ pub(crate) fn provider_session(
         ok: true,
         token,
         user: user.username.clone(),
-        email: email_of(&user.username),
         role: user.role,
         expires_at: rfc3339(expires),
         first_admin: false,

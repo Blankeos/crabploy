@@ -54,13 +54,3 @@ sudo crabployd reset-admin --email you@example.com
 ```
 
 That account becomes the Owner with a new password, shown once. Its Google and GitHub links are let go; each links again on the next sign-in there. After a break-in, add `--revoke-keys` to end every API key too ([Security](/security)).
-
-## 🔁 Accounts from before emails
-
-Older servers named accounts with a username. After the upgrade, an account that already had an email signs in with it. One without keeps signing in with its old username and password until it adds an email, and the CLI and the dashboard ask it to:
-
-```bash
-crabploy user email <old name> you@example.com
-```
-
-Or **Add email** in the dashboard. From then on it signs in with the email only; its sessions, keys and history move with it.

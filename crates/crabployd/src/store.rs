@@ -26,6 +26,8 @@ pub enum StoreError {
     },
     Db(rusqlite::Error),
     Corrupt(String),
+    /// Accounts without an email (ADR 0038): the store is not migrated until each has one.
+    AccountsWithoutEmail(Vec<String>),
 }
 
 impl std::fmt::Display for StoreError {
@@ -36,6 +38,20 @@ impl std::fmt::Display for StoreError {
             }
             StoreError::Db(e) => write!(f, "store error: {e}"),
             StoreError::Corrupt(m) => write!(f, "store error: {m}"),
+            StoreError::AccountsWithoutEmail(names) => {
+                let first = names.first().map(String::as_str).unwrap_or("<name>");
+                write!(
+                    f,
+                    "every account needs an email now, and {} {} none: {}. Nothing was changed. \
+                     Give each one an email, then start crabployd (or upgrade) again: \
+                     `crabploy user email {first} you@example.com` from your laptop with the version \
+                     you have now, or `sudo crabployd user email {first} you@example.com` on this \
+                     server with this one.",
+                    names.len(),
+                    if names.len() == 1 { "account has" } else { "accounts have" },
+                    names.join(", ")
+                )
+            }
         }
     }
 }
@@ -390,7 +406,57 @@ DROP TABLE account_renames;
 ALTER TABLE users ADD COLUMN github_id TEXT;
 CREATE UNIQUE INDEX users_github_id ON users (github_id) WHERE github_id IS NOT NULL;
 ",
+    "
+-- Every account has an email (ADR 0038): the column is required, and it is the account's key.
+-- An older store with an account without one is refused before this runs (see `migrate`).
+CREATE TABLE users_v3 (
+    username      TEXT PRIMARY KEY,
+    role          TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'developer')),
+    password_hash TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    last_login    INTEGER,
+    email         TEXT NOT NULL CHECK (email = username),
+    oidc_sub      TEXT,
+    github_id     TEXT
+);
+INSERT INTO users_v3 (username, role, password_hash, created_at, last_login, email, oidc_sub, github_id)
+    SELECT username, role, password_hash, created_at, last_login, email, oidc_sub, github_id FROM users;
+DROP TABLE users;
+ALTER TABLE users_v3 RENAME TO users;
+CREATE UNIQUE INDEX users_email ON users (lower(email));
+CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL;
+CREATE UNIQUE INDEX users_github_id ON users (github_id) WHERE github_id IS NOT NULL;
+",
 ];
+
+/// The migration that makes an email required: before it runs, every account must have one.
+fn email_required_step() -> usize {
+    MIGRATIONS
+        .iter()
+        .position(|m| m.contains("-- Every account has an email"))
+        .expect("the email migration")
+}
+
+/// The accounts of a store (at any older schema) that have no email.
+fn accounts_without_email(conn: &Connection) -> Result<Vec<String>> {
+    let cols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('users')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    if cols.is_empty() {
+        return Ok(Vec::new()); // a new store: no users table yet
+    }
+    let sql = if cols.iter().any(|c| c == "email") {
+        "SELECT username FROM users WHERE email IS NULL OR email = '' ORDER BY created_at, username"
+    } else {
+        "SELECT username FROM users ORDER BY created_at, username"
+    };
+    let names = conn
+        .prepare(sql)?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(names)
+}
 
 /// The records that name an account by its key (ADR 0038), renamed with it.
 const ACCOUNT_REFS: &[(&str, &str)] = &[
@@ -530,7 +596,17 @@ impl Store {
         // created the first time the daemon starts, and travels inside the encrypted backup.
         let cipher = crate::envcrypt::Cipher::load_or_create(&path.with_file_name("master.key"))
             .map_err(StoreError::Corrupt)?;
-        Self::init(conn, true, cipher)
+        Self::init(conn, true, cipher, MIGRATIONS.len())
+    }
+
+    /// The store of an older server that has accounts without an email (ADR 0038), migrated only
+    /// up to the step that needs every account to have one, so `crabployd user email` can give
+    /// them one. Afterwards [`Store::open`] migrates the rest.
+    pub fn open_to_add_emails(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        let cipher = crate::envcrypt::Cipher::load_or_create(&path.with_file_name("master.key"))
+            .map_err(StoreError::Corrupt)?;
+        Self::init(conn, true, cipher, email_required_step())
     }
 
     pub fn open_memory() -> Result<Self> {
@@ -538,15 +614,21 @@ impl Store {
             Connection::open_in_memory()?,
             false,
             crate::envcrypt::Cipher::ephemeral(),
+            MIGRATIONS.len(),
         )
     }
 
     /// An in-memory store with a chosen key (tests that move data between stores).
     pub fn open_memory_with(cipher: crate::envcrypt::Cipher) -> Result<Self> {
-        Self::init(Connection::open_in_memory()?, false, cipher)
+        Self::init(Connection::open_in_memory()?, false, cipher, MIGRATIONS.len())
     }
 
-    fn init(conn: Connection, wal: bool, cipher: crate::envcrypt::Cipher) -> Result<Self> {
+    fn init(
+        conn: Connection,
+        wal: bool,
+        cipher: crate::envcrypt::Cipher,
+        upto: usize,
+    ) -> Result<Self> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         if wal {
@@ -556,12 +638,15 @@ impl Store {
             conn: Mutex::new(conn),
             cipher: std::sync::Arc::new(cipher),
         };
-        store.migrate()?;
+        store.migrate(upto)?;
         store.seal_old_environments()?;
         Ok(store)
     }
 
-    fn migrate(&self) -> Result<()> {
+    /// Run the migrations this store has not had, up to `upto`. A store with accounts that have
+    /// no email is refused before anything runs (ADR 0038), so it is never left half-migrated:
+    /// the daemon stops with the names, and a safe upgrade puts the previous version back.
+    fn migrate(&self, upto: usize) -> Result<()> {
         let mut conn = self.conn.lock().expect("store lock");
         let have = conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
         if have > MIGRATIONS.len() {
@@ -570,13 +655,24 @@ impl Store {
                 MIGRATIONS.len()
             )));
         }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(have) {
+        if have <= email_required_step() && upto > email_required_step() {
+            let missing = accounts_without_email(&conn)?;
+            if !missing.is_empty() {
+                return Err(StoreError::AccountsWithoutEmail(missing));
+            }
+        }
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(have).take(upto.saturating_sub(have)) {
             let tx = conn.transaction()?;
             tx.execute_batch(sql)?;
             tx.pragma_update(None, "user_version", (i + 1) as i64)?;
             tx.commit()?;
         }
         Ok(())
+    }
+
+    /// Whether every migration this build has ran (an `open_to_add_emails` store may stop short).
+    pub fn fully_migrated(&self) -> bool {
+        self.schema_version() == MIGRATIONS.len()
     }
 
     pub fn schema_version(&self) -> usize {
@@ -2528,8 +2624,9 @@ mod tests {
                 .unwrap();
             }
         }
-        let s = Store::open(&path).unwrap();
-        assert_eq!(s.schema_version(), MIGRATIONS.len());
+        // its accounts predate emails: the role steps run; the email step waits for them
+        let s = Store::open_to_add_emails(&path).unwrap();
+        assert_eq!(s.schema_version(), email_required_step());
         let role = |n: &str| s.get_user(n).unwrap().unwrap().role;
         assert_eq!(
             role("alice"),
@@ -2566,7 +2663,7 @@ mod tests {
         drop(c);
         drop(s);
         // opening it again changes nothing (the migration ran once)
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_to_add_emails(&path).unwrap();
         assert_eq!(s.get_user("alice").unwrap().unwrap().role, Role::Owner);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2582,7 +2679,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_to_add_emails(&path).unwrap();
         assert_eq!(s.count_owners().unwrap(), 0);
         assert_eq!(
             s.count_admins().unwrap(),
@@ -2939,7 +3036,7 @@ mod tests {
             .unwrap()
             .pragma_update(None, "user_version", 99)
             .unwrap();
-        assert!(matches!(s.migrate(), Err(StoreError::Corrupt(_))));
+        assert!(matches!(s.migrate(MIGRATIONS.len()), Err(StoreError::Corrupt(_))));
     }
 
     #[test]
@@ -3201,17 +3298,17 @@ mod tests {
     }
 
     #[test]
-    fn upgrading_names_accounts_by_their_email_and_keeps_the_ones_without() {
+    fn an_older_store_moves_to_emails_once_every_account_has_one() {
         let dir =
             std::env::temp_dir().join(format!("crabploy-emails-{}", crate::util::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("old.db");
+        // a database as the build before ADR 0038 left it: ana has an email, carlo has none
+        let before = MIGRATIONS
+            .iter()
+            .position(|m| m.contains("ADR 0038"))
+            .unwrap();
         {
-            // a database as the build before ADR 0038 left it
-            let before = MIGRATIONS
-                .iter()
-                .position(|m| m.contains("ADR 0038"))
-                .unwrap();
             let c = Connection::open(&path).unwrap();
             for sql in &MIGRATIONS[..before] {
                 c.execute_batch(sql).unwrap();
@@ -3225,7 +3322,24 @@ mod tests {
             .unwrap();
             records_by(&c, "ana");
         }
+        // refused, naming carlo, with nothing changed
+        match Store::open(&path) {
+            Err(StoreError::AccountsWithoutEmail(names)) => assert_eq!(names, ["carlo"]),
+            other => panic!("expected a refusal, got {:?}", other.map(|_| "a store")),
+        }
+        assert_eq!(Store::schema_of(&path).unwrap(), before);
+        // `crabployd user email carlo ...` on the server
+        {
+            let fix = Store::open_to_add_emails(&path).unwrap();
+            assert!(!fix.fully_migrated());
+            assert_eq!(
+                fix.set_email("carlo", "Carlo@Example.com").unwrap().unwrap().as_deref(),
+                Some("carlo@example.com")
+            );
+        }
+        // now it migrates all the way: every account is named by its email
         let s = Store::open(&path).unwrap();
+        assert!(s.fully_migrated());
         let ana = s
             .get_user("ana@example.com")
             .unwrap()
@@ -3237,12 +3351,18 @@ mod tests {
             names_in_records(&s),
             (all.clone(), all.clone(), all.clone(), all.clone(), all)
         );
-        // an account without an email keeps its name until it adds one
-        let carlo = s.get_user("carlo").unwrap().unwrap();
-        assert_eq!(
-            (carlo.email, carlo.role),
-            (None, crabploy_types::Role::Owner)
-        );
+        let carlo = s.get_user("carlo@example.com").unwrap().unwrap();
+        assert_eq!(carlo.role, crabploy_types::Role::Owner);
+        // and an account can no longer be stored without one
+        assert!(s
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO users (username, role, password_hash, created_at) VALUES ('x', 'developer', 'h', 1)",
+                [],
+            )
+            .is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3252,21 +3372,21 @@ mod tests {
         {
             let c = s.conn.lock().unwrap();
             c.execute(
-                "INSERT INTO users (username, role, password_hash, created_at, oidc_sub) VALUES ('carlo', 'owner', 'h', 1, 'google-sub')",
+                "INSERT INTO users (username, role, password_hash, created_at, email, oidc_sub, github_id) VALUES ('carlo@example.com', 'owner', 'h', 1, 'carlo@example.com', 'google-sub', '42')",
                 [],
             )
             .unwrap();
-            records_by(&c, "carlo");
+            records_by(&c, "carlo@example.com");
         }
         s.create_user("ana@example.com", crabploy_types::Role::Admin, "h")
             .unwrap()
             .unwrap();
         assert!(
-            s.set_email("carlo", "ana@example.com").unwrap().is_err(),
+            s.set_email("carlo@example.com", "ana@example.com").unwrap().is_err(),
             "another account has it"
         );
         assert!(
-            s.set_email("carlo", "ANA@example.com").unwrap().is_err(),
+            s.set_email("carlo@example.com", "ANA@example.com").unwrap().is_err(),
             "whatever its case"
         );
         assert_eq!(
@@ -3274,27 +3394,28 @@ mod tests {
             None
         );
 
-        let new = s.set_email("carlo", "Carlo@Example.com").unwrap().unwrap();
-        assert_eq!(new.as_deref(), Some("carlo@example.com"));
-        assert!(s.get_user("carlo").unwrap().is_none());
-        let u = s.get_user("carlo@example.com").unwrap().unwrap();
+        let new = s.set_email("carlo@example.com", "Carlo.T@Example.com").unwrap().unwrap();
+        assert_eq!(new.as_deref(), Some("carlo.t@example.com"));
+        assert!(s.get_user("carlo@example.com").unwrap().is_none());
+        let u = s.get_user("carlo.t@example.com").unwrap().unwrap();
         assert_eq!(u.role, crabploy_types::Role::Owner);
         assert_eq!(
-            u.oidc_sub, None,
-            "a Google identity linked before is unlinked"
+            (u.oidc_sub, u.github_id),
+            (None, None),
+            "Google and GitHub identities linked before are unlinked"
         );
-        let all = "carlo@example.com".to_string();
+        let all = "carlo.t@example.com".to_string();
         assert_eq!(
             names_in_records(&s),
             (all.clone(), all.clone(), all.clone(), all.clone(), all)
         );
         // and again: an account that has an email moves to the next one the same way
-        s.link_sub("carlo@example.com", "google-sub").unwrap();
-        s.set_email("carlo@example.com", "CARLO@example.com")
+        s.link_sub("carlo.t@example.com", "google-sub").unwrap();
+        s.set_email("carlo.t@example.com", "CARLO.T@example.com")
             .unwrap()
             .unwrap();
         assert_eq!(
-            s.get_user("carlo@example.com")
+            s.get_user("carlo.t@example.com")
                 .unwrap()
                 .unwrap()
                 .oidc_sub

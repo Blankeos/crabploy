@@ -958,12 +958,10 @@ async fn a_key_made_by_the_owner_cannot_act_on_the_owners_own_account() {
             .body,
     )
     .unwrap();
-    let carlo = users
-        .users
-        .iter()
-        .find(|u| u.user == "carlo@example.com")
-        .unwrap();
-    assert_eq!(carlo.email.as_deref(), Some("carlo@example.com"));
+    assert!(
+        users.users.iter().any(|u| u.user == "carlo@example.com"),
+        "the Owner's email is unchanged: {users:?}"
+    );
     login_as(r.addr, "carlo@example.com", PASSWORD).await;
 }
 

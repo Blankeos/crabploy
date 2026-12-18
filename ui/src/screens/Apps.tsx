@@ -12,14 +12,11 @@ export function Apps({
   error,
   onSignOut,
   usage,
-  onAddEmail,
 }: {
   apps: AppStatus[] | null;
   error: string;
   onSignOut: () => void;
   usage: Metrics | null;
-  /** Set for an account from before emails (ADR 0038): it should add one. */
-  onAddEmail?: () => void;
 }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -44,11 +41,6 @@ export function Apps({
         trail={<IconButton icon="log-out" label="Sign out" onClick={onSignOut} />}
       />
       {error && <Banner title="Can't reach the server">{error}</Banner>}
-      {onAddEmail && (
-        <Banner tone="warn" title="Add your email" action="Add email" onAction={onAddEmail}>
-          Accounts sign in with an email now. Yours has none yet.
-        </Banner>
-      )}
       {needs.length > 0 && (
         <Banner
           title={`${needs.length} ${needs.length === 1 ? "app needs" : "apps need"} you`}
