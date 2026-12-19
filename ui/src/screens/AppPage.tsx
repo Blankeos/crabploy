@@ -155,7 +155,8 @@ function StackOverview({ stack, usage }: { stack: Stack; usage: Metrics | null }
                   <span className="row-main">
                     <span className="row-top">
                       <span className="row-name">{serviceName(x)}</span>
-                      <Chip>{kind === "ports" ? "ports" : kind}</Chip>
+                      {/* "web web" says nothing: the kind only when the name does not already say it */}
+                      {kind !== serviceName(x) && <Chip>{kind}</Chip>}
                       <span className="row-state">{st.label}</span>
                     </span>
                     <span className="row-url">{kind === "database" || kind === "worker" ? "internal" : address(x)}</span>
