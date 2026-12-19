@@ -37,7 +37,7 @@ allow = [
 ]
 
 [licenses.private]
-# Our own crates are not published and carry no license field yet.
+# Our own crates are not published to crates.io (they are MIT, from [workspace.package]).
 ignore = true
 
 [bans]

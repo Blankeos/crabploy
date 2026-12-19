@@ -12,6 +12,8 @@ github-build-setup = "../dist-build-setup.yml"
 # The installers to generate for each app. Only the client gets one: the daemon is installed by
 # scripts/install/install-server.sh, which also sets up systemd and the first admin key.
 installers = ["shell"]
+# Third-party notices in every archive (dist adds README.md, CHANGELOG.md and LICENSE itself).
+include = ["THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES_RUST.md", "THIRD_PARTY_LICENSES_UI.md"]
 # Same archive format as the other CLIs.
 unix-archive = ".tar.gz"
 windows-archive = ".zip"

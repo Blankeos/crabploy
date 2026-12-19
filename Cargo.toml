@@ -6,6 +6,7 @@ members = ["crates/crabploy-types", "crates/crabploy-release", "crates/crabploy-
 version = "0.0.1"
 edition = "2021"
 repository = "https://github.com/Blankeos/crabploy"
+license = "MIT"
 
 # Release builds are tuned for size and low idle RAM (ADR 0020).
 # Dev and test builds (CONTRIBUTING.md, "Disk and build time"): line tables only for our own

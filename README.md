@@ -57,4 +57,4 @@ Push to deploy from GitHub, a preview for every pull request, rollbacks, encrypt
 - `crabployd` runs on your server (daemon and proxy). `crabploy` is the CLI for your laptop and CI.
 - Contributing and tests: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
 - Logo files and their rules: [assets/brand](assets/brand).
-- License: LICENSE-TBD
+- License: [MIT](LICENSE)

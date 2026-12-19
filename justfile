@@ -87,3 +87,10 @@ docs-build out:
 # Holds the build lock, refuses a mixed build, and runs the live smoke test (assets + a real browser) after the deploy.
 docs-deploy: cli-docs
     node docs-site/scripts/docs-deploy.mjs
+
+# Regenerate the bundled third-party license lists (THIRD_PARTY_LICENSES_RUST.md and _UI.md) after
+# changing dependencies. Needs cargo-about (`cargo binstall cargo-about`) and the dashboard's packages.
+third-party-licenses:
+    cargo about generate -c scripts/licenses/about.toml scripts/licenses/about.hbs -o THIRD_PARTY_LICENSES_RUST.md
+    cd ui && bun install --frozen-lockfile
+    node scripts/licenses/ui-licenses.mjs > THIRD_PARTY_LICENSES_UI.md

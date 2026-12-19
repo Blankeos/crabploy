@@ -1,6 +1,6 @@
 # Sources checked: Kamal and DHH (failover and comparison pages)
 
-Read on **2026-12-17** by fetching the live pages. Quotes used in the docs are copied exactly from these pages. Claims about Kamal in the comparison page come only from these pages; anything not found there is marked "none documented", "not measured" or "unverified" on that page.
+Read on **2026-12-17** by fetching the live pages. Quotes used in the docs are word for word from these pages, with their source. Claims about Kamal in the comparison page come only from these pages; anything not found there is marked "none documented", "not measured" or "unverified" on that page.
 
 ## Quoted in the "Failover philosophy" page and in ADR 0025 (section 11.3)
 

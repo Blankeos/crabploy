@@ -3,6 +3,7 @@ name = "crabploy-release"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 publish = false
 description = "Finding, downloading and checking Crabploy releases, for `crabploy upgrade` and `crabployd upgrade` (ADR 0036)."
 

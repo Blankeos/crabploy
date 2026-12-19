@@ -134,12 +134,12 @@ header a > img[alt="Crabploy"] + span {
 .prose .cmp-desc .cmp-way { display: block; margin-top: 0.4rem; }
 .prose .cmp-desc .cmp-way .fp-chip { margin-left: 0.4rem; vertical-align: baseline; font-size: 0.74rem; }
 .prose .cmp-cell > .cmp-logo { grid-column: 1; grid-row: 1 / span 2; align-self: start; justify-self: center; }
-/* Tool logos on the compare page: one box, one alignment for every tool. Single-colour marks are masks so they follow the text colour; Kamal keeps its own blue. */
+/* Tool logos on the compare page: one box, one alignment for every tool. Single-colour marks are masks so they follow the text colour. */
 .prose .cmp-logo { display: block; flex: none; width: var(--cl, 2.6rem); height: var(--ch, 2rem); margin: 0; background: currentColor; color: var(--foreground, inherit); -webkit-mask: var(--logo) left top / contain no-repeat; mask: var(--logo) left top / contain no-repeat; }
 .prose .cmp-logo--dokploy { --logo: url("/static/logos/dokploy.svg"); --ar: 1.094; }
 .prose .cmp-logo--haloy { --logo: url("/static/logos/haloy.svg"); --ar: 1.395; }
 .prose .cmp-logo--crabploy { --logo: url("/static/logos/crabploy.svg"); --ar: 1.625; background: var(--gd-accent); }
-.prose .cmp-logo--kamal { background: url("/static/logos/kamal.svg") left top / contain no-repeat; -webkit-mask: none; mask: none; --ar: 1; border-radius: 6px; }
+.prose .cmp-logo--kamal { --logo: url("/static/logos/kamal-mark.svg"); --ar: 1; }
 .prose .cmp-cell--us .cmp-name { color: var(--gd-accent); }
 :is(.dark, [data-theme="dark"]) .prose .cmp-cell--us .cmp-name { color: #ff8a6c; }
 :is(.dark, [data-theme="dark"]) .prose .cmp-cell--us .cmp-logo--crabploy { background: #ff8a6c; }

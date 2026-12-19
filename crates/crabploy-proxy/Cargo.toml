@@ -3,6 +3,7 @@ name = "crabploy-proxy"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 publish = false
 description = "Crabploy proxy: TLS + ACME, host routing, health-checked zero-downtime swap with draining (ADR 0012)."
 # One test binary instead of one per file (CONTRIBUTING.md, "Disk and build time").

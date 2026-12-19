@@ -28,4 +28,4 @@ The tests were mutation-checked: removing the health check, removing the drain w
 HTTP/2, request-body limits, cancelling requests that outlive the drain timeout (it reports them), persistence of routes across restarts, WebSocket close at drain timeout, wildcard hosts, real Docker, auth. Those are product tasks (S1.x), listed in the ADR 0021 checklist.
 
 ## Attribution
-Test scenarios were inspired by behaviors named in kamal-proxy's and Haloy's test suites (test names are cited in comments). Nothing was copied, so no entry was needed in `THIRD_PARTY_NOTICES.md`.
+The tests and code are our own. Comments name the kamal-proxy and Haloy tests that check the same behaviour, as a design reference.

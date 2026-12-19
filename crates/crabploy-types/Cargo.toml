@@ -3,6 +3,7 @@ name = "crabploy-types"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 publish = false
 description = "API types shared by the crabploy client and the crabployd daemon. Serde only: no I/O, no heavy deps."
 
