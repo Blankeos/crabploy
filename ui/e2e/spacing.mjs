@@ -35,7 +35,9 @@ export async function spacingProblems(page, screen) {
         if (gap < min) out.push(`${gap}px between ${name(shown[i - 1])} and ${name(shown[i])} in ${name(box).split(" ")[0]} (at least ${min}px)`);
       }
     };
-    document.querySelectorAll(BLOCKS).forEach((b) => visible(b) && check(b, 8));
+    // a section spaces its label, list and note --block-gap (12) apart (ui/DESIGN.md); 8 was too
+    // loose to see a note sitting 8px under its list
+    document.querySelectorAll(BLOCKS).forEach((b) => visible(b) && check(b, b.matches(".section") ? 12 : 8));
     document.querySelectorAll(LINES).forEach((b) => visible(b) && check(b, 2));
     return out;
   });

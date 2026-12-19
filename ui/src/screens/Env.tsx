@@ -163,7 +163,7 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
                     </span>
                     {canRead && (
                       <span className="row-trail row-actions">
-                        <IconButton icon={value === undefined ? "eye" : "eye-off"} label={`${value === undefined ? "Reveal" : "Hide"} ${e.key}`} onClick={() => reveal(e)} />
+                        <IconButton icon={value === undefined ? "eye-off" : "eye"} label={`${value === undefined ? "Reveal" : "Hide"} ${e.key}`} onClick={() => reveal(e)} />
                         <IconButton icon="settings-2" label={`Edit ${e.key}`} onClick={() => setEditing(e)} />
                       </span>
                     )}
