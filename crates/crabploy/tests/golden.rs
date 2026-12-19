@@ -1895,6 +1895,82 @@ fn a_missing_template_input_prints_the_command_to_run() {
     );
 }
 
+#[test]
+fn signed_template_tokens_match_their_secret_across_runs() {
+    let dir = workdir("env-init-jwt");
+    std::fs::write(
+        dir.join("vars.toml"),
+        "[generate]\nANON_KEY = 'jwt:JWT_SECRET:{\"role\":\"anon\"}'\nJWT_SECRET = \"password:40\"\n",
+    )
+    .unwrap();
+    let env = |dir: &std::path::Path| -> BTreeMap<String, String> {
+        std::fs::read_to_string(dir.join(".env"))
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.trim_matches('\'').to_owned()))
+            .collect()
+    };
+    // the token is signed with the secret written next to it
+    let verifies = |e: &BTreeMap<String, String>| {
+        let token = &e["ANON_KEY"];
+        let body = token.split('.').nth(1).unwrap();
+        // base64url without padding, decoded by hand to keep the check independent
+        let (mut bits, mut n, mut bytes) = (0u32, 0, Vec::new());
+        for c in body.bytes() {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'-' => 62,
+                _ => 63,
+            };
+            bits = bits << 6 | u32::from(v);
+            n += 6;
+            if n >= 8 {
+                n -= 8;
+                bytes.push((bits >> n) as u8);
+            }
+        }
+        let claims: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(claims["role"], "anon");
+        let iat = claims["iat"].as_u64().unwrap();
+        assert_eq!(
+            &crabploy::cli::sign_jwt(&e["JWT_SECRET"], r#"{"role":"anon"}"#, iat).unwrap(),
+            token
+        );
+    };
+
+    let r = crabploy(None, "", &dir, &[], &["env", "init"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let first = env(&dir);
+    assert_eq!(first["JWT_SECRET"].len(), 40);
+    verifies(&first);
+
+    // a second run keeps both
+    let r = crabploy(None, "", &dir, &[], &["env", "init"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(env(&dir), first);
+
+    // a new secret signs a new token
+    let r = crabploy(
+        None,
+        "",
+        &dir,
+        &[],
+        &[
+            "env",
+            "init",
+            "--set",
+            "JWT_SECRET=another-secret-of-thirty-two-chars",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let after = env(&dir);
+    assert_ne!(after["ANON_KEY"], first["ANON_KEY"]);
+    verifies(&after);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn env_set_with_the_app_name_first_points_at_the_app_flag() {
     let (addr, _seen) = mock(fixed(200, "{}")).await;

@@ -2368,7 +2368,9 @@ fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
 }
 
 /// One secret from a generator spec: `password:N` (letters and digits), `base64:N` (N random
-/// bytes, base64), `hash:N` (N hex characters), `uuid`.
+/// bytes, base64), `base64url:N` (the same, URL-safe alphabet, as Fernet keys use), `hash:N`
+/// (N hex characters), `uuid`. `jwt:SECRET:{payload}` is signed from another value, so it is
+/// handled by [`sign_jwt`] once the secret exists.
 pub fn generate_secret(spec: &str) -> Result<String, String> {
     let (kind, arg) = spec.split_once(':').unwrap_or((spec, ""));
     let n: usize = if arg.is_empty() {
@@ -2395,6 +2397,9 @@ pub fn generate_secret(spec: &str) -> Result<String, String> {
             Ok(out)
         }
         "base64" => Ok(b64::encode(&random_bytes(n).map_err(io)?)),
+        "base64url" => Ok(b64::encode(&random_bytes(n).map_err(io)?)
+            .replace('+', "-")
+            .replace('/', "_")),
         "hash" => {
             let bytes = random_bytes(n.div_ceil(2)).map_err(io)?;
             let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -2415,9 +2420,60 @@ pub fn generate_secret(spec: &str) -> Result<String, String> {
             ))
         }
         _ => Err(format!(
-            "unknown generator {spec:?} (use password:N, base64:N, hash:N or uuid)"
+            "unknown generator {spec:?} (use password:N, base64:N, base64url:N, hash:N, uuid or jwt:SECRET:{{payload}})"
         )),
     }
+}
+
+/// `jwt:SECRET:{payload}` split into the secret's name and the payload JSON.
+fn jwt_spec(spec: &str) -> Option<(&str, &str)> {
+    let rest = spec.strip_prefix("jwt:")?;
+    let (secret, payload) = rest.split_once(':')?;
+    (!secret.is_empty()).then_some((secret, payload))
+}
+
+/// HMAC-SHA256 (RFC 2104) on top of `sha2`.
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let pad = |x: u8| k.map(|b| b ^ x);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(msg)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+fn b64url(data: &[u8]) -> String {
+    b64::encode(data)
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_")
+}
+
+/// An HS256 JWT over `payload` (a JSON object), signed with `secret`. `iat` defaults to `now`
+/// and `exp` to ten years later, so a token made at install time keeps working.
+pub fn sign_jwt(secret: &str, payload: &str, now: u64) -> Result<String, String> {
+    let mut claims: serde_json::Map<String, serde_json::Value> = serde_json::from_str(payload)
+        .map_err(|e| format!("the jwt payload must be a JSON object: {e}"))?;
+    claims.entry("iat").or_insert(now.into());
+    claims
+        .entry("exp")
+        .or_insert((now + 10 * 365 * 24 * 3600).into());
+    let head = b64url(br#"{"alg":"HS256","typ":"JWT"}"#);
+    let body = b64url(serde_json::Value::Object(claims).to_string().as_bytes());
+    let signing = format!("{head}.{body}");
+    let sig = b64url(&hmac_sha256(secret.as_bytes(), signing.as_bytes()));
+    Ok(format!("{signing}.{sig}"))
 }
 
 fn shell_quote(v: &str) -> String {
@@ -2472,17 +2528,20 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
     let mut missing = Vec::new();
     let mut missing_names: Vec<String> = Vec::new();
     // secrets: generated once, then kept (a database password must not change on redeploy)
+    let mut tokens = Vec::new();
     if let Some(gen) = vars.get("generate").and_then(|g| g.as_table()) {
         for (name, spec) in gen {
+            let Some(spec) = spec.as_str() else {
+                return out.fail("usage", format!("generate.{name} must be a string"), None);
+            };
             if let Some(v) = given.get(name) {
                 result.insert(name.clone(), v.clone());
                 set_now.push(name.clone());
+            } else if let Some(token) = jwt_spec(spec) {
+                tokens.push((name.clone(), token)); // signed below, once its secret exists
             } else if existing.contains_key(name) {
                 kept.push(name.clone());
             } else {
-                let Some(spec) = spec.as_str() else {
-                    return out.fail("usage", format!("generate.{name} must be a string"), None);
-                };
                 match generate_secret(spec) {
                     Ok(v) => {
                         result.insert(name.clone(), v);
@@ -2491,6 +2550,35 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
                     Err(m) => return out.fail("usage", format!("generate.{name}: {m}"), None),
                 }
             }
+        }
+    }
+    // tokens signed with a secret: made again only when that secret is new or was just set,
+    // so a token always matches the secret next to it
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    for (name, (secret, payload)) in tokens {
+        let fresh_secret = given.contains_key(secret) || generated.iter().any(|n| n == secret);
+        if existing.contains_key(&name) && !fresh_secret {
+            kept.push(name);
+            continue;
+        }
+        let Some(key) = result.get(secret).or_else(|| given.get(secret)) else {
+            return out.fail(
+                "usage",
+                format!(
+                    "generate.{name}: it is signed with {secret}, which vars.toml does not define"
+                ),
+                None,
+            );
+        };
+        match sign_jwt(key, payload, now) {
+            Ok(v) => {
+                result.insert(name.clone(), v);
+                generated.push(name);
+            }
+            Err(m) => return out.fail("usage", format!("generate.{name}: {m}"), None),
         }
     }
     if let Some(inputs) = vars.get("inputs").and_then(|g| g.as_table()) {
@@ -2593,3 +2681,53 @@ fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 // Keep the history type referenced so the shared crate stays the single source of truth.
 #[allow(dead_code)]
 type _History = DeploysResponse;
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn hmac_matches_rfc_4231() {
+        let hex = |b: [u8; 32]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        assert_eq!(
+            hex(hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // a key longer than the block is hashed first (test case 6)
+        assert_eq!(
+            hex(hmac_sha256(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    // expected tokens computed independently with Python's hmac and base64 modules
+    #[test]
+    fn jwt_is_signed_with_the_secret_and_defaults_its_times() {
+        let secret = "super-secret-jwt-token-with-32-chars";
+        assert_eq!(
+            sign_jwt(secret, r#"{"role":"anon","exp":2000000000}"#, 1_700_000_000).unwrap(),
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjIwMDAwMDAwMDAsImlhdCI6MTcwMDAwMDAwMCwicm9sZSI6ImFub24ifQ.6m4ayRRXGZ0Zb0C74b1bujQQBn6Kf1A2UscjWG-2ZBk" // gitleaks:allow (a test vector signed with a made-up secret)
+        );
+        assert_eq!(
+            sign_jwt(secret, r#"{"role":"service_role"}"#, 1_700_000_000).unwrap(),
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjIwMTUzNjAwMDAsImlhdCI6MTcwMDAwMDAwMCwicm9sZSI6InNlcnZpY2Vfcm9sZSJ9.hxXIGhrqaZ_1vfwYtdUILj4lPmzJxca9JOMXX83PWA4" // gitleaks:allow (a test vector signed with a made-up secret)
+        );
+        assert!(sign_jwt(secret, "not json", 0).is_err());
+    }
+
+    #[test]
+    fn base64url_keys_use_the_url_safe_alphabet() {
+        let k = generate_secret("base64url:32").unwrap();
+        assert_eq!(k.len(), 44, "{k}");
+        assert!(
+            k.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_=".contains(c)),
+            "{k}"
+        );
+        assert!(jwt_spec("jwt:JWT_SECRET:{\"role\":\"anon\"}").is_some());
+        assert!(jwt_spec("jwt:32").is_none());
+    }
+}
