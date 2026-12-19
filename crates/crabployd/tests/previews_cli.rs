@@ -211,7 +211,14 @@ async fn previews_work_through_the_real_cli_and_the_daemons_own_timer() {
         gone,
         "the daemon did not remove the expired preview by itself"
     );
-    assert_eq!(get(proxy, &pv_host, "/").await.unwrap().0, 404);
+    // its route goes with it (a moment after the containers): the host then answers 404
+    let wait = Deadline::new(
+        "the expired preview's host to answer 404",
+        Duration::from_secs(10),
+    );
+    while get(proxy, &pv_host, "/").await.unwrap().0 != 404 {
+        wait.tick().await;
+    }
     assert_eq!(get(proxy, &domain, "/").await.unwrap(), (200, "v1".into()));
     let (_, out, _) = cli(s(&["status", "--json"])).await;
     assert!(!out.contains(&pv_name), "{out}");
