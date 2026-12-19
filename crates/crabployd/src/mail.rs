@@ -298,7 +298,7 @@ fn dot_stuff(data: &str) -> String {
 /// The Crabploy mark for emails: a PNG at twice its shown size (mail apps do not show SVG), on
 /// the public docs site. One place to change when the site moves to its final domain.
 pub const LOGO_URL: &str =
-    "https://crabploy.carloantonioct.workers.dev/static/brand/crabploy-mark-red-email@2x.png";
+    "https://crabploy.carloantonioct.workers.dev/static/brand/crabploy-mark-red-email-2x.png";
 
 /// A button in an email: a link that looks like the dashboard's.
 pub struct Action<'a> {
