@@ -7,12 +7,17 @@ import { chromium, devices, webkit } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { mkdirSync } from "node:fs";
 import { request } from "node:http";
+import { execFileSync } from "node:child_process";
 import { focusRingProblems } from "./rings.mjs";
 
 const BASE = process.env.CRABPLOY_E2E_BASE;
 const PROXY = process.env.CRABPLOY_E2E_PROXY;
 const PASSWORD = process.env.CRABPLOY_E2E_PASSWORD;
 const SHOTS = process.env.CRABPLOY_E2E_SHOTS || "/tmp/crabploy-dash-shots";
+// The daemon's container, to change its server.env the way `crabployd auth set` would.
+const CONTAINER = process.env.CRABPLOY_E2E_CONTAINER || "crabploy-dash-e2e";
+const serverEnv = (text) =>
+  execFileSync("docker", ["exec", CONTAINER, "sh", "-c", text === null ? "rm -f /tmp/dash-e2e/server.env" : `printf '${text}' > /tmp/dash-e2e/server.env`]);
 if (!BASE || !PROXY || !PASSWORD) throw new Error("run me through scripts/dashboard-e2e.sh");
 mkdirSync(SHOTS, { recursive: true });
 
@@ -637,6 +642,58 @@ for (const [browserType, opts, label, b] of [
     await page.goto(`${BASE}/`);
     await row(shop).locator(".row-usage").getByText(/^\d+(\.\d)? (KB|MB)$/).waitFor();
     await axe(page, "apps with usage");
+  });
+
+  await check(`${label}: the setup checklist reads the real settings, with commands to copy`, async () => {
+    const list = page.getByRole("list", { name: "Server setup" });
+    const item = (title) => list.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
+    const count = (n) => page.getByRole("heading", { name: new RegExp(`^Setup\\s*${n} of 5 set up$`) });
+    await page.goto(`${BASE}/server`);
+    // this test daemon has no domain of its own, no sign-in providers, no backups, no GitHub App
+    await count(0).waitFor();
+    await item("GitHub sign-in").getByText("Not set up").waitFor();
+    await item("GitHub sign-in").getByText("sudo crabployd auth set GITHUB_CLIENT_ID=<client id>").waitFor();
+    await item("Backups").getByText("crabploy backup init").waitFor();
+    await item("Server domain with HTTPS").getByText("Recommended").waitFor();
+    await item("GitHub sign-in").getByRole("button", { name: /^Copy the command/ }).click();
+    // Copied, or (without clipboard access) the command selected to copy by hand
+    await page.waitForFunction(() => document.body.innerText.includes("Copied") || String(window.getSelection()).includes("GITHUB_CLIENT_ID"));
+    await axe(page, "server setup");
+    await item("GitHub sign-in").scrollIntoViewIfNeeded();
+    await shot("setup-open");
+    // set GitHub sign-in in server.env, as `crabployd auth set` does: Check again reads it
+    serverEnv("GITHUB_CLIENT_ID=Ov23test\\nGITHUB_CLIENT_SECRET=test-secret\\n");
+    try {
+      await page.getByRole("button", { name: "Check again" }).click();
+      await count(1).waitFor();
+      await item("GitHub sign-in").getByText("Done").waitFor();
+      expect((await item("GitHub sign-in").getByRole("button", { name: /^Copy/ }).count()) === 0, "a done row still offers its command");
+      await axe(page, "server setup, one done");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot("setup-partly-done");
+      // the reminder on the Apps list, and its way to the checklist
+      await page.goto(`${BASE}/`);
+      const nudge = page.getByRole("link", { name: /^1 of 5 set up/ });
+      await nudge.waitFor();
+      await axe(page, "apps with the setup reminder");
+      await shot("setup-reminder");
+      await nudge.click();
+      await count(1).waitFor();
+    } finally {
+      serverEnv(null);
+    }
+    await page.getByRole("button", { name: "Check again" }).click();
+    await count(0).waitFor();
+    // hidden on this device until the open items change
+    await page.goto(`${BASE}/`);
+    await page.getByRole("button", { name: "Hide the setup reminder" }).click();
+    await page.getByRole("link", { name: /set up/ }).waitFor({ state: "detached" });
+    await page.reload();
+    await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    expect((await page.getByRole("link", { name: /of 5 set up/ }).count()) === 0, "the reminder came back after hiding it");
+    // a Developer is refused, by the API too
+    const dev = await apiAs(await login(DEV), "GET", "server/setup");
+    expect(dev.status === 403, `a Developer got ${dev.status}`);
   });
 
   await check(`${label}: an old /dashboard/ link signs in and lands on the apps`, async () => {

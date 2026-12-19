@@ -15,6 +15,8 @@ mod envs;
 pub use envs::*;
 mod upgrade;
 pub use upgrade::*;
+mod setup;
+pub use setup::*;
 
 use serde::{Deserialize, Serialize};
 

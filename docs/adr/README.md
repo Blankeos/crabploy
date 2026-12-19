@@ -73,6 +73,7 @@ What we didn't pick, and why.
 | 0040 | Your account page: your password and your sign-in providers | ✅ |
 | 0041 | Preview addresses without DNS setup: a generated address until the record exists | ✅ |
 | 0042 | Optional email: account emails, failure alerts, and "verified emails only" | ✅ |
+| 0043 | The server setup checklist | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

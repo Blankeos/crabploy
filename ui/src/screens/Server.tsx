@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AppStatus, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
 import { Banner, Button, Facts, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
+import { SetupList, seesSetup, setupCount, useSetup } from "@/components/Setup";
 import { Sparkline } from "@/components/Sparkline";
 import { MarkedMeter, MemoryRing, PartsMeter, memoryParts } from "@/components/Usage";
 import { ago, bytes, pct } from "@/format";
@@ -19,6 +20,7 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
   const [backups, setBackups] = useState<BackupList | null>(null);
   const [error, setError] = useState("");
   const [sheet, setSheet] = useState<"upgrade" | "backup" | "verify" | null>(null);
+  const setup = useSetup(me);
 
   const load = useCallback(() => {
     const fail = (e: unknown) => setError(e instanceof HttpError ? e.body.message : "Could not reach the server.");
@@ -74,6 +76,20 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
       )}
       {owner && ver?.check_error && !ver.update_available && (
         <p className="note">{`Could not check for a newer release: ${ver.check_error}`}</p>
+      )}
+
+      {seesSetup(me) && setup.setup && (
+        <section className="section" aria-labelledby="setup">
+          <SectionLabel note={`${setupCount(setup.setup).done} of ${setupCount(setup.setup).total} set up`}>
+            <span id="setup">Setup</span>
+          </SectionLabel>
+          <SetupList setup={setup.setup} />
+          <div className="btnrow">
+            <Button tone="secondary" disabled={setup.checking} onClick={setup.load}>
+              {setup.checking ? "Checking…" : "Check again"}
+            </Button>
+          </div>
+        </section>
       )}
 
       <section className="section" aria-labelledby="box">

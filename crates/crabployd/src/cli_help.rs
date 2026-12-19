@@ -246,7 +246,10 @@ pub fn help_text() -> String {
             out.push_str(&format!("      {}\n", c.summary.replace('`', "")));
         }
     }
-    out.push_str("\nFull reference: https://crabploy.carloantonioct.workers.dev/crabployd-cli\n");
+    out.push_str(&format!(
+        "\nFull reference: {}/crabployd-cli\n",
+        crabploy_types::DOCS_URL
+    ));
     out
 }
 

@@ -199,6 +199,7 @@ pub enum Route {
     ServerVersion,
     ServerUpgrade,
     ServerUpgradeStatus,
+    ServerSetup,
     GithubToken,
     Github,
     GithubSetup,
@@ -338,6 +339,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["server", "version"], &Method::GET) => Route::ServerVersion,
         (["server", "upgrade"], &Method::POST) => Route::ServerUpgrade,
         (["server", "upgrade"], &Method::GET) => Route::ServerUpgradeStatus,
+        (["server", "setup"], &Method::GET) => Route::ServerSetup,
         (["server", "github-token"], &Method::PUT | &Method::DELETE) => Route::GithubToken,
         (["github"], &Method::GET) => Route::Github,
         (["github", "setup"], &Method::POST | &Method::DELETE) => Route::GithubSetup,
@@ -363,7 +365,7 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["backups", "config" | "run" | "verify"]
             | ["owner", "transfer"]
             | ["restore"]
-            | ["server", "version" | "upgrade" | "github-token"]
+            | ["server", "version" | "upgrade" | "github-token" | "setup"]
             | ["build", "platform"],
             _,
         )
@@ -431,6 +433,7 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::Job { .. }
         | Route::GithubSetup => Some(Action::ServerAdmin),
         Route::Github => Some(Action::Status),
+        Route::ServerSetup => Some(Action::ServerSetup),
         Route::GithubRepos => Some(Action::GitConnect),
         // reading the link is for everyone; the handler asks for more to change it
         Route::AppGit { .. } => Some(Action::Status),
@@ -719,6 +722,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
             },
         },
         Route::Github => crate::github::info(&state),
+        Route::ServerSetup => json(StatusCode::OK, &crate::setup::items(&state)),
         Route::GithubSetup if req.method() == Method::DELETE => {
             crate::github::setup_remove(&state, &who, &ip)
         }
@@ -961,11 +965,12 @@ mod tests {
                 Route::PasswordForgot => 58,
                 Route::PasswordReset => 59,
                 Route::EmailVerify => 60,
-                Route::NotFound => 61,
-                Route::MethodNotAllowed => 62,
+                Route::ServerSetup => 61,
+                Route::NotFound => 62,
+                Route::MethodNotAllowed => 63,
             }
         }
-        const ROUTES: usize = 61; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 62; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -1021,6 +1026,7 @@ mod tests {
             (Method::POST, "/v1/session", None),
             (Method::DELETE, "/v1/session", None),
             (Method::GET, "/v1/server/version", Some(A::Status)),
+            (Method::GET, "/v1/server/setup", Some(A::ServerSetup)),
             (Method::POST, "/v1/server/upgrade", Some(A::ServerAdmin)),
             (Method::GET, "/v1/server/upgrade", Some(A::ServerAdmin)),
             (Method::PUT, "/v1/server/github-token", Some(A::ServerAdmin)),

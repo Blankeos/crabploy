@@ -228,6 +228,22 @@ export interface SeriesNow {
   cpu_now?: number | null;
 }
 
+/** `GET /v1/server/setup` (ADR 0042): the setup checklist, each row read live from its real source. */
+export interface SetupItem {
+  id: string;
+  title: string;
+  why: string;
+  done: boolean;
+  recommended?: boolean;
+  status?: string;
+  /** What to run, and where: `server` (a shell on the server) or `computer` (the crabploy CLI). */
+  command?: { where: "server" | "computer"; text: string };
+  docs: string;
+}
+export interface ServerSetup {
+  items: SetupItem[];
+}
+
 export interface Metrics {
   step_secs: number;
   now: number;
@@ -356,6 +372,7 @@ export const api = {
   /** `apps`: true for their arrays too, "now" for their current values only, false for none. */
   metrics: (step: number, apps: boolean | "now" = true) =>
     call<Metrics>("GET", `metrics?step=${step}${apps === true ? "" : apps === "now" ? "&apps=now" : "&apps=0"}`),
+  serverSetup: () => call<ServerSetup>("GET", "server/setup"),
   serverVersion: (refresh = false) => call<ServerVersion>("GET", `server/version${refresh ? "?refresh=1" : ""}`),
   upgrade: () => call<{ id: string; from: string; to: string }>("POST", "server/upgrade", {}),
   upgradeStatus: () => call<UpgradeStatus>("GET", "server/upgrade"),

@@ -547,3 +547,41 @@ a.row:hover { background: var(--color-ground-2); }
 
 /* A plain link inside text (a banner, a fact) */
 .link { color: var(--color-ink); text-decoration: underline; text-underline-offset: 0.2em; }
+/* Server setup checklist (ADR 0042) */
+.setup-mark {
+  flex: none; display: grid; place-items: center; margin-top: var(--space-1);
+  width: var(--size-icon); height: var(--size-icon); border-radius: var(--radius-full);
+  border: calc(var(--size-hairline) * 2) solid var(--color-line-2); color: var(--color-ground);
+}
+.setup-row[data-done="true"] .setup-mark { border-color: var(--color-ok); background: var(--color-ok); }
+.setup-why { font: 400 var(--text-sm) / var(--leading-normal) var(--font-sans); color: var(--color-ink-2); }
+.setup-docs {
+  display: inline-flex; align-items: center; gap: var(--space-1); align-self: flex-start;
+  min-height: var(--size-touch); color: var(--color-ink); font: 500 var(--text-sm) / 1 var(--font-sans);
+  text-decoration: underline; text-underline-offset: 0.2em;
+}
+.setup-cmd { display: flex; flex-direction: column; gap: var(--label-gap); margin-top: var(--space-1); min-width: 0; }
+.setup-where { font: 500 var(--text-xs) / 1 var(--font-sans); color: var(--color-ink-3); }
+.setup-cmd-box {
+  display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm); background: var(--color-term); color: var(--color-term-ink);
+}
+.setup-cmd-box .btn { flex: none; color: var(--color-term-ink); }
+.setup-cmd-text {
+  flex: 1; min-width: 0; margin: 0; padding: var(--space-1) 0;
+  font: 400 var(--text-xs) / var(--leading-log) var(--font-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.setup-nudge {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: var(--size-hairline) solid var(--color-line); border-radius: var(--radius-md);
+}
+.setup-nudge-link {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--label-gap);
+  min-height: var(--size-touch); justify-content: center; color: inherit; text-decoration: none;
+}
+.setup-nudge-link:hover .setup-nudge-title { text-decoration: underline; }
+.setup-nudge-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); }
+.setup-nudge-sub { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }

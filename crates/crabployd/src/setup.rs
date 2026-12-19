@@ -1,0 +1,210 @@
+//! The server setup checklist (ADR 0043): `GET /v1/server/setup`. Every row is read live from
+//! where its setting really lives (server.toml, server.env, the store, the certificate store);
+//! nothing here is stored. Adding a row is one function in `items`.
+
+use crabploy_types::{ServerSetup, SetupCommand, SetupItem, DOCS_URL};
+
+use crate::state::State;
+
+fn docs(path: &str) -> String {
+    format!("{DOCS_URL}{path}")
+}
+
+fn on_server(text: &str) -> Option<SetupCommand> {
+    Some(SetupCommand {
+        r#where: "server".into(),
+        text: text.into(),
+    })
+}
+
+fn on_computer(text: &str) -> Option<SetupCommand> {
+    Some(SetupCommand {
+        r#where: "computer".into(),
+        text: text.into(),
+    })
+}
+
+/// The checklist, in the order it is shown.
+pub fn items(state: &State) -> ServerSetup {
+    let signin = crate::oidc::configured(state);
+    let domain = domain(state);
+    let own_domain = domain.done;
+    let items = vec![
+        domain,
+        // Email (SMTP) and "verified emails only" go here when they land (ADR 0041).
+        sign_in(
+            "google",
+            "Google sign-in",
+            "People sign in with their Google account instead of a password.",
+            signin.contains(&crate::oidc::Kind::Google),
+            own_domain,
+            "GOOGLE_CLIENT_ID",
+            "/sign-in-google",
+        ),
+        sign_in(
+            "github",
+            "GitHub sign-in",
+            "People sign in with their GitHub account instead of a password.",
+            signin.contains(&crate::oidc::Kind::Github),
+            true,
+            "GITHUB_CLIENT_ID",
+            "/sign-in-github",
+        ),
+        backups(state),
+        push(state),
+    ];
+    ServerSetup { ok: true, items }
+}
+
+/// The server answers on its own domain, with a certificate that is still valid.
+fn domain(state: &State) -> SetupItem {
+    let cfg = &state.cfg;
+    let host = cfg.host.trim_end_matches('.');
+    let mut item = SetupItem {
+        id: "domain".into(),
+        title: "Server domain with HTTPS".into(),
+        why: "HTTPS for the dashboard and the CLI; Google sign-in and push to deploy need it too."
+            .into(),
+        recommended: true,
+        docs: docs("/server-toml#host"),
+        ..Default::default()
+    };
+    if let Some(problem) = crate::github::address_problem(cfg) {
+        // "x is a generated address under sslip.io; a GitHub App needs ..." -> the first part
+        let first = problem.split(';').next().unwrap_or(&problem).trim();
+        item.status = format!(
+            "{}. Point your domain's DNS here, set host = \"your.domain\" in server.toml, then restart.",
+            capitalize(first)
+        );
+        // DNS first, so the certificate can be issued as soon as the daemon starts on the new name
+        item.command = on_server(&format!(
+            "sudoedit {}\nsudo systemctl restart crabployd",
+            config_path(state)
+        ));
+        return item;
+    }
+    match state.certs.get(host) {
+        Some(c) if c.not_after > crate::util::now_secs() => {
+            item.done = true;
+            item.status = format!("{host}, HTTPS until {}", day(c.not_after));
+        }
+        Some(_) => {
+            item.status =
+                format!("{host}: the certificate has expired; the server keeps trying to renew it")
+        }
+        None => {
+            item.status =
+                format!("{host}: waiting for the certificate (the domain's DNS must point here)")
+        }
+    }
+    item
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sign_in(
+    id: &str,
+    title: &str,
+    why: &str,
+    on: bool,
+    possible: bool,
+    key: &str,
+    page: &str,
+) -> SetupItem {
+    let mut item = SetupItem {
+        id: id.into(),
+        title: title.into(),
+        why: why.into(),
+        done: on,
+        docs: docs(page),
+        ..Default::default()
+    };
+    if on {
+        item.status = "On, set in server.env".into();
+    } else if !possible {
+        item.status = "Needs the server's own domain with HTTPS first".into();
+    } else {
+        item.status = "Off".into();
+        // `auth set` asks for the secret itself, hidden: it never goes on a command line
+        item.command = on_server(&format!("sudo crabployd auth set {key}=<client id>"));
+    }
+    item
+}
+
+fn backups(state: &State) -> SetupItem {
+    let on = crate::backup::load_config(&state.store).is_some();
+    SetupItem {
+        id: "backups".into(),
+        title: "Backups".into(),
+        why: "Encrypted copies of the server and your apps' data, to rebuild a lost server.".into(),
+        done: on,
+        recommended: true,
+        status: if on { "On".into() } else { "Not set up".into() },
+        command: if on {
+            None
+        } else {
+            on_computer("crabploy backup init")
+        },
+        docs: docs("/recovery"),
+    }
+}
+
+fn push(state: &State) -> SetupItem {
+    let app = state.store.github_app_get().ok().flatten();
+    SetupItem {
+        id: "push".into(),
+        title: "Push to deploy from GitHub".into(),
+        why: "Every push deploys, and every pull request gets a preview.".into(),
+        done: app.is_some(),
+        status: match &app {
+            Some(a) => format!("GitHub App {} under {}", a.slug, a.owner),
+            None => "Not set up".into(),
+        },
+        command: if app.is_some() {
+            None
+        } else {
+            on_computer("crabploy git setup")
+        },
+        docs: docs("/github"),
+        ..Default::default()
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn config_path(state: &State) -> String {
+    state
+        .signin
+        .path()
+        .and_then(|p| p.parent())
+        .map(|d| d.join("server.toml").display().to_string())
+        .unwrap_or_else(|| "/etc/crabploy/server.toml".into())
+}
+
+/// "18 Mar 2027", in UTC.
+fn day(secs: i64) -> String {
+    let date = &crate::util::rfc3339(secs)[..10];
+    let (y, rest) = date.split_at(4);
+    let m: usize = rest[1..3].parse().unwrap_or(1);
+    let d: u32 = rest[4..6].parse().unwrap_or(1);
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!("{d} {} {y}", MONTHS[m.clamp(1, 12) - 1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn day_is_short_and_in_utc() {
+        assert_eq!(day(0), "1 Jan 1970");
+        assert_eq!(day(1_805_000_000), "14 Mar 2027");
+    }
+}
