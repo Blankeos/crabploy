@@ -46,11 +46,19 @@ crabploy logs hello
   </Step>
   <Step title="Change something and deploy again">
 
-Deploy a new tag while you request the app in a loop. Not one request should fail:
+In one terminal, request the app in a loop:
 
 ```bash
 while true; do curl -s -o /dev/null -w "%{http_code}\n" https://hello.example.com/; sleep 0.2; done
 ```
+
+In another, deploy a different version of the image:
+
+```bash
+crabploy deploy --tag v1.10.1
+```
+
+Not one request should fail.
 
 A deploy that cannot start, or never becomes healthy, is refused with exit code 4 and the old version keeps serving.
 

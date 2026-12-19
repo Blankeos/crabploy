@@ -58,7 +58,7 @@ fn secret(prompt: &str, env_name: &str, from_stdin: bool, why_not: &str) -> Resu
             .map_err(|e| e.to_string())?;
         let s = s.trim_end_matches(['\r', '\n']).to_owned();
         if s.is_empty() {
-            return Err("--password-stdin got an empty line".into());
+            return Err("--password-stdin read an empty line".into());
         }
         return Ok(s);
     }
@@ -91,7 +91,7 @@ fn new_password(
 }
 
 const NO_PASSWORD_HINT: &str =
-    "Pass --password-stdin, or set CRABPLOY_PASSWORD, or run in a terminal.";
+    "Pipe the password in with --password-stdin, set CRABPLOY_PASSWORD, or run in a terminal.";
 
 fn save_login(
     out: &Out,
@@ -689,7 +689,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                     &format!("Password for {email} (at least 10 characters): "),
                     "CRABPLOY_NEW_PASSWORD",
                     *password_stdin,
-                    "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal (or --no-password for Google sign-in only).",
+                    "Pipe the password in with --password-stdin, set CRABPLOY_NEW_PASSWORD, or run in a terminal (or --no-password for Google sign-in only).",
                 ) {
                     Ok(p) => p,
                     Err(m) => return out.fail("usage", m, None),
@@ -860,7 +860,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 "Your password (to hand over the server): ",
                 "CRABPLOY_PASSWORD",
                 *password_stdin,
-                "Pass --password-stdin, or set CRABPLOY_PASSWORD, or run in a terminal.",
+                "Pipe the password in with --password-stdin, set CRABPLOY_PASSWORD, or run in a terminal.",
             ) {
                 Ok(p) => p,
                 Err(m) => return out.fail("usage", m, None),
@@ -933,7 +933,7 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 &format!("New password for {name} (at least 10 characters): "),
                 "CRABPLOY_NEW_PASSWORD",
                 *password_stdin,
-                "Pass --password-stdin, or set CRABPLOY_NEW_PASSWORD, or run in a terminal.",
+                "Pipe the password in with --password-stdin, set CRABPLOY_NEW_PASSWORD, or run in a terminal.",
             ) {
                 Ok(p) => p,
                 Err(m) => return out.fail("usage", m, None),

@@ -398,7 +398,11 @@ fn report_run(out: &Out, st: &JobStatus) -> i32 {
             );
         }
         if r.pruned > 0 {
-            println!("retention removed {} old backups", r.pruned);
+            println!(
+                "retention removed {} older {}",
+                r.pruned,
+                if r.pruned == 1 { "backup" } else { "backups" }
+            );
         }
         for f in &r.failures {
             eprintln!("problem: {f}");

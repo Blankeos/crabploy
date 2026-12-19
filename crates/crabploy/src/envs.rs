@@ -622,6 +622,13 @@ fn parse_pairs(out: &Out, pairs: &[String]) -> Result<(Vec<(String, String)>, bo
             }
             sets.push((p.clone(), v));
             i += 2;
+        } else if i == 0 && pairs.len() > 1 && pairs[1].contains('=') {
+            // `crabploy env set myapp KEY=value`: the app is a flag (or comes from crabploy.toml)
+            return Err(out.fail(
+                "usage",
+                format!("{p:?} is not KEY=value. To pick the app, use --app {p}"),
+                None,
+            ));
         } else {
             return Err(out.fail(
                 "usage",

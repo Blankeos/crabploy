@@ -32,6 +32,8 @@ crabploy backup init --endpoint https://<account>.r2.cloudflarestorage.com --buc
 
 This makes a key pair **on your machine**, saves the secret half as `crabploy-backup-identity.txt`, sends only the public half to the server (after proving the storage works), and runs the first backup. It also writes the server's **signer** into the identity file, as a comment line.
 
+**Other S3 storage** (AWS S3, MinIO, Garage and the like): add `--region <region>`, for example `--region us-east-1`. If it is wrong, `backup init` says which one the storage expects.
+
 **Backblaze B2** works the same way: the endpoint is `https://s3.<region>.backblazeb2.com` (for example `s3.us-west-004.backblazeb2.com`), with `--region <region>`. A B2 bucket keeps every old version by default, so backups that retention removes would only be hidden and keep taking space. `backup init` says so when it sees it: set the bucket's Lifecycle Settings to **Keep only the last version**. On S3 or R2 with versioning on, add a rule that expires noncurrent versions.
 
 ### ✍️ Signed backups

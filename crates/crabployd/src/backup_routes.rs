@@ -48,10 +48,17 @@ pub async fn put_config(
         Ok(n) => n,
         Err(m) => {
             accounts::record(&state, Some(who), ip, "backup-config", "", "failed", &m);
+            let hint = match region_hint(&m) {
+                Some(r) => format!("The storage wants region {r}: run `crabploy backup init` again with --region {r}."),
+                None => "Check the endpoint, bucket and keys. The key needs permission to list, write and delete objects in the bucket.".to_owned(),
+            };
             return error_for(
-            ErrorBody::new(code::BAD_REQUEST, format!("the storage settings do not work: {m}"))
-                .hint("Check the endpoint, bucket and keys. The key needs permission to list, write and delete objects in the bucket."),
-        );
+                ErrorBody::new(
+                    code::BAD_REQUEST,
+                    format!("the storage settings do not work: {m}"),
+                )
+                .hint(hint),
+            );
         }
     };
     if let Err(m) = backup::save_config(&state.store, &cfg) {
@@ -232,5 +239,41 @@ pub fn job(state: &State, id: &str) -> Response<ApiBody> {
                 "no such job (the daemon keeps only the latest one)",
             ),
         ),
+    }
+}
+
+/// The region an S3 server asks for when the request was signed for another one, read from its
+/// error ("... the region 'auto' is wrong; expecting 'us-east-1'"). Quotes may come HTML-escaped.
+fn region_hint(message: &str) -> Option<String> {
+    let m = message.replace("&#39;", "'").replace("&quot;", "\"");
+    let lower = m.to_ascii_lowercase();
+    if !lower.contains("region") {
+        return None;
+    }
+    let at = lower.find("expecting")? + "expecting".len();
+    let rest = m[at..].trim_start().trim_start_matches(['\'', '"']);
+    let region: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    (!region.is_empty()).then_some(region)
+}
+
+#[cfg(test)]
+mod region_hint_tests {
+    use super::region_hint;
+
+    #[test]
+    fn reads_the_region_the_storage_expects() {
+        let m = "list the bucket: storage answered 400 Bad Request AuthorizationQueryParametersError: Error parsing the X-Amz-Credential parameter; the region &#39;auto&#39; is wrong; expecting &#39;us-east-1&#39;";
+        assert_eq!(region_hint(m).as_deref(), Some("us-east-1"));
+        assert_eq!(
+            region_hint("the region 'auto' is wrong; expecting 'eu-west-2'").as_deref(),
+            Some("eu-west-2")
+        );
+        assert_eq!(
+            region_hint("cannot reach the storage endpoint: client error (Connect)"),
+            None
+        );
     }
 }

@@ -760,6 +760,13 @@ async fn dry_run_names_the_env_files_it_read_but_shows_no_values() {
     .await
     .unwrap();
     assert_eq!(human.code, 0, "{}", human.stderr);
+    // a person reads the summary, not the machine form (that is `--json`)
+    assert!(human.stdout.trim().is_empty(), "{}", human.stdout);
+    assert!(
+        human.stderr.contains("Nothing was sent."),
+        "{}",
+        human.stderr
+    );
     assert!(
         human.stderr.contains("▸ Image: pull ghcr.io/x/myapp:latest from the registry\n  steps: pull → start → health → swap\n  env: DB, SHARED (from .env, .env.preview)"),
         "{}",
@@ -1866,4 +1873,43 @@ async fn server_upgrade_follows_the_restart_to_the_outcome_and_a_rollback_exits_
             false
         );
     }
+}
+
+#[test]
+fn a_missing_template_input_prints_the_command_to_run() {
+    let dir = workdir("env-init-missing");
+    std::fs::write(
+        dir.join("vars.toml"),
+        "[inputs.DOMAIN]\ndescription = \"Public hostname\"\nrequired = true\n\n[inputs.ADMIN_EMAIL]\ndescription = \"Admin email\"\nrequired = true\n",
+    )
+    .unwrap();
+    let r = crabploy(None, "", &dir, &[], &["env", "init"]);
+    assert_eq!(r.code, 2, "{}", r.stderr);
+    assert!(
+        r.stderr
+            .contains("crabploy env init --set ADMIN_EMAIL=... --set DOMAIN=auto")
+            || r.stderr
+                .contains("crabploy env init --set DOMAIN=auto --set ADMIN_EMAIL=..."),
+        "{}",
+        r.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_set_with_the_app_name_first_points_at_the_app_flag() {
+    let (addr, _seen) = mock(fixed(200, "{}")).await;
+    let dir = workdir("env-set-app-first");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "tok",
+            &dir,
+            &[],
+            &["env", "set", "myapp", "KEY=value"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 2, "{}", r.stderr);
+    assert!(r.stderr.contains("use --app myapp"), "{}", r.stderr);
 }

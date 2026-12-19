@@ -1724,6 +1724,10 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 "build": describe_build(svc, r),
             })
         };
+        if !out.json {
+            eprintln!("Nothing was sent. Run `crabploy deploy` to deploy.");
+            return exit::OK;
+        }
         if !plan.grouped {
             let mut v = describe(&plan.services[0], &routes[0]);
             let o = v.as_object_mut().expect("an object");
@@ -2466,6 +2470,7 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
     let mut result = existing.clone();
     let (mut generated, mut kept, mut set_now) = (Vec::new(), Vec::new(), Vec::new());
     let mut missing = Vec::new();
+    let mut missing_names: Vec<String> = Vec::new();
     // secrets: generated once, then kept (a database password must not change on redeploy)
     if let Some(gen) = vars.get("generate").and_then(|g| g.as_table()) {
         for (name, spec) in gen {
@@ -2508,14 +2513,24 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
                     .and_then(|d| d.as_str())
                     .unwrap_or("");
                 missing.push(format!("{name} ({why})"));
+                missing_names.push(name.clone());
             }
         }
     }
     if !missing.is_empty() {
+        // the exact command to run; a domain can be `auto` (a generated address, no DNS)
+        let sets: Vec<String> = missing_names
+            .iter()
+            .map(|n| {
+                let v = if n.contains("DOMAIN") { "auto" } else { "..." };
+                format!("--set {n}={v}")
+            })
+            .collect();
+        let hint = format!("Run: crabploy env init {}", sets.join(" "));
         return out.fail(
             "usage",
             format!("these inputs are required: {}", missing.join("; ")),
-            Some("Pass them with --set NAME=value."),
+            Some(&hint),
         );
     }
     for k in given.keys() {

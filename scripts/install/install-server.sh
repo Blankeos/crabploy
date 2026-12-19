@@ -48,6 +48,7 @@ HELP
 main() {
   set -eu
   repo="${CRABPLOY_REPO:-Blankeos/crabploy}" # override for a fork or a test
+  docs="https://crabploy.carloantonioct.workers.dev" # the docs site (crabploy_types::DOCS_URL)
   host="" email="" version="" action="install" purge=0 yes=0 install_docker=0 tls_wait=1 new_key=0 public_ip=""
   admin="" never_ask=0 verbose=0 wiz=0 want_backups=0 skip_dns=0
   admin_pw="" admin_pw_stdin=0 admin_pw_file=""
@@ -504,7 +505,7 @@ UNIT
     laptop_steps ""
     say ""
     say "The login asks for your email and password."
-    say "Optional: Google sign-in -> sudo crabployd auth google set"
+    say "Optional: Google or GitHub sign-in -> $docs/sign-in/"
   elif [ -n "$key" ]; then
     if [ -n "$code" ]; then
       say ""
