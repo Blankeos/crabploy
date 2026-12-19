@@ -306,7 +306,8 @@ pub enum UserAction {
         #[arg(long)]
         password_stdin: bool,
     },
-    /// Change a password (yours, if no email is given). Ends that account's sessions.
+    /// Change a password (yours, if no email is given). Yours: your other sessions end, this one
+    /// stays. Someone else's: all their sessions end.
     Passwd {
         /// The account's email (default: yours).
         #[arg(value_name = "EMAIL")]

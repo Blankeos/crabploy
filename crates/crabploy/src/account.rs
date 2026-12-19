@@ -9,8 +9,8 @@ use std::io::{BufRead, IsTerminal, Write};
 use crabploy_types::{
     code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart, DeviceStarted,
     Done, EmailSet, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser,
-    RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse, SetEmail,
-    SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
+    PasswordChanged, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse,
+    SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
     MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
@@ -925,18 +925,22 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Err(m) => return out.fail("usage", m, None),
             };
             match api
-                .json::<Done>(
+                .json::<PasswordChanged>(
                     Method::PUT,
                     &format!("/v1/users/{name}/password"),
                     Some(&SetPassword { password, current }),
                 )
                 .await
             {
-                Ok(_) => {
+                Ok(r) => {
                     if out.json {
-                        out.json_value(&serde_json::json!({"ok": true, "user": name, "sessions_revoked": true}));
+                        out.json_value(&serde_json::json!({"ok": true, "user": name, "sessions_revoked": true, "kept_session": r.kept_session}));
+                    } else if r.kept_session {
+                        println!("Password changed. Your other sessions were signed out; this one stays signed in.");
+                    } else if own {
+                        println!("Password changed. Your sessions ended, so log in again with `crabploy login`.");
                     } else {
-                        println!("Password changed for {name}. Their sessions ended, so log in again with `crabploy login`.");
+                        println!("Password changed for {name}. Their sessions ended, so they log in again.");
                     }
                     exit::OK
                 }

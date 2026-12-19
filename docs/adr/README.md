@@ -70,6 +70,7 @@ What we didn't pick, and why.
 | 0037 | Push to deploy from GitHub, through the server's own GitHub App | ✅ |
 | 0038 | Sign in with an email and a password; no usernames | ✅ |
 | 0039 | Sign in with GitHub; sign-in clients live in server.env | ✅ |
+| 0040 | Your account page: your password and your sign-in providers | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

@@ -3,19 +3,17 @@ import type { AppStatus, Metrics } from "@/api";
 import { AppUsage } from "@/components/Sparkline";
 import { Banner, FilterPill, IconButton, SearchField, StatusDot, TopBar } from "@/components/ui-kit";
 import { address, ago, appState, until } from "@/format";
-import { Link } from "@/router";
+import { Link, useRouter } from "@/router";
 
 type Filter = "all" | "needs" | "previews";
 
 export function Apps({
   apps,
   error,
-  onSignOut,
   usage,
 }: {
   apps: AppStatus[] | null;
   error: string;
-  onSignOut: () => void;
   usage: Metrics | null;
 }) {
   const [q, setQ] = useState("");
@@ -38,7 +36,7 @@ export function Apps({
       <TopBar
         title="Apps"
         sub={`${window.location.host} · ${count} ${count === 1 ? "app" : "apps"}`}
-        trail={<IconButton icon="log-out" label="Sign out" onClick={onSignOut} />}
+        trail={<AccountButton />}
       />
       {error && <Banner title="Can't reach the server">{error}</Banner>}
       {needs.length > 0 && (
@@ -93,4 +91,10 @@ export function Apps({
       )}
     </div>
   );
+}
+
+/** The way to your account page (sign out is there too). */
+function AccountButton() {
+  const { go } = useRouter();
+  return <IconButton icon="circle-user" label="Your account" onClick={() => go("/account")} />;
 }

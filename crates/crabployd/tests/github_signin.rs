@@ -353,3 +353,75 @@ async fn server_env_is_read_again_when_it_changes() {
     let m = methods().await;
     assert_eq!((m.google, m.github), (true, false), "no restart needed");
 }
+
+/// The session token inside a `crabploy_session=...` cookie pair.
+fn token_of(cookie: &str) -> String {
+    cookie.trim_start_matches("crabploy_session=").to_owned()
+}
+
+#[tokio::test]
+async fn your_account_turns_github_off_and_on_but_never_your_last_way_in() {
+    let s = setup(&[]).await;
+    invite(&s, "ana@example.com").await;
+    let (_, session) = dashboard_sign_in(&s, GhPerson::verified(42, "ana@example.com")).await;
+    let ana = token_of(&session.unwrap());
+    let account = |t: String| async move {
+        let r = call(s.addr, Method::GET, "/v1/account", Some(&t), None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        serde_json::from_str::<crabploy_types::AccountInfo>(&r.body).unwrap()
+    };
+    let a = account(ana.clone()).await;
+    assert!(!a.password);
+    assert_eq!(a.providers.len(), 1);
+    assert!(a.providers[0].linked && !a.providers[0].off && a.providers[0].label == "GitHub");
+
+    // GitHub is Ana's only way in: it stays on
+    let off = || {
+        call(
+            s.addr,
+            Method::DELETE,
+            "/v1/account/signin/github",
+            Some(&ana),
+            None,
+        )
+    };
+    let r = off().await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("Set a password first"), "{}", r.body);
+
+    // she sets her first password with her session alone, and stays signed in
+    let r = call(
+        s.addr,
+        Method::PUT,
+        "/v1/users/ana@example.com/password",
+        Some(&ana),
+        Some(&json!({"password": "ana's long password"}).to_string()),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(account(ana.clone()).await.password);
+
+    // now GitHub can go: unlinked, and it no longer signs her in, not even by email
+    assert_eq!(off().await.status, 200);
+    let a = account(ana.clone()).await;
+    assert!(!a.providers[0].linked && a.providers[0].off);
+    let (to, session) = dashboard_sign_in(&s, GhPerson::verified(42, "ana@example.com")).await;
+    assert_eq!(
+        (to.as_str(), session),
+        ("/?signin=turned-off&provider=github", None)
+    );
+
+    // turned on again, her next GitHub sign-in links it once more
+    let r = call(
+        s.addr,
+        Method::POST,
+        "/v1/account/signin/github",
+        Some(&ana),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (to, session) = dashboard_sign_in(&s, GhPerson::verified(42, "ana@example.com")).await;
+    assert_eq!((to.as_str(), session.is_some()), ("/", true));
+    assert!(account(ana).await.providers[0].linked);
+}

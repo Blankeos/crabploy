@@ -1554,6 +1554,42 @@ pub struct AuditResponse {
     pub entries: Vec<AuditEntry>,
 }
 
+/// `GET /v1/account`: your own account and how you sign in to it (ADR 0040).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub ok: bool,
+    /// The account: its email.
+    pub user: String,
+    pub role: Role,
+    /// The account has a password.
+    pub password: bool,
+    /// The providers this server signs in with (set up in server.env), in a fixed order.
+    pub providers: Vec<AccountProvider>,
+}
+
+/// One sign-in provider on your account page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountProvider {
+    /// `google` or `github`.
+    pub provider: String,
+    /// `Google` or `GitHub`.
+    pub label: String,
+    /// Signed in with it at least once, so it is tied to this account.
+    pub linked: bool,
+    /// Turned off for this account: it does not sign you in, nor link by email.
+    pub off: bool,
+}
+
+/// The answer to `PUT /v1/users/{name}/password`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasswordChanged {
+    pub ok: bool,
+    /// The session that asked is still signed in (your own change from a session); every other
+    /// session of the account was signed out.
+    #[serde(default)]
+    pub kept_session: bool,
+}
+
 /// A bare `{"ok":true}` for actions with nothing else to say (logout, remove, revoke).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Done {

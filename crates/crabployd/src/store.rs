@@ -130,6 +130,9 @@ pub struct Store {
     conn: Mutex<Connection>,
     /// Seals the environment values kept in this database (ADR 0029).
     cipher: std::sync::Arc<crate::envcrypt::Cipher>,
+    /// How accounts are read: a store opened short of the newest schema
+    /// ([`Store::open_to_add_emails`]) has no `signin_off` column yet.
+    user_cols: &'static str,
 }
 
 /// One server env as the store holds it, without its value.
@@ -427,7 +430,21 @@ CREATE UNIQUE INDEX users_email ON users (lower(email));
 CREATE UNIQUE INDEX users_oidc_sub ON users (oidc_sub) WHERE oidc_sub IS NOT NULL;
 CREATE UNIQUE INDEX users_github_id ON users (github_id) WHERE github_id IS NOT NULL;
 ",
+    "
+-- Your account page (ADR 0040): the sign-in providers this person turned off for their own
+-- account, comma separated (`google`, `github`). Turned off, the provider no longer links by
+-- email either, until they turn it on again.
+ALTER TABLE users ADD COLUMN signin_off TEXT NOT NULL DEFAULT '';
+",
 ];
+
+/// The migration that adds `users.signin_off` (ADR 0040), counted from zero.
+fn signin_off_step() -> usize {
+    MIGRATIONS
+        .iter()
+        .position(|m| m.contains("ADD COLUMN signin_off"))
+        .expect("the signin_off migration")
+}
 
 /// The migration that makes an email required: before it runs, every account must have one.
 fn email_required_step() -> usize {
@@ -639,11 +656,15 @@ impl Store {
         if wal {
             conn.pragma_update(None, "journal_mode", "WAL")?;
         }
-        let store = Self {
+        let mut store = Self {
             conn: Mutex::new(conn),
             cipher: std::sync::Arc::new(cipher),
+            user_cols: USER_COLS,
         };
         store.migrate(upto)?;
+        if store.schema_version() <= signin_off_step() {
+            store.user_cols = USER_COLS_BEFORE_SIGNIN_OFF;
+        }
         store.seal_old_environments()?;
         Ok(store)
     }
@@ -1044,6 +1065,8 @@ pub struct UserRow {
     pub oidc_sub: Option<String>,
     /// GitHub's id for the person, once linked (ADR 0039).
     pub github_id: Option<String>,
+    /// Providers this person turned off for their account (ADR 0040), comma separated.
+    pub signin_off: String,
 }
 
 /// The column that links an account to a sign-in provider: `google`, `github`.
@@ -1062,6 +1085,11 @@ impl UserRow {
             "oidc_sub" => self.oidc_sub.as_deref(),
             _ => self.github_id.as_deref(),
         }
+    }
+
+    /// Did this person turn the provider off for their account (ADR 0040)?
+    pub fn provider_off(&self, provider: &str) -> bool {
+        self.signin_off.split(',').any(|p| p == provider)
     }
 
     /// An account made for Google sign-in only has an empty password hash.
@@ -1222,11 +1250,14 @@ fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
         email: r.get(5)?,
         oidc_sub: r.get(6)?,
         github_id: r.get(7)?,
+        signin_off: r.get(8)?,
     })
 }
 
 const USER_COLS: &str =
-    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id";
+    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, signin_off";
+const USER_COLS_BEFORE_SIGNIN_OFF: &str =
+    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, '' AS signin_off";
 
 const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked, ip, user_agent, rolled_from, ttl_days";
 
@@ -1346,7 +1377,7 @@ impl Store {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn
             .query_row(
-                &format!("SELECT {USER_COLS} FROM users WHERE username = ?1"),
+                &format!("SELECT {} FROM users WHERE username = ?1", self.user_cols),
                 [username],
                 user_row,
             )
@@ -1355,7 +1386,10 @@ impl Store {
 
     pub fn list_users(&self) -> Result<Vec<UserRow>> {
         let conn = self.conn.lock().expect("store lock");
-        let mut st = conn.prepare(&format!("SELECT {USER_COLS} FROM users ORDER BY username"))?;
+        let mut st = conn.prepare(&format!(
+            "SELECT {} FROM users ORDER BY username",
+            self.user_cols
+        ))?;
         let rows = st
             .query_map([], user_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1396,6 +1430,28 @@ impl Store {
         tx.execute(
             "UPDATE tokens SET revoked = 1 WHERE owner = ?1 AND kind = 'session'",
             [username],
+        )?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// Sets a new password and revokes the account's other sessions: `keep` (the session that
+    /// asked) stays signed in. API keys keep working.
+    pub fn set_password_keeping(
+        &self,
+        username: &str,
+        password_hash: &str,
+        keep: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE users SET password_hash = ?2 WHERE username = ?1",
+            params![username, password_hash],
+        )?;
+        tx.execute(
+            "UPDATE tokens SET revoked = 1 WHERE owner = ?1 AND kind = 'session' AND id <> ?2",
+            params![username, keep],
         )?;
         tx.commit()?;
         Ok(n > 0)
@@ -1447,7 +1503,10 @@ impl Store {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn
             .query_row(
-                &format!("SELECT {USER_COLS} FROM users WHERE lower(email) = lower(?1)"),
+                &format!(
+                    "SELECT {} FROM users WHERE lower(email) = lower(?1)",
+                    self.user_cols
+                ),
                 [email],
                 user_row,
             )
@@ -1460,7 +1519,7 @@ impl Store {
         let conn = self.conn.lock().expect("store lock");
         Ok(conn
             .query_row(
-                &format!("SELECT {USER_COLS} FROM users WHERE {col} = ?1"),
+                &format!("SELECT {} FROM users WHERE {col} = ?1", self.user_cols),
                 [id],
                 user_row,
             )
@@ -1540,6 +1599,43 @@ impl Store {
     /// Google's link ([`Store::link_provider`] for `google`).
     pub fn link_sub(&self, username: &str, sub: &str) -> Result<bool> {
         self.link_provider("google", username, sub)
+    }
+
+    /// Turn a sign-in provider off or on for one account (ADR 0040). Off also unlinks it, so it
+    /// neither signs this person in nor links again by email until turned on. False when the
+    /// account is missing.
+    pub fn set_provider_off(&self, provider: &str, username: &str, off: bool) -> Result<bool> {
+        let col = provider_column(provider);
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let found: Option<String> = tx
+            .query_row(
+                "SELECT signin_off FROM users WHERE username = ?1",
+                [username],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(list) = found else {
+            return Ok(false);
+        };
+        let mut set: Vec<&str> = list
+            .split(',')
+            .filter(|p| !p.is_empty() && *p != provider)
+            .collect();
+        if off {
+            set.push(provider);
+            set.sort_unstable();
+            tx.execute(
+                &format!("UPDATE users SET {col} = NULL WHERE username = ?1"),
+                [username],
+            )?;
+        }
+        tx.execute(
+            "UPDATE users SET signin_off = ?2 WHERE username = ?1",
+            params![username, set.join(",")],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Unlink every sign-in provider from an account (recovery after a break-in): each links

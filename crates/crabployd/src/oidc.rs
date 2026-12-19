@@ -1537,7 +1537,11 @@ async fn dashboard_callback(
         Ok(found) => found,
         Err(e) => {
             fail(&format!("{}: {e}", who.email));
-            return back("no-access");
+            return back(if e.contains(TURNED_OFF) {
+                "turned-off"
+            } else {
+                "no-access"
+            });
         }
     };
     match crate::accounts::provider_session(
@@ -1697,6 +1701,9 @@ fn primary_verified_email(emails: &Value) -> Option<String> {
     })
 }
 
+/// How [`find_account`] says the person turned this provider off for their account.
+const TURNED_OFF: &str = "turned off for";
+
 /// The account for who signed in: linked by the provider's id for the person, or invited by
 /// email (then linked now). Never made here: an Admin adds people (`crabploy user add`).
 fn find_account(state: &State, kind: Kind, who: &Who) -> Result<(UserRow, bool), String> {
@@ -1720,6 +1727,14 @@ fn find_account(state: &State, kind: Kind, who: &Who) -> Result<(UserRow, bool),
     else {
         return Err(not_invited);
     };
+    if u.provider_off(provider) {
+        // the person turned this provider off on their account page (ADR 0040)
+        return Err(format!(
+            "{} sign-in is {TURNED_OFF} {}. Sign in another way, then link it again under Your account.",
+            kind.label(),
+            u.username
+        ));
+    }
     if u.provider_id(provider).is_some() {
         // the email is taken by an account linked to another identity at this provider
         return Err(format!(

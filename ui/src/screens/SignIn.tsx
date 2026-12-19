@@ -11,6 +11,7 @@ const SIGNIN_ERRORS: Record<string, (p: string) => string> = {
   expired: () => "That sign-in took too long. Try again.",
   failed: (p) => `${p} sign-in did not work. Try again, or use your password.`,
   off: (p) => `${p} sign-in is not set up on this server.`,
+  "turned-off": (p) => `${p} sign-in is turned off for your account. Sign in another way, then link it again under Your account.`,
   busy: () => "Too many sign-ins from here. Wait a few minutes.",
 };
 

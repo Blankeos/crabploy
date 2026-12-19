@@ -24,6 +24,7 @@ const AppPage = lazy(() => import("@/screens/AppPage").then((m) => ({ default: m
 const Activity = lazy(() => import("@/screens/Activity").then((m) => ({ default: m.Activity })));
 const People = lazy(() => import("@/screens/People").then((m) => ({ default: m.People })));
 const Server = lazy(() => import("@/screens/Server").then((m) => ({ default: m.Server })));
+const Account = lazy(() => import("@/screens/Account").then((m) => ({ default: m.Account })));
 // Each app's CPU and memory for the Apps list and the app page: one point per 30 minutes over
 // the last day, asked for once a minute (the server samples once a minute).
 const USAGE_MS = 60_000;
@@ -110,13 +111,15 @@ export function App() {
       />
     );
   } else if (path === "/" || path === "/signin") {
-    screen = <Apps apps={apps} error={error} onSignOut={signOut} usage={usage} />;
+    screen = <Apps apps={apps} error={error} usage={usage} />;
   } else if (path === "/activity") {
     screen = <Activity apps={apps} />;
   } else if (path === "/people") {
     screen = <People me={me} onSignOut={signOut} />;
   } else if (path === "/server") {
     screen = <Server me={me} />;
+  } else if (path === "/account") {
+    screen = <Account me={me} onSignOut={signOut} />;
   } else {
     const section = SECTIONS.find((s) => s.to === path);
     screen = <Soon title={section?.label ?? "Not found"} known={!!section} />;
@@ -136,7 +139,10 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <span className="note sidebar-who">{`${me.user} · ${me.role}`}</span>
+          <Link to="/account" className="sideitem sidebar-who">
+            <Icon name="circle-user" small />
+            <span className="sidebar-who-text">{me.user}</span>
+          </Link>
           <button type="button" className="sideitem" onClick={signOut}>
             <Icon name="log-out" small />
             Sign out

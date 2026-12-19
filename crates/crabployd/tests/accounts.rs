@@ -524,6 +524,8 @@ async fn passwords_users_and_the_last_admin() {
 
     let member: LoginResponse =
         serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
+    let elsewhere: LoginResponse =
+        serde_json::from_str(&login(addr, "dev@example.com", PASSWORD).await.body).unwrap();
     // a member changes their own password only with the current one, and not anyone else's
     let path = "/v1/users/dev@example.com/password";
     let wrong = call(
@@ -559,13 +561,16 @@ async fn passwords_users_and_the_last_admin() {
     )
     .await;
     assert_eq!(ok.status, 200, "{}", ok.body);
-    // sessions were revoked, the old password no longer works, the new one does
-    assert_eq!(
-        call(addr, Method::GET, "/v1/whoami", Some(&member.token), None)
+    assert!(ok.body.contains(r#""kept_session":true"#), "{}", ok.body);
+    // the session that changed it stays signed in, the member's other sessions were revoked,
+    // the old password no longer works, the new one does
+    let whoami = |t: String| async move {
+        call(addr, Method::GET, "/v1/whoami", Some(&t), None)
             .await
-            .status,
-        401
-    );
+            .status
+    };
+    assert_eq!(whoami(member.token.clone()).await, 200);
+    assert_eq!(whoami(elsewhere.token.clone()).await, 401);
     assert_eq!(login(addr, "dev@example.com", PASSWORD).await.status, 401);
     assert_eq!(
         login(addr, "dev@example.com", "another long password")
@@ -846,4 +851,102 @@ async fn a_new_email_renames_the_account_and_the_session_keeps_working() {
         "its earlier history moved to the new name: {:?}",
         audit.entries
     );
+}
+
+#[tokio::test]
+async fn wrong_current_passwords_are_rate_limited_per_account() {
+    let (addr, _) = server().await;
+    let admin = first_admin(addr, "carlo@example.com").await;
+    let path = "/v1/users/carlo@example.com/password";
+    let change = |current: &'static str| {
+        let admin = admin.clone();
+        async move {
+            call(
+                addr,
+                Method::PUT,
+                path,
+                Some(&admin),
+                Some(&json(
+                    serde_json::json!({"password": "another long password", "current": current}),
+                )),
+            )
+            .await
+        }
+    };
+    for _ in 0..5 {
+        assert_eq!(change("not it").await.status, 401);
+    }
+    // the 6th try is refused before the password is even checked, the right one too
+    let r = change(PASSWORD).await;
+    assert_eq!((r.status, error_code(&r).as_str()), (429, "rate_limited"));
+}
+
+#[tokio::test]
+async fn the_account_page_shows_your_own_account_and_only_to_a_person() {
+    let (addr, state) = server().await;
+    let admin = first_admin(addr, "carlo@example.com").await;
+    let r = call(addr, Method::GET, "/v1/account", Some(&admin), None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let a: crabploy_types::AccountInfo = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        (a.user.as_str(), a.role, a.password),
+        ("carlo@example.com", Role::Owner, true)
+    );
+    // no Google or GitHub on this server: nothing to list, and nothing to turn off
+    assert!(a.providers.is_empty());
+    assert!(!r.body.contains("argon2"));
+    // an API key is not a person: no account page, and it cannot change sign-in methods
+    let k = call(
+        addr,
+        Method::POST,
+        "/v1/keys",
+        Some(&admin),
+        Some(r#"{"label":"ci","role":"developer"}"#),
+    )
+    .await;
+    let key: NewKeyResponse = serde_json::from_str(&k.body).unwrap();
+    let r = call(
+        addr,
+        Method::DELETE,
+        "/v1/account/signin/google",
+        Some(&key.key),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    // an unknown provider is not found
+    let r = call(
+        addr,
+        Method::DELETE,
+        "/v1/account/signin/myspace",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    // turning a provider off is recorded in the audit log
+    let r = call(
+        addr,
+        Method::DELETE,
+        "/v1/account/signin/github",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let u = state.store.get_user("carlo@example.com").unwrap().unwrap();
+    assert!(u.provider_off("github") && !u.provider_off("google"));
+    let r = call(addr, Method::GET, "/v1/audit", Some(&admin), None).await;
+    assert!(r.body.contains("account.signin-off"), "{}", r.body);
+    let r = call(
+        addr,
+        Method::POST,
+        "/v1/account/signin/github",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let u = state.store.get_user("carlo@example.com").unwrap().unwrap();
+    assert!(!u.provider_off("github"));
 }

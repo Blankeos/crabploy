@@ -106,7 +106,8 @@ a { color: inherit; }
   .sideitem[aria-current="page"] { background: var(--color-ground-2); color: var(--color-ink); font-weight: 600; }
   .sideitem .nav-count { position: static; margin-left: auto; }
   .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-1); }
-  .sidebar-who { overflow-wrap: anywhere; }
+  /* your account: a long email shortens with an ellipsis (the page shows it whole) */
+  .sidebar-who-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 .brand { display: flex; align-items: center; gap: var(--inline-gap); min-width: 0; }

@@ -21,6 +21,34 @@ async function check(name, fn) {
     console.log(`FAIL ${name}\n     ${String(e.message || e).split("\n").slice(0, 6).join("\n     ")}`);
   }
 }
+const signOut = async (page) => {
+  await page.goto(BASE + "/");
+  await page.getByRole("button", { name: "Your account" }).click();
+  await page.getByRole("button", { name: "Sign out of this device" }).click();
+};
+const scan = async (page, what) => {
+  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  if (bad.length) throw new Error(`${what}: ${bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`).join("; ")}`);
+  // every visible field is 16px or more (iOS zooms into a smaller one), nothing wider than the screen
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll("input, select, textarea")]
+      .filter((el) => el.getClientRects().length > 0 && !el.classList.contains("sr-only") && !["checkbox", "radio", "hidden"].includes(el.type))
+      .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16)
+      .map((el) => el.id || el.name),
+  );
+  if (small.length) throw new Error(`${what}: fields under 16px: ${small.join(", ")}`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (wide > 1) throw new Error(`${what}: ${wide}px wider than the screen`);
+};
+const api = async (method, path, token, body) => {
+  const r = await fetch(`${BASE}/v1/${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, json: await r.json().catch(() => ({})) };
+};
 const as = (p) => fetch(`${ISSUER}/_as`, { method: "POST", body: JSON.stringify(p) });
 const asGithub = (p) => fetch(`${ISSUER}/_as_github`, { method: "POST", body: JSON.stringify(p) });
 const turnedAway = async (page, text) =>
@@ -50,7 +78,7 @@ for (const [type, opts, label] of [
     if (!c?.httpOnly || c.sameSite !== "Strict") throw new Error(`cookie ${JSON.stringify(c)}`);
   });
   await check(`${label}: a Google account nobody invited is turned away, signed out`, async () => {
-    await page.getByRole("button", { name: "Sign out" }).first().click();
+    await signOut(page);
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     await as({ sub: "g-x", email: "stranger@example.com" });
     await page.getByRole("link", { name: "Continue with Google" }).click();
@@ -79,7 +107,7 @@ for (const [type, opts, label] of [
     if (me.user !== "gus@example.com") throw new Error(`signed in as ${JSON.stringify(me)}`);
   });
   await check(`${label}: a GitHub account nobody invited is turned away, signed out`, async () => {
-    await page.getByRole("button", { name: "Sign out" }).first().click();
+    await signOut(page);
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     await asGithub({ id: 99, email: "stranger@example.com" });
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
@@ -92,9 +120,79 @@ for (const [type, opts, label] of [
     await page.getByLabel("Password").fill("a long enough password");
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
-    await page.getByRole("button", { name: "Sign out" }).first().click();
+    await signOut(page);
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("still signed in after Sign out");
+  });
+  await check(`${label}: Your account links Google, changes the password, and removes Google`, async () => {
+    // a person of their own per browser, with a password, invited by the Owner
+    const pia = `pia-${label}@example.com`;
+    const first = "pia's first password";
+    const owner = (await api("POST", "login", null, { email: "carlo@example.com", password: "a long enough password" })).json.token;
+    const made = await api("POST", "users", owner, { email: pia, role: "developer", password: first });
+    if (made.status !== 201) throw new Error(`invite: ${JSON.stringify(made)}`);
+    // another session of hers (the CLI, say): a password change signs it out
+    const cli = (await api("POST", "login", null, { email: pia, password: first })).json.token;
+
+    await page.goto(BASE + "/");
+    await page.getByLabel("Email").fill(pia);
+    await page.getByLabel("Password").fill(first);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Your account" }).click();
+    await page.getByRole("heading", { name: "Your account", level: 1 }).waitFor();
+    await page.getByText("Not linked yet", { exact: false }).first().waitFor();
+    await scan(page, "account");
+
+    // Link Google: the provider's sign-in ties it to her account by email
+    await as({ sub: `g-pia-${label}`, email: pia });
+    await page.getByRole("button", { name: "Link Google" }).click();
+    await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    await page.goto(BASE + "/account");
+    await page.getByRole("button", { name: "Remove Google" }).waitFor();
+    await page.screenshot({ path: `${SHOTS}/${label}-account.png`, fullPage: true, caret: "initial" });
+
+    // change the password: this device stays signed in, the other session is signed out
+    await page.getByRole("button", { name: "Change password" }).click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByLabel("Current password").fill(first);
+    await sheet.getByLabel("New password", { exact: true }).fill("pia's second password");
+    await sheet.getByLabel("New password again").fill("pia's second password");
+    await scan(page, "change password sheet");
+    await page.screenshot({ path: `${SHOTS}/${label}-account-password.png`, caret: "initial" });
+    await sheet.getByRole("button", { name: "Change password" }).click();
+    await page.getByText("Your other sessions were signed out").waitFor();
+    if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 200) throw new Error("this device was signed out");
+    if ((await api("GET", "whoami", cli)).status !== 401) throw new Error("the other session still works");
+    if ((await api("POST", "login", null, { email: pia, password: first })).status !== 401) throw new Error("the old password still works");
+
+    // remove Google: it no longer signs her in
+    await page.getByRole("button", { name: "Remove Google" }).click();
+    await sheet.getByRole("button", { name: "Remove Google" }).click();
+    await page.getByText("Off · does not sign you in").waitFor();
+    await sheet.waitFor({ state: "hidden" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: `${SHOTS}/${label}-account-dark.png`, fullPage: true, caret: "initial" });
+    await scan(page, "account, dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await signOut(page);
+    await as({ sub: `g-pia-${label}`, email: pia });
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await page.getByText("Google sign-in is turned off for your account", { exact: false }).waitFor({ timeout: 10000 });
+    if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("Google signed her in anyway");
+  });
+  await check(`${label}: a GitHub-only account cannot remove its only way in`, async () => {
+    await page.goto(BASE + "/");
+    await asGithub({ id: 5, email: "gus@example.com" });
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
+    await page.goto(BASE + "/account");
+    await page.getByRole("button", { name: "Set a password" }).waitFor();
+    await page.getByRole("button", { name: "Remove GitHub" }).click();
+    await page.getByRole("dialog").getByText("GitHub is your only way in").waitFor();
+    await page.screenshot({ path: `${SHOTS}/${label}-account-only-way.png`, caret: "initial" });
+    await page.getByRole("dialog").getByRole("button", { name: "OK" }).click();
+    await signOut(page);
   });
   await browser.close();
 }

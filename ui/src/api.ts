@@ -123,6 +123,24 @@ export interface UserInfo {
   password: boolean;
 }
 
+/** Your own account and how you sign in to it (ADR 0040). */
+export interface AccountInfo {
+  user: string;
+  role: Role;
+  password: boolean;
+  /** The providers this server signs in with. */
+  providers: AccountProvider[];
+}
+
+export interface AccountProvider {
+  provider: "google" | "github" | string;
+  label: string;
+  /** Tied to this account (signed in with it at least once). */
+  linked: boolean;
+  /** Turned off for this account: it does not sign you in. */
+  off: boolean;
+}
+
 export interface KeyInfo {
   id: string;
   label: string;
@@ -274,6 +292,13 @@ export const api = {
     call<{ value: string }>("GET", `apps/${enc(app)}/envs/${enc(key)}?target=${target}`),
   changeEnvs: (app: string, changes: EnvChanges) =>
     call<{ needs?: string; warnings?: string[] }>("PUT", `apps/${enc(app)}/envs`, changes),
+
+  account: () => call<AccountInfo>("GET", "account"),
+  /** Your own password: `current` is needed when the account has one. Keeps this session. */
+  setPassword: (email: string, password: string, current?: string) =>
+    call<{ ok: boolean; kept_session: boolean }>("PUT", `users/${enc(email)}/password`, current === undefined ? { password } : { password, current }),
+  signinOn: (provider: string) => call<{ ok: boolean }>("POST", `account/signin/${enc(provider)}`),
+  signinOff: (provider: string) => call<{ ok: boolean }>("DELETE", `account/signin/${enc(provider)}`),
 
   users: () => call<{ users: UserInfo[] }>("GET", "users"),
   addUser: (body: { email: string; password?: string; role: Role }) =>

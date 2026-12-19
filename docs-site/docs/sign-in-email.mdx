@@ -22,14 +22,23 @@ crabploy user add dev@example.com            # a Developer; asks for a password 
 crabploy user add ops@example.com --role admin
 ```
 
-They log in with that email and password, and can change it:
+They log in with that email and password, and can [change it](#change-your-password):
 
 ```bash
 crabploy login https://deploy.example.com --email dev@example.com
-crabploy user passwd
 ```
 
 With Google or GitHub turned on, `user add` asks for no password: they sign in there instead. In the dashboard: **People**, then **Invite someone**.
+
+## 🔑 Change your password
+
+In the dashboard: tap your account (the round button on the apps list, or your email in the sidebar), then **Change password**. It asks for the current one and the new one twice, and your phone can suggest and save a strong one. Or in the CLI:
+
+```bash
+crabploy user passwd
+```
+
+Either way you stay signed in where you changed it, and every other session of yours is signed out. An account that signs in with Google or GitHub only has **Set a password** instead, with no current one to give. An Admin resets someone else's with `crabploy user passwd dev@example.com`, which signs all of theirs out.
 
 ## ✉️ Change an email
 

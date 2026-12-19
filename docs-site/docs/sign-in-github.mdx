@@ -55,12 +55,16 @@ crabploy user add ana@example.com --role developer     # nothing is sent, no pas
 
 Ana gets in only if **ana@example.com** is the **primary** email of her GitHub account and GitHub has **verified** it (GitHub: **Settings**, **Emails**). Another address on her account does not count. On her first sign-in the account is tied to her GitHub account, so a new primary address later still signs her in, and someone else who takes over the old one cannot. GitHub's token is used once to read her email and then dropped; it is never stored. The activity log records `login.github`.
 
+## 🙋 Your own account
+
+On **Your account** in the dashboard, each person sees whether GitHub is linked to their account. **Remove** turns GitHub off for that account: it no longer signs them in, not even by their email, until they tap **Link** there again. It is never your only way in: with no password and nothing else linked, the page asks you to set a password first. **Link** ahead of time opens GitHub's sign-in and ties it to your account.
+
 ## 🔌 Turn it off
 
 ```bash
 sudo crabployd auth unset GITHUB_CLIENT_ID     # the secret goes with it
 ```
 
-Accounts without a password can no longer sign in until they get one (`crabploy user passwd`). If no Owner has a password, `unset` refuses unless you pass `--yes`, and `sudo crabployd reset-admin --email <email>` always gets the Owner back in.
+Accounts without a password can no longer sign in until they get one (`crabploy user passwd`, or **Set a password** on Your account beforehand). If no Owner has a password, `unset` refuses unless you pass `--yes`, and `sudo crabployd reset-admin --email <email>` always gets the Owner back in.
 
 The design is in [ADR 0039](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0039-sign-in-with-github-and-server-env.md).

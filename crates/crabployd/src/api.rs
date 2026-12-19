@@ -141,6 +141,12 @@ pub enum Route {
     Metrics,
     Logout,
     WhoAmI,
+    /// Your own account page (ADR 0040).
+    Account,
+    /// Turn a sign-in provider on (POST) or off (DELETE) for your own account.
+    AccountSignin {
+        provider: String,
+    },
     Users,
     UserOne {
         name: String,
@@ -274,6 +280,10 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["metrics"], &Method::GET) => Route::Metrics,
         (["logout"], &Method::POST) => Route::Logout,
         (["whoami"] | ["me"], &Method::GET) => Route::WhoAmI,
+        (["account"], &Method::GET) => Route::Account,
+        (["account", "signin", p], &Method::POST | &Method::DELETE) => Route::AccountSignin {
+            provider: p.to_string(),
+        },
         (["session"], &Method::POST) => Route::SessionLogin,
         (["session"], &Method::DELETE) => Route::SessionLogout,
         (["users"], &Method::GET | &Method::POST) => Route::Users,
@@ -344,7 +354,8 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _, "context", _], _)
         | (["apps", _, "restart" | "redeploy" | "envs" | "extend"], _)
-        | (["session" | "me"], _)
+        | (["session" | "me" | "account"], _)
+        | (["account", "signin", _], _)
         | (["auth", "methods"], _)
         | (["metrics"], _)
         | (["apps", _, "envs", _], _)
@@ -409,6 +420,8 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::SessionLogin
         | Route::SessionLogout
         | Route::WhoAmI
+        | Route::Account
+        | Route::AccountSignin { .. }
         | Route::UserPassword { .. }
         | Route::Sessions
         | Route::SessionOne { .. }
@@ -576,6 +589,10 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::Logout => accounts::logout(&state, &who),
         Route::SessionLogout => crate::ui::logout(&state, &who),
         Route::WhoAmI => accounts::whoami(&who),
+        Route::Account => accounts::account(&state, &who),
+        Route::AccountSignin { provider } => {
+            accounts::set_signin(&state, &who, &ip, provider, req.method() == Method::DELETE)
+        }
         Route::Users if req.method() == Method::GET => accounts::list_users(&state),
         Route::Users => accounts::add_user(state.clone(), &who, &ip, req).await,
         Route::UserOne { name } => accounts::remove_user(&state, &who, &ip, name, query.as_deref()),
@@ -900,11 +917,13 @@ mod tests {
                 Route::AppGit { .. } => 50,
                 Route::Metrics => 51,
                 Route::Extend { .. } => 52,
-                Route::NotFound => 53,
-                Route::MethodNotAllowed => 54,
+                Route::Account => 53,
+                Route::AccountSignin { .. } => 54,
+                Route::NotFound => 55,
+                Route::MethodNotAllowed => 56,
             }
         }
-        const ROUTES: usize = 53; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 55; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -925,6 +944,8 @@ mod tests {
             (Method::POST, "/v1/login/device/poll", None),
             (Method::POST, "/v1/logout", None),
             (Method::GET, "/v1/whoami", None),
+            (Method::GET, "/v1/account", None),
+            (Method::DELETE, "/v1/account/signin/github", None),
             (Method::GET, "/v1/users", Some(A::ManageDevelopers)),
             (Method::POST, "/v1/users", Some(A::ManageDevelopers)),
             (Method::DELETE, "/v1/users/u", Some(A::ManageDevelopers)),

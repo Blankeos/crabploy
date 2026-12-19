@@ -145,8 +145,10 @@ async function signIn(page, user) {
 }
 
 async function signOut(page) {
+  // from Your account, reached by its button on the apps list (the phone has no sidebar)
   await page.goto(BASE + "/");
-  await page.getByRole("button", { name: "Sign out" }).first().click();
+  await page.getByRole("button", { name: "Your account" }).click();
+  await page.getByRole("button", { name: "Sign out of this device" }).click();
   await page.getByRole("button", { name: "Sign in" }).waitFor();
 }
 

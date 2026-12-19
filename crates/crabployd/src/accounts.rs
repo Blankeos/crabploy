@@ -7,11 +7,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crabploy_types::{
-    can, can_assign, can_manage_account, code, key_role_allowed, valid_password, Action,
-    AuditEntry, AuditResponse, Done, EmailSet, ErrorBody, KeyInfo, KeysResponse, LoginRequest,
-    LoginResponse, NewKey, NewKeyResponse, NewUser, RevokeKeys, RevokedResponse, Role, RollKey,
-    RollKeyResponse, SessionInfo, SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner,
-    UserCreated, UserInfo, UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
+    can, can_assign, can_manage_account, code, key_role_allowed, valid_password, AccountInfo,
+    AccountProvider, Action, AuditEntry, AuditResponse, Done, EmailSet, ErrorBody, KeyInfo,
+    KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser, PasswordChanged,
+    RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionInfo, SessionsResponse,
+    SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserInfo, UserRemoved,
+    UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
@@ -793,8 +794,20 @@ pub async fn set_password(
     // changing your own password needs the current one, even for an admin (a Google-only
     // account has none: it adds its first password with its session alone)
     if own && user.has_password() {
+        // a stolen session must not be able to guess the password at leisure
+        let now = state.now();
+        let check_key = format!("pw:{name}");
+        if state
+            .accounts
+            .blocked(&check_key, MAX_FAILS_ACCOUNT, FAIL_WINDOW_SECS, now)
+        {
+            return rate_limited("password checks");
+        }
         let current = body.current.clone().unwrap_or_default();
-        if !verify_blocking(&state, user.password_hash.clone(), current).await {
+        if current.len() > 1024
+            || !verify_blocking(&state, user.password_hash.clone(), current).await
+        {
+            state.accounts.fail(&check_key, FAIL_WINDOW_SECS, now);
             record(
                 &state,
                 Some(who),
@@ -814,8 +827,18 @@ pub async fn set_password(
         Ok(h) => h,
         Err(e) => return error_for(e),
     };
-    match state.store.set_password(name, &hash) {
+    // your own change from a signed-in session keeps that session; everything else signs out
+    let keep = own && who.kind == "session";
+    let saved = if keep {
+        state.store.set_password_keeping(name, &hash, &who.token_id)
+    } else {
+        state.store.set_password(name, &hash)
+    };
+    match saved {
         Ok(_) => {
+            if own {
+                state.accounts.clear(&format!("pw:{name}"));
+            }
             record(
                 &state,
                 Some(who),
@@ -823,10 +846,122 @@ pub async fn set_password(
                 "user.passwd",
                 name,
                 "ok",
-                "sessions revoked",
+                if keep {
+                    "other sessions revoked"
+                } else {
+                    "sessions revoked"
+                },
             );
+            json(
+                StatusCode::OK,
+                &PasswordChanged {
+                    ok: true,
+                    kept_session: keep,
+                },
+            )
+        }
+        Err(e) => internal(e),
+    }
+}
+
+// ---- your account (ADR 0040) ------------------------------------------------------------------
+
+/// `GET /v1/account`: your own account and its sign-in methods, for the account page.
+pub fn account(state: &State, who: &Identity) -> Response<ApiBody> {
+    let user = match state.store.get_user(&who.username) {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return forbidden("this is not a person's account (an API key or the bootstrap key)")
+        }
+        Err(e) => return internal(e),
+    };
+    let providers = crate::oidc::configured(state)
+        .into_iter()
+        .map(|k| AccountProvider {
+            provider: k.name().into(),
+            label: k.label().into(),
+            linked: user.provider_id(k.name()).is_some(),
+            off: user.provider_off(k.name()),
+        })
+        .collect();
+    json(
+        StatusCode::OK,
+        &AccountInfo {
+            ok: true,
+            password: user.has_password(),
+            user: user.username,
+            role: user.role,
+            providers,
+        },
+    )
+}
+
+/// `POST /v1/account/signin/{provider}` turns a provider on for your own account again;
+/// `DELETE` turns it off (and unlinks it). Only from a signed-in session, never with an API key,
+/// and never your last way in.
+pub fn set_signin(
+    state: &State,
+    who: &Identity,
+    ip: &PeerIp,
+    provider: &str,
+    off: bool,
+) -> Response<ApiBody> {
+    let Some(kind) = crate::oidc::Kind::from_name(provider) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            ErrorBody::new(code::NOT_FOUND, "no such sign-in provider"),
+        );
+    };
+    let action = if off {
+        "account.signin-off"
+    } else {
+        "account.signin-on"
+    };
+    if who.kind != "session" {
+        return forbidden(
+            "sign-in methods change only from a signed-in session, not with an API key",
+        );
+    }
+    let user = match state.store.get_user(&who.username) {
+        Ok(Some(u)) => u,
+        Ok(None) => return forbidden("this is not a person's account"),
+        Err(e) => return internal(e),
+    };
+    if off {
+        let on = crate::oidc::configured(state);
+        let other_way = user.has_password()
+            || on.iter().any(|k| {
+                *k != kind && user.provider_id(k.name()).is_some() && !user.provider_off(k.name())
+            });
+        if !other_way {
+            record(
+                state,
+                Some(who),
+                ip,
+                action,
+                kind.name(),
+                "failed",
+                "last way to sign in",
+            );
+            return error(
+                StatusCode::CONFLICT,
+                ErrorBody::new(
+                    code::STATE_CONFLICT,
+                    format!("{} is your only way to sign in", kind.label()),
+                )
+                .hint("Set a password first, then turn it off."),
+            );
+        }
+    }
+    match state
+        .store
+        .set_provider_off(kind.name(), &who.username, off)
+    {
+        Ok(true) => {
+            record(state, Some(who), ip, action, kind.name(), "ok", "");
             json(StatusCode::OK, &Done { ok: true })
         }
+        Ok(false) => forbidden("this is not a person's account"),
         Err(e) => internal(e),
     }
 }

@@ -355,6 +355,31 @@ async fn a_cookie_request_that_changes_anything_must_come_from_this_hosts_own_pa
     )
     .await;
     assert_eq!(other_site.status, 403);
+    // the account page's changes too: another site cannot change your password or sign-in
+    for (method, path, body) in [
+        (
+            Method::PUT,
+            "/v1/users/carlo@example.com/password",
+            Some(
+                serde_json::json!({"password": "a takeover password", "current": PASSWORD})
+                    .to_string(),
+            ),
+        ),
+        (Method::DELETE, "/v1/account/signin/google", None),
+    ] {
+        let r = send(
+            addr,
+            method,
+            path,
+            &[
+                ("cookie", cookie.as_str()),
+                ("origin", "https://evil.example"),
+            ],
+            body.as_deref(),
+        )
+        .await;
+        assert_eq!(r.status, 403, "{path}: {}", r.text());
+    }
     // a cross-site login cannot plant a session either
     let planted = send(
         addr,

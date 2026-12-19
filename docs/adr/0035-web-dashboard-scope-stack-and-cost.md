@@ -57,7 +57,7 @@ Alternatives for the primitives, briefly: **React Aria Components** (Adobe) is t
 - The deploy history (`GET /v1/apps/{app}/deploys`) gains `created_by`, `live_since`, `error` and, for failed deploys, `last_logs`.
 
 ### 💸 Cost
-- **Code, gzipped: at most 175 KB** in all (JS, CSS, HTML), checked by the UI build. ADR 0024 hoped for "low hundreds of kilobytes" in total; with React, accessible primitives and a motion library the measured v1 is **153 KB** of code: about 106 KB loads for the Apps list, and the app page (history, logs, sheets) loads on first visit as a separate 44 KB chunk. The two self-hosted fonts add about 60 KB and are cached. The budget was raised from an initial 150 KB target on purpose: accessibility out of the box was preferred over a smaller custom toolkit.
+- **Code, gzipped: at most 180 KB** in all (JS, CSS, HTML), checked by the UI build (175 KB until the account page of ADR 0040, a 2.5 KB chunk that loads only when opened). ADR 0024 hoped for "low hundreds of kilobytes" in total; with React, accessible primitives and a motion library the measured v1 is **153 KB** of code: about 106 KB loads for the Apps list, and the app page (history, logs, sheets) loads on first visit as a separate 44 KB chunk. The two self-hosted fonts add about 60 KB and are cached. The budget was raised from an initial 150 KB target on purpose: accessibility out of the box was preferred over a smaller custom toolkit.
 - **Server side:** the files live in the binary (about 0.6 MB raw including the precompressed copies) and are served from memory with no per-request work beyond a lookup. No background work is added; idle RAM is unchanged.
 
 ## Consequences

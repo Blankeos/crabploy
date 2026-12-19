@@ -54,12 +54,16 @@ crabploy user add ana@example.com --role developer     # nothing is sent, no pas
 
 Tell Ana the server's address. She gets in only if Google says **ana@example.com** is hers and verified. On her first sign-in the account is tied to her Google account, so a later email change at Google does not lock her out, and someone else who takes over the address cannot take over the account. The activity log records `login.google`.
 
+## 🙋 Your own account
+
+On **Your account** in the dashboard, each person sees whether Google is linked to their account. **Remove** turns Google off for that account: it no longer signs them in, not even by their email, until they tap **Link** there again. It is never your only way in: with no password and nothing else linked, the page asks you to set a password first. **Link** ahead of time opens Google's sign-in and ties it to your account.
+
 ## 🔌 Turn it off
 
 ```bash
 sudo crabployd auth unset GOOGLE_CLIENT_ID     # the secret goes with it
 ```
 
-Accounts without a password can no longer sign in until they get one (`crabploy user passwd`). If no Owner has a password, `unset` refuses unless you pass `--yes`, and `sudo crabployd reset-admin --email <email>` always gets the Owner back in.
+Accounts without a password can no longer sign in until they get one (`crabploy user passwd`, or **Set a password** on Your account beforehand). If no Owner has a password, `unset` refuses unless you pass `--yes`, and `sudo crabployd reset-admin --email <email>` always gets the Owner back in.
 
 The design is in [ADR 0032](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0032-sign-in-with-google-oidc.md) and [ADR 0039](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0039-sign-in-with-github-and-server-env.md).
