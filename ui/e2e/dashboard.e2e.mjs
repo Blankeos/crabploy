@@ -205,6 +205,8 @@ async function runBrowser([browserType, opts, label, b]) {
     await signIn(page, DEV);
     await row(shop).waitFor();
     await page.getByText(/\d+ apps? needs? you/).waitFor();
+    // the count under the title adds up with the filters: apps, then previews
+    await page.getByText(/· \d+ apps? · \d+ previews?$/).waitFor();
     const cookies = await context.cookies();
     const c = cookies.find((x) => x.name === "crabploy_session");
     expect(c && c.httpOnly && c.sameSite === "Strict", `cookie flags: ${JSON.stringify(c)}`);
@@ -264,7 +266,9 @@ async function runBrowser([browserType, opts, label, b]) {
     await row(shop).click();
     await page.getByText(/didn't go live/).waitFor();
     await page.getByText(/previous version (kept|is still) serving/).first().waitFor();
-    await page.getByText("Your app said", { exact: false }).waitFor();
+    await page.getByText("Last lines from your app", { exact: false }).waitFor();
+    // the daemon's reason is a sentence here: it starts with a capital letter
+    await page.getByText(/^The container exited/).first().waitFor();
     await page.getByText("Error: missing STRIPE_KEY", { exact: false }).first().waitFor();
     expect((await page.getByRole("button", { name: /^Add / }).count()) === 0, "no guessed 'Add <VAR>' action");
     await page.getByRole("button", { name: "View logs" }).waitFor();

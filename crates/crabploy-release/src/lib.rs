@@ -305,7 +305,7 @@ pub async fn release(src: &Source, tag: Option<&str>) -> Result<Release, String>
             serde_json::from_slice(&text).map_err(|e| format!("unreadable release from GitHub: {e}"))
         }
         404 if src.token.is_none() => Err(format!(
-            "no release {} found for {}. If the repository is private, a GitHub token that can read it is needed (it is not, once the repository is public).",
+            "no release {} found for {}. A private repository needs a token: sudo crabployd upgrade token set",
             tag.unwrap_or("(latest)"),
             src.repo
         )),

@@ -519,10 +519,9 @@ UNIT
     fi
   else
     say ""
-    say "The setup code and key were shown when this server was first set up and are not printed again."
-    say "Already have an admin? Log in with: crabploy login https://$host"
-    say "No admin yet and lost the code? Make a new one: re-run this command with --new-key (the old key and code stop working)."
+    say "Log in with: crabploy login https://$host"
     say "Lost the admin password? On this server: crabployd reset-admin --email <your email>"
+    say "No admin account yet? Re-run this command with --new-key for a new setup code."
   fi
   if [ -n "$key" ]; then
     say ""

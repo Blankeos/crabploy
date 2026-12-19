@@ -265,12 +265,12 @@ function Overview({
 
       {failed && (
         <Banner tone="bad" title={`${imageTag(failed.image)} didn't go live`}>
-          {failed.error || "The deploy failed."}
+          {failed.error ? failed.error.charAt(0).toUpperCase() + failed.error.slice(1) : "The deploy failed."}
           {/* the daemon's reason usually says so already; never say it twice */}
           {live && !/still serving|kept serving/i.test(failed.error ?? "") && " The previous version kept serving."}
           {failed.last_logs && failed.last_logs.length > 0 && (
             <pre className="quote">
-              <span className="quote-label">Your app said (its own output, last lines):</span>
+              <span className="quote-label">Last lines from your app:</span>
               {failed.last_logs.join("\n")}
             </pre>
           )}

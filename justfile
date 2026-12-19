@@ -34,8 +34,9 @@ ui-e2e:
 
 # The dashboard browser test alone, for a quick loop: `just e2e`, `just e2e --only 'logs|Server'`,
 # `just e2e --browser webkit`. After a dashboard-only change it reuses the cached daemon (no Rust build).
+[positional-arguments]
 e2e *args:
-    scripts/dashboard-e2e.sh {{ args }}
+    scripts/dashboard-e2e.sh "$@"
 
 # The pages the daemon renders itself (GitHub setup, the CLI's sign-in approval page, ...): render
 # them again into crates/crabployd/tests/server-pages/, then check their layout on a phone (WebKit

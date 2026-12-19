@@ -39,7 +39,7 @@ export function Apps({
     <div className="page">
       <TopBar
         title="Apps"
-        sub={`${window.location.host} · ${count} ${count === 1 ? "app" : "apps"}`}
+        sub={`${window.location.host} · ${count} ${count === 1 ? "app" : "apps"}${previews.length ? ` · ${previews.length} ${previews.length === 1 ? "preview" : "previews"}` : ""}`}
         trail={<AccountButton />}
       />
       {error && <Banner title="Can't reach the server">{error}</Banner>}
