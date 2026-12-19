@@ -1047,7 +1047,7 @@ fn approval_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
              <p>Check that this code matches the one in your terminal:</p>\
              <p class=\"code\">{code}</p>{from}\
              <p class=\"muted\">If you did not just run <code>crabploy login</code> yourself, close this page: \
-             someone else would get your account.</p>{buttons}"
+             someone else would get your account.</p><div class=\"actions\">{buttons}</div>"
         ),
         Some(&form_origins(state, &offered)),
     );
@@ -1413,7 +1413,7 @@ async fn callback(
         return page(
             StatusCode::OK,
             "Sign-in cancelled",
-            &format!("<h1>Not signed in</h1><p>{}.</p>", html_escape(&msg)),
+            &format!("<h1>Not signed in</h1><p>{}.</p>", crate::pages::text(&msg)),
         );
     }
     let Some(code_) = query_param(query, "code").filter(|c| !c.is_empty()) else {
@@ -1441,7 +1441,7 @@ async fn callback(
             return page(
                 StatusCode::FORBIDDEN,
                 "No access",
-                &format!("<h1>No access</h1><p>{}</p>", html_escape(&e)),
+                &format!("<h1>No access</h1><p>{}</p>", crate::pages::text(&e)),
             );
         }
     };
@@ -1776,56 +1776,24 @@ fn failure_page(msg: &str) -> Response<ApiBody> {
         "Sign-in failed",
         &format!(
             "<h1>Sign-in failed</h1><p>{}</p><p class=\"muted\">Run <code>crabploy login</code> again, or log in with a password.</p>",
-            html_escape(msg)
+            crate::pages::text(msg)
         ),
     )
 }
-
-const CRAB_SVG: &str = "<svg width=\"26\" height=\"16\" viewBox=\"0 0 13 8\" aria-hidden=\"true\" shape-rendering=\"crispEdges\" style=\"color:var(--accent)\"><path fill=\"currentColor\" d=\"M2 0h1v1h-1zM10 0h1v1h-1zM1 1h1v1h-1zM11 1h1v1h-1zM0 2h2v1h-2zM4 2h1v1h-1zM8 2h1v1h-1zM11 2h2v1h-2zM0 3h1v1h-1zM3 3h7v1h-7zM12 3h1v1h-1zM2 4h9v1h-9zM1 5h11v1h-11zM2 6h1v1h-1zM4 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM1 7h1v1h-1zM3 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1z\"/></svg>";
 
 fn page(status: StatusCode, title: &str, body: &str) -> Response<ApiBody> {
     page_for(status, title, body, None)
 }
 
 /// A page whose forms may also go to `form_origin` (the approval page's form ends at the
-/// provider).
+/// provider). The layout and its stylesheet: [`crate::pages`].
 pub(crate) fn page_for(
     status: StatusCode,
     title: &str,
     body: &str,
     form_origin: Option<&str>,
 ) -> Response<ApiBody> {
-    let csp = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'{}; frame-ancestors 'none'; base-uri 'none'",
-        form_origin.map(|o| format!(" {o}")).unwrap_or_default()
-    );
-    let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\">\
-<title>{} · Crabploy</title><style>\
-:root{{color-scheme:light dark;--bg:#fbf5ee;--fg:#221c18;--muted:#6f655d;--line:#e8ddd1;--accent:#c2412d}}\
-@media (prefers-color-scheme:dark){{:root{{--bg:#171311;--fg:#f3ece6;--muted:#a3988f;--line:#2e2723;--accent:#e2644d}}}}\
-*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 'Rethink Sans',ui-sans-serif,system-ui,-apple-system,sans-serif}}\
-main{{max-width:28rem;margin:0 auto;padding:48px 24px}}header{{display:flex;align-items:center;gap:8px;margin-bottom:32px;font-weight:600}}\
-h1{{font-size:24px;line-height:1.25;margin:0 0 12px}}p{{margin:0 0 16px}}.muted{{color:var(--muted);font-size:14px}}\
-code{{font-family:'Fragment Mono',ui-monospace,monospace;font-size:14px}}\
-.code{{font-family:'Fragment Mono',ui-monospace,monospace;font-size:28px;letter-spacing:.08em;padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);text-align:center}}\
-.button,button{{display:block;width:100%;min-height:44px;margin-top:24px;padding:12px 16px;border:0;border-radius:10px;background:var(--fg);color:var(--bg);font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}}\
-.button:focus-visible,button:focus-visible,input:focus-visible{{outline:2px solid var(--accent);outline-offset:2px}}\
-input{{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:20px 'Fragment Mono',ui-monospace,monospace;text-transform:uppercase}}\
-</style></head><body><main><header>{CRAB_SVG}<span>crabploy</span></header>{}</main></body></html>",
-        html_escape(title),
-        body
-    );
-    Response::builder()
-        .status(status)
-        .header(CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(CACHE_CONTROL, "no-store")
-        .header("x-frame-options", "DENY")
-        .header("referrer-policy", "no-referrer")
-        .header("content-security-policy", csp)
-        .body(Full::new(Bytes::from(html)).boxed())
-        .expect("response")
+    crate::pages::response(status, title, body, form_origin)
 }
 
 /// The pending sign-in to drop when the table is full: the oldest one of the address that has

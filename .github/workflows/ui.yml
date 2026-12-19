@@ -1,13 +1,15 @@
 name: ui
 # The dashboard (ADR 0035): spacing lint and the committed build (crates/crabployd/ui-dist) is up
-# to date and within budget. Runs only when the dashboard source, its committed build or this
-# workflow changes.
+# to date and within budget, then the layout of the pages the daemon renders itself (their copies
+# in crates/crabployd/tests/server-pages, kept up to date by the Rust test `server_pages`). Runs
+# only when the dashboard source, its committed build, those copies or this workflow changes.
 on:
   push:
     branches: [main]
     paths: &ui
       - "ui/**"
       - "crates/crabployd/ui-dist/**"
+      - "crates/crabployd/tests/server-pages/**"
       - ".github/workflows/ui.yml"
   pull_request:
     paths: *ui
@@ -37,3 +39,7 @@ jobs:
         run: bun run lint:spacing
       - name: The committed dashboard build is up to date and within budget
         run: bun run build:check
+      - name: The daemon's own pages fit a phone (gaps, 16px fields, no overflow)
+        run: |
+          bunx playwright install --with-deps webkit chromium
+          node scripts/check-server-pages.mjs

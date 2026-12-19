@@ -17,6 +17,7 @@ pub mod envs;
 pub mod github;
 pub mod metrics;
 pub mod oidc;
+pub mod pages;
 pub mod previews;
 pub mod routes;
 pub mod s3;

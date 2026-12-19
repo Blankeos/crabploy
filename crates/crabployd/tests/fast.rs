@@ -21,6 +21,7 @@ mod preview_extend;
 mod roles;
 mod roles_cli;
 mod secrets_never_stored;
+mod server_pages;
 mod sessions_e2e;
 mod sessions_keys;
 mod upgrade_api;

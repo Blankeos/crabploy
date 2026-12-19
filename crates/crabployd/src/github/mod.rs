@@ -324,9 +324,9 @@ fn setup_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
     let body = format!(
         "<h1>Connect GitHub</h1>\
 <p>This registers a private GitHub App for this server under {owner}. It can read the code of the repositories you pick, and post a status and a comment on commits and pull requests.</p>\
-<form method=\"post\" action=\"{}\"><input type=\"hidden\" name=\"manifest\" value=\"{}\">\
-<button type=\"submit\">Continue to GitHub</button></form>\
-<p class=\"muted\">On GitHub, press <b>Create GitHub App</b>. You come back here, then pick the repositories.</p>",
+<p class=\"muted\">On GitHub, press <b>Create GitHub App</b>. You come back here, then pick the repositories.</p>\
+<form class=\"actions\" method=\"post\" action=\"{}\"><input type=\"hidden\" name=\"manifest\" value=\"{}\">\
+<button type=\"submit\">Continue to GitHub</button></form>",
         html_escape(&action),
         html_escape(&m.to_string())
     );

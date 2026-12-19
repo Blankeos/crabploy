@@ -32,6 +32,14 @@ ui-e2e:
     scripts/dashboard-e2e.sh
     scripts/dashboard-google-e2e.sh
 
+# The pages the daemon renders itself (GitHub setup, the CLI's sign-in approval page, ...): render
+# them again into crates/crabployd/tests/server-pages/, then check their layout on a phone (WebKit
+# as an iPhone, light and dark: gaps between blocks, 16px fields, nothing wider than the screen).
+# Screenshots go to /tmp/crabploy-server-pages.
+server-pages-check:
+    UPDATE_SERVER_PAGES=1 cargo test -q -p crabployd --test fast server_pages
+    cd ui && bun install --frozen-lockfile && node scripts/check-server-pages.mjs --shots /tmp/crabploy-server-pages
+
 # Build release artifacts with cargo-dist.
 dist-build *args:
     dist build {{ args }}
