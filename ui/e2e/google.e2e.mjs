@@ -5,6 +5,7 @@
 // accessibility scan. No fixed sleeps.
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, webkit } from "playwright";
+import { focusRingProblems } from "./rings.mjs";
 
 const BASE = process.env.CRABPLOY_E2E_BASE;
 const ISSUER = process.env.CRABPLOY_E2E_ISSUER;
@@ -40,6 +41,8 @@ const scan = async (page, what) => {
   if (small.length) throw new Error(`${what}: fields under 16px: ${small.join(", ")}`);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (wide > 1) throw new Error(`${what}: ${wide}px wider than the screen`);
+  const rings = await focusRingProblems(page, what);
+  if (rings.length) throw new Error(rings.slice(0, 5).join("; "));
 };
 const api = async (method, path, token, body) => {
   const r = await fetch(`${BASE}/v1/${path}`, {
@@ -95,6 +98,8 @@ for (const [type, opts, label] of [
     await page.getByRole("link", { name: "Continue with GitHub" }).waitFor();
     await page.getByRole("link", { name: "Continue with Google" }).waitFor();
     await page.screenshot({ path: `${SHOTS}/${label}-signin-providers.png`, caret: "initial" });
+    const rings = await focusRingProblems(page, "sign in");
+    if (rings.length) throw new Error(rings.slice(0, 5).join("; "));
     const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     if (bad.length) throw new Error(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`).join("; "));
@@ -159,6 +164,8 @@ for (const [type, opts, label] of [
     await sheet.getByLabel("New password", { exact: true }).fill("pia's second password");
     await sheet.getByLabel("New password again").fill("pia's second password");
     await scan(page, "change password sheet");
+    await sheet.getByLabel("New password again").focus();
+    await page.screenshot({ path: `${SHOTS}/${label}-account-password-focused.png`, caret: "initial" });
     await page.screenshot({ path: `${SHOTS}/${label}-account-password.png`, caret: "initial" });
     await sheet.getByRole("button", { name: "Change password" }).click();
     await page.getByText("Your other sessions were signed out").waitFor();

@@ -7,6 +7,7 @@ import { chromium, devices, webkit } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { mkdirSync } from "node:fs";
 import { request } from "node:http";
+import { focusRingProblems } from "./rings.mjs";
 
 const BASE = process.env.CRABPLOY_E2E_BASE;
 const PROXY = process.env.CRABPLOY_E2E_PROXY;
@@ -104,6 +105,8 @@ async function layout(page, screen) {
   });
   expect(r.small.length === 0, `${screen}: form controls under 16px, iOS zooms into them: ${JSON.stringify(r.small)}`);
   expect(r.out.length === 0, `${screen}: past the screen's edge: ${r.out.slice(0, 5).join("; ")}`);
+  const rings = await focusRingProblems(page, screen);
+  expect(rings.length === 0, rings.slice(0, 5).join("; "));
 }
 
 const expect = (cond, msg) => {

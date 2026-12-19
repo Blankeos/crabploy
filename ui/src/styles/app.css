@@ -189,7 +189,8 @@ a { color: inherit; }
 
 .pills {
   display: flex; gap: var(--inline-gap); overflow-x: auto; scrollbar-width: none;
-  margin: 0 calc(-1 * var(--page-pad)); padding: 0 var(--page-pad);
+  /* room above and below for a pill's focus ring (2px outline + 2px offset): a scroller clips */
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--page-pad)); padding: var(--space-1) var(--page-pad);
 }
 .pills::-webkit-scrollbar { display: none; }
 .pill {
@@ -349,7 +350,13 @@ a.row:hover { background: var(--color-ground-2); }
   .sheet { left: 50%; right: auto; width: calc(var(--space-12) * 10); transform: translateX(-50%); bottom: var(--space-6); border-radius: var(--radius-lg); }
 }
 .sheet-handle { width: var(--space-12); height: var(--space-1); border-radius: var(--radius-full); background: var(--color-line-2); margin: 0 auto var(--space-4); flex: none; }
-.sheet-body { overflow: auto; display: flex; flex-direction: column; gap: var(--space-4); overscroll-behavior: contain; }
+/* The body scrolls, and a scroller clips what is drawn outside its children: a field's 2px focus
+   ring, a button's 2px outline 2px away. So it pads every side by that much, and the same
+   negative margin keeps the content where it was; a field scrolled into view keeps its ring too. */
+.sheet-body {
+  overflow: auto; display: flex; flex-direction: column; gap: var(--space-4); overscroll-behavior: contain;
+  margin: calc(-1 * var(--space-1)); padding: var(--space-1); scroll-padding: var(--space-1);
+}
 .sheet-title { margin: 0; font: 650 var(--text-xl) / var(--leading-tight) var(--font-sans); }
 .sheet-desc { margin: 0; color: var(--color-ink-2); font-size: var(--text-sm); }
 .sheet-actions { display: flex; flex-direction: column; gap: var(--inline-gap); padding-top: var(--space-2); }
