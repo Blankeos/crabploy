@@ -6,6 +6,7 @@
 
 pub mod acme;
 pub mod health;
+pub mod page;
 pub mod router;
 pub mod server;
 pub mod tls;

@@ -308,7 +308,10 @@ fn setup_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
         return page(
             StatusCode::NOT_FOUND,
             "Link expired",
-            "<h1>This link has expired</h1><p>Run <code>crabploy git setup</code> again for a new one.</p>",
+            &format!(
+                "<h1>This link has expired</h1><p>Run this again for a new one:</p>{}",
+                crate::pages::command("crabploy git setup")
+            ),
         );
     };
     let web = state.cfg.github_url.trim_end_matches('/');
@@ -357,7 +360,10 @@ async fn setup_callback(state: &Arc<State>, query: Option<&str>) -> Response<Api
         return page(
             StatusCode::BAD_REQUEST,
             "Link expired",
-            "<h1>This setup has expired or was already used</h1><p>Run <code>crabploy git setup</code> again.</p>",
+            &format!(
+                "<h1>This setup has expired or was already used</h1><p>Start again:</p>{}",
+                crate::pages::command("crabploy git setup")
+            ),
         );
     };
     let ip = PeerIp(None);
@@ -369,8 +375,9 @@ async fn setup_callback(state: &Arc<State>, query: Option<&str>) -> Response<Api
                 StatusCode::BAD_GATEWAY,
                 "GitHub setup failed",
                 &format!(
-                    "<h1>GitHub setup failed</h1><p>{}</p><p class=\"muted\">Run <code>crabploy git setup</code> again.</p>",
-                    html_escape(&m)
+                    "<h1>GitHub setup failed</h1>{}<p class=\"muted\">Start again:</p>{}",
+                    crate::pages::message(&m),
+                    crate::pages::command("crabploy git setup")
                 ),
             );
         }
@@ -428,8 +435,9 @@ fn installed_page(state: &State, _query: Option<&str>) -> Response<ApiBody> {
         &format!(
             "<h1>GitHub is connected</h1>\
 <p>The app can now reach the repositories you picked. Link an app to one of them:</p>\
-<p><code>crabploy git connect myapp --repo owner/name</code></p>\
-<p class=\"muted\">Then every push to its branch deploys to {host}, and every pull request gets a preview. <code>crabploy git repos</code> lists what the app can reach.</p>"
+{}\
+<p class=\"muted\">Then every push to its branch deploys to {host}, and every pull request gets a preview. <code>crabploy git repos</code> lists what the app can reach.</p>",
+            crate::pages::command("crabploy git connect myapp --repo owner/name")
         ),
     )
 }

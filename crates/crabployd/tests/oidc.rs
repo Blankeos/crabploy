@@ -311,9 +311,19 @@ async fn a_google_account_without_an_invitation_is_refused() {
     let d = start(&s).await;
     let page = browser(&s, &d, person("g-x", "nobody@example.com")).await;
     assert_eq!(page.status, 403);
+    // the page's text, without its tags (a command is a block of words)
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in page.body.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
     assert!(
-        page.body.contains("not invited")
-            && page.body.contains("crabploy user add nobody@example.com"),
+        text.contains("not invited") && text.contains("crabploy user add nobody@example.com"),
         "{}",
         page.body
     );

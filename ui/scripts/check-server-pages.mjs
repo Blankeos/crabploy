@@ -5,7 +5,9 @@
 //   - two blocks next to each other are closer than the spacing scale allows: 8px between any
 //     two, 16px between a button (or a form) and text;
 //   - a text field is under 16px (iOS zooms into it) or a button is under 44px tall;
-//   - anything is wider than the screen.
+//   - anything is wider than the screen, or a command does not wrap inside its block;
+//   - a command has no Copy button, or pressing it neither copies (it says "Copied") nor
+//     selects the command.
 // Usage: node scripts/check-server-pages.mjs [pages dir] [--shots <dir>]
 import { chromium, devices, webkit } from "playwright";
 import { createServer } from "node:http";
@@ -45,7 +47,7 @@ function problems() {
   };
   const name = (el) => `${el.tagName.toLowerCase()}${el.className ? "." + el.className : ""} "${(el.textContent || el.placeholder || "").trim().slice(0, 40)}"`;
   const control = (el) => el.matches("form, button, .button, input, .actions");
-  const text = (el) => el.matches("p, h1, h2, ul, ol, pre, .code");
+  const text = (el) => el.matches("p, h1, h2, ul, ol, pre, .code, .cmd");
   for (const box of document.querySelectorAll("main, main form, main .actions")) {
     const kids = [...box.children].filter(visible);
     for (let i = 1; i < kids.length; i++) {
@@ -64,6 +66,11 @@ function problems() {
   for (const el of document.querySelectorAll("button, .button")) {
     const h = el.getBoundingClientRect().height;
     if (visible(el) && h < 44) out.push(`${name(el)} is ${Math.round(h)}px tall (at least 44px)`);
+  }
+  for (const cmd of document.querySelectorAll(".cmd")) {
+    if (!cmd.querySelector("button.copy")) out.push(`${name(cmd)} has no Copy button`);
+    const pre = cmd.querySelector("pre");
+    if (pre && pre.scrollWidth > pre.clientWidth + 1) out.push(`${name(cmd)} does not wrap inside its block`);
   }
   const doc = document.documentElement;
   if (doc.scrollWidth > window.innerWidth) out.push(`the page is ${doc.scrollWidth}px wide on a ${window.innerWidth}px screen`);
@@ -90,6 +97,21 @@ for (const [type, opts, label] of [
       await page.goto(`${base}/${file}`);
       await page.evaluate(() => document.fonts.ready);
       const found = await page.evaluate(problems);
+      // the first command's Copy button: "Copied" with a clipboard, else the command selected
+      const copy = page.locator(".cmd .copy").first();
+      if (label === "iphone" && scheme === "light" && (await copy.count())) {
+        await copy.click();
+        const ok = await page
+          .waitForFunction(() => {
+            const b = document.querySelector(".cmd .copy");
+            const code = b.parentNode.querySelector("code").textContent;
+            return b.textContent === "Copied" || String(window.getSelection()) === code;
+          }, null, { timeout: 3000 })
+          .then(() => true, () => false);
+        if (!ok) found.push("pressing Copy neither copied nor selected the command");
+        await page.reload();
+        await page.evaluate(() => document.fonts.ready);
+      }
       const what = `${file.replace(/\.html$/, "")} (${label}, ${scheme})`;
       if (found.length) {
         failures++;

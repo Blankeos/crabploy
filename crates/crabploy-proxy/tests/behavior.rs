@@ -52,6 +52,40 @@ async fn two_hosts_one_port_reach_two_backends_and_unknown_host_is_a_clean_404()
     assert!(body.contains("no app is configured"), "{body}");
 }
 
+/// A browser asking for a host with no app gets a small page (same status); curl and health
+/// checks still get the short text.
+#[tokio::test]
+async fn a_browser_gets_a_page_for_a_host_with_no_app_and_a_script_gets_text() {
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Empty};
+    let p = proxy().await;
+    let c = client();
+    let req = hyper::Request::builder()
+        .uri(format!("http://{}/", p.http))
+        .header("host", "pr-7.shop.test")
+        .header("accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let resp = c.request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let h = resp.headers().clone();
+    assert!(h["content-type"].to_str().unwrap().starts_with("text/html"));
+    assert!(h["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("default-src 'none'"));
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("Nothing deployed here") && body.contains("pr-7.shop.test"),
+        "{body}"
+    );
+
+    let (status, body) = get(&c, p.http, "pr-7.shop.test", "/").await.unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, "no app is configured for this host\n");
+}
+
 // ---- forwarding correctness ------------------------------------------------
 // (kamal-proxy: TestTarget_XForwardedHeaders*; Haloy: TestForwardHTTP_*,
 //  TestProxyToBackend_DoesNotNegotiateCompression)

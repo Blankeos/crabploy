@@ -15,30 +15,40 @@ use arc_swap::ArcSwap;
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::body::{Body, Frame, Incoming};
-use hyper::header::{HeaderName, HeaderValue, CONNECTION, HOST, UPGRADE};
+use hyper::header::{HeaderName, HeaderValue, ACCEPT, CONNECTION, HOST, UPGRADE};
 use hyper::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::sync::Notify;
 
 use crate::health::{wait_until_healthy, HealthError, HealthOpts};
+use crate::page::{wants_html, Problem};
 
 pub type RespBody = BoxBody<Bytes, hyper::Error>;
 
-/// What a visitor sees while the app's container is restarting.
-fn restarting() -> Response<RespBody> {
-    Response::builder()
-        .status(StatusCode::SERVICE_UNAVAILABLE)
-        .header("content-type", "text/plain; charset=utf-8")
-        .header("retry-after", "5")
-        .header("cache-control", "no-store")
-        .body(
-            Full::new(Bytes::from_static(
-                b"this app is restarting; try again in a few seconds\n",
-            ))
-            .map_err(|n| match n {})
-            .boxed(),
-        )
+/// The proxy's own answer when it cannot hand a request to an app: a page for a browser, the
+/// short text for anything else (scripts, health checks). The status is the same either way.
+fn problem(p: Problem, html: bool, host: &str) -> Response<RespBody> {
+    let mut b = Response::builder()
+        .status(p.status())
+        .header("cache-control", "no-store");
+    if p == Problem::Restarting {
+        b = b.header("retry-after", "5");
+    }
+    let body = if html {
+        b = b
+            .header("content-type", "text/html; charset=utf-8")
+            .header("x-content-type-options", "nosniff")
+            .header(
+                "content-security-policy",
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+            );
+        Bytes::from(p.page(host))
+    } else {
+        b = b.header("content-type", "text/plain; charset=utf-8");
+        Bytes::from_static(p.text().as_bytes())
+    };
+    b.body(Full::new(body).map_err(|n| match n {}).boxed())
         .expect("static response")
 }
 
@@ -848,6 +858,7 @@ impl Router {
         let Some(host) = request_host(&req) else {
             return Ok(full(StatusCode::BAD_REQUEST, "missing Host header\n"));
         };
+        let html = wants_html(req.headers().get(ACCEPT).and_then(|v| v.to_str().ok()));
         // Only origin-form targets (`/path`). `OPTIONS *` and friends would otherwise be sent
         // to the backend's IP with no usable port (the client falls back to port 80).
         if !req.uri().path().starts_with('/') {
@@ -865,10 +876,7 @@ impl Router {
         }
         let secure_host = self.opts.secure_hosts.contains(&host);
         if secure_host && scheme == "http" {
-            return Ok(full(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "this host is served over HTTPS only, and its certificate is not ready yet\n",
-            ));
+            return Ok(problem(Problem::CertificatePending, html, &host));
         }
 
         // Resolve dot segments first, so the route (and the app) sees the path it was routed by.
@@ -891,7 +899,7 @@ impl Router {
                 if entry.target.is_down() {
                     // the app's container stopped and is not back yet: never forward to an
                     // address that may now belong to someone else
-                    return Ok(restarting());
+                    return Ok(problem(Problem::Restarting, html, &host));
                 }
                 if let Some(g) = entry.target.acquire() {
                     found = Some((
@@ -904,18 +912,8 @@ impl Router {
             }
             match found {
                 Some(x) => x,
-                None if host_known => {
-                    return Ok(full(
-                        StatusCode::NOT_FOUND,
-                        "no route of this app matches the path\n",
-                    ))
-                }
-                None => {
-                    return Ok(full(
-                        StatusCode::NOT_FOUND,
-                        "no app is configured for this host\n",
-                    ))
-                }
+                None if host_known => return Ok(problem(Problem::NoRoute, html, &host)),
+                None => return Ok(problem(Problem::NoApp, html, &host)),
             }
         };
 
@@ -1019,13 +1017,8 @@ impl Router {
                         "the request body arrived too slowly\n",
                     ))
                 }
-                Ok(Err(_)) => return Ok(full(StatusCode::BAD_GATEWAY, "the app did not answer\n")),
-                Err(_) => {
-                    return Ok(full(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "the app took too long to answer\n",
-                    ))
-                }
+                Ok(Err(_)) => return Ok(problem(Problem::NotAnswering, html, &host)),
+                Err(_) => return Ok(problem(Problem::TooSlow, html, &host)),
             };
 
         if resp.status() == StatusCode::SWITCHING_PROTOCOLS {

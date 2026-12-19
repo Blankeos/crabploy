@@ -1,5 +1,6 @@
-//! The pages crabployd renders itself, outside the dashboard: GitHub setup, the CLI's sign-in
-//! approval page and the pages around it. Each one is rendered here through the real HTTP API
+//! The pages Crabploy renders on the server side, outside the dashboard: GitHub setup, the CLI's
+//! sign-in approval page and the pages around it, and the proxy's own answers to a browser
+//! (nothing deployed on a host, an app restarting or not answering, a certificate on its way). Each one is rendered here through the real HTTP API
 //! (in process, fake providers) and kept in `tests/server-pages/<name>.html`, with the parts that
 //! change per run (tokens, codes, ports) replaced by fixed ones.
 //!
@@ -205,6 +206,16 @@ async fn every_server_page_matches_its_copy_for_the_layout_check() {
             .body,
         &mut changed,
     );
+
+    // The proxy's own answers to a browser, for a host with no app, an app restarting or not
+    // answering, a certificate on its way (crabploy_proxy::page)
+    for p in crabploy_proxy::page::Problem::ALL {
+        keep(
+            &format!("proxy-{}", p.name()),
+            &p.page("pr-7.shop.example.com"),
+            &mut changed,
+        );
+    }
 
     assert!(
         changed.is_empty(),

@@ -979,7 +979,10 @@ fn approval_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
         return page(
             StatusCode::NOT_FOUND,
             "Code not found",
-            "<h1>That code is not valid</h1><p>It may have expired (codes last 10 minutes) or been used. Run <code>crabploy login</code> again.</p>",
+            &format!(
+                "<h1>That code is not valid</h1><p>It may have expired (codes last 10 minutes) or been used. Start again in your terminal:</p>{}",
+                crate::pages::command("crabploy login")
+            ),
         );
     };
     let on = configured(state);
@@ -1121,7 +1124,10 @@ async fn start_browser(state: &State, kind: Kind, req: Request<Incoming>) -> Res
         return page(
             StatusCode::NOT_FOUND,
             "Code not found",
-            "<h1>That code is not valid</h1><p>Run <code>crabploy login</code> again.</p>",
+            &format!(
+                "<h1>That code is not valid</h1><p>Start again in your terminal:</p>{}",
+                crate::pages::command("crabploy login")
+            ),
         );
     };
     if d.provider.is_some_and(|k| k != kind) || !configured(state).contains(&kind) {
@@ -1385,7 +1391,10 @@ async fn callback(
         return page(
             StatusCode::BAD_REQUEST,
             "Sign-in expired",
-            "<h1>This sign-in expired</h1><p>Run <code>crabploy login</code> again.</p>",
+            &format!(
+                "<h1>This sign-in expired</h1><p>Start again in your terminal:</p>{}",
+                crate::pages::command("crabploy login")
+            ),
         );
     };
     let device_hash = match &p.for_ {
@@ -1413,7 +1422,10 @@ async fn callback(
         return page(
             StatusCode::OK,
             "Sign-in cancelled",
-            &format!("<h1>Not signed in</h1><p>{}.</p>", crate::pages::text(&msg)),
+            &format!(
+                "<h1>Not signed in</h1>{}",
+                crate::pages::message(&format!("{msg}."))
+            ),
         );
     }
     let Some(code_) = query_param(query, "code").filter(|c| !c.is_empty()) else {
@@ -1441,7 +1453,7 @@ async fn callback(
             return page(
                 StatusCode::FORBIDDEN,
                 "No access",
-                &format!("<h1>No access</h1><p>{}</p>", crate::pages::text(&e)),
+                &format!("<h1>No access</h1>{}", crate::pages::message(&e)),
             );
         }
     };
@@ -1775,8 +1787,9 @@ fn failure_page(msg: &str) -> Response<ApiBody> {
         StatusCode::BAD_GATEWAY,
         "Sign-in failed",
         &format!(
-            "<h1>Sign-in failed</h1><p>{}</p><p class=\"muted\">Run <code>crabploy login</code> again, or log in with a password.</p>",
-            crate::pages::text(msg)
+            "<h1>Sign-in failed</h1>{}<p class=\"muted\">Start again in your terminal, or log in with a password:</p>{}",
+            crate::pages::message(msg),
+            crate::pages::command("crabploy login")
         ),
     )
 }
