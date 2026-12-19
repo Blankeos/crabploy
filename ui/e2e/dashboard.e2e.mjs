@@ -227,6 +227,8 @@ for (const [browserType, opts, label, b] of [
     await axe(page, "multi-service logs");
     await shot("stack-logs");
     await pick.getByRole("button", { name: "db" }).click();
+    // the switch clears the view first: web's lines go, then db's own come back
+    await page.getByText(`web-ready-${b}`).waitFor({ state: "detached", timeout: 10000 });
     await page.getByText(`db-ready-${b}`).waitFor({ timeout: 20000 });
     expect((await page.getByText(`web-ready-${b}`).count()) === 0, "web's lines under db");
     // one service at a time: no service column
