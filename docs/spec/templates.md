@@ -46,7 +46,7 @@ Host-path mounts (45 templates), the Docker socket (25), published host ports (9
 ```
 templates/<id>/
   crabploy.toml    the app (today: one container; later: [services.*])
-  vars.toml        [inputs] the deploy needs (DOMAIN, ...) and [generate] secrets (password:32, base64:64, ...)
+  vars.toml        [inputs] the deploy needs (DOMAIN, ...) and [generate] secrets (password:32, base64:64, base64url:32, hash:64, uuid, jwt:SECRET:{payload})
   files/           config files shipped with the app (when G4 exists)
   meta.json        name, description, links, source
   REPORT.md        how it was converted, and what needs a human

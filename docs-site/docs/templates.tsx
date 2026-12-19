@@ -118,7 +118,7 @@ export default function Page() {
         </thead>
         <tbody>
           <tr><td><code>[inputs.NAME]</code></td><td>A value only you can give, like a domain. <code>env init</code> takes it from <code>--set</code>.</td></tr>
-          <tr><td><code>[generate]</code></td><td>A secret Crabploy creates once and keeps: <code>password:N</code>, <code>base64:N</code>, <code>hash:N</code>, <code>uuid</code>.</td></tr>
+          <tr><td><code>[generate]</code></td><td>A secret Crabploy creates once and keeps: <code>password:N</code>, <code>base64:N</code>, <code>base64url:N</code>, <code>hash:N</code>, <code>uuid</code>, or <code>jwt:SECRET:{"{"}payload{"}"}</code>, a token signed with another generated secret.</td></tr>
         </tbody>
       </table>
       <p class="tp-note">
