@@ -237,6 +237,8 @@ for (const [browserType, opts, label, b] of [
   });
 
   await check(`${label}: the failed deploy says what Crabploy knows and quotes the app verbatim`, async () => {
+    // from the apps list, whatever the check before left open
+    if (new URL(page.url()).pathname !== "/") await page.goto(`${BASE}/`);
     await row(shop).click();
     await page.getByText(/didn't go live/).waitFor();
     await page.getByText(/previous version (kept|is still) serving/).first().waitFor();
