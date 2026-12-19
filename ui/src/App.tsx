@@ -4,7 +4,6 @@ import { Brand, Icon } from "@/components/ui-kit";
 import type { IconName } from "@/icon-paths";
 import { stacks, stackState } from "@/stacks";
 import { Link, useRouter } from "@/router";
-import { SetupNudge, seesSetup } from "@/components/Setup";
 import { Apps } from "@/screens/Apps";
 import { SignIn } from "@/screens/SignIn";
 import { takeNext } from "@/lib/next";
@@ -137,7 +136,7 @@ export function App() {
       />
     );
   } else if (path === "/" || path === "/signin") {
-    screen = <Apps apps={apps} error={error} usage={usage} nudge={seesSetup(me) ? <SetupNudge me={me} /> : null} />;
+    screen = <Apps apps={apps} error={error} usage={usage} />;
   } else if (path === "/activity") {
     screen = <Activity apps={apps} />;
   } else if (path === "/people") {

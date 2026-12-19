@@ -1,10 +1,10 @@
-// The server setup checklist (ADR 0043): what is set up and what is recommended. Every row comes
-// from GET /v1/server/setup, which reads the real settings (server.toml, server.env, the store)
-// each time; nothing is stored here except which list of open items you dismissed on this device.
+// The server setup checklist (ADR 0043): what is set up, and the few things that are recommended.
+// Every row comes from GET /v1/server/setup, which reads the real settings (server.toml,
+// server.env, the store) each time; nothing is stored here. On the Server screen it is one closed
+// row, "Setup", under the numbers.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me, type ServerSetup, type SetupItem } from "@/api";
 import { Button, Icon } from "@/components/ui-kit";
-import { Link } from "@/router";
 
 /** Owner and Admins see the checklist (the `ServerSetup` permission). */
 export function seesSetup(me: Me) {
@@ -26,8 +26,35 @@ export function useSetup(me: Me) {
   return { setup, checking, load };
 }
 
-export function setupCount(s: ServerSetup) {
-  return { done: s.items.filter((i) => i.done).length, total: s.items.length };
+/** "Setup", closed until tapped; next to it, quietly, how many recommended items are not done. */
+export function SetupAccordion({ setup, checking, load }: { setup: ServerSetup; checking: boolean; load: () => void }) {
+  const [open, setOpen] = useState(false);
+  const missing = setup.items.filter((i) => i.recommended && !i.done).length;
+  return (
+    <div className="setup-acc">
+      <h2 className="setup-acc-head">
+        <button type="button" className="row row-button" aria-expanded={open} aria-controls="setup-panel" onClick={() => setOpen(!open)}>
+          <span className="row-main">
+            <span className="row-name">Setup</span>
+          </span>
+          <span className="row-trail setup-state">
+            {missing > 0 && `${missing} recommended`}
+            <Icon name={open ? "chevron-up" : "chevron-down"} small />
+          </span>
+        </button>
+      </h2>
+      <div className="setup-panel" id="setup-panel" data-open={open || undefined} inert={!open}>
+        <div className="setup-panel-body">
+          <SetupList setup={setup} />
+          <div className="btnrow">
+            <Button tone="secondary" disabled={checking} onClick={load}>
+              {checking ? "Checking…" : "Check again"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** The rows, done first is not useful: keep the server's order, which goes from most to least important. */
@@ -55,6 +82,7 @@ function SetupRow({ item }: { item: SetupItem }) {
       </span>
       <span className="row-main">
         <span className="row-name">{item.title}</span>
+        {item.tag && <span className="row-meta">{item.tag}</span>}
       </span>
       <span className="row-trail setup-state">
         <span className="sr-only">{item.done ? "Done: " : "Not done: "}</span>
@@ -137,47 +165,6 @@ function Command({ where, text }: { where: "server" | "computer"; text: string }
           {copied ? "Copied" : ""}
         </span>
       </div>
-    </div>
-  );
-}
-
-const DISMISS_KEY = "crabploy.setup.dismissed";
-
-/**
- * The small "3 of 5 set up" entry on the Apps list. It goes away when everything is done, or
- * when dismissed; dismissing remembers which items were open, so a newly added item shows it again.
- */
-export function SetupNudge({ me }: { me: Me }) {
-  const { setup } = useSetup(me);
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return localStorage.getItem(DISMISS_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
-  if (!setup) return null;
-  const open = setup.items.filter((i) => !i.done).map((i) => i.id);
-  const key = open.join(",");
-  if (open.length === 0 || dismissed === key) return null;
-  const { done, total } = setupCount(setup);
-  const dismiss = () => {
-    try {
-      localStorage.setItem(DISMISS_KEY, key);
-    } catch {
-      /* private mode: dismiss for this visit only */
-    }
-    setDismissed(key);
-  };
-  return (
-    <div className="setup-nudge" role="status">
-      <Link to="/server" className="setup-nudge-link">
-        <span className="setup-nudge-title">{`${done} of ${total} set up`}</span>
-        <Icon name="chevron-right" small />
-      </Link>
-      <button type="button" className="iconbtn" aria-label="Hide the setup reminder" title="Hide" onClick={dismiss}>
-        <Icon name="x" />
-      </button>
     </div>
   );
 }

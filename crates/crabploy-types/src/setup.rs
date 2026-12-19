@@ -11,9 +11,12 @@ pub struct ServerSetup {
 }
 
 impl ServerSetup {
-    /// How many items are done, for "3 of 5 set up".
-    pub fn done(&self) -> usize {
-        self.items.iter().filter(|i| i.done).count()
+    /// Recommended items that are not done yet: the quiet "2 recommended" next to Setup.
+    pub fn recommended_open(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| i.recommended && !i.done)
+            .count()
     }
 }
 
@@ -26,9 +29,12 @@ pub struct SetupItem {
     /// One line: why someone would want it.
     pub why: String,
     pub done: bool,
-    /// Marked "recommended" in the list.
+    /// Counts as missing while not done. Everything else on the list is optional.
     #[serde(default)]
     pub recommended: bool,
+    /// A short tag under the title ("Recommended"), empty for an optional item.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tag: String,
     /// The current state in a few words ("deploy.example.com, HTTPS until 18 Mar").
     #[serde(default)]
     pub status: String,

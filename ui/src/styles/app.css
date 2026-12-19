@@ -596,14 +596,24 @@ a.row:hover { background: var(--color-ground-2); }
   font: 400 var(--text-xs) / var(--leading-log) var(--font-mono);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.setup-nudge {
-  display: flex; align-items: center; gap: var(--space-2);
-  padding: 0 var(--space-1) 0 var(--space-3);
-  border: var(--size-hairline) solid var(--color-line); border-radius: var(--radius-md);
+/* Setup on the Server screen: one closed row; tapping it opens the list in place, its height
+   eased (0 with reduced motion). The body bleeds to the page edge so a full-width row and its
+   focus ring are never clipped while it is open. */
+.setup-acc-head {
+  margin: 0 calc(-1 * var(--page-pad)); font: inherit;
+  border-block: var(--size-hairline) solid var(--color-line);
 }
-.setup-nudge-link {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1);
-  min-height: var(--size-touch); color: inherit; text-decoration: none;
+.setup-acc-head .row { align-items: center; }
+.setup-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-base) var(--ease-in-out); }
+.setup-panel[data-open] { grid-template-rows: 1fr; }
+.setup-panel-body {
+  min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: var(--stack-gap);
+  margin: 0 calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-1);
 }
-.setup-nudge-link:hover .setup-nudge-title { text-decoration: underline; }
+/* hidden once closed (after the height eases shut), so a closed Setup has nothing to find or tab to */
+.setup-panel-body { visibility: hidden; transition: visibility 0s linear var(--dur-base); }
+.setup-panel[data-open] .setup-panel-body { visibility: visible; transition-delay: 0s; }
+.setup-panel-body > .list { margin: 0 calc(-1 * var(--page-pad)); }
+.setup-panel-body > .list > li:first-child { border-top: 0; }
 .setup-nudge-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); }

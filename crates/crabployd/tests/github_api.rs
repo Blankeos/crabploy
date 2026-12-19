@@ -400,6 +400,18 @@ async fn the_setup_checklist_asks_github_where_the_app_is_installed() {
         "{cmd}"
     );
     assert!(row["docs"].as_str().unwrap().ends_with("/github"));
+    // only verified emails only and backups always count as missing; email does when verified
+    // emails only is on without it (off here); the rest is optional and untagged
+    let items = json_of(&r)["items"].as_array().unwrap().clone();
+    let by = |id: &str| items.iter().find(|i| i["id"] == id).cloned().unwrap();
+    let missing: Vec<_> = items
+        .iter()
+        .filter(|i| i["recommended"] == true && i["done"] == false)
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(missing, ["verified", "backups"], "{items:?}");
+    assert_eq!(by("email")["tag"], "Recommended if you use verified emails");
+    assert!(by("domain").get("tag").is_none() && by("push").get("tag").is_none());
 
     // registered and installed (the fake GitHub has one installation, on "acme")
     set_up(api).await;

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import type { AppStatus, Metrics } from "@/api";
 import { AppUsage } from "@/components/Sparkline";
 import { Banner, FilterPill, IconButton, SearchField, StatusDot, TopBar } from "@/components/ui-kit";
@@ -12,13 +12,10 @@ export function Apps({
   apps,
   error,
   usage,
-  nudge,
 }: {
   apps: AppStatus[] | null;
   error: string;
   usage: Metrics | null;
-  /** The setup checklist's reminder, for Owner and Admins (ADR 0043). */
-  nudge?: ReactNode;
 }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -46,7 +43,6 @@ export function Apps({
         trail={<AccountButton />}
       />
       {error && <Banner title="Can't reach the server">{error}</Banner>}
-      {nudge}
       {needs.length > 0 && (
         <Banner
           title={`${needs.length} ${needs.length === 1 ? "app needs" : "apps need"} you`}

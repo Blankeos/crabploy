@@ -49,7 +49,7 @@ export function Button({ tone = "primary", size = "md", block, className, ...res
   );
 }
 
-export function IconButton({ icon, label, onClick, href }: { icon: IconName; label: string; onClick?: () => void; href?: string }) {
+export function IconButton({ icon, label, onClick, href, pressed }: { icon: IconName; label: string; onClick?: () => void; href?: string; pressed?: boolean }) {
   if (href) {
     return (
       <a className="iconbtn" href={href} target="_blank" rel="noreferrer noopener" aria-label={label} title={label}>
@@ -58,7 +58,7 @@ export function IconButton({ icon, label, onClick, href }: { icon: IconName; lab
     );
   }
   return (
-    <button type="button" className="iconbtn" aria-label={label} title={label} onClick={onClick}>
+    <button type="button" className="iconbtn" aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>
       <Icon name={icon} />
     </button>
   );

@@ -238,7 +238,10 @@ export interface SetupItem {
   title: string;
   why: string;
   done: boolean;
+  /** Counts as missing while not done; everything else is optional. */
   recommended?: boolean;
+  /** A short tag under the title ("Recommended"); absent for an optional item. */
+  tag?: string;
   status?: string;
   /** What to run, and where: `server` (a shell on the server) or `computer` (the crabploy CLI). */
   command?: { where: "server" | "computer"; text: string };

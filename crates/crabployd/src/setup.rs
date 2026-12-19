@@ -6,6 +6,8 @@ use crabploy_types::{ServerSetup, SetupCommand, SetupItem, SetupLink, DOCS_URL};
 
 use crate::state::State;
 
+const RECOMMENDED: &str = "Recommended";
+
 fn docs(path: &str) -> String {
     format!("{DOCS_URL}{path}")
 }
@@ -65,7 +67,6 @@ fn domain(state: &State) -> SetupItem {
         id: "domain".into(),
         title: "HTTPS domain".into(),
         why: "Google sign-in and push to deploy need it.".into(),
-        recommended: true,
         docs: docs("/server-toml#host"),
         ..Default::default()
     };
@@ -104,6 +105,7 @@ fn verified(state: &State) -> SetupItem {
         title: "Verified emails only".into(),
         why: "Only verified emails can sign in.".into(),
         recommended: true,
+        tag: RECOMMENDED.into(),
         docs: docs("/email#-verified-emails-only"),
         ..Default::default()
     };
@@ -134,10 +136,14 @@ fn email(state: &State) -> SetupItem {
         id: "email".into(),
         title: "Email".into(),
         why: "Invites, password resets and alerts.".into(),
+        tag: "Recommended if you use verified emails".into(),
         docs: docs("/email#-set-it-up"),
         ..Default::default()
     };
-    match crate::notify::smtp(state) {
+    let smtp = crate::notify::smtp(state);
+    // missing only when verified emails only is on and nothing can send the verify links
+    item.recommended = state.cfg.verified_emails_only && smtp.is_none();
+    match smtp {
         Some(_) => {
             item.done = true;
             item.status = "On".into();
@@ -191,6 +197,7 @@ fn backups(state: &State) -> SetupItem {
         why: "Encrypted copies of the server and its data.".into(),
         done: on,
         recommended: true,
+        tag: RECOMMENDED.into(),
         status: if on { "On".into() } else { "Not set".into() },
         command: if on {
             None

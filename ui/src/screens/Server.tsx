@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AppStatus, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
 import { Banner, Button, Facts, Figure, Section, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
-import { SetupList, seesSetup, setupCount, useSetup } from "@/components/Setup";
+import { SetupAccordion, seesSetup, useSetup } from "@/components/Setup";
 import { Sparkline } from "@/components/Sparkline";
 import { MarkedMeter, MemoryRing, PartsMeter, memoryParts } from "@/components/Usage";
 import { ago, bytes, pct } from "@/format";
@@ -78,16 +78,6 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
         <p className="note">{`Could not check for a newer release: ${ver.check_error}`}</p>
       )}
 
-      {seesSetup(me) && setup.setup && (
-        <Section id="setup" title="Setup" note={`${setupCount(setup.setup).done} of ${setupCount(setup.setup).total} set up`}>
-          <SetupList setup={setup.setup} />
-          <div className="btnrow">
-            <Button tone="secondary" disabled={setup.checking} onClick={setup.load}>
-              {setup.checking ? "Checking…" : "Check again"}
-            </Button>
-          </div>
-        </Section>
-      )}
 
       <Section id="box" title="This box" note={h?.cpus ? `${h.cpus} CPU${h.cpus === 1 ? "" : "s"}` : undefined}>
         {!m ? (
@@ -162,6 +152,7 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
         )}
       </Section>
       <p className="note">Sampled every minute, kept for 24 hours.</p>
+      {seesSetup(me) && setup.setup && <SetupAccordion setup={setup.setup} checking={setup.checking} load={setup.load} />}
 
       <UpgradeSheet open={sheet === "upgrade"} ver={ver} close={() => setSheet(null)} done={load} />
       <BackupSheet open={sheet === "backup"} close={() => setSheet(null)} done={load} />

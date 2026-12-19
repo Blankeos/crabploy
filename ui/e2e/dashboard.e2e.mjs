@@ -423,8 +423,11 @@ for (const [browserType, opts, label, b] of [
 
   await check(`${label}: the Owner reveals a value, changes it, and applies it with a restart`, async () => {
     await page.goto(`${BASE}/apps/${shop}/env`);
-    await page.getByRole("button", { name: "Reveal STRIPE_KEY" }).click();
+    const eye = page.getByRole("button", { name: "Reveal STRIPE_KEY" });
+    expect((await eye.getAttribute("aria-pressed")) === "false", "a hidden value's eye says it is shown");
+    await eye.click();
     await page.getByText(`sk_test_${b}_1`).waitFor();
+    expect((await page.getByRole("button", { name: "Hide STRIPE_KEY" }).getAttribute("aria-pressed")) === "true", "a shown value's eye says it is hidden");
     await page.getByRole("button", { name: "Edit STRIPE_KEY" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("New value").fill(`sk_test_${b}_2`);
@@ -653,10 +656,28 @@ for (const [browserType, opts, label, b] of [
   await check(`${label}: the setup checklist reads the real settings, with commands to copy`, async () => {
     const list = page.getByRole("list", { name: "Server setup" });
     const item = (title) => list.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
-    const count = (n) => page.getByRole("heading", { name: new RegExp(`^Setup\\s*${n} of 7 set up$`) });
+    const head = page.getByRole("button", { name: /^Setup/ });
     await page.goto(`${BASE}/server`);
-    // this test daemon has no domain of its own, no sign-in providers, no backups, no GitHub App
-    await count(0).waitFor();
+    await head.waitFor();
+    // the numbers come first; Setup is one closed row under them
+    const order = await page.evaluate(() => {
+      const box = document.querySelector("#box")?.getBoundingClientRect().top ?? 0;
+      const setup = document.querySelector(".setup-acc")?.getBoundingClientRect().top ?? 0;
+      return setup > box;
+    });
+    expect(order, "Setup sits above the machine's numbers");
+    // this test daemon has no domain, no sign-in providers, no backups, no GitHub App, and
+    // verified emails only is off: of what is recommended, those two are missing
+    await head.filter({ hasText: "2 recommended" }).waitFor();
+    expect((await head.getAttribute("aria-expanded")) === "false", "Setup starts open");
+    expect(!(await list.isVisible()), "a closed Setup shows its rows");
+    await head.click();
+    await list.waitFor();
+    // the tags: recommended, recommended with a condition, and none for the optional rows
+    await item("Backups").getByText("Recommended", { exact: true }).waitFor();
+    await item("Verified emails only").getByText("Recommended", { exact: true }).waitFor();
+    await item("Email").getByText("Recommended if you use verified emails").waitFor();
+    expect((await item("HTTPS domain").getByText(/^Recommended/).count()) === 0, "an optional row is tagged recommended");
     // a row is one line: its title and a short state; the command is behind a tap
     await item("GitHub sign-in").getByText("Not set").waitFor();
     expect((await item("GitHub sign-in").getByText("GITHUB_CLIENT_ID").count()) === 0, "a closed row shows its command");
@@ -664,43 +685,34 @@ for (const [browserType, opts, label, b] of [
     await item("GitHub sign-in").getByText("sudo crabployd auth set GITHUB_CLIENT_ID=<client id>").waitFor();
     await item("Backups").getByRole("button", { expanded: false }).click();
     await item("Backups").getByText("crabploy backup init").waitFor();
-    await item("HTTPS domain").getByText("Not set").waitFor();
     await item("GitHub sign-in").getByRole("button", { name: /^Copy the command/ }).click();
     // Copied, or (without clipboard access) the command selected to copy by hand
     await page.waitForFunction(() => document.body.innerText.includes("Copied") || String(window.getSelection()).includes("GITHUB_CLIENT_ID"));
     await axe(page, "server setup");
     await item("GitHub sign-in").scrollIntoViewIfNeeded();
     await shot("setup-open");
-    // set GitHub sign-in in server.env, as `crabployd auth set` does: Check again reads it
+    // set GitHub sign-in in server.env, as `crabployd auth set` does: Check again reads it; it is
+    // optional, so the recommended count does not move
     serverEnv("GITHUB_CLIENT_ID=Ov23test\\nGITHUB_CLIENT_SECRET=test-secret\\n");
     try {
       await page.getByRole("button", { name: "Check again" }).click();
-      await count(1).waitFor();
-      await item("GitHub sign-in").getByText("Done").waitFor();
+      // "Done:" exactly: plain "Done" also matches the "Not done:" the row says before the check
+      await item("GitHub sign-in").getByText("Done:", { exact: true }).waitFor();
       expect((await item("GitHub sign-in").getByRole("button", { name: /^Copy/ }).count()) === 0, "a done row still offers its command");
+      await head.filter({ hasText: "2 recommended" }).waitFor();
       await axe(page, "server setup, one done");
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await shot("setup-partly-done");
-      // the reminder on the Apps list, and its way to the checklist
-      await page.goto(`${BASE}/`);
-      const nudge = page.getByRole("link", { name: /^1 of 7 set up/ });
-      await nudge.waitFor();
-      await axe(page, "apps with the setup reminder");
-      await shot("setup-reminder");
-      await nudge.click();
-      await count(1).waitFor();
     } finally {
       serverEnv(null);
     }
     await page.getByRole("button", { name: "Check again" }).click();
-    await count(0).waitFor();
-    // hidden on this device until the open items change
+    await item("GitHub sign-in").getByText("Not set").waitFor();
+    // closing it hides the rows again
+    await head.click();
+    await list.waitFor({ state: "hidden" });
+    // no reminder on the Apps list
     await page.goto(`${BASE}/`);
-    await page.getByRole("button", { name: "Hide the setup reminder" }).click();
-    await page.getByRole("link", { name: /set up/ }).waitFor({ state: "detached" });
-    await page.reload();
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
-    expect((await page.getByRole("link", { name: /of 7 set up/ }).count()) === 0, "the reminder came back after hiding it");
+    expect((await page.getByText(/set up|recommended/).count()) === 0, "a setup reminder on the Apps list");
     // a Developer is refused, by the API too
     const dev = await apiAs(await login(DEV), "GET", "server/setup");
     expect(dev.status === 403, `a Developer got ${dev.status}`);
