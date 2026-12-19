@@ -31,7 +31,8 @@ pub async fn items(state: &State) -> ServerSetup {
     let own_domain = domain.done;
     let items = vec![
         domain,
-        // Email (SMTP) and "verified emails only" go here when they land (ADR 0041).
+        verified(state),
+        email(state),
         sign_in(
             "google",
             "Google sign-in",
@@ -95,6 +96,61 @@ fn domain(state: &State) -> SetupItem {
         None => {
             item.status =
                 format!("{host}: waiting for the certificate (the domain's DNS must point here)")
+        }
+    }
+    item
+}
+
+/// `verified_emails_only` in server.toml, as it applies now (it needs a way to verify).
+fn verified(state: &State) -> SetupItem {
+    let mut item = SetupItem {
+        id: "verified".into(),
+        title: "Verified emails only".into(),
+        why: "Only people who proved their email can sign in. Owners are never held back.".into(),
+        recommended: true,
+        docs: docs("/email#-verified-emails-only"),
+        ..Default::default()
+    };
+    if crate::notify::verified_only(state) {
+        item.done = true;
+        item.status = "On, set in server.toml".into();
+        return item;
+    }
+    item.status = if state.cfg.verified_emails_only {
+        "On in server.toml, but nobody can verify an email yet: set up email, Google or GitHub sign-in".into()
+    } else {
+        "Off. Add verified_emails_only = true to server.toml, then restart.".into()
+    };
+    if !state.cfg.verified_emails_only {
+        item.command = on_server(&format!(
+            "sudoedit {}\nsudo systemctl restart crabployd",
+            config_path(state)
+        ));
+    }
+    item
+}
+
+/// SMTP in server.env: account emails (invites, password resets, verify links) and alerts.
+fn email(state: &State) -> SetupItem {
+    let mut item = SetupItem {
+        id: "email".into(),
+        title: "Email for alerts and accounts".into(),
+        why: "Invitations, password resets and verify links by email, and a message when something breaks."
+            .into(),
+        docs: docs("/email#-set-it-up"),
+        ..Default::default()
+    };
+    match crate::notify::smtp(state) {
+        Some(smtp) => {
+            item.done = true;
+            item.status = format!("On, sending as {}", smtp.from);
+        }
+        None => {
+            item.status = "Off".into();
+            // SMTP_PASSWORD with no value is asked for, hidden: it never goes on a command line
+            item.command = on_server(
+                "sudo crabployd env set SMTP_HOST=smtp.example.com SMTP_USER=<user> SMTP_PASSWORD SMTP_FROM=\"Crabploy <crabploy@example.com>\"\nsudo crabployd email test you@example.com",
+            );
         }
     }
     item

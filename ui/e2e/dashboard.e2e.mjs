@@ -647,7 +647,7 @@ for (const [browserType, opts, label, b] of [
   await check(`${label}: the setup checklist reads the real settings, with commands to copy`, async () => {
     const list = page.getByRole("list", { name: "Server setup" });
     const item = (title) => list.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
-    const count = (n) => page.getByRole("heading", { name: new RegExp(`^Setup\\s*${n} of 5 set up$`) });
+    const count = (n) => page.getByRole("heading", { name: new RegExp(`^Setup\\s*${n} of 7 set up$`) });
     await page.goto(`${BASE}/server`);
     // this test daemon has no domain of its own, no sign-in providers, no backups, no GitHub App
     await count(0).waitFor();
@@ -673,7 +673,7 @@ for (const [browserType, opts, label, b] of [
       await shot("setup-partly-done");
       // the reminder on the Apps list, and its way to the checklist
       await page.goto(`${BASE}/`);
-      const nudge = page.getByRole("link", { name: /^1 of 5 set up/ });
+      const nudge = page.getByRole("link", { name: /^1 of 7 set up/ });
       await nudge.waitFor();
       await axe(page, "apps with the setup reminder");
       await shot("setup-reminder");
@@ -690,7 +690,7 @@ for (const [browserType, opts, label, b] of [
     await page.getByRole("link", { name: /set up/ }).waitFor({ state: "detached" });
     await page.reload();
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
-    expect((await page.getByRole("link", { name: /of 5 set up/ }).count()) === 0, "the reminder came back after hiding it");
+    expect((await page.getByRole("link", { name: /of 7 set up/ }).count()) === 0, "the reminder came back after hiding it");
     // a Developer is refused, by the API too
     const dev = await apiAs(await login(DEV), "GET", "server/setup");
     expect(dev.status === 403, `a Developer got ${dev.status}`);
