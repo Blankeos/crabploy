@@ -4,7 +4,7 @@
 // ends only their own sessions. The daemon checks all of it again.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type KeyInfo, type Me, type NewSecret, type Role, type SessionInfo, type UserInfo } from "@/api";
-import { Banner, Button, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, IconButton, Section, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago } from "@/format";
 
@@ -72,10 +72,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
       )}
 
       {admin && (
-        <section className="section" aria-labelledby="people">
-          <SectionLabel>
-            <span id="people">People</span>
-          </SectionLabel>
+        <Section id="people" title="People">
           {users === null ? (
             <div className="empty" aria-busy="true">Loading…</div>
           ) : (
@@ -111,14 +108,11 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           <Button block tone="secondary" onClick={() => setOpen({ kind: "invite" })}>
             Invite someone
           </Button>
-        </section>
+        </Section>
       )}
 
       {admin && (
-        <section className="section" aria-labelledby="keys">
-          <SectionLabel note="for CI and agents">
-            <span id="keys">API keys</span>
-          </SectionLabel>
+        <Section id="keys" title="API keys" note="for CI and agents">
           {keys === null ? (
             <div className="empty" aria-busy="true">Loading…</div>
           ) : keys.length === 0 ? (
@@ -152,13 +146,10 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           <Button block tone="secondary" onClick={() => setOpen({ kind: "new-key" })}>
             New API key
           </Button>
-        </section>
+        </Section>
       )}
 
-      <section className="section" aria-labelledby="sessions">
-        <SectionLabel>
-          <span id="sessions">{admin ? "Signed in" : "Your sessions"}</span>
-        </SectionLabel>
+      <Section id="sessions" title={admin ? "Signed in" : "Your sessions"}>
         {sessions === null ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : (
@@ -191,7 +182,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         <Button block tone="secondary" onClick={onSignOut}>
           Sign out of this device
         </Button>
-      </section>
+      </Section>
 
       <PeopleSheet me={me} providers={providers} emailOn={emailOn} open={open} close={() => setOpen(null)} changed={load} />
     </div>

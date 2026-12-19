@@ -4,7 +4,7 @@
 // server's one upgrade feature (ADR 0036), never a path of the dashboard's own.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AppStatus, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
-import { Banner, Button, Facts, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Facts, Figure, Section, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { SetupList, seesSetup, setupCount, useSetup } from "@/components/Setup";
 import { Sparkline } from "@/components/Sparkline";
@@ -79,82 +79,46 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
       )}
 
       {seesSetup(me) && setup.setup && (
-        <section className="section" aria-labelledby="setup">
-          <SectionLabel note={`${setupCount(setup.setup).done} of ${setupCount(setup.setup).total} set up`}>
-            <span id="setup">Setup</span>
-          </SectionLabel>
+        <Section id="setup" title="Setup" note={`${setupCount(setup.setup).done} of ${setupCount(setup.setup).total} set up`}>
           <SetupList setup={setup.setup} />
           <div className="btnrow">
             <Button tone="secondary" disabled={setup.checking} onClick={setup.load}>
               {setup.checking ? "Checking…" : "Check again"}
             </Button>
           </div>
-        </section>
+        </Section>
       )}
 
-      <section className="section" aria-labelledby="box">
-        <SectionLabel note={h?.cpus ? `${h.cpus} CPU${h.cpus === 1 ? "" : "s"}` : undefined}>
-          <span id="box">This box</span>
-        </SectionLabel>
+      <Section id="box" title="This box" note={h?.cpus ? `${h.cpus} CPU${h.cpus === 1 ? "" : "s"}` : undefined}>
         {!m ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : (
           <>
             <div className="tiles">
-              <div className="tile">
-                <span className="tile-label">Memory</span>
-                <span className="tile-figure">{memPct === null ? "–" : <>{memPct}<span className="tile-unit">%</span></>}</span>
+              <Figure label="Memory" value={memPct === null ? null : `${memPct}%`} note={h?.mem_used != null && h.mem_total ? `${bytes(h.mem_used)} of ${bytes(h.mem_total)}` : "unknown"}>
                 {split && <PartsMeter parts={split.parts} used={split.used} total={split.total} label="Memory in use" />}
-                <span className="tile-note">{h?.mem_used != null && h.mem_total ? `${bytes(h.mem_used)} of ${bytes(h.mem_total)}` : "unknown"}</span>
-              </div>
-              <div className="tile">
-                <span className="tile-label">Disk</span>
-                <span className="tile-figure">{diskPct === null ? "–" : <>{diskPct}<span className="tile-unit">%</span></>}</span>
+              </Figure>
+              <Figure label="Disk" value={diskPct === null ? null : `${diskPct}%`} note={h?.disk_used != null && h.disk_total ? `${bytes(h.disk_used)} of ${bytes(h.disk_total)}` : "unknown"}>
                 {h?.disk_used != null && h.disk_total ? <MarkedMeter value={h.disk_used} max={h.disk_total} label="Disk in use" warnAt={0.85} /> : null}
-                <span className="tile-note">{h?.disk_used != null && h.disk_total ? `${bytes(h.disk_used)} of ${bytes(h.disk_total)}` : "unknown"}</span>
-              </div>
+              </Figure>
+              <Figure wide label="CPU" value={h?.cpu_now != null ? pct(h.cpu_now) : null} note={trendNote(h!.cpu)}>
+                <Sparkline values={h!.cpu} stepSecs={m.step_secs} now={m.now} label="CPU" format={cpuText} ceiling={1000} interactive className="spark-wide" />
+              </Figure>
+              <Figure wide label="Memory, 24 hours" value={memPct === null ? null : `${memPct}%`} note={trendNote(h!.mem)}>
+                <Sparkline values={h!.mem} stepSecs={m.step_secs} now={m.now} label="Memory in use" format={cpuText} ceiling={1000} interactive className="spark-wide" />
+              </Figure>
             </div>
-            <ul className="list" aria-label="This box over 24 hours">
-              <li>
-                <div className="row stat">
-                  <span className="row-main">
-                    <span className="stat-top">
-                      <span className="row-name">CPU</span>
-                      <span className="stat-value">{h?.cpu_now != null ? `${pct(h.cpu_now)} of the machine` : "measuring…"}</span>
-                    </span>
-                    <Sparkline values={h!.cpu} stepSecs={m.step_secs} now={m.now} label="CPU" format={cpuText} ceiling={1000} interactive className="spark-wide" />
-                  </span>
-                </div>
-              </li>
-              <li>
-                <div className="row stat">
-                  <span className="row-main">
-                    <span className="stat-top">
-                      <span className="row-name">Memory</span>
-                      <span className="stat-value">{memPct === null ? "unknown" : `${memPct}% now`}</span>
-                    </span>
-                    <Sparkline values={h!.mem} stepSecs={m.step_secs} now={m.now} label="Memory in use" format={cpuText} ceiling={1000} interactive className="spark-wide" />
-                  </span>
-                </div>
-              </li>
-            </ul>
           </>
         )}
-      </section>
+      </Section>
 
       {split && (
-        <section className="section" aria-labelledby="bymem">
-          <SectionLabel note={`of ${bytes(split.total)}`}>
-            <span id="bymem">Memory by app</span>
-          </SectionLabel>
+        <Section id="bymem" title="Memory by app" note={`of ${bytes(split.total)}`}>
           <MemoryRing parts={split.parts} used={split.used} total={split.total} free={split.free} listLabel="Memory by app" />
-        </section>
+        </Section>
       )}
 
-      <section className="section" aria-labelledby="backups">
-        <SectionLabel>
-          <span id="backups">Backups</span>
-        </SectionLabel>
+      <Section id="backups" title="Backups">
         {!owner ? (
           <p className="note">Backups and restores are for the Owner.</p>
         ) : !backups ? (
@@ -196,7 +160,7 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
             </div>
           </>
         )}
-      </section>
+      </Section>
       <p className="note">Sampled once a minute on the server and kept for 24 hours in memory.</p>
 
       <UpgradeSheet open={sheet === "upgrade"} ver={ver} close={() => setSheet(null)} done={load} />
@@ -216,6 +180,12 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
       </Sheet>
     </div>
   );
+}
+
+/** Under a 24-hour figure: its peak, or when its line starts (a line needs two points). */
+function trendNote(xs: (number | null)[]): string | undefined {
+  const seen = xs.filter((v): v is number => v != null);
+  return seen.length < 2 ? "chart starts soon" : `peak ${pct(Math.max(...seen))}`;
 }
 
 function hostOf(endpoint: string): string {

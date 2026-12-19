@@ -3,7 +3,7 @@
 // it again: the current password, its rate limit, and that you always keep one way in.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AccountInfo, type AccountProvider, type Me } from "@/api";
-import { Banner, Button, Facts, Icon, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Facts, Icon, Section, TopBar } from "@/components/ui-kit";
 import { ProviderLogo } from "@/components/ProviderLogo";
 import { Sheet } from "@/components/Sheet";
 
@@ -90,10 +90,7 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         </Banner>
       )}
 
-      <section className="section" aria-labelledby="acct">
-        <SectionLabel>
-          <span id="acct">Account</span>
-        </SectionLabel>
+      <Section id="acct" title="Account">
         <Facts
           label="Account"
           rows={[
@@ -122,13 +119,10 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             {busy === "verify" ? "Sending…" : "Email me a verification link"}
           </Button>
         )}
-      </section>
+      </Section>
 
       {a && a.alerts !== undefined && (
-        <section className="section" aria-labelledby="alerts">
-          <SectionLabel>
-            <span id="alerts">Alerts</span>
-          </SectionLabel>
+        <Section id="alerts" title="Alerts">
           {a.email ? (
             <ul className="list" aria-label="Alerts">
               <li>
@@ -152,13 +146,10 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           ) : (
             <p className="note">This server does not send email yet, so alerts are off. Set up SMTP to get them (see Email in the docs).</p>
           )}
-        </section>
+        </Section>
       )}
 
-      <section className="section" aria-labelledby="pw">
-        <SectionLabel>
-          <span id="pw">Password</span>
-        </SectionLabel>
+      <Section id="pw" title="Password">
         {a === null ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : (
@@ -173,13 +164,10 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             </Button>
           </>
         )}
-      </section>
+      </Section>
 
       {a && a.providers.length > 0 && (
-        <section className="section" aria-labelledby="providers">
-          <SectionLabel>
-            <span id="providers">Google and GitHub</span>
-          </SectionLabel>
+        <Section id="providers" title="Google and GitHub">
           <ul className="list" aria-label="Sign-in providers">
             {a.providers.map((p) => (
               <li key={p.provider}>
@@ -212,7 +200,7 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
               </li>
             ))}
           </ul>
-        </section>
+        </Section>
       )}
 
       <section className="section">

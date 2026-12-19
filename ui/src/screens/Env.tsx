@@ -7,7 +7,7 @@
 // with the deploy as a name) that has no value for the target. Never from reading logs.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, runAction, type AppStatus, type EnvInfo, type EnvList, type EnvScope, type EnvTarget, type Me, type MissingEnv } from "@/api";
-import { Banner, Button, Chip, FilterPill, IconButton, SectionLabel } from "@/components/ui-kit";
+import { Banner, Button, Chip, FilterPill, IconButton, Section } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago } from "@/format";
 
@@ -136,10 +136,7 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
         </Banner>
       )}
 
-      <section className="section" aria-labelledby="env-list">
-        <SectionLabel note={list ? `${rows.length} variable${rows.length === 1 ? "" : "s"}` : undefined}>
-          <span id="env-list">{tab === "production" ? "Production" : "Preview"}</span>
-        </SectionLabel>
+      <Section id="env-list" title={tab === "production" ? "Production" : "Preview"} note={list ? `${rows.length} variable${rows.length === 1 ? "" : "s"}` : undefined}>
         {list === null && !error ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : rows.length === 0 ? (
@@ -177,7 +174,7 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
           </ul>
         )}
         <p className="note">Build values are baked into the image and need a redeploy. Runtime values need a restart.</p>
-      </section>
+      </Section>
 
       {canRead && (
         <Button block tone="secondary" onClick={() => setEditing("new")}>

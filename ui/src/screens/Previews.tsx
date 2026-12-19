@@ -3,7 +3,7 @@
 // from the activity feed (what the daemon recorded), not from guesses.
 import { useCallback, useEffect, useState } from "react";
 import { api, HttpError, type AppStatus, type PreviewDns } from "@/api";
-import { Banner, Button, Icon, SectionLabel } from "@/components/ui-kit";
+import { Banner, Button, Icon, Section } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago, imageTag, until } from "@/format";
 import { previewsOf, serviceName, stackAddress, stackDomain, type Stack } from "@/stacks";
@@ -65,7 +65,7 @@ export function Previews({
 
   return (
     <div className="page-flow">
-      <p className="note">Every pull request can get its own address. Previews clean themselves up when they expire.</p>
+      <p className="note">Every pull request can get its own address, with the Preview env values. Previews clean themselves up when they expire.</p>
       {access === "sign-in" && (
         <p className="note" data-testid="preview-access">
           <strong>Sign-in required.</strong> Only people signed in to this server can open a preview. CI and webhooks use{" "}
@@ -80,10 +80,7 @@ export function Previews({
           <strong>Public.</strong> Anyone with a preview's link can open it.
         </p>
       )}
-      <section className="section" aria-labelledby="pv-live">
-        <SectionLabel note={String(live.length)}>
-          <span id="pv-live">Live previews</span>
-        </SectionLabel>
+      <Section id="pv-live" title="Live previews" note={String(live.length)}>
         {live.length === 0 ? (
           <div className="empty">
             No previews. <span className="mono">crabploy deploy --preview pr-42</span> makes one.
@@ -124,14 +121,11 @@ export function Previews({
             })}
           </ul>
         )}
-      </section>
+      </Section>
       <PreviewAddresses app={dnsApp} />
 
       {removed.length > 0 && (
-        <section className="section" aria-labelledby="pv-gone">
-          <SectionLabel>
-            <span id="pv-gone">Recently removed</span>
-          </SectionLabel>
+        <Section id="pv-gone" title="Recently removed">
           <ul className="list" aria-label="Recently removed previews">
             {removed.map((e) => (
               <li key={e.id}>
@@ -145,9 +139,8 @@ export function Previews({
               </li>
             ))}
           </ul>
-        </section>
+        </Section>
       )}
-      <p className="note">Previews use the Preview env values.</p>
 
       <ExtendPreview
         preview={extending}

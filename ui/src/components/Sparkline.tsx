@@ -5,6 +5,7 @@
 import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { Metrics } from "@/api";
 import { bytes, pct } from "@/format";
+import { Figure } from "@/components/ui-kit";
 
 export function Sparkline({
   values,
@@ -43,7 +44,7 @@ export function Sparkline({
     // one point is not a line yet
     return interactive ? (
       <span className={["spark", "spark-empty", className].filter(Boolean).join(" ")} role="img" aria-label={`${label}: not enough data yet`}>
-        collecting, a point a minute
+        chart in a minute or two
       </span>
     ) : null;
   }
@@ -147,5 +148,31 @@ export function AppUsage({ name, names, usage, interactive }: { name: string; na
       <Sparkline values={a.cpu} stepSecs={usage.step_secs} now={usage.now} label={`${name} CPU`} format={pct} ceiling={undefined} interactive={interactive} />
       <span className="stat-value">{a.mem_now != null ? bytes(a.mem_now) : "stopped"}</span>
     </span>
+  );
+}
+
+const MIB = 1024 * 1024;
+const peakOf = (xs: (number | null)[]) => xs.reduce<number | null>((m, v) => (v == null ? m : m == null ? v : Math.max(m, v)), null);
+
+/** An app's (or a whole stack's) CPU and memory as two figures: the number now, the last day as
+ *  a sparkline, and the day's peak under it. */
+export function UsageFigures({ series, usage, label }: { series: Series; usage: Metrics; label: string }) {
+  const running = series.cpu_now != null || series.mem_now != null;
+  // a line needs two points: until then, say when it starts instead of drawing an empty chart
+  const drawn = (xs: (number | null)[]) => xs.filter((v) => v != null).length >= 2;
+  // (the list's points are 30 minutes apart, so the first line can take up to an hour)
+  const wait = usage.step_secs * 2 <= 300 ? "chart starts soon" : usage.step_secs * 2 <= 3600 ? "chart starts within the hour" : "chart starts later today";
+  const note = (xs: (number | null)[], peak: string | null) => (!running ? "not running" : !drawn(xs) ? wait : peak && `peak ${peak}`);
+  const cpuPeak = peakOf(series.cpu);
+  const memPeak = Math.max((peakOf(series.mem) ?? 0) * MIB, series.mem_now ?? 0);
+  return (
+    <div className="tiles">
+      <Figure label="CPU" value={series.cpu_now != null ? pct(series.cpu_now) : null} note={note(series.cpu, cpuPeak != null ? pct(Math.max(cpuPeak, series.cpu_now ?? 0)) : null)}>
+        {drawn(series.cpu) && <Sparkline values={series.cpu} stepSecs={usage.step_secs} now={usage.now} label={`${label} CPU`} format={pct} interactive className="spark-wide" />}
+      </Figure>
+      <Figure label="Memory" value={series.mem_now != null ? bytes(series.mem_now) : null} note={note(series.mem, memPeak ? bytes(memPeak) : null)}>
+        {drawn(series.mem) && <Sparkline values={series.mem} stepSecs={usage.step_secs} now={usage.now} label={`${label} memory`} format={(v) => bytes(v * MIB)} interactive className="spark-wide" />}
+      </Figure>
+    </div>
   );
 }

@@ -170,6 +170,38 @@ export function Facts({ rows, label }: { rows: Fact[]; label?: string }) {
   );
 }
 
+/** A section of a screen (ui/DESIGN.md): its label, an optional quiet note at the label's end, and
+ *  its blocks one `--block-gap` apart. Sections are `--section-gap` apart. Every titled part of a
+ *  screen is one of these, so a label, a list and the note under it are spaced the same everywhere. */
+export function Section({ id, title, note, label, children }: { id: string; title: ReactNode; note?: ReactNode; label?: string; children: ReactNode }) {
+  return (
+    <section className="section" aria-labelledby={label ? undefined : id} aria-label={label}>
+      <SectionLabel note={note}>
+        <span id={id}>{title}</span>
+      </SectionLabel>
+      {children}
+    </section>
+  );
+}
+
+/** A figure (ui/DESIGN.md): what it measures, the number now in large type with its unit small
+ *  beside it, then what draws it (a meter, a sparkline) and one quiet line under that. `wide`
+ *  spans the whole row of figures. */
+export function Figure({ label, value, note, wide, children }: { label: string; value: string | null; note?: ReactNode; wide?: boolean; children?: ReactNode }) {
+  // "12.5%" → 12.5 and %, "540 KB" → 540 and KB: the number reads first, the unit stays quiet
+  const m = value?.match(/^([<>~]?[\d.,]+)\s*(.*)$/);
+  return (
+    <div className="tile" data-wide={wide || undefined}>
+      <span className="tile-label">{label}</span>
+      <span className="tile-figure">
+        {value === null ? "–" : m ? <>{m[1]}{m[2] && <span className="tile-unit">{m[2]}</span>}</> : value}
+      </span>
+      {children}
+      {note && <span className="tile-note">{note}</span>}
+    </div>
+  );
+}
+
 export function SectionLabel({ children, note }: { children: ReactNode; note?: ReactNode }) {
   return (
     <h2 className="label">

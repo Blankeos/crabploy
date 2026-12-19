@@ -35,9 +35,11 @@ a { color: inherit; }
   display: flex; flex-direction: column; gap: var(--stack-gap);
 }
 .page > .stack-tight { margin-top: calc(var(--stack-gap-tight) - var(--stack-gap)); }
-.section { display: flex; flex-direction: column; margin-top: calc(var(--section-gap) - var(--stack-gap)); }
+.section { display: flex; flex-direction: column; gap: var(--block-gap); margin-top: calc(var(--section-gap) - var(--stack-gap)); }
 /* a section's actions sit one stack gap under what they act on (facts, a list, a chart) */
-.section > * + .btnrow, .section > * + .btn { margin-top: var(--stack-gap); }
+.section > * + .btnrow, .section > * + .btn { margin-top: calc(var(--stack-gap) - var(--block-gap)); }
+/* an empty state inside a section reads like its content would: from the left, no big hole */
+.section > .empty { padding: var(--space-2) 0; text-align: left; }
 
 /* Top bar: title + sub line, optional back, trailing icon buttons. Same height on every screen. */
 .topbar {
@@ -207,7 +209,7 @@ a { color: inherit; }
 .label {
   display: flex; align-items: baseline; justify-content: space-between; gap: var(--inline-gap);
   font: 600 var(--text-xs) / 1 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-ink-3);
-  padding-bottom: var(--space-2);
+  margin: 0;
 }
 .label-note { font-weight: 400; letter-spacing: 0; text-transform: none; }
 
@@ -232,6 +234,7 @@ a.row:hover { background: var(--color-ground-2); }
 .row-url { font: 400 var(--text-sm) / var(--leading-tight) var(--font-mono); color: var(--color-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
 .row-trail { align-self: center; flex: none; }
+<<<<<<< HEAD
 /* a provider's mark before its name (Your account): centred on the two lines; dimmed when it does
    not sign this person in (not linked yet, or turned off) */
 .row-logo { align-self: center; display: flex; flex: none; color: var(--color-ink); }
@@ -239,6 +242,13 @@ a.row:hover { background: var(--color-ground-2); }
 /* "Signs in with": each way with its small mark, wrapping whole at phone width */
 .signin-methods { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .signin-method { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+=======
+/* a ghost button or an icon button at a row's end: its padding hangs past the edge, so its text or
+   icon lines up with the page edge like every other row end (a label's note, a role, a time) */
+.row-trail > .btn[data-tone="ghost"]:last-child, .row-actions > .btn[data-tone="ghost"]:last-child { margin-right: calc(-1 * var(--space-2)); }
+.row-trail > .btn[data-tone="ghost"][data-size="sm"]:last-child, .row-actions > .btn[data-tone="ghost"][data-size="sm"]:last-child { margin-right: calc(-1 * var(--space-3)); }
+.row-actions > .iconbtn:last-child, .row-trail > .iconbtn:last-child { margin-right: calc(-1 * var(--space-3)); }
+>>>>>>> 3ef2530 (Dashboard: one spacing system (sections, figures), CPU and memory as figures, a spacing check in the e2e)
 .empty { padding: var(--space-8) 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
 
 /* Deploy history */
@@ -275,7 +285,9 @@ a.row:hover { background: var(--color-ground-2); }
 .danger-zone h3 { margin: 0; font: 600 var(--text-base) / var(--leading-tight) var(--font-sans); }
 .danger-zone p { margin: var(--label-gap) 0 0; color: var(--color-ink-3); font-size: var(--text-sm); }
 .danger-zone .btn { color: var(--color-bad); }
-.note { color: var(--color-ink-3); font-size: var(--text-xs); }
+.danger-zone > .btn[data-tone="ghost"]:last-child { margin-right: calc(-1 * var(--space-2)); }
+.danger-zone > .btn[data-tone="ghost"][data-size="sm"]:last-child { margin-right: calc(-1 * var(--space-3)); }
+.note { margin: 0; color: var(--color-ink-3); font: 400 var(--text-xs) / var(--leading-normal) var(--font-sans); }
 
 /* Tabs: the segmented track around Fluid Functionalism's animated tabs */
 .seg { background: var(--color-ground-2); border-radius: var(--radius-md); padding: var(--space-1); }
@@ -469,9 +481,6 @@ a.row:hover { background: var(--color-ground-2); }
 .spark-tip strong { font-weight: 650; font-variant-numeric: tabular-nums; }
 .spark-empty { width: auto; height: auto; font-size: var(--text-xs); color: var(--color-ink-3); }
 
-/* a figure row: name and value on one line, its sparkline or meter under them */
-.stat .row-main { gap: var(--space-2); }
-.stat-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--inline-gap); }
 .stat-value { font: 400 var(--text-sm) / var(--leading-tight) var(--font-sans); color: var(--color-ink-2); font-variant-numeric: tabular-nums; text-align: right; }
 
 /* a meter: the used part over a track of the same ink */
@@ -481,12 +490,16 @@ a.row:hover { background: var(--color-ground-2); }
 .meter[data-tone="warn"] .meter-fill { background: var(--color-warn); }
 
 /* the Server screen's memory and disk cards: a big figure, its bar, and the amounts */
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-bottom: var(--stack-gap); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .tile { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--color-ground-2); }
+.tile[data-wide] { grid-column: 1 / -1; }
+/* a figure's chart: the tile's width, the wide sparkline's height; its tooltip may leave the tile */
+.tile .spark-wide { margin-top: var(--space-1); }
+.tile .spark-empty { font: 400 var(--text-xs) / var(--leading-normal) var(--font-sans); color: var(--color-ink-3); }
 .tile-label { font: 600 var(--text-xs) / 1 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-ink-3); }
-.tile-figure { font: 650 var(--text-2xl) / 1 var(--font-sans); letter-spacing: -0.02em; color: var(--color-ink); }
+.tile-figure { font: 650 var(--text-2xl) / 1 var(--font-sans); letter-spacing: -0.02em; color: var(--color-ink); font-variant-numeric: tabular-nums; }
 .tile-unit { font-size: var(--text-base); font-weight: 500; color: var(--color-ink-2); margin-left: var(--space-1); }
-.tile-note { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
+.tile-note { font: 400 var(--text-xs) / var(--leading-normal) var(--font-sans); color: var(--color-ink-3); }
 .tile .meter { height: var(--size-meter); overflow: visible; }
 
 /* a bar of parts: each its own block with a 2px surface gap, free memory as the track */
@@ -523,7 +536,8 @@ a.row:hover { background: var(--color-ground-2); }
 
 /* the Apps list and the app page: CPU sparkline and memory beside the row */
 .row-usage { display: flex; flex-direction: column; align-items: flex-end; gap: var(--label-gap); }
-.row-usage .stat-value { font-size: var(--text-xs); }
+/* the figure sits on the row name's line: the same line box, so their centres meet */
+.row-usage .stat-value { font: 400 var(--text-sm) / calc(var(--text-base) * var(--leading-tight)) var(--font-sans); }
 
 /* Words that cannot break (an email, a bucket host, an image name) wrap anywhere in running text,
    so they never push a screen or a sheet wider than the phone. */

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
 import { api, HttpError, runAction, type AppStatus, type DeployInfo, type EnvList, type Me, type Metrics, type StreamLine } from "@/api";
-import { AppUsage, Sparkline, usageOf } from "@/components/Sparkline";
-import { Banner, Button, Chip, Facts, FilterPill, IconButton, SectionLabel, StatusDot, TopBar } from "@/components/ui-kit";
+import { AppUsage, UsageFigures, usageOf } from "@/components/Sparkline";
+import { Banner, Button, Chip, Facts, FilterPill, IconButton, Section, StatusDot, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Tabs, TabsItem, TabsPanel } from "@/components/ui/tabs";
-import { address, ago, appState, bytes, deployLine, imageTag, pct, shortId, until } from "@/format";
+import { address, ago, appState, deployLine, imageTag, shortId, until } from "@/format";
 import { Link, useRouter } from "@/router";
 import { groupNamed, serviceKind, serviceName, stackAddress, stackDeployed, stackDomain, stackState, type Stack } from "@/stacks";
 import { Env, EnvSheet, envAppOf, MissingBanners, missingFor, type Editing } from "@/screens/Env";
@@ -138,10 +138,7 @@ function StackOverview({ stack, usage }: { stack: Stack; usage: Metrics | null }
         </Banner>
       ))}
 
-      <section className="section" aria-labelledby="svcs">
-        <SectionLabel note={String(stack.members.length)}>
-          <span id="svcs">Services</span>
-        </SectionLabel>
+      <Section id="svcs" title="Services" note={String(stack.members.length)}>
         <ul className="list" aria-label="Services">
           {stack.members.map((x) => {
             const st = appState(x);
@@ -168,30 +165,16 @@ function StackOverview({ stack, usage }: { stack: Stack; usage: Metrics | null }
             );
           })}
         </ul>
-        <p className="note">Tap a service for its deploys, logs, env, restart and roll back.</p>
-      </section>
+        <p className="note">Open a service for its deploys, logs and env.</p>
+      </Section>
 
       {all && usage && (
-        <section className="section" aria-labelledby="usage">
-          <SectionLabel note="all services, last 24 hours">
-            <span id="usage">CPU and memory</span>
-          </SectionLabel>
-          <div className="stat-top">
-            <span className="row-name">CPU</span>
-            <span className="stat-value">
-              {[all.cpu_now != null ? `${pct(all.cpu_now)} of the machine` : null, all.mem_now != null ? `${bytes(all.mem_now)} memory` : null]
-                .filter(Boolean)
-                .join(" · ") || "not running"}
-            </span>
-          </div>
-          <Sparkline values={all.cpu} stepSecs={usage.step_secs} now={usage.now} label={`${stack.name} CPU`} format={pct} interactive className="spark-wide" />
-        </section>
+        <Section id="usage" title="CPU and memory" note="all services · 24 hours">
+          <UsageFigures series={all} usage={usage} label={stack.name} />
+        </Section>
       )}
 
-      <section className="section" aria-labelledby="details">
-        <SectionLabel>
-          <span id="details">Details</span>
-        </SectionLabel>
+      <Section id="details" title="Details">
         <Facts
           rows={[
             ["Services", stack.members.map(serviceName).join(", ")],
@@ -203,7 +186,7 @@ function StackOverview({ stack, usage }: { stack: Stack; usage: Metrics | null }
         <p className="note">
           The whole app goes with <span className="mono">{`crabploy destroy ${stack.name}`}</span>.
         </p>
-      </section>
+      </Section>
     </div>
   );
 }
@@ -331,37 +314,12 @@ function Overview({
       </div>
 
       {usage?.apps[app.name] && (
-        <section className="section" aria-labelledby="usage">
-          <SectionLabel note="last 24 hours">
-            <span id="usage">CPU and memory</span>
-          </SectionLabel>
-          <div className="stat-top">
-            <span className="row-name">CPU</span>
-            <span className="stat-value">
-              {[
-                usage.apps[app.name].cpu_now != null ? `${pct(usage.apps[app.name].cpu_now!)} of the machine` : null,
-                usage.apps[app.name].mem_now != null ? `${bytes(usage.apps[app.name].mem_now!)} memory` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || "not running"}
-            </span>
-          </div>
-          <Sparkline
-            values={usage.apps[app.name].cpu}
-            stepSecs={usage.step_secs}
-            now={usage.now}
-            label={`${app.name} CPU`}
-            format={pct}
-            interactive
-            className="spark-wide"
-          />
-        </section>
+        <Section id="usage" title="CPU and memory" note="last 24 hours">
+          <UsageFigures series={usage.apps[app.name]} usage={usage} label={app.name} />
+        </Section>
       )}
 
-      <section className="section" aria-labelledby="hist">
-        <SectionLabel note={deploys ? `last ${deploys.length}` : undefined}>
-          <span id="hist">Deploy history</span>
-        </SectionLabel>
+      <Section id="hist" title="Deploy history" note={deploys ? `last ${deploys.length}` : undefined}>
         {deploys === null ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : (
@@ -404,12 +362,9 @@ function Overview({
             })}
           </ul>
         )}
-      </section>
+      </Section>
 
-      <section className="section" aria-labelledby="details">
-        <SectionLabel>
-          <span id="details">Details</span>
-        </SectionLabel>
+      <Section id="details" title="Details">
         <Facts
           rows={[
             ["Image", app.image],
@@ -423,7 +378,7 @@ function Overview({
             ["Kind", app.protected ? `${app.kind}, protected` : app.kind],
           ]}
         />
-      </section>
+      </Section>
 
       {canDestroy && (
         <section className="section">

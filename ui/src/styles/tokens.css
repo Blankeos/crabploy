@@ -97,6 +97,7 @@
   --stack-gap: var(--space-4); /* between blocks at the top of a screen: banner, search, list */
   --stack-gap-tight: var(--space-3); /* search to its filter row */
   --section-gap: var(--space-6); /* between sections: 24 phone, 32 desktop */
+  --block-gap: var(--space-3); /* inside a section: its label to its content, a list to its note, a figure to its chart */
   --row-pad-y: var(--space-3); /* list rows: 12 top and bottom */
   --row-pad-x: var(--space-4); /* list rows: 16 left and right */
   --label-gap: var(--space-1); /* a label to its value, a line to the next line in a row */

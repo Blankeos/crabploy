@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { request } from "node:http";
 import { execFileSync } from "node:child_process";
 import { focusRingProblems } from "./rings.mjs";
+import { spacingProblems } from "./spacing.mjs";
 
 const BASE = process.env.CRABPLOY_E2E_BASE;
 const PROXY = process.env.CRABPLOY_E2E_PROXY;
@@ -76,8 +77,9 @@ async function axe(page, screen) {
 }
 
 // The layout on a phone: every visible text field, select and textarea is at least 16px (iOS
-// Safari zooms the page into a smaller one when it gets focus), and nothing makes the screen
-// wider than the phone (a value or a button row running off the edge).
+// Safari zooms the page into a smaller one when it gets focus), nothing makes the screen wider
+// than the phone (a value or a button row running off the edge), focus rings are never cut off,
+// and stacked blocks are never closer than the spacing scale allows (e2e/spacing.mjs).
 async function layout(page, screen) {
   const r = await page.evaluate(() => {
     const small = [...document.querySelectorAll("input, select, textarea")]
@@ -112,6 +114,8 @@ async function layout(page, screen) {
   expect(r.out.length === 0, `${screen}: past the screen's edge: ${r.out.slice(0, 5).join("; ")}`);
   const rings = await focusRingProblems(page, screen);
   expect(rings.length === 0, rings.slice(0, 5).join("; "));
+  const gaps = await spacingProblems(page, screen);
+  expect(gaps.length === 0, gaps.slice(0, 5).join("; "));
 }
 
 const expect = (cond, msg) => {
