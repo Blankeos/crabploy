@@ -254,6 +254,10 @@ pub fn pack(dir: &Path, dockerfile: &str) -> Result<Packed, String> {
     let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     let mut tar = tar::Builder::new(gz);
     tar.follow_symlinks(false);
+    // Plain entries only: with sparse on (tar's default), a file with holes on Linux (a git
+    // checkout can make one, e.g. a `bun.lockb`) goes in as a GNU sparse entry, which servers
+    // before this fix skipped when unpacking, so the file was missing from the build.
+    tar.sparse(false);
     let keep = [dockerfile.trim_start_matches("./"), ".dockerignore"];
     let mut stack: Vec<(PathBuf, String)> = vec![(root.clone(), String::new())];
     let mut seen_bytes = 0u64;
@@ -436,6 +440,35 @@ mod tests {
             "put back on purpose: {n:?}"
         );
         assert!(!n.contains(&".env".to_owned()), "{n:?}");
+    }
+
+    /// A file with holes goes in as a plain entry with all its bytes, never a GNU sparse one
+    /// (which older servers skipped when unpacking, so the file was missing from the build).
+    #[test]
+    fn files_with_holes_are_packed_as_plain_files() {
+        use std::io::{Seek, SeekFrom, Write};
+        let d = tmpdir("sparse");
+        put(&d, "Dockerfile", "FROM scratch\n");
+        let mut f = std::fs::File::create(d.join("holes.bin")).unwrap();
+        f.seek(SeekFrom::Start(1 << 20)).unwrap();
+        f.write_all(b"end").unwrap();
+        drop(f);
+        let p = pack(&d, "Dockerfile").unwrap();
+        let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(File::open(&p.path).unwrap()));
+        let mut seen = false;
+        for e in ar.entries().unwrap() {
+            let mut e = e.unwrap();
+            if e.path().unwrap().to_str() == Some("holes.bin") {
+                assert_eq!(e.header().entry_type(), tar::EntryType::Regular);
+                let mut body = Vec::new();
+                e.read_to_end(&mut body).unwrap();
+                assert_eq!(body.len(), (1 << 20) + 3);
+                assert!(body.ends_with(b"end"));
+                seen = true;
+            }
+        }
+        assert!(seen, "holes.bin is in the context");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

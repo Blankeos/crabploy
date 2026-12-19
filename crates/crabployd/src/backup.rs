@@ -225,6 +225,8 @@ pub fn write_state_tar(
     master_key_text: &str,
 ) -> Result<(), String> {
     let mut b = tar::Builder::new(w);
+    // Plain entries only (no GNU sparse ones for files with holes): simpler to read anywhere.
+    b.sparse(false);
     b.append_path_with_name(db_copy, "crabploy.db")
         .map_err(|e| format!("{}: {e}", db_copy.display()))?;
     add_dir_if_exists(&mut b, "certs", &data_dir.join("certs"))?;
@@ -1300,7 +1302,8 @@ pub fn unpack_state(plain_tar: &Path, data_dir: &Path) -> Result<Vec<String>, St
         let mut e = e.map_err(|e| e.to_string())?;
         let path = e.path().map_err(|e| e.to_string())?.into_owned();
         let kind = e.header().entry_type();
-        if !(kind.is_file() || kind.is_dir()) {
+        // a GNU sparse entry is a file with holes (older backups made them on Linux)
+        if !(kind.is_file() || kind.is_gnu_sparse() || kind.is_dir()) {
             return Err(format!(
                 "the archive has an entry that is not a file or a folder: {}",
                 path.display()

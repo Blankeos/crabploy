@@ -397,7 +397,10 @@ fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
             return Err("the build context unpacks to more than 4 GB".into());
         }
         let kind = entry.header().entry_type();
-        if !(kind.is_file() || kind.is_dir() || kind.is_symlink() || kind.is_hard_link()) {
+        // A GNU sparse entry is a regular file with holes (tar makes them from such files on
+        // Linux); skipping it would leave the file out of the build.
+        let file = kind.is_file() || kind.is_gnu_sparse();
+        if !(file || kind.is_dir() || kind.is_symlink() || kind.is_hard_link()) {
             continue; // devices, fifos and the like are not part of a build context
         }
         let rel = entry
@@ -440,7 +443,7 @@ fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
                 std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755))
                     .map_err(|e| format!("cannot unpack the build context: {e}"))?;
             }
-        } else if kind.is_file() {
+        } else if file {
             // what really landed on the disk, whatever the headers said
             let written = std::fs::symlink_metadata(&at).map(|m| m.len()).unwrap_or(0);
             total = total.saturating_add(written.saturating_sub(entry.size()));
@@ -1431,6 +1434,29 @@ mod tests {
         b.into_inner().unwrap().finish().unwrap();
         let err = unpack(&path, &d.join("work")).unwrap_err();
         assert!(err.contains("more than 4 GB"), "{err}");
+    }
+
+    /// A file with holes, as GNU tar on Linux packs it (a sparse entry): it is unpacked whole.
+    /// Skipping it left a sparse `bun.lockb` out of a build from a git push.
+    #[test]
+    fn sparse_files_are_unpacked() {
+        let d = scratch("sparse");
+        let archive = d.join("ctx.tgz");
+        std::fs::write(&archive, include_bytes!("testdata/sparse-context.tgz")).unwrap();
+        let work = d.join("work");
+        unpack(&archive, &work).unwrap();
+        let got = std::fs::read(work.join("holes.bin")).expect("the sparse file is unpacked");
+        let mut want = vec![0u8; 65536];
+        want.extend_from_slice(b"middle");
+        want.resize(131072, 0);
+        want.extend_from_slice(b"end");
+        assert!(
+            got == want,
+            "holes.bin has {} bytes, not the original",
+            got.len()
+        );
+        check_build_files(&work, "Dockerfile").unwrap();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
