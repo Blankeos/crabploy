@@ -231,6 +231,9 @@ for (const [browserType, opts, label, b] of [
     expect((await page.getByText(`web-ready-${b}`).count()) === 0, "web's lines under db");
     // one service at a time: no service column
     expect((await page.locator(".logline-s").count()) === 0, "a service column with one service");
+    // back where the next checks start
+    await page.goto(`${BASE}/`);
+    await row(shop).waitFor();
   });
 
   await check(`${label}: the failed deploy says what Crabploy knows and quotes the app verbatim`, async () => {
@@ -561,7 +564,11 @@ for (const [browserType, opts, label, b] of [
     await cpu.waitFor({ timeout: 30000 });
     await page.getByRole("img", { name: /^Memory in use, (last 24 hours|since \d\d:\d\d): now \d/ }).waitFor();
     await page.getByRole("meter", { name: "Disk in use" }).waitFor();
-    await page.getByRole("list", { name: "Memory by app" }).getByText(shop).waitFor();
+    // one slice per app: a multi-service app's services together under its name (the biggest
+    // apps get their own slice; blog's two services make it one of them)
+    const byApp = page.getByRole("list", { name: "Memory by app" });
+    await byApp.getByText(`blog-${b}`, { exact: true }).waitFor();
+    expect((await byApp.getByText(`blog-${b}-web`).count()) === 0, "a service of blog as an app of its own");
     // the crosshair answers the keyboard
     await cpu.focus();
     await page.keyboard.press("ArrowLeft");

@@ -316,7 +316,7 @@ a.row:hover { background: var(--color-ground-2); }
 .term-status { padding: var(--space-2) var(--page-pad); font: 400 var(--text-xs) / 1 var(--font-sans); color: var(--color-term-dim); }
 .logline { display: flex; gap: var(--space-3); padding: var(--space-1) var(--page-pad); font: 400 var(--text-xs) / var(--leading-log) var(--font-mono); }
 .logline-t { color: var(--color-term-dim); flex: none; }
-.logline-s { color: var(--svc); flex: none; width: calc(var(--space-12) + var(--space-4)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.logline-s { color: color-mix(in srgb, var(--svc) 45%, var(--color-term-ink)); flex: none; width: calc(var(--space-12) + var(--space-4)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .logline-m { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .logline[data-level="warn"] .logline-m { color: var(--color-term-warn); }
 .logline[data-level="error"] { background: var(--color-term-bad-bg); }
