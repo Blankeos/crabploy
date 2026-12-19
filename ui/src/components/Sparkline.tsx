@@ -161,7 +161,7 @@ export function UsageFigures({ series, usage, label }: { series: Series; usage: 
   // a line needs two points: until then, say when it starts instead of drawing an empty chart
   const drawn = (xs: (number | null)[]) => xs.filter((v) => v != null).length >= 2;
   // (the list's points are 30 minutes apart, so the first line can take up to an hour)
-  const wait = usage.step_secs * 2 <= 300 ? "chart starts soon" : usage.step_secs * 2 <= 3600 ? "chart starts within the hour" : "chart starts later today";
+  const wait = usage.step_secs * 2 <= 300 ? "chart starts soon" : usage.step_secs * 2 <= 3600 ? "chart in an hour" : "chart later today";
   const note = (xs: (number | null)[], peak: string | null) => (!running ? "not running" : !drawn(xs) ? wait : peak && `peak ${peak}`);
   const cpuPeak = peakOf(series.cpu);
   const memPeak = Math.max((peakOf(series.mem) ?? 0) * MIB, series.mem_now ?? 0);

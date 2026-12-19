@@ -380,6 +380,9 @@ a.row:hover { background: var(--color-ground-2); }
 }
 .field input:focus { outline: 0; box-shadow: 0 0 0 2px var(--color-focus); }
 .form-error { color: var(--color-bad); font-size: var(--text-sm); }
+/* an empty error line stays in the page (a screen reader hears it when it fills in) but takes no
+   room: otherwise the form's gap doubles above the button under it */
+.form-error:empty { position: absolute; }
 
 /* Coming soon */
 .soon { padding: var(--space-12) 0; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); color: var(--color-ink-3); }
