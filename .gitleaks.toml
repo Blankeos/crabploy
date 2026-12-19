@@ -1,0 +1,10 @@
+# gitleaks: the default rules, minus test fixtures that only look like secrets
+# (a throwaway RSA key for the GitHub App tests, fake OAuth and S3 values).
+[extend]
+useDefault = true
+
+[allowlist]
+paths = [
+  '''crates/crabployd/src/github/testdata/test-app-key\.pem''',
+  '''crates/crabployd/tests/secrets_never_stored\.rs''',
+]

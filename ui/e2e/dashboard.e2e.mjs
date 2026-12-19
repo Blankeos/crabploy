@@ -752,7 +752,7 @@ for (const [browserType, opts, label, b] of [
       r.fulfill({
         json: {
           configured: true,
-          config: { endpoint: "https://s3.us-west-004.backblazeb2.com", bucket: "example-backups-with-a-much-longer-name", recipients: ["age1x"], interval_hours: 24 },
+          config: { endpoint: "https://s3.us-west-004.backblazeb2.com", bucket: "example-backups-with-a-much-longer-bucket-name", recipients: ["age1x"], interval_hours: 24 },
           objects: [],
           last_ok: Math.floor(Date.now() / 1000) - 5 * 3600,
           last_error: null,
@@ -776,7 +776,7 @@ for (const [browserType, opts, label, b] of [
     for (const [path, name, ready] of [
       ["/", "apps", () => p.getByRole("link", { name: new RegExp(`^${long(13)} `) }).waitFor()],
       [`/apps/${long(0)}`, "app page", () => p.getByRole("heading", { name: long(0), level: 1 }).waitFor()],
-      ["/server", "server", () => p.getByText("example-backups-with-a-much-longer-name").waitFor()],
+      ["/server", "server", () => p.getByText("example-backups-with-a-much-longer-bucket-name").waitFor()],
       ["/people", "people", () => p.getByText("very.long.first.name.last.name@engineering.example-company.com").first().waitFor()],
     ]) {
       await p.goto(`${BASE}${path}`);
@@ -793,7 +793,7 @@ for (const [browserType, opts, label, b] of [
     await p.getByRole("dialog").waitFor({ state: "detached" });
     // the Backups section on its own, for the record
     await p.goto(`${BASE}/server`);
-    await p.getByText("example-backups-with-a-much-longer-name").waitFor();
+    await p.getByText("example-backups-with-a-much-longer-bucket-name").waitFor();
     await p.locator("section", { has: p.getByRole("heading", { name: "Backups" }) }).screenshot({ path: `${SHOTS}/${label}-${width}-long-backups.png`, caret: "initial" });
     await narrow.close();
   });

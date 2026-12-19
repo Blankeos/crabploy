@@ -68,9 +68,14 @@ rm Cargo.toml.bak
 echo "🦋 Updating Cargo.lock..."
 cargo update --workspace
 
-# Regenerate CHANGELOG.md from conventional commits (requires git-cliff)
-echo "🦋 Regenerating CHANGELOG.md..."
-git cliff --tag "v${NEW}" -o CHANGELOG.md
+# Add the new version's section to the top of CHANGELOG.md from the conventional commits since the
+# last tag (requires git-cliff), unless it already has a hand-written section (`## [x.y.z]`, as v0.1.0 does): then keep it as written.
+if grep -q "^## \[${NEW}\]" CHANGELOG.md 2>/dev/null; then
+  echo "🦋 CHANGELOG.md already has a section for ${NEW}, keeping it."
+else
+  echo "🦋 Adding ${NEW} to CHANGELOG.md..."
+  git cliff --unreleased --tag "v${NEW}" --prepend CHANGELOG.md
+fi
 
 echo "🦋 Committing version bump ${NEW}..."
 git add .

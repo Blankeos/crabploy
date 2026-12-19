@@ -1,0 +1,12 @@
+# A web app that uses the Postgres in db.crabploy.toml (deploy that first). Run:
+#   crabploy deploy --tag <tag>
+# Needs in the environment: LEDGER_DOMAIN, LEDGER_DB_PASSWORD.
+name = "ledger"
+image = "ghcr.io/example/ledger"
+domain = "${LEDGER_DOMAIN}"
+port = 3000
+health = "tcp"                       # no HTTP health path; tcp is honest
+
+[env]
+# the database is reachable by its app name on the shared network
+DATABASE_URL = "postgres://ledger:${LEDGER_DB_PASSWORD}@ledger-db:5432/ledger"

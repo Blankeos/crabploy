@@ -104,7 +104,7 @@ Do these in order on a fresh Debian or Ubuntu VPS with Docker access, a DNS name
    `curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com --email you@yourdomain.com --install-docker`
    Expect: a running service, a laptop line with a one-time setup code. Re-run the same command: a clean upgrade, data kept.
 2. **First admin from the laptop.** Paste the printed line. Choose a username and a password of at least 10 characters. `crabploy whoami` prints `admin`.
-3. **Deploy ledger** (the guide has the exact files): `docs/guides/deploy-ledger.md`. `crabploy status` shows it healthy.
+3. **Deploy an app with a Postgres** (`examples/ledger`). `crabploy status` shows it healthy.
 4. **Zero-downtime during a deploy.** In one terminal: `while true; do curl -s -o /dev/null -w "%{http_code}\n" https://app.example.com/; sleep 0.2; done`. In another: `crabploy deploy --tag <next-tag>`. Expect only 200s.
 5. **A deliberately broken deploy.** Deploy a tag that does not start. Expect exit code 4, the curl loop unaffected, `status` still on the old version.
 6. **Rollback.** `crabploy rollback <app>`. Expect 0 failed requests.
@@ -116,4 +116,4 @@ Do these in order on a fresh Debian or Ubuntu VPS with Docker access, a DNS name
 12. **Idle RAM against Haloy.** On the same VPS, after at least 10 minutes idle with one small app: `grep -E 'VmRSS|VmHWM' /proc/$(pidof crabployd)/status`, and the same for Haloy's daemon and proxy before you switch (`ps -o rss= -p <pid>`). The bar is at or below Haloy's number (ADR 0020).
 13. **Reboot the server.** With the app from step 3 and the preview from step 9 still up, run `sudo reboot`. When the VPS is back (no command from you): `crabploy status` shows them healthy and `curl https://app.example.com/` returns 200. Docker may give the containers new IP addresses; the proxy must follow them.
 14. **Crash a container.** With the curl loop from step 4 running against the app, run `docker kill <the app's container>` on the server (find it with `docker ps --filter label=crabploy.app=<app>`), then `docker start` it. Expect `503` "this app is restarting" while it is down, never another app's page, then 200 again once it is back. With a restart policy Docker may restart it by itself; the result must be the same.
-15. **Upgrade the server** (ADR 0036). With the curl loop from step 4 running: `crabploy server upgrade --force` against the stand-in release described in `docs/spec/real-vps-runbook.md` (phase 6), then a release whose migration fails. Expect `upgraded ...`, then `rolled_back` with the previous version answering; apps never stop, only the proxy pauses for the restart (record how long). The whole move from Haloy is scripted in `docs/spec/real-vps-runbook.md`.
+15. **Upgrade the server** (ADR 0036). Expect `upgraded ...`, then `rolled_back` with the previous version answering; apps never stop, only the proxy pauses for the restart (record how long).

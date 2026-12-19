@@ -89,3 +89,7 @@ Crabploy reads varlock's `.env.schema` in Rust (names, `@internal`, which names 
 - A test that creates containers cleans up even when it fails: `let _leftovers = Leftovers(app.clone());` (daemon tests).
 - One behaviour per test, and a name that says it. Prefer the cheapest test that crosses the boundary that matters; keep slow real-Docker stories for what only they can prove.
 - Browser checks in `docs-site/scripts/` wait for conditions too (`waitForFunction`, polling). Checks that measure time on purpose (autoplay, pacing) keep their timing, with a tolerance and a comment.
+
+## The CLI reference
+
+The CLI reference pages are generated: `docs-site/docs/crabploy-cli.mdx` from the clap definition in `crates/crabploy/src/cli.rs`, and `docs-site/docs/crabployd-cli.mdx` from `crates/crabployd/src/cli_help.rs`. Add a command or a flag there and run `just cli-docs`; CI fails if a committed page is stale.

@@ -31,4 +31,3 @@ Crabploy is a **full Rust replacement**, not a layer on top of Haloy ([ADR 0009]
 - Decisions: [`adr/`](adr/README.md)
 - User docs: built with gittydocs ([ADR 0019](adr/0019-user-docs-gittydocs.md))
 - Milestone 1 spec and build tasks: [`spec/`](spec/milestone-1.md)
-

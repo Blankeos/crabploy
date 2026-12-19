@@ -60,7 +60,7 @@ Still to do (see the 2026-12-18 section below for newer readings): a reading aft
 
 Most of the 2 MB jump in `ps` comes from the program file, which is 1.3 MB larger (the dashboard files and the new features' code); macOS counts its resident pages in RSS. The daemon's private memory grew 0.5 MB on macOS. macOS RSS numbers are not comparable with a Linux server's.
 
-**Still to do:** the same reading on the real VPS with TLS and real certificates, after 10 minutes idle, next to Haloy's (see `real-vps-runbook.md`).
+**Still to do:** the same reading on the real VPS with TLS and real certificates, after 10 minutes idle, next to Haloy's.
 
 ## On a real VPS (2026-12-18)
 

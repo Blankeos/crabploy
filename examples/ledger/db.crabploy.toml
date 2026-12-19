@@ -1,0 +1,24 @@
+# Ledger's Postgres, as its own internal Crabploy app. Deploy it first:
+#   LEDGER_DB_PASSWORD=... crabploy deploy -f db.crabploy.toml --tag 17-alpine
+#
+# - no domain: nothing public; other apps on the server reach it as `ledger-db:5432`
+# - `recreate`: a database owns its volume, so two copies must never run; the old one stops first
+# - `protected`: `crabploy destroy` refuses without --force-protected (destroy also deletes the volume)
+name = "ledger-db"
+image = "postgres"
+port = 5432
+health = "tcp"
+protected = true
+strategy = "recreate"
+volumes = ["data:/var/lib/postgresql/data"]
+command = [
+  "postgres",
+  "-c", "wal_level=logical",
+  "-c", "max_wal_senders=10",
+  "-c", "max_replication_slots=10",
+]
+
+[env]
+POSTGRES_DB = "ledger"
+POSTGRES_USER = "ledger"
+POSTGRES_PASSWORD = "${LEDGER_DB_PASSWORD}"

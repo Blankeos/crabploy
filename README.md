@@ -19,6 +19,22 @@
 
 ---
 
+## Install
+
+On your server (a fresh Linux VPS, as root):
+
+```sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh
+```
+
+On your laptop:
+
+```sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh
+```
+
+## Deploy
+
 Four lines describe an app:
 
 ```toml
@@ -34,10 +50,11 @@ crabploy login https://deploy.example.com   # once per server
 crabploy deploy                             # health-checked, no downtime
 ```
 
-Crabploy is two programs: `crabployd`, the daemon and proxy on your server, and `crabploy`, the command line on your laptop or in CI. What is built, and what has and has not been tested, is listed in [docs/spec/verified.md](docs/spec/verified.md).
+Push to deploy from GitHub, a preview for every pull request, rollbacks, encrypted backups and a dashboard for your phone: see the [docs](https://crabploy.carloantonioct.workers.dev).
 
-The logo files and their rules are in [assets/brand](assets/brand).
+## More
 
-## Contributing: the CLI reference
-
-The CLI reference pages are generated: `docs-site/docs/crabploy-cli.mdx` from the clap definition in `crates/crabploy/src/cli.rs`, and `docs-site/docs/crabployd-cli.mdx` from `crates/crabployd/src/cli_help.rs`. Add a command or a flag there and run `just cli-docs`; CI fails if a committed page is stale.
+- `crabployd` runs on your server (daemon and proxy). `crabploy` is the CLI for your laptop and CI.
+- Contributing and tests: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+- Logo files and their rules: [assets/brand](assets/brand).
+- License: LICENSE-TBD
