@@ -77,6 +77,10 @@ else
   git cliff --unreleased --tag "v${NEW}" --prepend CHANGELOG.md
 fi
 
+# The CLI reference pages name the version they were generated from: regenerate them for the new one.
+echo "🦋 Regenerating the CLI reference pages..."
+just cli-docs
+
 echo "🦋 Committing version bump ${NEW}..."
 git add .
 git commit -m "release: ${NAME} v${NEW}"
