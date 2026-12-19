@@ -1,5 +1,7 @@
 # Contributing
 
+Never put real server details (IP addresses, domains, hostnames, bucket or app names) in code, commits, pull requests or issues. Use example values like `deploy.example.com` and `myapp`.
+
 ## Tests
 
 ### Two tiers
