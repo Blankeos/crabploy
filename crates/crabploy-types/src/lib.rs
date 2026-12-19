@@ -250,6 +250,39 @@ pub struct AppSpec {
     /// to say which have no value: the only source of a "Missing X" notice (ADR 0035).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_env: Vec<String>,
+    /// Set by the server, never by a client: a preview served on a generated address because its
+    /// own host (`pr-3.myapp.example.com`, kept here) has no DNS record pointing at the server yet
+    /// (ADR 0041). Empty when the preview has its own host, and for anything that is not a preview.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wanted_host: String,
+}
+
+/// Where the docs live, for links in messages that reach people outside a terminal (a pull
+/// request comment).
+pub const DOCS_URL: &str = "https://crabploy.carloantonioct.workers.dev";
+
+/// How to give a preview its own address (ADR 0041): one DNS record, added once per app, and
+/// every preview of the app moves to `pr-<n>.<app domain>` on its next deploy.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DnsHint {
+    /// The address the preview would have: `pr-3.myapp.example.com`.
+    pub host: String,
+    /// The record's name: `*.myapp.example.com`.
+    pub record: String,
+    /// The record's type, `A`.
+    pub kind: String,
+    /// The record's value: the server's public IPv4 address.
+    pub value: String,
+}
+
+impl DnsHint {
+    /// The one-line hint, the same everywhere it is shown.
+    pub fn line(&self) -> String {
+        format!(
+            "Want {}? Add DNS: {} {} {} (DNS only, not proxied)",
+            self.host, self.record, self.kind, self.value
+        )
+    }
 }
 
 /// What the server needs to know about a build; the context itself is uploaded separately
@@ -999,6 +1032,9 @@ pub struct DeployOk {
     /// The raw TCP/UDP ports the service publishes on the server (ADR 0027), if any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    /// A preview on a generated address: the DNS record that would give it its own (ADR 0041).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_hint: Option<DnsHint>,
 }
 
 /// One line of the stream. `untagged` order matters: results carry `ok`, events carry `event`.
@@ -1070,6 +1106,9 @@ pub struct AppStatus {
     /// Empty for anything else, which uses its own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub env_from: String,
+    /// A preview on a generated address: the DNS record that would give it its own (ADR 0041).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_hint: Option<DnsHint>,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.
@@ -2095,4 +2134,7 @@ pub struct GitConnectResponse {
     pub head: String,
     /// What a push will do, one line per service (`web: build on the server`).
     pub services: Vec<String>,
+    /// Previews would get a generated address until this DNS record exists (ADR 0041).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_hint: Option<DnsHint>,
 }

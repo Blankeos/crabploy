@@ -445,6 +445,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         ports: vec![],
         build: None,
         required_env: Vec::new(),
+        wanted_host: String::new(),
     }
 }
 

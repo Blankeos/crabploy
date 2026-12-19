@@ -7,10 +7,14 @@ import { Banner, Button, SectionLabel } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { address, ago, imageTag, until } from "@/format";
 
+const DOCS_URL = "https://crabploy.carloantonioct.workers.dev";
+
 export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStatus[]; refresh: () => void }) {
   const live = apps
     .filter((a) => a.preview && a.name === `${app.name}--${a.preview}`)
     .sort((x, y) => (y.since ?? "").localeCompare(x.since ?? ""));
+  // one hint for the app, not one per preview: the same record covers all of them
+  const hint = live.find((p) => p.dns_hint)?.dns_hint;
   const [removed, setRemoved] = useState<AuditEntry[]>([]);
   const [deleting, setDeleting] = useState<AppStatus | null>(null);
   const [extending, setExtending] = useState<AppStatus | null>(null);
@@ -69,6 +73,18 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
           </ul>
         )}
       </section>
+      {hint && (
+        <p className="note" data-testid="preview-dns-hint">
+          Previews work on a generated address. Add one DNS record,{" "}
+          <span className="mono">
+            {hint.record} {hint.kind} {hint.value}
+          </span>{" "}
+          (DNS only), to give them their own, like <span className="mono inline-block">{hint.host}</span>.{" "}
+          <a className="row-link" href={`${DOCS_URL}/previews#nice-preview-addresses`} target="_blank" rel="noreferrer noopener">
+            How
+          </a>
+        </p>
+      )}
 
       {removed.length > 0 && (
         <section className="section" aria-labelledby="pv-gone">

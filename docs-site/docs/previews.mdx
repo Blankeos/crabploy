@@ -17,7 +17,7 @@ crabploy destroy myapp --preview pr-42     # remove one at once
 ## 🔖 What a preview is
 
 - **Name:** `myapp--pr-42`. A multi-service app becomes its own group with its own network.
-- **Host:** the label as a subdomain, `pr-42.myapp.example.com`.
+- **Host:** the label as a subdomain, `pr-42.myapp.example.com`, once its DNS record exists. Until then, a generated address that works right away: see [nice preview addresses](#nice-preview-addresses).
 - **Data:** volumes are named after the preview, so it never touches the real app. A preview of an app with a database gets its own empty database. To use an existing test database, give previews their own `DATABASE_URL` (see below).
 - **Never protected:** previews expire, databases included.
 - **Label rule:** lowercase letters, digits and dashes, 1 to 30 characters.
@@ -32,6 +32,28 @@ A preview can have its own values, the same way Vercel has a Preview environment
 - **One preview only:** `crabploy deploy --preview pr-42 --env KEY=value` keeps the value with that preview and it goes away with it.
 
 Details and precedence: [Environment variables](/env#production-and-preview).
+
+<span id="nice-preview-addresses"></span>
+
+## 🌐 Nice preview addresses
+
+Previews work with no DNS setup. A preview whose own address, `pr-42.myapp.example.com`, has no DNS record pointing at your server yet gets a generated one that works right away, like `pr-42-myapp-example.203-0-113-10.sslip.io`, with HTTPS.
+
+To give every preview of an app its own address, add **one DNS record, once**:
+
+| Type | Name | Value |
+| --- | --- | --- |
+| `A` | `*.myapp.example.com` | your server's IP |
+
+From the next push (or `crabploy deploy --preview`), previews move to `pr-<number>.myapp.example.com` by themselves. Crabploy checks on every deploy, and stops mentioning it once the record is there.
+
+Crabploy tells you the exact record where you already look: the pull request comment, `crabploy git connect`, `crabploy deploy --preview`, and the app's **Previews** tab in the dashboard.
+
+> [!IMPORTANT]
+> **On Cloudflare, set the record to DNS only (grey cloud).** Cloudflare's free certificate covers one level below your domain (`*.example.com`), not `pr-42.myapp.example.com`, so a proxied record breaks HTTPS. With DNS only, your server gets a certificate for each preview itself.
+
+- A generated address contains your server's IP and the app's name, and certificates are public, so anyone can see that name. Use your own record for anything whose existence should stay private.
+- It needs `public_ip` in `server.toml` (the installer sets it). Without it, previews keep their own address and need the record.
 
 ## ⏳ Expiry
 
@@ -48,7 +70,7 @@ The repository has an example workflow, `examples/ci/preview.yml`: it deploys a 
 
 ## 🔐 Certificates
 
-Each preview host needs its own certificate. Let's Encrypt allows 50 new certificates per registered domain per week, so many open pull requests on one domain can reach that limit. When issuing is blocked the preview keeps working over plain HTTP and the proxy retries; there is no self-signed fallback.
+Each preview host needs its own certificate. Let's Encrypt allows 50 new certificates per registered domain per week, so many open pull requests on one domain can reach that limit. Generated addresses all count against `sslip.io`, a limit shared by everyone who uses it (Let's Encrypt has raised it for them); your own record avoids that. When issuing is blocked the preview keeps working over plain HTTP and the proxy retries; there is no self-signed fallback.
 
 > [!NOTE]
 > ✅ Tested with real Docker and the real binaries: separate copy, expiry moved by a push, `preview extend` (longer, never shorter), the daemon deleting a 6-second preview by itself, dry run equal to the real run, production untouched. 🟡 Not tested: a preview on real Let's Encrypt, and the GitHub Actions workflow on GitHub.

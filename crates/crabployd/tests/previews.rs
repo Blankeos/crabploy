@@ -287,3 +287,79 @@ async fn a_name_is_either_a_preview_or_an_ordinary_app_never_both() {
     assert_eq!(r.status, 400, "{}", r.body);
     cleanup(&d, &app).await;
 }
+
+// ---- preview addresses without DNS setup, ADR 0041 ----------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_without_dns_gets_a_working_generated_address_and_the_hint() {
+    need_docker!();
+    let mut cfg = test_config(18080);
+    cfg.public_ip = Some("203.0.113.10".parse().unwrap());
+    let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
+    // `.test` never resolves, like a domain whose wildcard record was never added
+    let (app, domain) = (unique("pd"), format!("{}.test", unique("pd")));
+    assert!(succeeded(
+        &deploy(&d, &spec(&app, &domain), "v1", &[]).await
+    ));
+    let p = preview_spec(&app, &domain, "pr-3", 0);
+    let lines = deploy(&d, &p, "v2", &[]).await;
+    let StreamLine::Ok(o) = result_of(&lines) else {
+        panic!("the preview was rejected: {lines:#?}")
+    };
+    let generated =
+        crabployd::wildcard_dns::preview_fallback_host(&p.domain, "203.0.113.10".parse().unwrap());
+    assert!(generated.ends_with(".203-0-113-10.sslip.io"), "{generated}");
+    assert!(
+        o.url.as_deref().is_some_and(|u| u.contains(&generated)),
+        "the link is the working address: {:?}",
+        o.url
+    );
+    let hint = o
+        .dns_hint
+        .as_ref()
+        .expect("the deploy says which record to add");
+    assert_eq!(hint.host, p.domain);
+    assert_eq!(hint.record, format!("*.{domain}"));
+    assert_eq!(hint.value, "203.0.113.10");
+
+    // served on the generated address; production keeps its own and gets no hint
+    assert_eq!(
+        get(d.proxy, &generated, "/").await.unwrap(),
+        (200, "v2".into())
+    );
+    assert_eq!(
+        get(d.proxy, &domain, "/").await.unwrap(),
+        (200, "v1".into())
+    );
+    let st = status(&d).await;
+    let prev = st.apps.iter().find(|a| a.name == p.name).unwrap();
+    assert_eq!(prev.domain, generated);
+    assert_eq!(prev.dns_hint.as_ref(), Some(hint));
+    let prod = st.apps.iter().find(|a| a.name == app).unwrap();
+    assert!(prod.dns_hint.is_none());
+
+    // a push redeploys on the same address (nothing to re-issue, no new host)
+    assert!(succeeded(&deploy(&d, &p, "v3", &[]).await));
+    assert_eq!(get(d.proxy, &generated, "/").await.unwrap().1, "v3");
+
+    let _ = cleanup(&d, &p.name).await;
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_public_ip_a_preview_keeps_its_own_host() {
+    need_docker!();
+    let d = start_daemon().await; // test_config has no public_ip
+    let (app, domain) = (unique("pn"), format!("{}.test", unique("pn")));
+    let p = preview_spec(&app, &domain, "pr-1", 0);
+    let lines = deploy(&d, &p, "v1", &[]).await;
+    let StreamLine::Ok(o) = result_of(&lines) else {
+        panic!("the preview was rejected: {lines:#?}")
+    };
+    assert!(o.dns_hint.is_none());
+    assert_eq!(
+        get(d.proxy, &p.domain, "/").await.unwrap(),
+        (200, "v1".into())
+    );
+    let _ = cleanup(&d, &p.name).await;
+}

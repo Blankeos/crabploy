@@ -39,7 +39,7 @@ That's it. Push a commit.
 | On GitHub | On the server | Back on GitHub |
 | --- | --- | --- |
 | A push to the connected branch | Fetches that exact commit, builds it, swaps it in with a health check | A commit status: pending, then ✅ with the address, or ❌ with the reason |
-| A pull request opened, or a push to it | A preview `pr-<number>` at `pr-<number>.<your domain>`, with the **preview** server envs; each push refreshes its 7-day lifetime (an [extended](/previews) preview keeps its longer one) | One comment on the pull request with the preview's link, updated on every push |
+| A pull request opened, or a push to it | A preview `pr-<number>` at `pr-<number>.<your domain>` (a [generated address](#preview-addresses) until its DNS record exists), with the **preview** server envs; each push refreshes its 7-day lifetime (an [extended](/previews) preview keeps its longer one) | One comment on the pull request with the preview's link, updated on every push |
 | The pull request closed or merged | The preview is removed | The comment says so |
 
 - **The repository's `crabploy.toml` decides**, at that commit: the services, the Dockerfile, the domain. Its `name` must be the connected app.
@@ -48,6 +48,12 @@ That's it. Push a commit.
 - **Pushes in a row deploy the newest.** While one deploy runs, a newer push replaces an older one that has not started.
 - **Failure is safe.** A build or health check that fails changes nothing: the running version keeps serving.
 - `crabploy ls` shows `git 1a2b3c4` for a version built from a commit, and the audit log says `triggered by GitHub push 1a2b3c4 by <login>`.
+
+<span id="preview-addresses"></span>
+
+### 🌐 Preview addresses
+
+Previews work from the first pull request, with no DNS setup: until `*.<your app's domain>` points at your server, a preview gets a generated address. The pull request comment and `crabploy git connect` give the one record to add (DNS only on Cloudflare), and previews move to `pr-<number>.<your app's domain>` from the next push. See [nice preview addresses](/previews#nice-preview-addresses).
 
 ## 🔐 Safety
 

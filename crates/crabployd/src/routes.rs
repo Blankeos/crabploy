@@ -265,6 +265,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                     .get(&app.spec.name)
                     .map(|s| (*s).to_owned())
                     .unwrap_or_default(),
+                dns_hint: crate::wildcard_dns::dns_hint(&app.spec, state.cfg.public_ip),
             }
         })
         .collect();

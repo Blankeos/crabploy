@@ -1148,6 +1148,7 @@ fn plan_service(
         ports,
         build: build_spec,
         required_env: required.to_vec(),
+        wanted_host: String::new(),
     };
     // Shape check now, unless a variable is still missing (its value could change the result).
     if missing.is_empty() {

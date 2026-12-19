@@ -241,12 +241,18 @@ pub async fn check(
     row: &GitConnectionRow,
     token: &str,
     head: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Option<crabploy_types::DnsHint>), String> {
     let lock = state.github.checkout_lock(&row.app);
     let _held = lock.lock().await;
     let dir = checkout(state, row, token, head).await?;
     let plan = plan_at(state, row, &dir, &Target::Production, head)?;
-    Ok(plan
+    let domain = plan
+        .services
+        .iter()
+        .find_map(|s| s.spec.public_host())
+        .unwrap_or_default();
+    let hint = crate::wildcard_dns::connect_hint(&domain, state.cfg.public_ip).await;
+    let lines = plan
         .services
         .iter()
         .map(|s| match &s.build {
@@ -260,7 +266,8 @@ pub async fn check(
                 )
             ),
         })
-        .collect())
+        .collect();
+    Ok((lines, hint))
 }
 
 /// Run one piece of GitHub work to the end, reporting on GitHub. Never panics the worker.
@@ -355,12 +362,17 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
                 } else {
                     format!("✅ Live at {url}")
                 };
+                let hint = oks
+                    .iter()
+                    .find_map(|o| o.dns_hint.as_ref())
+                    .map(preview_dns_line)
+                    .unwrap_or_default();
                 comment(
                     state,
                     &token,
                     row,
                     *pr,
-                    &format!("{line}\n\nBuilt from `{}`.", commit.short_sha()),
+                    &format!("{line}\n\nBuilt from `{}`.{hint}", commit.short_sha()),
                 )
                 .await;
             }
@@ -393,6 +405,19 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
             );
         }
     }
+}
+
+/// The pull request comment's one line about DNS, for a preview on a generated address
+/// (ADR 0041). Starts with the blank line that separates it.
+fn preview_dns_line(h: &crabploy_types::DnsHint) -> String {
+    format!(
+        "\n\nWant `{}`? Add DNS: `{}` {} `{}` (DNS only, not proxied). [How]({}/previews#nice-preview-addresses)",
+        h.host,
+        h.record,
+        h.kind,
+        h.value,
+        crabploy_types::DOCS_URL
+    )
 }
 
 async fn token_for(state: &State, installation: u64) -> Result<String, String> {

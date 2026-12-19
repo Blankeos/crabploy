@@ -120,6 +120,32 @@ pub fn merge_envs(
     })
 }
 
+/// Pick a preview's hosts (ADR 0041): its own where DNS points here, a generated one elsewhere.
+/// Needs the server's `public_ip`; without it the preview keeps its own hosts, as before.
+async fn preview_hosts(state: &State, spec: &mut AppSpec) {
+    spec.wanted_host.clear();
+    if spec.preview.is_empty() {
+        return;
+    }
+    let Some(ip) = state
+        .cfg
+        .public_ip
+        .and_then(|ip| crate::wildcard_dns::check_public_ip(ip).ok())
+    else {
+        return;
+    };
+    let mut here = std::collections::BTreeSet::new();
+    for c in spec.claims() {
+        if !crate::wildcard_dns::is_generated(&c.host)
+            && !here.contains(&c.host)
+            && crate::wildcard_dns::points_to(&c.host, ip).await
+        {
+            here.insert(c.host);
+        }
+    }
+    crate::wildcard_dns::choose_preview_hosts(spec, ip, |h| here.contains(h));
+}
+
 pub fn image_ref(image: &str, tag: &str) -> String {
     if let Some(digest) = tag.strip_prefix('@') {
         return format!("{image}@{digest}");
@@ -158,6 +184,9 @@ pub async fn run_deploy(
             }
         }
     }
+    // A preview whose own host has no DNS record yet runs on a generated address, so its link
+    // works from the first push; the hint says which record moves it (ADR 0041).
+    preview_hosts(state, &mut input.spec).await;
     let id = new_deploy_id();
     // A build names its own image after the deploy, so every build is kept apart.
     if input.build.is_some() {
@@ -400,6 +429,7 @@ async fn unchanged_database(state: &Arc<State>, input: &DeployInput) -> Option<D
             url: None,
             previous: None,
             ports: spec.ports.clone(),
+            dns_hint: crate::wildcard_dns::dns_hint(spec, state.cfg.public_ip),
         },
     )
 }
@@ -755,6 +785,7 @@ async fn attempt(
         url: spec.public_host().map(|h| state.url_for(&h)),
         previous,
         ports: spec.ports.clone(),
+        dns_hint: crate::wildcard_dns::dns_hint(spec, state.cfg.public_ip),
     })
 }
 

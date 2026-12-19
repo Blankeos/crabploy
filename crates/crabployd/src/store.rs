@@ -584,6 +584,7 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
             ports: vec![],
             build: None,
             required_env: Vec::new(),
+            wanted_host: String::new(),
         },
     };
     Ok(AppRow {
@@ -2671,6 +2672,7 @@ mod tests {
             ports: vec![],
             build: None,
             required_env: Vec::new(),
+            wanted_host: String::new(),
         }
     }
 

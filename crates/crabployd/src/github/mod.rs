@@ -879,7 +879,7 @@ pub async fn connect(
         created_at: state.now(),
     };
     // read the file at the branch head, the way a push would
-    let services = match deploy::check(&state, &row, &token, &head).await {
+    let (services, dns_hint) = match deploy::check(&state, &row, &token, &head).await {
         Ok(s) => s,
         Err(m) => return bad(m),
     };
@@ -914,6 +914,7 @@ pub async fn connect(
             connection: connection_of(&row),
             head,
             services,
+            dns_hint,
         },
     )
 }

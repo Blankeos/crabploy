@@ -32,6 +32,17 @@ export interface AppStatus {
   deployed_by?: string;
   /** For a preview: the app whose server envs it runs with (changes go there). */
   env_from?: string;
+  /** A preview on a generated address: the DNS record that gives it its own (ADR 0041). */
+  dns_hint?: DnsHint;
+}
+
+export interface DnsHint {
+  /** The address the preview would have: pr-3.myapp.example.com. */
+  host: string;
+  /** The record's name: *.myapp.example.com. */
+  record: string;
+  kind: string;
+  value: string;
 }
 
 export interface DeployInfo {

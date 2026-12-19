@@ -1063,10 +1063,19 @@ pub(crate) async fn run_stream(
         (Err(e), _) => (api_failure(out, e), None),
         (Ok(()), Some(StreamLine::Ok(ok))) => {
             match &ok.url {
-                Some(url) => out.info(format!(
-                    "done: {} is live at {url} (deploy {})",
-                    ok.app, ok.deploy_id
-                )),
+                Some(url) => {
+                    out.info(format!(
+                        "done: {} is live at {url} (deploy {})",
+                        ok.app, ok.deploy_id
+                    ));
+                    if let Some(h) = &ok.dns_hint {
+                        out.info(format!(
+                            "  {}\n  How: {}/previews#nice-preview-addresses",
+                            h.line(),
+                            crabploy_types::DOCS_URL
+                        ));
+                    }
+                }
                 None if !ok.ports.is_empty() => out.info(format!(
                     "done: {} is running, ports {} (deploy {})",
                     ok.app,

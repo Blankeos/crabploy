@@ -192,6 +192,13 @@ async fn connect(out: &Out, api: &Api, app: &str, req: &GitConnectRequest) -> i3
             " Not pull requests from forks."
         }
     );
+    if let Some(h) = &r.dns_hint {
+        println!(
+            "Previews get a generated address for now. {}\n  How: {}/previews#nice-preview-addresses",
+            h.line(),
+            crabploy_types::DOCS_URL
+        );
+    }
     println!("Nothing was deployed now: push a commit, or run `crabploy deploy` once.");
     exit::OK
 }
