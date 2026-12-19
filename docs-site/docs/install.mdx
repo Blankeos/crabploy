@@ -7,15 +7,12 @@ There are three ways to use Crabploy: two one-paste installers (below), and a [G
 
 The two installers: one for the server, one for the client (a laptop, a CI runner, any machine that runs `crabploy`). Both check a SHA-256 checksum before installing. Both are safe to re-run.
 
-> [!NOTE]
-> `<release-url>` stands for the base URL of the release files. It is defined in one place in the repository, so moving the files to another host later changes one line.
-
 ## 🖥️ Server
 
 On a fresh Linux VPS with systemd, as root:
 
 ```bash
-curl -fsSL <release-url>/install-server.sh | sudo sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh
 ```
 
 In a terminal this is a short wizard. Press Enter to accept the answer in [brackets].
@@ -42,7 +39,7 @@ The check never stops an install. Without a terminal it only prints the warning 
 **For scripts and agents:** with `--host`, with `--yes`, or when there is no terminal, it never asks anything and works like before:
 
 ```bash
-curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example.com --email you@example.com
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh -s -- --host deploy.example.com --email you@example.com
 ```
 
 | Flag | What it does |
@@ -64,7 +61,7 @@ curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host deploy.example
 **Uninstall** (keeps data, config and containers):
 
 ```bash
-curl -fsSL <release-url>/install-server.sh | sudo sh -s -- uninstall
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh -s -- uninstall
 ```
 
 Add `--purge` to delete everything, including data. It asks first; `--yes` skips the question.
@@ -74,7 +71,7 @@ Add `--purge` to delete everything, including data. It asks first; `--yes` skips
 Two steps, the same ones the server wizard prints with your address filled in:
 
 ```bash
-curl -fsSL <release-url>/crabploy-installer.sh | sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh
 ```
 
 Then, **in a new terminal**:

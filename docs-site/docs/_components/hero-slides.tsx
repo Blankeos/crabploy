@@ -14,7 +14,7 @@ import { cue, demoCue, demoLine, demoMotif, onSoundChange, setSound, soundOn, wa
  * Nothing it does changes the size of the box.
  */
 
-/** The base URL of the release files. The docs write it as <release-url>. */
+/** The base URL of the release files. */
 export const RELEASE_URL = "https://github.com/Blankeos/crabploy/releases/latest/download"
 
 const SERVER_INSTALL = `curl -fsSL ${RELEASE_URL}/install-server.sh | sudo sh`

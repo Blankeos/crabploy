@@ -1,6 +1,6 @@
 #!/bin/sh
 # Crabploy server installer. One paste, as root, on a fresh Linux VPS:
-#   curl -fsSL <release-url>/install-server.sh | sudo sh
+#   curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh
 # In a terminal it walks you through a few questions (a wizard), then installs `crabployd`, starts
 # it under systemd and prints the exact line to paste on your laptop. With flags (--host ...), with
 # --yes, or without a terminal (CI, an agent) it never asks anything. Safe to re-run: re-running is
@@ -10,8 +10,8 @@ usage() {
   cat <<'HELP'
 Crabploy server installer
 
-  curl -fsSL <release-url>/install-server.sh | sudo sh                       (the wizard, in a terminal)
-  curl -fsSL <release-url>/install-server.sh | sudo sh -s -- --host HOST     (no questions)
+  curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh                       (the wizard, in a terminal)
+  curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh -s -- --host HOST     (no questions)
 
 Flags:   --host HOST        the server's address. 'auto' makes a free generated one (no DNS needed).
                             Given, the installer never asks anything (needed the first time without the wizard).

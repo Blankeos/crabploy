@@ -5,16 +5,13 @@ description: From a blank VPS to a deployed app.
 
 You need a Linux VPS (Debian or Ubuntu, with systemd), a domain you can point at it (or use a [generated one](/domains)), and an app with a Dockerfile, or already published as a container image in a registry.
 
-> [!NOTE]
-> The commands use `<release-url>` for the place the release files live. It is the same one placeholder everywhere. Until the host is decided, use the GitHub release URL of the repository. See [Install](/install) for the details and the options.
-
 <Steps>
   <Step title="Install the server">
 
 On the VPS, as root. One command. In a terminal it asks a few questions (press Enter to accept the answer in brackets), creates your admin account (your email and a password you choose), installs the daemon as a service and prints the two laptop steps.
 
 ```bash
-curl -fsSL <release-url>/install-server.sh | sudo sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/install-server.sh | sudo sh
 ```
 
 For a script or an agent, give the answers as flags and it asks nothing: `... | sudo sh -s -- --host deploy.example.com --email you@yourdomain.com`.
@@ -25,7 +22,7 @@ For a script or an agent, give the answers as flags and it asks nothing: `... | 
 On your laptop:
 
 ```bash
-curl -fsSL <release-url>/crabploy-installer.sh | sh
+curl -fsSL https://github.com/Blankeos/crabploy/releases/latest/download/crabploy-installer.sh | sh
 ```
 
 Then, in a new terminal (it picks up the new `PATH`), log in with the email and password you gave on the server:
