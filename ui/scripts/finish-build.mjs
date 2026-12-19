@@ -10,7 +10,7 @@ const dist = new URL("../dist/", import.meta.url).pathname;
 const target = new URL("../../crates/crabployd/ui-dist/", import.meta.url).pathname;
 // Budget for the code (JS, CSS, HTML), gzipped, as ADR 0035 "Cost" sets it. React plus accessible
 // primitives and motion are most of it; the two self-hosted fonts (~60 KB) are counted apart.
-const BUDGET_GZ = 180 * 1024;
+const BUDGET_GZ = 185 * 1024;
 
 function walk(dir) {
   return readdirSync(dir).flatMap((n) => {

@@ -232,6 +232,13 @@ a.row:hover { background: var(--color-ground-2); }
 .row-url { font: 400 var(--text-sm) / var(--leading-tight) var(--font-mono); color: var(--color-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
 .row-trail { align-self: center; flex: none; }
+/* a provider's mark before its name (Your account): centred on the two lines; dimmed when it does
+   not sign this person in (not linked yet, or turned off) */
+.row-logo { align-self: center; display: flex; flex: none; color: var(--color-ink); }
+.row-logo[data-dim="true"] { opacity: 0.45; }
+/* "Signs in with": each way with its small mark, wrapping whole at phone width */
+.signin-methods { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.signin-method { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .empty { padding: var(--space-8) 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
 
 /* Deploy history */

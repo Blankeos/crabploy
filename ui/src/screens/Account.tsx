@@ -3,7 +3,8 @@
 // it again: the current password, its rate limit, and that you always keep one way in.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AccountInfo, type AccountProvider, type Me } from "@/api";
-import { Banner, Button, Facts, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Facts, Icon, SectionLabel, TopBar } from "@/components/ui-kit";
+import { ProviderLogo } from "@/components/ProviderLogo";
 import { Sheet } from "@/components/Sheet";
 
 const ROLE = { owner: "Owner", admin: "Admin", developer: "Developer" } as const;
@@ -29,7 +30,13 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   }, []);
   useEffect(load, [load]);
 
-  const methods = a ? [a.password && "Password", ...a.providers.filter((p) => p.linked).map((p) => p.label)].filter(Boolean) : [];
+  // how this account signs in: the password, then each linked provider, each with its mark
+  const methods = a
+    ? [
+        ...(a.password ? [{ key: "password", label: "Password", mark: <Icon name="key-round" small /> }] : []),
+        ...a.providers.filter((p) => p.linked).map((p) => ({ key: p.provider, label: p.label, mark: <ProviderLogo provider={p.provider} small /> })),
+      ]
+    : [];
   // another way in when this provider goes: a password, or another provider tied to the account
   const otherWay = (p: AccountProvider) => !!a && (a.password || a.providers.some((o) => o.provider !== p.provider && o.linked && !o.off));
 
@@ -65,7 +72,21 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           rows={[
             ["Email", me.user],
             ["Role", ROLE[me.role]],
-            a && ["Signs in with", methods.length ? methods.join(" · ") : "nothing yet"],
+            a && [
+              "Signs in with",
+              methods.length ? (
+                <span className="signin-methods">
+                  {methods.map((m) => (
+                    <span key={m.key} className="signin-method">
+                      {m.mark}
+                      {m.label}
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                "nothing yet"
+              ),
+            ],
           ]}
         />
       </section>
@@ -99,6 +120,9 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             {a.providers.map((p) => (
               <li key={p.provider}>
                 <div className="row">
+                  <span className="row-logo" data-dim={p.linked ? undefined : "true"}>
+                    <ProviderLogo provider={p.provider} />
+                  </span>
                   <span className="row-main">
                     <span className="row-name">{p.label}</span>
                     <span className="row-meta">
