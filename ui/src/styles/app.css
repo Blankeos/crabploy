@@ -308,7 +308,8 @@ a.row:hover { background: var(--color-ground-2); }
 /* Which service's logs: a row of chips that scrolls sideways on a phone, in the terminal's own tones */
 .term-chips {
   display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none;
-  padding: var(--space-3) var(--page-pad) 0;
+  /* room below for a chip's focus ring (2px outline + 2px offset): a scroller clips */
+  padding: var(--space-3) var(--page-pad) var(--space-1); margin-bottom: calc(-1 * var(--space-1));
 }
 .term-chips::-webkit-scrollbar { display: none; }
 .term-chip {

@@ -95,12 +95,22 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
     return () => ctl.abort();
   }, [key]);
 
+  // Where following last put the log. Lines can arrive between that and the scroll event it
+  // causes, so "not at the end" alone does not mean the person scrolled: only moving up from
+  // there does.
+  const placed = useRef(0);
+  const toEnd = () => {
+    const el = body.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    placed.current = el.scrollTop;
+  };
   useEffect(() => {
-    if (follow && body.current) body.current.scrollTop = body.current.scrollHeight;
+    if (follow) toEnd();
   }, [lines, follow]);
   const latest = () => {
     setFollow(true);
-    if (body.current) body.current.scrollTop = body.current.scrollHeight;
+    toEnd();
   };
 
   const term = q.trim().toLowerCase();
@@ -163,7 +173,9 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
             // scrolling up stops following; coming back to the end follows again
             const el = e.currentTarget;
             const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
-            if (atBottom !== follow) setFollow(atBottom);
+            if (atBottom) {
+              if (!follow) setFollow(true);
+            } else if (follow && el.scrollTop < placed.current - 4) setFollow(false);
           }}
         >
           {shown.map((l, i) => (
