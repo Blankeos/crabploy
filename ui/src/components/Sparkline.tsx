@@ -41,12 +41,8 @@ export function Sparkline({
   values = values.slice(startIdx);
   const seen = values.filter((v): v is number => v !== null);
   if (seen.length < 2) {
-    // one point is not a line yet
-    return interactive ? (
-      <span className={["spark", "spark-empty", className].filter(Boolean).join(" ")} role="img" aria-label={`${label}: not enough data yet`}>
-        chart in a minute or two
-      </span>
-    ) : null;
+    // one point is not a line yet: the card's own note says when the chart starts
+    return null;
   }
   const hi = Math.max(...seen);
   const lo = Math.min(...seen);

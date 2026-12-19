@@ -75,7 +75,7 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
         </Banner>
       )}
       {owner && ver?.check_error && !ver.update_available && (
-        <p className="note">{`Could not check for a newer release: ${ver.check_error}`}</p>
+        <p className="note" title={ver.check_error}>Can't check for updates right now.</p>
       )}
 
 
