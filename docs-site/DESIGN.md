@@ -100,7 +100,7 @@ Centered. The headline, one supporting line, the install command and the buttons
 
 **Copy button (one component, `_components/copy.tsx`).** A clipboard icon with the word "Copy" next to it; after a successful copy the icon becomes a check and the word "Copied" for 2 s (`aria-live`). It uses the async clipboard API where the page allows it, and a hidden-textarea `execCommand("copy")` fallback otherwise (the plain-http preview, older iOS Safari), written the iOS-safe way. It never leaves the visible command selected; if both methods fail the button says "Hold to copy". The command text is not pre-selected. Used by the hero install tabs, the four-step strip and the slideshow.
 
-**Install URLs.** The commands on this page use the real release URL, `https://github.com/Blankeos/crabploy/releases/latest/download/...` (the same one `docs/guides/install.md` uses). The docs pages (`.mdx`) still write `<release-url>`.
+**Install URLs.** The commands on this page use the real release URL, `https://github.com/Blankeos/crabploy/releases/latest/download/...` (the same one `docs/guides/install.md` uses). The docs pages (`.mdx`) use the same URL.
 
 **Lessons from the haloy.dev section.** A story told left to right, real text inside the frames, a clear end state, and a visible sense of progress (here: the numbered dots).
 
