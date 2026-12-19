@@ -102,6 +102,10 @@ for b in ios desk; do
   # v2: server envs (a secret per browser, one build value, one for previews only), then a
   # preview that picks them up
   api -X PUT "$BASE/v1/apps/shop-$b/envs" -d "{\"set\":[{\"key\":\"STRIPE_KEY\",\"value\":\"sk_test_${b}_1\",\"target\":\"production\"},{\"key\":\"NEXT_PUBLIC_API_URL\",\"value\":\"https://shop.test/api\",\"scope\":\"build\",\"target\":\"all\"},{\"key\":\"DATABASE_URL\",\"value\":\"postgres://preview-db-$b\",\"target\":\"preview\"}]}" >/dev/null
+  # a multi-service app, the way `crabploy deploy` sends one: `blog-$b` with a web service and a
+  # database service, each its own entry with the group's name (the dashboard shows one app)
+  api "$BASE/v1/apps/blog-$b-db/deploys" -d "{\"app\":{\"name\":\"blog-$b-db\",\"group\":\"blog-$b\",\"service\":\"db\",\"kind\":\"database\",\"image\":\"localhost:5055/crabploy-test/app\",\"port\":3000,\"health\":\"tcp\",\"command\":[\"sh\",\"-c\",\"echo db-ready-$b; exec httpd -f -vv -p 3000 -h /www\"]},\"tag\":\"v1\",\"env\":{}}" | tail -1 >/dev/null
+  api "$BASE/v1/apps/blog-$b-web/deploys" -d "{\"app\":{\"name\":\"blog-$b-web\",\"group\":\"blog-$b\",\"service\":\"web\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"blog-$b.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"echo web-ready-$b; exec httpd -f -vv -p 3000 -h /www\"]},\"tag\":\"v1\",\"env\":{}}" | tail -1 >/dev/null
   api "$BASE/v1/apps/shop-$b--pr-7/deploys" -d "{\"app\":{\"required_env\":[\"DATABASE_URL\",\"SENTRY_DSN\"],\"name\":\"shop-$b--pr-7\",\"preview\":\"pr-7\",\"image\":\"localhost:5055/crabploy-test/app\",\"domain\":\"pr-7.shop-$b.test\",\"port\":3000,\"health\":\"/up\",\"command\":[\"sh\",\"-c\",\"exec httpd -f -vv -p 3000 -h /www\"]},\"tag\":\"v2\",\"env\":{}}" | tail -1 >/dev/null
 done
 

@@ -2,31 +2,60 @@
 // address, version, who deployed it and when it expires, Extend and Delete. "Recently removed" comes
 // from the activity feed (what the daemon recorded), not from guesses.
 import { useCallback, useEffect, useState } from "react";
-import { api, HttpError, type AppStatus, type AuditEntry, type PreviewDns } from "@/api";
+import { api, HttpError, type AppStatus, type PreviewDns } from "@/api";
 import { Banner, Button, Icon, SectionLabel } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
-import { address, ago, imageTag, until } from "@/format";
+import { ago, imageTag, until } from "@/format";
+import { previewsOf, serviceName, stackAddress, stackDomain, type Stack } from "@/stacks";
 
 const DOCS_URL = "https://crabploy.carloantonioct.workers.dev";
 
-export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStatus[]; refresh: () => void }) {
-  const live = apps
-    .filter((a) => a.preview && a.name === `${app.name}--${a.preview}`)
-    .sort((x, y) => (y.since ?? "").localeCompare(x.since ?? ""));
-  const [removed, setRemoved] = useState<AuditEntry[]>([]);
-  const [deleting, setDeleting] = useState<AppStatus | null>(null);
-  const [extending, setExtending] = useState<AppStatus | null>(null);
+/** The previews of the app `name` (a multi-service app's preview is all its services together:
+ *  one row, and Extend or Delete acts on every one of them). */
+export function Previews({
+  name,
+  services,
+  dnsApp,
+  apps,
+  refresh,
+}: {
+  name: string;
+  services: string[];
+  /** The app whose preview addresses to read from DNS: the app itself, or its web service. */
+  dnsApp: string;
+  apps: AppStatus[];
+  refresh: () => void;
+}) {
+  const live = previewsOf(apps, name);
+  const [removed, setRemoved] = useState<{ id: string | number; label: string; actor: string; at: string }[]>([]);
+  const [deleting, setDeleting] = useState<Stack | null>(null);
+  const [extending, setExtending] = useState<Stack | null>(null);
+  const svcKey = services.join(" ");
 
   const loadRemoved = useCallback(() => {
+    // a multi-service preview is removed one service at a time: `shop--pr-7-web`, `shop--pr-7-db`
+    const svcs = svcKey.split(" ").filter(Boolean);
+    const labelOf = (target: string) => {
+      const rest = target.slice(name.length + 2);
+      const svc = svcs.find((x) => rest.endsWith(`-${x}`));
+      return svc ? rest.slice(0, rest.length - svc.length - 1) : rest;
+    };
     api
-      .audit({ app: app.name, kind: "apps", limit: 100 })
-      .then((r) =>
-        setRemoved(
-          r.entries.filter((e) => e.action === "destroy" && e.result === "ok" && (e.target ?? "").startsWith(`${app.name}--`)).slice(0, 5),
-        ),
-      )
+      .audit({ app: name, kind: "apps", limit: 100 })
+      .then((r) => {
+        const seen = new Set<string>();
+        const out: { id: string | number; label: string; actor: string; at: string }[] = [];
+        for (const e of r.entries) {
+          if (e.action !== "destroy" || e.result !== "ok" || !(e.target ?? "").startsWith(`${name}--`)) continue;
+          const label = labelOf(e.target ?? "");
+          if (seen.has(label)) continue;
+          seen.add(label);
+          out.push({ id: e.id, label, actor: e.actor, at: e.at });
+        }
+        setRemoved(out.slice(0, 5));
+      })
       .catch(() => setRemoved([]));
-  }, [app.name]);
+  }, [name, svcKey]);
   useEffect(loadRemoved, [loadRemoved]);
 
   return (
@@ -42,36 +71,42 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
           </div>
         ) : (
           <ul className="list" aria-label="Live previews">
-            {live.map((p) => (
-              <li key={p.name}>
-                <div className="row">
-                  <span className="row-main">
-                    {p.domain ? (
-                      <a className="row-url row-link" href={`https://${p.domain}`} target="_blank" rel="noreferrer noopener">
-                        {p.domain}
-                      </a>
-                    ) : (
-                      <span className="row-url">{address(p)}</span>
-                    )}
-                    <span className="row-meta">
-                      {[p.preview, imageTag(p.image), until(p.expires_at), p.deployed_by && `by ${p.deployed_by}`].filter(Boolean).join(" · ")}
+            {live.map((p) => {
+              const web = p.members.find((m) => m.domain) ?? p.members[0];
+              const domain = stackDomain(p);
+              return (
+                <li key={p.name}>
+                  <div className="row">
+                    <span className="row-main">
+                      {domain ? (
+                        <a className="row-url row-link" href={`https://${domain}`} target="_blank" rel="noreferrer noopener">
+                          {domain}
+                        </a>
+                      ) : (
+                        <span className="row-url">{stackAddress(p)}</span>
+                      )}
+                      <span className="row-meta">
+                        {[p.preview, imageTag(web.image), p.grouped && `${p.members.length} services`, until(p.expires_at), web.deployed_by && `by ${web.deployed_by}`]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
                     </span>
-                  </span>
-                  <span className="row-trail row-actions">
-                    <Button tone="ghost" size="sm" aria-label={`Extend preview ${p.preview}`} onClick={() => setExtending(p)}>
-                      Extend
-                    </Button>
-                    <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
-                      Delete
-                    </Button>
-                  </span>
-                </div>
-              </li>
-            ))}
+                    <span className="row-trail row-actions">
+                      <Button tone="ghost" size="sm" aria-label={`Extend preview ${p.preview}`} onClick={() => setExtending(p)}>
+                        Extend
+                      </Button>
+                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
+                        Delete
+                      </Button>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
-      <PreviewAddresses app={app.name} />
+      <PreviewAddresses app={dnsApp} />
 
       {removed.length > 0 && (
         <section className="section" aria-labelledby="pv-gone">
@@ -83,7 +118,7 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
               <li key={e.id}>
                 <div className="row">
                   <span className="row-main">
-                    <span className="row-url">{e.target?.slice(app.name.length + 2)}</span>
+                    <span className="row-url">{e.label}</span>
                     <span className="row-meta">{`removed by ${e.actor} · ${ago(e.at)}`}</span>
                   </span>
                   <span className="row-trail note">Gone</span>
@@ -115,8 +150,8 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
   );
 }
 
-function DeletePreview({ preview, close, done }: { preview: AppStatus | null; close: () => void; done: () => void }) {
-  const [kept, setKept] = useState<AppStatus | null>(null);
+function DeletePreview({ preview, close, done }: { preview: Stack | null; close: () => void; done: () => void }) {
+  const [kept, setKept] = useState<Stack | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (preview && preview !== kept) {
@@ -129,7 +164,8 @@ function DeletePreview({ preview, close, done }: { preview: AppStatus | null; cl
     setBusy(true);
     setError("");
     try {
-      await api.destroy(p.name);
+      // every service of the preview, its databases last
+      for (const m of p.members) await api.destroy(m.name);
       done();
       close();
     } catch (e) {
@@ -143,7 +179,7 @@ function DeletePreview({ preview, close, done }: { preview: AppStatus | null; cl
       open={preview !== null}
       onOpenChange={(o) => !o && !busy && close()}
       title={`Delete preview ${p?.preview ?? ""}?`}
-      description={`Removes ${p?.domain || p?.name || "it"} now instead of when it expires. Its containers and volumes go with it.`}
+      description={`Removes ${(p && stackDomain(p)) || p?.name || "it"} now instead of when it expires. ${p?.grouped ? `All ${p.members.length} of its services (${p.members.map(serviceName).join(", ")}), their containers and volumes go with it.` : "Its containers and volumes go with it."}`}
     >
       {error && <Banner title="It did not work">{error}</Banner>}
       <div className="sheet-actions">
@@ -168,8 +204,8 @@ const KEEP: [string, number][] = [
 
 const day = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-function ExtendPreview({ preview, close, done }: { preview: AppStatus | null; close: () => void; done: () => void }) {
-  const [kept, setKept] = useState<AppStatus | null>(null);
+function ExtendPreview({ preview, close, done }: { preview: Stack | null; close: () => void; done: () => void }) {
+  const [kept, setKept] = useState<Stack | null>(null);
   const [secs, setSecs] = useState(7 * 86_400);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -188,7 +224,7 @@ function ExtendPreview({ preview, close, done }: { preview: AppStatus | null; cl
     setBusy(true);
     setError("");
     try {
-      await api.extend(p.name, secs);
+      for (const m of p.members) await api.extend(m.name, secs);
       done();
       close();
     } catch (e) {

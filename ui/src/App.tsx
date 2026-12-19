@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api, HttpError, type AppStatus, type Me, type Metrics } from "@/api";
 import { Brand, Icon } from "@/components/ui-kit";
 import type { IconName } from "@/icon-paths";
-import { appState } from "@/format";
+import { stacks, stackState } from "@/stacks";
 import { Link, useRouter } from "@/router";
 import { Apps } from "@/screens/Apps";
 import { SignIn } from "@/screens/SignIn";
@@ -95,7 +95,7 @@ export function App() {
     setMe(null);
   };
 
-  const needs = (apps ?? []).filter((a) => appState(a).needsYou).length;
+  const needs = stacks(apps ?? []).filter((a) => stackState(a).needsYou).length;
   const m = path.match(/^\/apps\/([^/]+)(?:\/(logs|env|previews))?\/?$/);
   let screen;
   if (m) {
@@ -117,7 +117,7 @@ export function App() {
   } else if (path === "/people") {
     screen = <People me={me} onSignOut={signOut} />;
   } else if (path === "/server") {
-    screen = <Server me={me} />;
+    screen = <Server me={me} apps={apps} />;
   } else if (path === "/account") {
     screen = <Account me={me} onSignOut={signOut} />;
   } else {

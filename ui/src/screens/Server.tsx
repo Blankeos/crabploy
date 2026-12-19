@@ -3,7 +3,7 @@
 // The numbers come from the daemon's minute sampler (GET /v1/metrics); upgrades go through the
 // server's one upgrade feature (ADR 0036), never a path of the dashboard's own.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, HttpError, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
+import { api, HttpError, type AppStatus, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
 import { Banner, Button, Facts, SectionLabel, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Sparkline } from "@/components/Sparkline";
@@ -12,7 +12,7 @@ import { ago, bytes, pct } from "@/format";
 
 const POLL_MS = 60_000;
 
-export function Server({ me }: { me: Me }) {
+export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
   const owner = me.role === "owner";
   const [m, setM] = useState<Metrics | null>(null);
   const [ver, setVer] = useState<ServerVersion | null>(null);
@@ -37,10 +37,15 @@ export function Server({ me }: { me: Me }) {
 
   const h = m?.host;
   const cpuText = (v: number) => pct(v);
-  const memRows = Object.entries(m?.apps ?? {})
-    .map(([name, a]) => ({ name, mem: a.mem_now ?? null }))
-    .filter((a): a is { name: string; mem: number } => a.mem !== null)
-    .sort((x, y) => y.mem - x.mem);
+  // one slice per app: a multi-service app's services together under its name
+  const appOf = new Map((apps ?? []).map((a) => [a.name, a.group || a.name]));
+  const byApp = new Map<string, number>();
+  for (const [name, a] of Object.entries(m?.apps ?? {})) {
+    if (a.mem_now == null) continue;
+    const key = appOf.get(name) ?? name;
+    byApp.set(key, (byApp.get(key) ?? 0) + a.mem_now);
+  }
+  const memRows = [...byApp.entries()].map(([name, mem]) => ({ name, mem })).sort((x, y) => y.mem - x.mem);
   const split = h ? memoryParts(h, memRows) : null;
   const memPct = h?.mem_used != null && h.mem_total ? Math.round((h.mem_used / h.mem_total) * 100) : null;
   const diskPct = h?.disk_used != null && h.disk_total ? Math.round((h.disk_used / h.disk_total) * 100) : null;

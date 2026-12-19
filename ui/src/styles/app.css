@@ -293,14 +293,30 @@ a.row:hover { background: var(--color-ground-2); }
   font: 500 var(--text-sm) / 1 var(--font-sans);
 }
 .term-toggle[aria-pressed="true"] { background: var(--color-term-ink); color: var(--color-term); }
-.term-select {
-  height: var(--size-control-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full);
-  background: rgba(234, 223, 211, 0.08); color: var(--color-term-ink); font: 500 var(--text-control) / 1 var(--font-sans);
+/* Which service's logs: a row of chips that scrolls sideways on a phone, in the terminal's own tones */
+.term-chips {
+  display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none;
+  padding: var(--space-3) var(--page-pad) 0;
 }
+.term-chips::-webkit-scrollbar { display: none; }
+.term-chip {
+  display: inline-flex; align-items: center; gap: var(--space-2); flex: none;
+  height: var(--size-control-sm); padding: 0 var(--space-3);
+  border: 0; border-radius: var(--radius-full); cursor: pointer;
+  background: rgba(234, 223, 211, 0.08); color: var(--color-term-dim); font: 500 var(--text-sm) / 1 var(--font-sans);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.term-chip[aria-pressed="true"] { background: var(--color-term-ink); color: var(--color-term); }
+.term-swatch { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); background: var(--svc); flex: none; }
+[data-svc="0"] { --svc: var(--color-part-1); }
+[data-svc="1"] { --svc: var(--color-part-2); }
+[data-svc="2"] { --svc: var(--color-part-3); }
+[data-svc="3"] { --svc: var(--color-part-4); }
 .term-body { flex: 1; overflow: auto; padding: var(--space-2) 0 var(--space-6); overscroll-behavior: contain; }
 .term-status { padding: var(--space-2) var(--page-pad); font: 400 var(--text-xs) / 1 var(--font-sans); color: var(--color-term-dim); }
 .logline { display: flex; gap: var(--space-3); padding: var(--space-1) var(--page-pad); font: 400 var(--text-xs) / var(--leading-log) var(--font-mono); }
 .logline-t { color: var(--color-term-dim); flex: none; }
+.logline-s { color: var(--svc); flex: none; width: calc(var(--space-12) + var(--space-4)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .logline-m { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .logline[data-level="warn"] .logline-m { color: var(--color-term-warn); }
 .logline[data-level="error"] { background: var(--color-term-bad-bg); }
@@ -500,3 +516,11 @@ a.row:hover { background: var(--color-ground-2); }
 .preview-dns .addr { font-family: var(--font-mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
 .preview-dns-actions { display: flex; align-items: center; gap: var(--space-4); }
 .preview-dns-actions button { cursor: pointer; }
+
+/* A multi-service app in the Apps list: how many services, each with its own status dot */
+.stack-hint { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); }
+.stack-svc { display: inline-flex; align-items: center; gap: var(--space-1); }
+.stack-svc .dot { width: var(--space-2); height: var(--space-2); box-shadow: none; animation: none; }
+
+/* A plain link inside text (a banner, a fact) */
+.link { color: var(--color-ink); text-decoration: underline; text-underline-offset: 0.2em; }

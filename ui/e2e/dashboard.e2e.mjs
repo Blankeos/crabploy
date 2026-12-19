@@ -194,6 +194,45 @@ for (const [browserType, opts, label, b] of [
     await shot("apps");
   });
 
+  await check(`${label}: a multi-service app is one app, with its services inside`, async () => {
+    const blog = `blog-${b}`;
+    await page.goto(`${BASE}/`);
+    await row(blog).waitFor();
+    // its services are never apps of their own in the list
+    expect((await row(`${blog}-web`).count()) === 0 && (await row(`${blog}-db`).count()) === 0, "a service listed as an app");
+    await row(blog).getByText("2 services").waitFor();
+    await row(blog).click();
+    const services = page.getByRole("list", { name: "Services" });
+    await services.getByRole("link", { name: /^web / }).waitFor();
+    await services.getByRole("link", { name: /^db / }).getByText("database").waitFor();
+    await axe(page, "multi-service app");
+    await shot("stack");
+    // a service opens its own page, which leads back to its app
+    await services.getByRole("link", { name: /^db / }).click();
+    await page.getByRole("heading", { name: "db", level: 1 }).waitFor();
+    await page.getByText(`service of ${blog}`).waitFor();
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("list", { name: "Services" }).waitFor();
+    expect(new URL(page.url()).pathname === `/apps/${blog}`, `back went to ${page.url()}`);
+  });
+
+  await check(`${label}: a multi-service app's logs: All with each line's service, or one service`, async () => {
+    const blog = `blog-${b}`;
+    await page.goto(`${BASE}/apps/${blog}/logs`);
+    const pick = page.getByRole("group", { name: "Which service" });
+    expect((await pick.getByRole("button", { name: "All" }).getAttribute("aria-pressed")) === "true", "All is not the default");
+    await page.getByText(`web-ready-${b}`).waitFor({ timeout: 20000 });
+    await page.getByText(`db-ready-${b}`).waitFor({ timeout: 20000 });
+    await page.locator(".logline-s", { hasText: "db" }).first().waitFor();
+    await axe(page, "multi-service logs");
+    await shot("stack-logs");
+    await pick.getByRole("button", { name: "db" }).click();
+    await page.getByText(`db-ready-${b}`).waitFor({ timeout: 20000 });
+    expect((await page.getByText(`web-ready-${b}`).count()) === 0, "web's lines under db");
+    // one service at a time: no service column
+    expect((await page.locator(".logline-s").count()) === 0, "a service column with one service");
+  });
+
   await check(`${label}: the failed deploy says what Crabploy knows and quotes the app verbatim`, async () => {
     await row(shop).click();
     await page.getByText(/didn't go live/).waitFor();

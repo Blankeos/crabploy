@@ -2,59 +2,82 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { followLogs, HttpError, type AppStatus, type LogLine } from "@/api";
 import { Icon } from "@/components/ui-kit";
 import { clock, level } from "@/format";
+import { serviceName } from "@/stacks";
 
 const BACKFILL = 200;
 const KEEP = 2000;
 
-/** Live tail of one service's logs, reconnecting on its own when a mobile network drops it. */
-export function Logs({ app, apps }: { app: AppStatus; apps: AppStatus[] }) {
-  const services = app.group ? apps.filter((a) => a.group === app.group && !a.preview) : [app];
-  const [service, setService] = useState(app.name);
-  const [lines, setLines] = useState<LogLine[]>([]);
-  const [state, setState] = useState<"connecting" | "live" | "reconnecting" | "error">("connecting");
-  const [error, setError] = useState("");
+type Tagged = LogLine & { svc: string };
+type Conn = "connecting" | "live" | "reconnecting" | "error";
+
+/** Follow one service's logs until `signal` aborts, reconnecting on its own when a mobile network
+ *  drops it, and never repeating a line the backfill already gave. */
+async function tail(svc: string, signal: AbortSignal, onLine: (l: LogLine) => void, onState: (s: Conn, error?: string) => void) {
+  let lastTs = "";
+  let delay = 1000;
+  for (;;) {
+    try {
+      onState(lastTs ? "reconnecting" : "connecting");
+      let first = true;
+      await followLogs(svc, BACKFILL, signal, (l) => {
+        if (first) {
+          onState("live");
+          delay = 1000;
+          first = false;
+        }
+        if (lastTs && l.ts && l.ts <= lastTs) return;
+        if (l.ts) lastTs = l.ts;
+        onLine(l);
+      });
+    } catch (e) {
+      if (signal.aborted) return;
+      if (e instanceof HttpError && e.status < 500) {
+        onState("error", e.body.message);
+        return;
+      }
+    }
+    if (signal.aborted) return;
+    onState("reconnecting");
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 2, 15000);
+  }
+}
+
+/** Put a line where its time says, so several services' backfills interleave like one log. */
+function insert(list: Tagged[], l: Tagged): Tagged[] {
+  let i = list.length;
+  while (i > 0 && l.ts && list[i - 1].ts > l.ts) i--;
+  const next = [...list.slice(0, i), l, ...list.slice(i)];
+  return next.length > KEEP ? next.slice(next.length - KEEP) : next;
+}
+
+/** Live logs of an app: one service, or every service of a multi-service app together, each line
+ *  marked with its service. Chips pick All or one service. */
+export function Logs({ services, title }: { services: AppStatus[]; title: string }) {
+  const many = services.length > 1;
+  const [pick, setPick] = useState<string>("all");
+  const following = pick === "all" ? services : services.filter((s) => s.name === pick);
+  const key = following.map((s) => s.name).join(" ");
+  const [lines, setLines] = useState<Tagged[]>([]);
+  const [conns, setConns] = useState<Record<string, { state: Conn; error?: string }>>({});
   const [follow, setFollow] = useState(true);
   const [q, setQ] = useState("");
   const body = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const ctl = new AbortController();
-    let lastTs = "";
-    let delay = 1000;
     setLines([]);
-    setError("");
-    (async () => {
-      for (;;) {
-        try {
-          setState(lastTs ? "reconnecting" : "connecting");
-          let first = true;
-          await followLogs(service, BACKFILL, ctl.signal, (l) => {
-            if (first) {
-              setState("live");
-              delay = 1000;
-              first = false;
-            }
-            // After a reconnect the backfill repeats lines we already have: keep only newer ones.
-            if (lastTs && l.ts && l.ts <= lastTs) return;
-            if (l.ts) lastTs = l.ts;
-            setLines((x) => (x.length >= KEEP ? [...x.slice(x.length - KEEP + 1), l] : [...x, l]));
-          });
-        } catch (e) {
-          if (ctl.signal.aborted) return;
-          if (e instanceof HttpError && e.status < 500) {
-            setState("error");
-            setError(e.body.message);
-            return;
-          }
-        }
-        if (ctl.signal.aborted) return;
-        setState("reconnecting");
-        await new Promise((r) => setTimeout(r, delay));
-        delay = Math.min(delay * 2, 15000);
-      }
-    })();
+    setConns({});
+    for (const name of key.split(" ").filter(Boolean)) {
+      void tail(
+        name,
+        ctl.signal,
+        (l) => setLines((x) => insert(x, { ...l, svc: name })),
+        (state, error) => setConns((c) => ({ ...c, [name]: { state, error } })),
+      );
+    }
     return () => ctl.abort();
-  }, [service]);
+  }, [key]);
 
   useEffect(() => {
     if (follow && body.current) body.current.scrollTop = body.current.scrollHeight;
@@ -62,19 +85,35 @@ export function Logs({ app, apps }: { app: AppStatus; apps: AppStatus[] }) {
 
   const term = q.trim().toLowerCase();
   const shown = useMemo(() => (term ? lines.filter((l) => l.line.toLowerCase().includes(term)) : lines), [lines, term]);
+  const states = Object.values(conns);
+  const state: Conn = states.some((c) => c.state === "live")
+    ? "live"
+    : states.some((c) => c.state === "reconnecting")
+      ? "reconnecting"
+      : states.length && states.every((c) => c.state === "error")
+        ? "error"
+        : "connecting";
+  const error = states.find((c) => c.error)?.error ?? "";
+  const label = (name: string) => serviceName(services.find((s) => s.name === name) ?? ({ name } as AppStatus));
+  const tone = (name: string) => services.findIndex((s) => s.name === name) % 4;
+  const mark = many && pick === "all";
 
   return (
     <div className="term">
+      {many && (
+        <div className="term-chips" role="group" aria-label="Which service">
+          <button type="button" className="term-chip" aria-pressed={pick === "all"} onClick={() => setPick("all")}>
+            All
+          </button>
+          {services.map((s) => (
+            <button key={s.name} type="button" className="term-chip" aria-pressed={pick === s.name} onClick={() => setPick(s.name)}>
+              <span className="term-swatch" data-svc={tone(s.name)} aria-hidden="true" />
+              {serviceName(s)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="term-bar">
-        {services.length > 1 && (
-          <select className="term-select" aria-label="Service" value={service} onChange={(e) => setService(e.target.value)}>
-            {services.map((s) => (
-              <option key={s.name} value={s.name}>
-                {s.service || s.name}
-              </option>
-            ))}
-          </select>
-        )}
         <label className="search">
           <Icon name="search" small />
           <span className="sr-only">Search these logs</span>
@@ -98,7 +137,7 @@ export function Logs({ app, apps }: { app: AppStatus; apps: AppStatus[] }) {
         className="term-body"
         ref={body}
         tabIndex={0}
-        aria-label={`Logs of ${service}`}
+        aria-label={`Logs of ${pick === "all" ? title : label(pick)}`}
         onScroll={(e) => {
           const el = e.currentTarget;
           const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
@@ -108,6 +147,11 @@ export function Logs({ app, apps }: { app: AppStatus; apps: AppStatus[] }) {
         {shown.map((l, i) => (
           <div key={i} className="logline" data-level={level(l.stream, l.line)}>
             <span className="logline-t">{clock(l.ts)}</span>
+            {mark && (
+              <span className="logline-s" data-svc={tone(l.svc)}>
+                {label(l.svc)}
+              </span>
+            )}
             <span className="logline-m">{highlight(l.line, term)}</span>
           </div>
         ))}

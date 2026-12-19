@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
 import { api, HttpError, runAction, type AppStatus, type DeployInfo, type EnvList, type Me, type Metrics, type StreamLine } from "@/api";
-import { Sparkline } from "@/components/Sparkline";
-import { Banner, Button, Chip, Facts, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
+import { AppUsage, Sparkline, usageOf } from "@/components/Sparkline";
+import { Banner, Button, Chip, Facts, FilterPill, IconButton, SectionLabel, StatusDot, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { Tabs, TabsItem, TabsPanel } from "@/components/ui/tabs";
-import { address, ago, appState, bytes, deployLine, imageTag, pct, shortId } from "@/format";
-import { useRouter } from "@/router";
+import { address, ago, appState, bytes, deployLine, imageTag, pct, shortId, until } from "@/format";
+import { Link, useRouter } from "@/router";
+import { groupNamed, serviceKind, serviceName, stackAddress, stackDeployed, stackDomain, stackState, type Stack } from "@/stacks";
 import { Env, EnvSheet, envAppOf, MissingBanners, missingFor, type Editing } from "@/screens/Env";
 import { Logs } from "@/screens/Logs";
 import { Previews } from "@/screens/Previews";
@@ -30,14 +31,22 @@ export function AppPage({
   usage: Metrics | null;
 }) {
   const { go } = useRouter();
-  const app = apps?.find((a) => a.name === name);
-  // a preview has no previews of its own
-  const tabs: AppTab[] = app?.preview ? ["overview", "logs", "env"] : ["overview", "logs", "env", "previews"];
+  // a multi-service app: its services together on one page
+  const group = apps ? groupNamed(apps, name) : undefined;
+  const app = group ? undefined : apps?.find((a) => a.name === name);
+  // a preview has no previews of its own, and a service's previews are its app's
+  const tabs: AppTab[] = group
+    ? group.preview
+      ? ["overview", "logs", "env"]
+      : ["overview", "logs", "env", "previews"]
+    : app?.preview || app?.group
+      ? ["overview", "logs", "env"]
+      : ["overview", "logs", "env", "previews"];
   const index = Math.max(0, tabs.indexOf(tab));
   const base = `/apps/${encodeURIComponent(name)}`;
   const select = (i: number) => go(tabs[i] === "overview" ? base : `${base}/${tabs[i]}`, true);
 
-  if (apps && !app) {
+  if (apps && !app && !group) {
     return (
       <div className="page">
         <TopBar title={name} onBack={() => go("/")} />
@@ -46,14 +55,25 @@ export function AppPage({
     );
   }
 
-  const url = app?.domain ? `https://${app.domain}` : undefined;
+  // one service of a multi-service app: titled by its service, with the way back to its app
+  const parent = app?.group;
+  const domain = group ? stackDomain(group) : app?.domain;
+  const url = domain ? `https://${domain}` : undefined;
+  const title = app && parent ? serviceName(app) : name;
+  const sub = group
+    ? `${group.members.length} services · ${stackAddress(group)}`
+    : app
+      ? parent
+        ? `service of ${parent} · ${address(app)}`
+        : address(app)
+      : " ";
   return (
     <div className="page">
       <TopBar
-        title={name}
-        sub={app ? address(app) : " "}
-        onBack={() => go("/")}
-        trail={url && <IconButton icon="external-link" label={`Open ${app?.domain}`} href={url} />}
+        title={title}
+        sub={sub}
+        onBack={() => go(parent ? `/apps/${encodeURIComponent(parent)}` : "/")}
+        trail={url && <IconButton icon="external-link" label={`Open ${domain}`} href={url} />}
       />
       <div className="seg">
         <Tabs selectedIndex={index} onSelect={select} idPrefix="app" aria-label="App sections">
@@ -73,14 +93,140 @@ export function AppPage({
           {/* every tab has its panel (the tabs point at them); only the selected one has content */}
           {tabs.map((t, i) => (
             <TabsPanel key={t} index={i} selectedIndex={index} idPrefix="app" className="page-panel">
+              {group && t === "overview" && <StackOverview stack={group} usage={usage} />}
+              {group && t === "logs" && <Logs services={group.members} title={group.name} />}
+              {group && t === "env" && <StackEnv stack={group} me={me} refresh={refresh} />}
+              {group && t === "previews" && (
+                <Previews
+                  name={group.name}
+                  services={group.members.map((x) => x.service ?? "")}
+                  dnsApp={(group.members.find((x) => x.domain) ?? group.members[0]).name}
+                  apps={apps ?? []}
+                  refresh={refresh}
+                />
+              )}
               {app && t === "overview" && <Overview app={app} me={me} refresh={refresh} showLogs={() => select(1)} usage={usage} />}
-              {app && t === "logs" && <Logs app={app} apps={apps ?? []} />}
+              {app && t === "logs" && <Logs services={[app]} title={app.name} />}
               {app && t === "env" && <Env app={app} me={me} refresh={refresh} />}
-              {app && t === "previews" && <Previews app={app} apps={apps ?? []} refresh={refresh} />}
+              {app && t === "previews" && <Previews name={app.name} services={[]} dnsApp={app.name} apps={apps ?? []} refresh={refresh} />}
             </TabsPanel>
           ))}
         </m.div>
       </AnimatePresence>
+    </div>
+  );
+}
+
+/** A multi-service app's overview: what it is made of first (each service with its state, what it
+ *  runs, where it answers, and its CPU and memory), then the whole app's CPU and memory. Each
+ *  service opens its own page: its deploys, logs, env, restart and roll back. */
+function StackOverview({ stack, usage }: { stack: Stack; usage: Metrics | null }) {
+  const s = stackState(stack);
+  const d = stackDeployed(stack);
+  const down = stack.members.filter((x) => appState(x).needsYou);
+  const all = usageOf(usage, stack.members.map((x) => x.name));
+  return (
+    <div className="page-flow">
+      <div className="btnrow">
+        <Chip tone={s.tone}>{s.label}</Chip>
+        {d.at && <span className="note">{[`deployed ${ago(d.at)}`, d.by && `by ${d.by}`].filter(Boolean).join(" ")}</span>}
+      </div>
+
+      {down.map((x) => (
+        <Banner key={x.name} tone={appState(x).tone === "bad" ? "bad" : "warn"} title={`${serviceName(x)}: ${appState(x).label.toLowerCase()}`}>
+          <Link to={`/apps/${encodeURIComponent(x.name)}`} className="link">{`Open ${serviceName(x)}`}</Link>
+        </Banner>
+      ))}
+
+      <section className="section" aria-labelledby="svcs">
+        <SectionLabel note={String(stack.members.length)}>
+          <span id="svcs">Services</span>
+        </SectionLabel>
+        <ul className="list" aria-label="Services">
+          {stack.members.map((x) => {
+            const st = appState(x);
+            const kind = serviceKind(x);
+            return (
+              <li key={x.name}>
+                <Link to={`/apps/${encodeURIComponent(x.name)}`} className="row" data-tone={st.tone}>
+                  <span className="row-dot">
+                    <StatusDot tone={st.tone} />
+                  </span>
+                  <span className="row-main">
+                    <span className="row-top">
+                      <span className="row-name">{serviceName(x)}</span>
+                      <Chip>{kind === "ports" ? "ports" : kind}</Chip>
+                      <span className="row-state">{st.label}</span>
+                    </span>
+                    <span className="row-url">{kind === "database" || kind === "worker" ? "internal" : address(x)}</span>
+                    <span className="row-meta mono">{runs(x)}</span>
+                  </span>
+                  <AppUsage name={x.name} usage={usage} />
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="note">Tap a service for its deploys, logs, env, restart and roll back.</p>
+      </section>
+
+      {all && usage && (
+        <section className="section" aria-labelledby="usage">
+          <SectionLabel note="all services, last 24 hours">
+            <span id="usage">CPU and memory</span>
+          </SectionLabel>
+          <div className="stat-top">
+            <span className="row-name">CPU</span>
+            <span className="stat-value">
+              {[all.cpu_now != null ? `${pct(all.cpu_now)} of the machine` : null, all.mem_now != null ? `${bytes(all.mem_now)} memory` : null]
+                .filter(Boolean)
+                .join(" · ") || "not running"}
+            </span>
+          </div>
+          <Sparkline values={all.cpu} stepSecs={usage.step_secs} now={usage.now} label={`${stack.name} CPU`} format={pct} interactive className="spark-wide" />
+        </section>
+      )}
+
+      <section className="section" aria-labelledby="details">
+        <SectionLabel>
+          <span id="details">Details</span>
+        </SectionLabel>
+        <Facts
+          rows={[
+            ["Services", stack.members.map(serviceName).join(", ")],
+            ["Address", stackAddress(stack)],
+            !!stack.preview && ["Preview", [stack.preview, until(stack.expires_at)].filter(Boolean).join(" · ")],
+            ["Deployed by", d.by || "unknown"],
+          ]}
+        />
+        <p className="note">
+          The whole app goes with <span className="mono">{`crabploy destroy ${stack.name}`}</span>.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+/** What a service runs: its image (`postgres:16-alpine`), or "built on the server" with its tag. */
+function runs(a: AppStatus): string {
+  if (!a.image) return "not deployed yet";
+  const last = a.image.split("/").pop() ?? a.image;
+  return a.image.startsWith("crabploy-build/") ? `built on the server · ${shortId(imageTag(a.image))}` : last;
+}
+
+/** A multi-service app's env: each service has its own server envs, so pick the service first. */
+function StackEnv({ stack, me, refresh }: { stack: Stack; me: Me; refresh: () => void }) {
+  const first = stack.members.find((x) => x.kind !== "database") ?? stack.members[0];
+  const [pick, setPick] = useState(first.name);
+  const app = stack.members.find((x) => x.name === pick) ?? first;
+  return (
+    <div className="page-flow">
+      <div className="pills" role="group" aria-label="Which service">
+        {stack.members.map((x) => (
+          <FilterPill key={x.name} on={x.name === app.name} label={serviceName(x)} onClick={() => setPick(x.name)} />
+        ))}
+      </div>
+      <Env key={app.name} app={app} me={me} refresh={refresh} />
     </div>
   );
 }
@@ -268,7 +414,10 @@ function Overview({
             ["Image", app.image],
             [app.hosts && app.hosts.length > 1 ? "Addresses" : "Address", (app.hosts && app.hosts.length ? app.hosts : [address(app)]).join("\n")],
             !!app.ports?.length && ["Ports", app.ports.join(", ")],
-            !!app.group && ["Part of", `${app.group} (service ${app.service})`],
+            !!app.group && [
+              "Part of",
+              <Link key="part" to={`/apps/${encodeURIComponent(app.group)}`} className="link">{`${app.group} (service ${app.service})`}</Link>,
+            ],
             ["Deployed by", app.deployed_by || "unknown"],
             ["Kind", app.protected ? `${app.kind}, protected` : app.kind],
           ]}

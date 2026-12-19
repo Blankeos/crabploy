@@ -115,9 +115,32 @@ export function Sparkline({
   );
 }
 
-/** An app's CPU over the last day and its memory now, for a list row or the app page. */
-export function AppUsage({ name, usage, interactive }: { name: string; usage: Metrics | null; interactive?: boolean }) {
-  const a = usage?.apps[name];
+type Series = Metrics["apps"][string];
+
+/** Several services' numbers added up, point by point: a point is missing only when every
+ *  service is missing it (a stopped service counts as nothing, not as a gap). */
+export function usageOf(usage: Metrics | null, names: string[]): Series | null {
+  const parts = names.map((n) => usage?.apps[n]).filter((x): x is Series => !!x);
+  if (parts.length === 0) return null;
+  if (parts.length === 1) return parts[0];
+  const add = (key: "cpu" | "mem") => {
+    const n = Math.max(...parts.map((p) => p[key].length));
+    return Array.from({ length: n }, (_, i) => {
+      const vs = parts.map((p) => p[key][p[key].length - n + i]).filter((v): v is number => v != null);
+      return vs.length ? vs.reduce((a, b) => a + b, 0) : null;
+    });
+  };
+  const sum = (key: "cpu_now" | "mem_now") => {
+    const vs = parts.map((p) => p[key]).filter((v): v is number => v != null);
+    return vs.length ? vs.reduce((a, b) => a + b, 0) : null;
+  };
+  return { cpu: add("cpu"), mem: add("mem"), cpu_now: sum("cpu_now"), mem_now: sum("mem_now") };
+}
+
+/** An app's CPU over the last day and its memory now, for a list row or the app page; for an app
+ *  with several services, all of them together. */
+export function AppUsage({ name, names, usage, interactive }: { name: string; names?: string[]; usage: Metrics | null; interactive?: boolean }) {
+  const a = usageOf(usage, names ?? [name]);
   if (!usage || !a) return null;
   return (
     <span className="row-usage">
