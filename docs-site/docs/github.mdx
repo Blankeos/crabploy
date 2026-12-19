@@ -53,7 +53,7 @@ That's it. Push a commit.
 
 ### 🌐 Preview addresses
 
-Previews work from the first pull request, with no DNS setup: until `*.<your app's domain>` points at your server, a preview gets a generated address. The pull request comment and `crabploy git connect` give the one record to add (DNS only on Cloudflare), and previews move to `pr-<number>.<your app's domain>` from the next push. See [nice preview addresses](/previews#nice-preview-addresses).
+Previews work from the first pull request, with no DNS setup: until `*.<your app's domain>` points at your server, a preview gets a generated address. The pull request comment and `crabploy git connect` give the one record to add, **next to** the app's own record, never in its place (DNS only on Cloudflare), and previews move to `pr-<number>.<your app's domain>` from the next push. The comment says **Live** only once the address has its HTTPS certificate. See [nice preview addresses](/previews#nice-preview-addresses).
 
 ## 🔐 Safety
 

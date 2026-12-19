@@ -154,19 +154,41 @@ pub fn dns_hint(
 /// the wildcard would cover. None for generated and internal domains, without `public_ip`, and
 /// once the record exists.
 pub async fn connect_hint(domain: &str, ip: Option<IpAddr>) -> Option<crabploy_types::DnsHint> {
+    preview_dns(domain, ip).await.hint
+}
+
+/// The Previews tab's line (ADR 0041): where previews of an app on `domain` are served, read
+/// live from DNS. One lookup of a name the wildcard would cover.
+pub async fn preview_dns(domain: &str, ip: Option<IpAddr>) -> crabploy_types::PreviewDnsResponse {
+    let none = crabploy_types::PreviewDnsResponse {
+        state: "none".into(),
+        domain: String::new(),
+        own: String::new(),
+        generated: String::new(),
+        hint: None,
+    };
     if domain.is_empty() || domain == crabploy_types::AUTO_DOMAIN || is_generated(domain) {
-        return None;
+        return none;
     }
-    let v4 = check_public_ip(ip?).ok()?;
-    if points_to(&crabploy_types::preview_domain(domain, "pr-1"), v4).await {
-        return None;
+    let Some(v4) = ip.and_then(|i| check_public_ip(i).ok()) else {
+        return none;
+    };
+    let own = format!("pr-<n>.{domain}");
+    let generated =
+        preview_fallback_host(&format!("pr-0.{domain}"), v4).replacen("pr-0-", "pr-<n>-", 1);
+    let here = points_to(&crabploy_types::preview_domain(domain, "pr-1"), v4).await;
+    crabploy_types::PreviewDnsResponse {
+        state: if here { "own" } else { "generated" }.into(),
+        domain: domain.to_owned(),
+        hint: (!here).then(|| crabploy_types::DnsHint {
+            host: own.clone(),
+            record: format!("*.{domain}"),
+            kind: "A".into(),
+            value: v4.to_string(),
+        }),
+        own,
+        generated,
     }
-    Some(crabploy_types::DnsHint {
-        host: format!("pr-<number>.{domain}"),
-        record: format!("*.{domain}"),
-        kind: "A".into(),
-        value: v4.to_string(),
-    })
 }
 
 /// Whether `host` resolves to `ip`, asked of the system resolver, waiting at most 3 seconds. Any
@@ -250,7 +272,7 @@ mod tests {
         assert_eq!(hint.value, "203.0.113.10");
         assert_eq!(
             hint.line(),
-            "Want pr-3.myapp.example.com? Add DNS: *.myapp.example.com A 203.0.113.10 (DNS only, not proxied)"
+            "Want pr-3.myapp.example.com? Keep your myapp.example.com record and add a second one next to it: *.myapp.example.com A 203.0.113.10 (DNS only, not proxied)"
         );
     }
 

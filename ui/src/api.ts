@@ -36,6 +36,17 @@ export interface AppStatus {
   dns_hint?: DnsHint;
 }
 
+/** Where an app's previews are served, read live from DNS (ADR 0041). */
+export interface PreviewDns {
+  state: "own" | "generated" | "none";
+  domain?: string;
+  /** pr-<n>.myapp.example.com */
+  own?: string;
+  /** pr-<n>-myapp-example.203-0-113-10.sslip.io */
+  generated?: string;
+  hint?: DnsHint;
+}
+
 export interface DnsHint {
   /** The address the preview would have: pr-3.myapp.example.com. */
   host: string;
@@ -293,6 +304,7 @@ export const api = {
     call<{ deploys: DeployInfo[] }>("GET", `apps/${encodeURIComponent(app)}/deploys`),
   destroy: (app: string) => call<unknown>("DELETE", `apps/${encodeURIComponent(app)}`),
   /** Keep a preview until `secs` from now (never shortens it). */
+  previewDns: (app: string) => call<PreviewDns>("GET", `apps/${encodeURIComponent(app)}/preview-dns`),
   extend: (app: string, secs: number) =>
     call<{ app: string; preview: string; expires_at: string; extended: boolean }>("POST", `apps/${encodeURIComponent(app)}/extend`, { secs }),
   authMethods: () => call<{ password: boolean; google: boolean; github?: boolean }>("GET", "auth/methods"),

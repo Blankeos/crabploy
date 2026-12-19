@@ -39,20 +39,25 @@ Details and precedence: [Environment variables](/env#production-and-preview).
 
 Previews work with no DNS setup. A preview whose own address, `pr-42.myapp.example.com`, has no DNS record pointing at your server yet gets a generated one that works right away, like `pr-42-myapp-example.203-0-113-10.sslip.io`, with HTTPS.
 
-To give every preview of an app its own address, add **one DNS record, once**:
+To give every preview of an app its own address, add **one more DNS record, once**, next to the app's own:
 
 | Type | Name | Value |
 | --- | --- | --- |
-| `A` | `*.myapp.example.com` | your server's IP |
+| `A` | `myapp.example.com` | your server's IP (the app's record: keep it) |
+| `A` | `*.myapp.example.com` | your server's IP (the new one) |
+
+> [!WARNING]
+> **Keep your `myapp` record and add `*.myapp` next to it.** A wildcard does not cover the name itself: replacing `myapp.example.com` with `*.myapp.example.com` takes the app offline.
 
 From the next push (or `crabploy deploy --preview`), previews move to `pr-<number>.myapp.example.com` by themselves. Crabploy checks on every deploy, and stops mentioning it once the record is there.
 
-Crabploy tells you the exact record where you already look: the pull request comment, `crabploy git connect`, `crabploy deploy --preview`, and the app's **Previews** tab in the dashboard.
+Crabploy tells you the exact record where you already look: the pull request comment, `crabploy git connect` and `crabploy deploy --preview`. The app's **Previews** tab in the dashboard always says which addresses previews get, read live from DNS: a check mark once the wildcard points at your server, or the record to add and **Check again** until it does.
 
 > [!IMPORTANT]
 > **On Cloudflare, set the record to DNS only (grey cloud).** Cloudflare's free certificate covers one level below your domain (`*.example.com`), not `pr-42.myapp.example.com`, so a proxied record breaks HTTPS. With DNS only, your server gets a certificate for each preview itself.
 
 - A generated address contains your server's IP and the app's name, and certificates are public, so anyone can see that name. Use your own record for anything whose existence should stay private.
+- A new preview address gets its HTTPS certificate a few seconds after it starts. On GitHub, the pull request comment says **Securing the address…** until it has one, and only then **Live**, so the link never opens on a certificate warning.
 - It needs `public_ip` in `server.toml` (the installer sets it). Without it, previews keep their own address and need the record.
 
 ## ⏳ Expiry

@@ -491,3 +491,12 @@ a.row:hover { background: var(--color-ground-2); }
 .banner-body, .sheet-title, .sheet-desc, .row-meta, .danger-zone p, .form-error, .hint, .note, .field label, .signin-host {
   overflow-wrap: anywhere;
 }
+
+/* Previews tab: where the app's previews are served, read live from DNS (ADR 0041). The icon sits
+   beside the text; the links sit one tight stack gap under it. Addresses keep `-<` as typed. */
+.preview-dns { display: flex; flex-direction: column; gap: var(--stack-gap-tight); }
+.preview-dns-line { display: flex; align-items: flex-start; gap: var(--inline-gap); }
+.preview-dns-line > .icon-sm { margin-top: var(--space-1); }
+.preview-dns .addr { font-family: var(--font-mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
+.preview-dns-actions { display: flex; align-items: center; gap: var(--space-4); }
+.preview-dns-actions button { cursor: pointer; }

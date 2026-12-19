@@ -2,8 +2,8 @@
 // address, version, who deployed it and when it expires, Extend and Delete. "Recently removed" comes
 // from the activity feed (what the daemon recorded), not from guesses.
 import { useCallback, useEffect, useState } from "react";
-import { api, HttpError, type AppStatus, type AuditEntry } from "@/api";
-import { Banner, Button, SectionLabel } from "@/components/ui-kit";
+import { api, HttpError, type AppStatus, type AuditEntry, type PreviewDns } from "@/api";
+import { Banner, Button, Icon, SectionLabel } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { address, ago, imageTag, until } from "@/format";
 
@@ -13,8 +13,6 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
   const live = apps
     .filter((a) => a.preview && a.name === `${app.name}--${a.preview}`)
     .sort((x, y) => (y.since ?? "").localeCompare(x.since ?? ""));
-  // one hint for the app, not one per preview: the same record covers all of them
-  const hint = live.find((p) => p.dns_hint)?.dns_hint;
   const [removed, setRemoved] = useState<AuditEntry[]>([]);
   const [deleting, setDeleting] = useState<AppStatus | null>(null);
   const [extending, setExtending] = useState<AppStatus | null>(null);
@@ -73,18 +71,7 @@ export function Previews({ app, apps, refresh }: { app: AppStatus; apps: AppStat
           </ul>
         )}
       </section>
-      {hint && (
-        <p className="note" data-testid="preview-dns-hint">
-          Previews work on a generated address. Add one DNS record,{" "}
-          <span className="mono">
-            {hint.record} {hint.kind} {hint.value}
-          </span>{" "}
-          (DNS only), to give them their own, like <span className="mono inline-block">{hint.host}</span>.{" "}
-          <a className="row-link" href={`${DOCS_URL}/previews#nice-preview-addresses`} target="_blank" rel="noreferrer noopener">
-            How
-          </a>
-        </p>
-      )}
+      <PreviewAddresses app={app.name} />
 
       {removed.length > 0 && (
         <section className="section" aria-labelledby="pv-gone">
@@ -242,5 +229,61 @@ function ExtendPreview({ preview, close, done }: { preview: AppStatus | null; cl
         </Button>
       </div>
     </Sheet>
+  );
+}
+
+/** Which addresses the app's previews get, read live from DNS each time (nothing is stored), so
+ * "Check again" after adding the record shows the answer at once (ADR 0041). */
+function PreviewAddresses({ app }: { app: string }) {
+  const [dns, setDns] = useState<PreviewDns | null>(null);
+  const [checking, setChecking] = useState(false);
+  const check = useCallback(() => {
+    setChecking(true);
+    api
+      .previewDns(app)
+      .then(setDns)
+      .catch(() => setDns(null))
+      .finally(() => setChecking(false));
+  }, [app]);
+  useEffect(check, [check]);
+  if (!dns || dns.state === "none") return null;
+  // `pr-<n>` stays together; the rest may wrap on a phone
+  const addr = (text = "") => {
+    const [head, rest] = text.startsWith("pr-<n>") ? ["pr-<n>", text.slice(6)] : ["", text];
+    return (
+      <span className="addr">
+        {head && <span className="whitespace-nowrap">{head}</span>}
+        {rest}
+      </span>
+    );
+  };
+  if (dns.state === "own") {
+    return (
+      <div className="note preview-dns" data-testid="preview-dns" data-state="own">
+        <p className="preview-dns-line">
+          <Icon name="check" small />
+          <span>
+            Preview addresses: {addr(dns.own)}. Wildcard DNS points here.
+          </span>
+        </p>
+      </div>
+    );
+  }
+  const h = dns.hint;
+  return (
+    <div className="note preview-dns" data-testid="preview-dns" data-state="generated">
+      <p>
+        Previews use a generated address ({addr(dns.generated)}). For {addr(dns.own)}, keep your {addr(dns.domain)} record and add{" "}
+        {addr(h ? `${h.record} → ${h.value}` : `*.${dns.domain}`)} next to it (DNS only).
+      </p>
+      <p className="preview-dns-actions">
+        <a className="row-link" href={`${DOCS_URL}/previews#nice-preview-addresses`} target="_blank" rel="noreferrer noopener">
+          How
+        </a>
+        <button type="button" className="row-link" disabled={checking} onClick={check}>
+          {checking ? "Checking…" : "Check again"}
+        </button>
+      </p>
+    </div>
   );
 }

@@ -276,13 +276,46 @@ pub struct DnsHint {
 }
 
 impl DnsHint {
+    /// The app's own name, which keeps its record: `*.myapp.example.com` -> `myapp.example.com`.
+    /// A wildcard does not cover the bare name, so the wildcard is a second record, never a
+    /// replacement.
+    pub fn keep(&self) -> &str {
+        self.record.strip_prefix("*.").unwrap_or(&self.record)
+    }
+
     /// The one-line hint, the same everywhere it is shown.
     pub fn line(&self) -> String {
         format!(
-            "Want {}? Add DNS: {} {} {} (DNS only, not proxied)",
-            self.host, self.record, self.kind, self.value
+            "Want {}? Keep your {} record and add a second one next to it: {} {} {} (DNS only, not proxied)",
+            self.host,
+            self.keep(),
+            self.record,
+            self.kind,
+            self.value
         )
     }
+}
+
+/// `GET /v1/apps/{app}/preview-dns`: where the app's previews are served, read live from DNS
+/// each time (nothing stored), for the dashboard's Previews tab (ADR 0041).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PreviewDnsResponse {
+    /// `own`: `*.<domain>` points at this server, previews get `pr-<n>.<domain>`.
+    /// `generated`: it does not, previews get a generated address until it does.
+    /// `none`: nothing to say (an internal or generated domain, or no `public_ip` to check with).
+    pub state: String,
+    /// The app's own domain (`myapp.example.com`), empty for `none`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub domain: String,
+    /// The shape of a preview's own address: `pr-<n>.myapp.example.com`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub own: String,
+    /// The shape of a generated preview address: `pr-<n>-myapp-example.203-0-113-10.sslip.io`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub generated: String,
+    /// For `generated`: the record to add, next to the app's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<DnsHint>,
 }
 
 /// What the server needs to know about a build; the context itself is uploaded separately

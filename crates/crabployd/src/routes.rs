@@ -133,6 +133,7 @@ pub async fn dispatch(
     match route {
         Route::Status => status(&state).await,
         Route::Deploys { app } => deploys(&state, &app),
+        Route::PreviewDns { app } => preview_dns(&state, &app).await,
         Route::Deploy { app } => deploy(state, &app, req).await,
         Route::Rollback { app } => rollback(state, &app, req).await,
         Route::Restart { app } => restart(state, &app, &req).await,
@@ -270,6 +271,21 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
         })
         .collect();
     json(StatusCode::OK, &StatusResponse { apps: out })
+}
+
+/// Where the app's previews are served, read live from DNS (ADR 0041). Nothing is stored, so
+/// "Check again" in the dashboard is just another request.
+async fn preview_dns(state: &Arc<State>, app: &str) -> Response<ApiBody> {
+    let row = match state.store.get_app(app) {
+        Ok(Some(r)) => r,
+        Ok(None) => return not_found(app),
+        Err(e) => return internal(e),
+    };
+    let domain = row.spec.public_host().unwrap_or_default();
+    json(
+        StatusCode::OK,
+        &crate::wildcard_dns::preview_dns(&domain, state.cfg.public_ip).await,
+    )
 }
 
 fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {

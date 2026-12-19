@@ -338,6 +338,32 @@ async fn a_preview_without_dns_gets_a_working_generated_address_and_the_hint() {
     let prod = st.apps.iter().find(|a| a.name == app).unwrap();
     assert!(prod.dns_hint.is_none());
 
+    // the Previews tab asks live, and gets the same record to add next to the app's own
+    let r = call(
+        d.api,
+        Method::GET,
+        &format!("/v1/apps/{app}/preview-dns"),
+        Some(KEY),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let live: crabploy_types::PreviewDnsResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(live.state, "generated");
+    assert_eq!(live.own, format!("pr-<n>.{domain}"));
+    assert!(
+        live.generated.ends_with(".203-0-113-10.sslip.io"),
+        "{}",
+        live.generated
+    );
+    let h = live.hint.unwrap();
+    assert_eq!(h.record, format!("*.{domain}"));
+    assert!(
+        h.line().contains(&format!("Keep your {domain} record")),
+        "{}",
+        h.line()
+    );
+
     // a push redeploys on the same address (nothing to re-issue, no new host)
     assert!(succeeded(&deploy(&d, &p, "v3", &[]).await));
     assert_eq!(get(d.proxy, &generated, "/").await.unwrap().1, "v3");

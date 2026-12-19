@@ -341,6 +341,42 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
     match deploy_commit(state, row, target, commit, &token).await {
         Ok(oks) => {
             let url = oks.iter().find_map(|o| o.url.clone()).unwrap_or_default();
+            // "Live" only once the link opens without a certificate warning: a new host (every
+            // new preview) gets its certificate a few seconds after it starts serving.
+            let host = oks
+                .iter()
+                .find(|o| o.url.is_some())
+                .and_then(|o| url_host(o.url.as_deref()?))
+                .unwrap_or_default();
+            let mut secured = true;
+            if state.cfg.tls && !host.is_empty() && !state.certs.has(&host) {
+                let _ = gh
+                    .set_status(
+                        &token,
+                        &row.repo,
+                        &commit.sha,
+                        "pending",
+                        "Securing the address",
+                        "",
+                        ctx,
+                    )
+                    .await;
+                if let Target::Preview { pr } = target {
+                    comment(
+                        state,
+                        &token,
+                        row,
+                        *pr,
+                        &format!(
+                            "🔒 Securing the address… (`{}` is deployed)",
+                            commit.short_sha()
+                        ),
+                    )
+                    .await;
+                }
+                secured =
+                    wait_for_cert(&state.certs, &host, CERT_WAIT, Duration::from_secs(2)).await;
+            }
             let _ = gh
                 .set_status(
                     &token,
@@ -349,6 +385,8 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
                     "success",
                     &if url.is_empty() {
                         "Live".to_owned()
+                    } else if !secured {
+                        "Live; its HTTPS certificate is not ready yet".to_owned()
                     } else {
                         format!("Live at {url}")
                     },
@@ -359,6 +397,11 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
             if let Target::Preview { pr } = target {
                 let line = if url.is_empty() {
                     "✅ Live (no public address)".to_owned()
+                } else if !secured {
+                    format!(
+                        "⚠️ Deployed at {url}, but its HTTPS certificate is not ready after {} minutes, so the link shows a certificate warning for now. Crabploy keeps trying by itself; the server log says why (often DNS or port 80 not reaching the server).",
+                        CERT_WAIT.as_secs() / 60
+                    )
                 } else {
                     format!("✅ Live at {url}")
                 };
@@ -407,12 +450,43 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
     }
 }
 
+/// How long a deploy waits for a new host's certificate before it reports anyway.
+const CERT_WAIT: Duration = Duration::from_secs(180);
+
+/// The host of an address: `https://pr-3.myapp.example.com:8443/` -> `pr-3.myapp.example.com`.
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', ':']).next()?;
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+/// Wait until the certificate store holds a certificate for `host`, at most `limit`. True when
+/// it does.
+pub(crate) async fn wait_for_cert(
+    certs: &crabploy_proxy::tls::CertStore,
+    host: &str,
+    limit: Duration,
+    every: Duration,
+) -> bool {
+    let until = tokio::time::Instant::now() + limit;
+    loop {
+        if certs.has(host) {
+            return true;
+        }
+        if tokio::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
 /// The pull request comment's one line about DNS, for a preview on a generated address
 /// (ADR 0041). Starts with the blank line that separates it.
 fn preview_dns_line(h: &crabploy_types::DnsHint) -> String {
     format!(
-        "\n\nWant `{}`? Add DNS: `{}` {} `{}` (DNS only, not proxied). [How]({}/previews#nice-preview-addresses)",
+        "\n\nWant `{}`? Keep your `{}` record and add a second one next to it: `{}` {} `{}` (DNS only, not proxied). [How]({}/previews#nice-preview-addresses)",
         h.host,
+        h.keep(),
         h.record,
         h.kind,
         h.value,
@@ -633,5 +707,38 @@ async fn remove_preview(state: &Arc<State>, repo: &str, app: &str, pr: u64) {
             "🧹 Removed: the pull request was closed.",
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_of_an_address() {
+        assert_eq!(
+            url_host("https://pr-3.myapp.example.com").as_deref(),
+            Some("pr-3.myapp.example.com")
+        );
+        assert_eq!(
+            url_host("https://pr-3.myapp.example.com:8443/x").as_deref(),
+            Some("pr-3.myapp.example.com")
+        );
+        assert_eq!(url_host("not a url"), None);
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_certificate_gives_up_at_the_limit() {
+        let certs = crabploy_proxy::tls::CertStore::new();
+        let started = std::time::Instant::now();
+        let got = wait_for_cert(
+            &certs,
+            "pr-3.myapp.example.com",
+            Duration::from_millis(120),
+            Duration::from_millis(20),
+        )
+        .await;
+        assert!(!got);
+        assert!(started.elapsed() >= Duration::from_millis(120));
     }
 }

@@ -22,6 +22,12 @@ The generated name depends only on the host and the IP, so services of one multi
 - `crabploy git connect`, from one lookup of `pr-1.<app domain>` (the wildcard would cover it);
 - the app's Previews tab in the dashboard (`dns_hint` in `status`), once for the app, not per preview.
 
+**The wildcard is a second record.** It does not cover the bare name, so every hint says to keep the app's own record and add `*.<domain>` next to it (a real user replaced one with the other and took the app offline).
+
+**The Previews tab always says which addresses previews get** (`GET /v1/apps/{app}/preview-dns`, Status permission), read live from DNS on each request, with nothing stored: a check mark when `*.<domain>` points here, or the record to add and **Check again**.
+
+**"Live" waits for the certificate.** A new preview host serves before its Let's Encrypt certificate exists, so a push-to-deploy comment and commit status say "Securing the address…" until the certificate store has one (at most 3 minutes), then "Live". After 3 minutes they say it is deployed but HTTPS is not ready yet, and why to look in the log.
+
 **Without `public_ip`** nothing changes: there is no generated address to give, so previews keep their own hosts and need the record, as before.
 
 ## Facts checked (2026-12-19)

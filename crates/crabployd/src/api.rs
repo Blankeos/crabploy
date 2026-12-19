@@ -125,6 +125,10 @@ pub enum Route {
         app: String,
     },
     /// Keep a preview longer.
+    /// The app's preview addresses, read live from DNS (ADR 0041).
+    PreviewDns {
+        app: String,
+    },
     Extend {
         app: String,
     },
@@ -269,6 +273,9 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["apps", app], &Method::DELETE) => Route::Destroy {
             app: app.to_string(),
         },
+        (["apps", app, "preview-dns"], &Method::GET) => Route::PreviewDns {
+            app: app.to_string(),
+        },
         (["apps", app, "extend"], &Method::POST) => Route::Extend {
             app: app.to_string(),
         },
@@ -353,7 +360,7 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "git"], _)
         | (["apps", _, "deploys" | "rollback" | "logs"], _)
         | (["apps", _, "context", _], _)
-        | (["apps", _, "restart" | "redeploy" | "envs" | "extend"], _)
+        | (["apps", _, "restart" | "redeploy" | "envs" | "extend" | "preview-dns"], _)
         | (["session" | "me" | "account"], _)
         | (["account", "signin", _], _)
         | (["auth", "methods"], _)
@@ -377,9 +384,11 @@ pub fn route(method: &Method, path: &str) -> Route {
 /// password), with the same table.
 fn action_for(route: &Route) -> Option<Action> {
     match route {
-        Route::Status | Route::Deploys { .. } | Route::ServerVersion | Route::Metrics => {
-            Some(Action::Status)
-        }
+        Route::Status
+        | Route::Deploys { .. }
+        | Route::PreviewDns { .. }
+        | Route::ServerVersion
+        | Route::Metrics => Some(Action::Status),
         Route::ServerUpgrade | Route::ServerUpgradeStatus | Route::GithubToken => {
             Some(Action::ServerAdmin)
         }
@@ -919,11 +928,12 @@ mod tests {
                 Route::Extend { .. } => 52,
                 Route::Account => 53,
                 Route::AccountSignin { .. } => 54,
-                Route::NotFound => 55,
-                Route::MethodNotAllowed => 56,
+                Route::PreviewDns { .. } => 55,
+                Route::NotFound => 56,
+                Route::MethodNotAllowed => 57,
             }
         }
-        const ROUTES: usize = 55; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 56; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -991,6 +1001,7 @@ mod tests {
             (Method::GET, "/v1/apps/a/git", Some(A::Status)),
             (Method::GET, "/v1/metrics", Some(A::Status)),
             (Method::POST, "/v1/apps/a/extend", Some(A::Previews)),
+            (Method::GET, "/v1/apps/a/preview-dns", Some(A::Status)),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {
