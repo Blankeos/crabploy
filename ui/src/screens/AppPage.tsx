@@ -446,24 +446,24 @@ function ActionSheet({
     : p.kind === "rollback"
       ? {
           title: `Roll back to ${imageTag(p.to.image)}?`,
-          desc: `${app.name} switches to ${shortId(p.to.deploy_id)} once it is healthy. The current version keeps serving until then.`,
+          desc: `Switches to ${shortId(p.to.deploy_id)} once it is healthy. The current version serves until then.`,
           go: "Roll back",
         }
       : p.kind === "restart"
         ? {
             title: `Restart ${app.name}?`,
-            desc: "Starts the same image again with the current server envs, then switches traffic once it is healthy.",
+            desc: "Same image, current envs. Traffic switches once it is healthy.",
             go: "Restart",
           }
         : p.kind === "redeploy"
           ? {
               title: `Redeploy ${app.name}?`,
-              desc: "Runs the current definition again and pulls its image tag afresh. The running version keeps serving until the new one is healthy.",
+              desc: "Pulls the image again. The running version serves until the new one is healthy.",
               go: "Redeploy",
             }
           : {
               title: `Destroy ${app.name}?`,
-              desc: "This removes its containers, its route and its volumes, with the data in them. This cannot be undone.",
+              desc: "Removes its containers, route and volumes, with their data. This cannot be undone.",
               go: "Destroy",
             };
 

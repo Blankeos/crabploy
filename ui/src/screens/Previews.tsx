@@ -65,7 +65,7 @@ export function Previews({
 
   return (
     <div className="page-flow">
-      <p className="note">Every pull request can get its own address, with the Preview env values. Previews clean themselves up when they expire.</p>
+      <p className="note">One preview per pull request, with the Preview env values. They expire on their own.</p>
       {access === "sign-in" && (
         <p className="note" data-testid="preview-access">
           <strong>Sign-in required.</strong> Only people signed in to this server can open a preview. CI and webhooks use{" "}

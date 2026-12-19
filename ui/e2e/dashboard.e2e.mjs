@@ -657,10 +657,14 @@ for (const [browserType, opts, label, b] of [
     await page.goto(`${BASE}/server`);
     // this test daemon has no domain of its own, no sign-in providers, no backups, no GitHub App
     await count(0).waitFor();
-    await item("GitHub sign-in").getByText("Not set up").waitFor();
+    // a row is one line: its title and a short state; the command is behind a tap
+    await item("GitHub sign-in").getByText("Not set").waitFor();
+    expect((await item("GitHub sign-in").getByText("GITHUB_CLIENT_ID").count()) === 0, "a closed row shows its command");
+    await item("GitHub sign-in").getByRole("button", { expanded: false }).click();
     await item("GitHub sign-in").getByText("sudo crabployd auth set GITHUB_CLIENT_ID=<client id>").waitFor();
+    await item("Backups").getByRole("button", { expanded: false }).click();
     await item("Backups").getByText("crabploy backup init").waitFor();
-    await item("Server domain with HTTPS").getByText("Recommended").waitFor();
+    await item("HTTPS domain").getByText("Not set").waitFor();
     await item("GitHub sign-in").getByRole("button", { name: /^Copy the command/ }).click();
     // Copied, or (without clipboard access) the command selected to copy by hand
     await page.waitForFunction(() => document.body.innerText.includes("Copied") || String(window.getSelection()).includes("GITHUB_CLIENT_ID"));
@@ -851,6 +855,51 @@ await check("reduced motion: the sheet opens without animation", async () => {
   await d.waitFor();
   const t = await d.evaluate((el) => getComputedStyle(el).transitionDuration);
   expect(t.split(",").every((x) => parseFloat(x) === 0), `transition ${t}`);
+  await s.browser.close();
+});
+
+// A sheet on desktop slides up from the same centre it rests at: sampled every frame while it
+// opens and closes, its horizontal centre never moves (it once came in shifted and snapped).
+await check("desktop: a sheet opens and closes on the same centre", async () => {
+  const s = await session(chromium, desktop, "sheet-centre");
+  await signIn(s.page, OWNER);
+  await s.page.goto(BASE + "/apps/shop-desk");
+  await s.page.getByRole("heading", { name: "Deploy history" }).waitFor();
+  const sample = () =>
+    s.page.evaluate(
+      () =>
+        new Promise((done) => {
+          const xs = [];
+          const t0 = performance.now();
+          const tick = () => {
+            const el = document.querySelector(".sheet");
+            if (el) {
+              const r = el.getBoundingClientRect();
+              if (r.width > 0) xs.push(r.left + r.width / 2);
+            }
+            if (performance.now() - t0 < 900) requestAnimationFrame(tick);
+            else done(xs);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+  const opening = sample();
+  await s.page.getByRole("button", { name: "Restart" }).click();
+  const open = await opening;
+  await s.page.locator(".sheet").waitFor();
+  const rest = await s.page.locator(".sheet").evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.left + r.width / 2;
+  });
+  const closing = sample();
+  await s.page.keyboard.press("Escape");
+  const close = await closing;
+  const frames = [...open, ...close];
+  expect(open.length > 3, `only ${open.length} frames of the sheet opening were seen`);
+  const off = frames.filter((x) => Math.abs(x - rest) > 1);
+  expect(off.length === 0, `the sheet moved sideways while animating: centre at rest ${rest.toFixed(1)}px, in frames ${[...new Set(off.map((x) => x.toFixed(1)))].slice(0, 5).join(", ")}px`);
+  const vw = await s.page.evaluate(() => document.documentElement.clientWidth);
+  expect(Math.abs(rest - vw / 2) <= 1, `the sheet rests at ${rest.toFixed(1)}px, not the centre ${vw / 2}px`);
   await s.browser.close();
 });
 

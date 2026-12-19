@@ -398,7 +398,9 @@ a.row:hover { background: var(--color-ground-2); }
   outline: none;
 }
 @media (min-width: 900px) {
-  .sheet { left: 50%; right: auto; width: calc(var(--space-12) * 10); transform: translateX(-50%); bottom: var(--space-6); border-radius: var(--radius-lg); }
+  /* centred by layout, not a transform: vaul animates the sheet's transform, so a centring
+     transform was replaced mid-animation and the sheet slid in off-centre, then snapped */
+  .sheet { left: 0; right: 0; margin: 0 auto; width: calc(var(--space-12) * 10); bottom: var(--space-6); border-radius: var(--radius-lg); }
 }
 .sheet-handle { width: var(--space-12); height: var(--space-1); border-radius: var(--radius-full); background: var(--color-line-2); margin: 0 auto var(--space-4); flex: none; }
 /* The body scrolls, and a scroller clips what is drawn outside its children: a field's 2px focus
@@ -564,20 +566,24 @@ a.row:hover { background: var(--color-ground-2); }
 
 /* A plain link inside text (a banner, a fact) */
 .link { color: var(--color-ink); text-decoration: underline; text-underline-offset: 0.2em; }
-/* Server setup checklist (ADR 0042) */
+/* Server setup checklist (ADR 0042): one line per item, its mark, title and state; an item that
+   is not done opens on a tap to its why, its command and the docs */
+.setup-row { align-items: center; }
 .setup-mark {
-  flex: none; display: grid; place-items: center; margin-top: var(--space-1);
+  flex: none; display: grid; place-items: center;
   width: var(--size-icon); height: var(--size-icon); border-radius: var(--radius-full);
   border: calc(var(--size-hairline) * 2) solid var(--color-line-2); color: var(--color-ground);
 }
 .setup-row[data-done="true"] .setup-mark { border-color: var(--color-ok); background: var(--color-ok); }
-.setup-why { font: 400 var(--text-sm) / var(--leading-normal) var(--font-sans); color: var(--color-ink-2); }
-.setup-docs {
-  display: inline-flex; align-items: center; gap: var(--space-1); align-self: flex-start;
-  min-height: var(--size-touch); color: var(--color-ink); font: 500 var(--text-sm) / 1 var(--font-sans);
-  text-decoration: underline; text-underline-offset: 0.2em;
+.setup-state { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-ink-3); font: 400 var(--text-sm) / 1 var(--font-sans); white-space: nowrap; }
+.setup-row[data-done="true"] .setup-state { color: var(--color-ink-2); max-width: 55%; overflow: hidden; text-overflow: ellipsis; display: block; }
+.setup-more {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  padding: 0 var(--page-pad) var(--row-pad-y) calc(var(--page-pad) + var(--size-icon) + var(--space-3));
 }
-.setup-cmd { display: flex; flex-direction: column; gap: var(--label-gap); margin-top: var(--space-1); min-width: 0; }
+.setup-why { font: 400 var(--text-sm) / var(--leading-normal) var(--font-sans); color: var(--color-ink-2); }
+.setup-links { display: flex; gap: var(--space-4); font-size: var(--text-sm); }
+.setup-cmd { display: flex; flex-direction: column; gap: var(--label-gap); min-width: 0; }
 .setup-where { font: 500 var(--text-xs) / 1 var(--font-sans); color: var(--color-ink-3); }
 .setup-cmd-box {
   display: flex; align-items: center; gap: var(--space-2); min-width: 0;
@@ -592,14 +598,12 @@ a.row:hover { background: var(--color-ground-2); }
 }
 .setup-nudge {
   display: flex; align-items: center; gap: var(--space-2);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  padding: 0 var(--space-1) 0 var(--space-3);
   border: var(--size-hairline) solid var(--color-line); border-radius: var(--radius-md);
 }
 .setup-nudge-link {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--label-gap);
-  min-height: var(--size-touch); justify-content: center; color: inherit; text-decoration: none;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1);
+  min-height: var(--size-touch); color: inherit; text-decoration: none;
 }
 .setup-nudge-link:hover .setup-nudge-title { text-decoration: underline; }
 .setup-nudge-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); }
-.setup-nudge-sub { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
-.setup-link { align-self: flex-start; gap: var(--space-1); margin-top: var(--space-1); text-decoration: none; }

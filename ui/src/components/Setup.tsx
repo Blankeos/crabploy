@@ -3,7 +3,7 @@
 // each time; nothing is stored here except which list of open items you dismissed on this device.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me, type ServerSetup, type SetupItem } from "@/api";
-import { Button, Chip, Icon } from "@/components/ui-kit";
+import { Button, Icon } from "@/components/ui-kit";
 import { Link } from "@/router";
 
 /** Owner and Admins see the checklist (the `ServerSetup` permission). */
@@ -43,33 +43,55 @@ export function SetupList({ setup }: { setup: ServerSetup }) {
   );
 }
 
+/** One row: its mark, a short title and a short state. A row that is not done opens on a tap to
+ *  one line of why, the command to run with Copy, and the docs; a done row is just its state. */
 function SetupRow({ item }: { item: SetupItem }) {
-  return (
-    <div className="row setup-row" data-done={item.done ? "true" : undefined}>
+  const [open, setOpen] = useState(false);
+  const id = `setup-${item.id}`;
+  const head = (
+    <>
       <span className="setup-mark" aria-hidden="true">
         {item.done && <Icon name="check" small />}
       </span>
       <span className="row-main">
-        <span className="row-top">
-          <span className="row-name">{item.title}</span>
-          <span className="sr-only">{item.done ? "Done" : "Not set up"}</span>
-          {item.recommended && !item.done && <Chip>Recommended</Chip>}
-        </span>
-        <span className="setup-why">{item.why}</span>
-        {item.status && <span className="row-meta">{item.status}</span>}
-        {item.command && <Command where={item.command.where} text={item.command.text} />}
-        {item.link && (
-          <a className="btn setup-link" data-tone="secondary" data-size="sm" href={item.link.url} target="_blank" rel="noreferrer noopener">
-            {item.link.label}
-            <Icon name="external-link" small />
-          </a>
-        )}
-        <a className="setup-docs" href={item.docs} target="_blank" rel="noreferrer noopener">
-          {item.done ? "Docs" : "How to set it up"}
-          <Icon name="external-link" small />
-        </a>
+        <span className="row-name">{item.title}</span>
       </span>
-    </div>
+      <span className="row-trail setup-state">
+        <span className="sr-only">{item.done ? "Done: " : "Not done: "}</span>
+        {item.status}
+        {!item.done && <Icon name={open ? "chevron-up" : "chevron-down"} small />}
+      </span>
+    </>
+  );
+  if (item.done) {
+    return (
+      <div className="row setup-row" data-done="true">
+        {head}
+      </div>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="row row-button setup-row" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        {head}
+      </button>
+      {open && (
+        <div className="setup-more" id={id}>
+          <span className="setup-why">{item.why}</span>
+          {item.command && <Command where={item.command.where} text={item.command.text} />}
+          <span className="setup-links">
+            {item.link && (
+              <a className="link" href={item.link.url} target="_blank" rel="noreferrer noopener">
+                {item.link.label}
+              </a>
+            )}
+            <a className="link" href={item.docs} target="_blank" rel="noreferrer noopener">
+              Docs
+            </a>
+          </span>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -151,7 +173,7 @@ export function SetupNudge({ me }: { me: Me }) {
     <div className="setup-nudge" role="status">
       <Link to="/server" className="setup-nudge-link">
         <span className="setup-nudge-title">{`${done} of ${total} set up`}</span>
-        <span className="setup-nudge-sub">Recommended steps for this server</span>
+        <Icon name="chevron-right" small />
       </Link>
       <button type="button" className="iconbtn" aria-label="Hide the setup reminder" title="Hide" onClick={dismiss}>
         <Icon name="x" />

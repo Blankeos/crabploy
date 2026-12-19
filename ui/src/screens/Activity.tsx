@@ -129,9 +129,9 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
           Load more
         </Button>
       )}
-      <p className="note">From the audit log. Values of secrets are never recorded.</p>
+      <p className="note">Secret values are never recorded.</p>
 
-      <Sheet open={filtering} onOpenChange={setFiltering} title="Filter activity" description="Show only one app (with its previews), or one person.">
+      <Sheet open={filtering} onOpenChange={setFiltering} title="Filter activity" description="One app (with its previews), or one person.">
         <div className="form">
           <div className="field">
             <label htmlFor="f-app">App</label>

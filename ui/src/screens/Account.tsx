@@ -144,7 +144,7 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
               </li>
             </ul>
           ) : (
-            <p className="note">This server does not send email yet, so alerts are off. Set up SMTP to get them (see Email in the docs).</p>
+            <p className="note">Alerts need email (SMTP) on this server.</p>
           )}
         </Section>
       )}

@@ -173,7 +173,7 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
             })}
           </ul>
         )}
-        <p className="note">Build values are baked into the image and need a redeploy. Runtime values need a restart.</p>
+        <p className="note">Build values need a redeploy; runtime values, a restart.</p>
       </Section>
 
       {canRead && (
@@ -280,7 +280,7 @@ export function EnvSheet({
       open={editing !== null}
       onOpenChange={(o) => !o && !busy && close()}
       title={e ? `Edit ${e.key}` : prefilled ? `Add ${prefilled}` : "Add variable"}
-      description="Stored encrypted on the server. Runtime values apply after a restart, build values after a redeploy."
+      description="Stored encrypted. Runtime values apply on restart, build values on redeploy."
       initialFocus={isNew && !prefilled ? keyField : valueField}
     >
       {confirmDelete && e ? (
@@ -414,7 +414,7 @@ function ApplySheet({
       open={open}
       onOpenChange={(o) => !o && !busy && close()}
       title="Apply the new values?"
-      description={`Restarts ${targets.join(", ")} with the current values. The running version keeps serving until the restarted one is healthy.`}
+      description={`Restarts ${targets.join(", ")} with the current values. The running version serves until the new one is healthy.`}
     >
       {result && (
         <Banner tone={result.ok ? "ok" : "bad"} title={result.ok ? "Done" : "It did not work"}>

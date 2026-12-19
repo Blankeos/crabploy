@@ -36,7 +36,7 @@ pub async fn items(state: &State) -> ServerSetup {
         sign_in(
             "google",
             "Google sign-in",
-            "People sign in with their Google account instead of a password.",
+            "Sign in with a Google account.",
             signin.contains(&crate::oidc::Kind::Google),
             own_domain,
             "GOOGLE_CLIENT_ID",
@@ -45,7 +45,7 @@ pub async fn items(state: &State) -> ServerSetup {
         sign_in(
             "github",
             "GitHub sign-in",
-            "People sign in with their GitHub account instead of a password.",
+            "Sign in with a GitHub account.",
             signin.contains(&crate::oidc::Kind::Github),
             true,
             "GITHUB_CLIENT_ID",
@@ -63,20 +63,15 @@ fn domain(state: &State) -> SetupItem {
     let host = cfg.host.trim_end_matches('.');
     let mut item = SetupItem {
         id: "domain".into(),
-        title: "Server domain with HTTPS".into(),
-        why: "HTTPS for the dashboard and the CLI; Google sign-in and push to deploy need it too."
-            .into(),
+        title: "HTTPS domain".into(),
+        why: "Google sign-in and push to deploy need it.".into(),
         recommended: true,
         docs: docs("/server-toml#host"),
         ..Default::default()
     };
-    if let Some(problem) = crate::github::address_problem(cfg) {
-        // "x is a generated address under sslip.io; a GitHub App needs ..." -> the first part
-        let first = problem.split(';').next().unwrap_or(&problem).trim();
-        item.status = format!(
-            "{}. Point your domain's DNS here, set host = \"your.domain\" in server.toml, then restart.",
-            capitalize(first)
-        );
+    if crate::github::address_problem(cfg).is_some() {
+        item.status = "Not set".into();
+        item.why = "Point your domain here, set host in server.toml, restart.".into();
         // DNS first, so the certificate can be issued as soon as the daemon starts on the new name
         item.command = on_server(&format!(
             "sudoedit {}\nsudo systemctl restart crabployd",
@@ -87,15 +82,16 @@ fn domain(state: &State) -> SetupItem {
     match state.certs.get(host) {
         Some(c) if c.not_after > crate::util::now_secs() => {
             item.done = true;
-            item.status = format!("{host}, HTTPS until {}", day(c.not_after));
+            item.status = host.to_string();
+            item.why = format!("HTTPS until {}.", day(c.not_after));
         }
         Some(_) => {
-            item.status =
-                format!("{host}: the certificate has expired; the server keeps trying to renew it")
+            item.status = "Certificate expired".into();
+            item.why = format!("{host}: the server keeps trying to renew it.");
         }
         None => {
-            item.status =
-                format!("{host}: waiting for the certificate (the domain's DNS must point here)")
+            item.status = "Waiting for HTTPS".into();
+            item.why = format!("{host} must point at this server.");
         }
     }
     item
@@ -106,21 +102,23 @@ fn verified(state: &State) -> SetupItem {
     let mut item = SetupItem {
         id: "verified".into(),
         title: "Verified emails only".into(),
-        why: "Only people who proved their email can sign in. Owners are never held back.".into(),
+        why: "Only verified emails can sign in.".into(),
         recommended: true,
         docs: docs("/email#-verified-emails-only"),
         ..Default::default()
     };
     if crate::notify::verified_only(state) {
         item.done = true;
-        item.status = "On, set in server.toml".into();
+        item.status = "On".into();
         return item;
     }
-    item.status = if state.cfg.verified_emails_only {
-        "On in server.toml, but nobody can verify an email yet: set up email, Google or GitHub sign-in".into()
+    if state.cfg.verified_emails_only {
+        item.status = "No way to verify".into();
+        item.why = "Set up email, Google or GitHub sign-in first.".into();
     } else {
-        "Off. Add verified_emails_only = true to server.toml, then restart.".into()
-    };
+        item.status = "Off".into();
+        item.why = "Add verified_emails_only = true to server.toml, then restart.".into();
+    }
     if !state.cfg.verified_emails_only {
         item.command = on_server(&format!(
             "sudoedit {}\nsudo systemctl restart crabployd",
@@ -134,19 +132,18 @@ fn verified(state: &State) -> SetupItem {
 fn email(state: &State) -> SetupItem {
     let mut item = SetupItem {
         id: "email".into(),
-        title: "Email for alerts and accounts".into(),
-        why: "Invitations, password resets and verify links by email, and a message when something breaks."
-            .into(),
+        title: "Email".into(),
+        why: "Invites, password resets and alerts.".into(),
         docs: docs("/email#-set-it-up"),
         ..Default::default()
     };
     match crate::notify::smtp(state) {
-        Some(smtp) => {
+        Some(_) => {
             item.done = true;
-            item.status = format!("On, sending as {}", smtp.from);
+            item.status = "On".into();
         }
         None => {
-            item.status = "Off".into();
+            item.status = "Not set".into();
             // SMTP_PASSWORD with no value is asked for, hidden: it never goes on a command line
             item.command = on_server(
                 "sudo crabployd env set SMTP_HOST=smtp.example.com SMTP_USER=<user> SMTP_PASSWORD SMTP_FROM=\"Crabploy <crabploy@example.com>\"\nsudo crabployd email test you@example.com",
@@ -175,11 +172,11 @@ fn sign_in(
         ..Default::default()
     };
     if on {
-        item.status = "On, set in server.env".into();
+        item.status = "On".into();
     } else if !possible {
-        item.status = "Needs the server's own domain with HTTPS first".into();
+        item.status = "Needs HTTPS domain".into();
     } else {
-        item.status = "Off".into();
+        item.status = "Not set".into();
         // `auth set` asks for the secret itself, hidden: it never goes on a command line
         item.command = on_server(&format!("sudo crabployd auth set {key}=<client id>"));
     }
@@ -191,10 +188,10 @@ fn backups(state: &State) -> SetupItem {
     SetupItem {
         id: "backups".into(),
         title: "Backups".into(),
-        why: "Encrypted copies of the server and your apps' data, to rebuild a lost server.".into(),
+        why: "Encrypted copies of the server and its data.".into(),
         done: on,
         recommended: true,
-        status: if on { "On".into() } else { "Not set up".into() },
+        status: if on { "On".into() } else { "Not set".into() },
         command: if on {
             None
         } else {
@@ -210,13 +207,13 @@ fn backups(state: &State) -> SetupItem {
 async fn push(state: &State) -> SetupItem {
     let mut item = SetupItem {
         id: "push".into(),
-        title: "Push to deploy from GitHub".into(),
-        why: "Every push deploys, and every pull request gets a preview.".into(),
+        title: "Push to deploy".into(),
+        why: "Deploy on every push, a preview per pull request.".into(),
         docs: docs("/github"),
         ..Default::default()
     };
     let Some((slug, accounts, install)) = crate::github::installed_on(state).await else {
-        item.status = "Not set up".into();
+        item.status = "Not set".into();
         item.command = on_computer(
             "crabploy git setup\n# or, for an organization: crabploy git setup --org <org>",
         );
@@ -225,40 +222,22 @@ async fn push(state: &State) -> SetupItem {
     match accounts {
         Ok(a) if !a.is_empty() => {
             item.done = true;
-            let apps = state.store.git_connections().map(|c| c.len()).unwrap_or(0);
-            item.status = format!(
-                "Connected as {}{}",
-                a.join(", "),
-                match apps {
-                    0 => String::new(),
-                    1 => ", 1 app connected".into(),
-                    n => format!(", {n} apps connected"),
-                }
-            );
+            item.status = format!("Connected as {}", a.join(", "));
         }
         Ok(_) => {
-            item.status =
-                format!("The GitHub App {slug} is registered but not installed on any account yet");
+            item.status = "Not installed".into();
+            item.why = format!("Install the GitHub App {slug} on an account.");
             item.link = Some(SetupLink {
                 label: "Install it on GitHub".into(),
                 url: install,
             });
         }
         Err(m) => {
-            item.status = format!(
-            "The GitHub App {slug} is registered; could not ask GitHub where it is installed: {m}"
-        )
+            item.status = "Can't reach GitHub".into();
+            item.why = format!("Could not ask GitHub where {slug} is installed: {m}");
         }
     }
     item
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => String::new(),
-    }
 }
 
 fn config_path(state: &State) -> String {

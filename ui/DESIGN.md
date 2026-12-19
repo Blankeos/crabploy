@@ -46,9 +46,17 @@ Margins between siblings are never set by hand: the container's `gap` spaces its
 
 ## Copy
 
-Short. A figure says the number, not a sentence ("0.4%", not "0.4% of the machine"); the
-section's note says the period ("last 24 hours"). Explain once, at the top of a screen, not in
-every section.
+Fewer words. People scan a dashboard; they do not read it.
+
+- **Titles: 1 to 3 words.** "HTTPS domain", not "Server domain with HTTPS".
+- **States: 1 to 3 words.** "On", "Not set", "Connected as Blankeos".
+- **Buttons: 1 or 2 word verbs.** "Restart", "Add variable", "Copy".
+- **At most one helper line per section**, and only when it adds something the label does not
+  say. Never a sentence that restates the label.
+- **Numbers, not sentences.** "0.4%", not "0.4% of the machine"; the section note says the
+  period ("last 24 hours").
+- **Details behind a tap or in the docs.** A row shows its state; the why, the command and the
+  link appear when it is opened.
 
 ## Checking a change
 

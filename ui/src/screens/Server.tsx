@@ -161,17 +161,13 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
           </>
         )}
       </Section>
-      <p className="note">Sampled once a minute on the server and kept for 24 hours in memory.</p>
+      <p className="note">Sampled every minute, kept for 24 hours.</p>
 
       <UpgradeSheet open={sheet === "upgrade"} ver={ver} close={() => setSheet(null)} done={load} />
       <BackupSheet open={sheet === "backup"} close={() => setSheet(null)} done={load} />
-      <Sheet open={sheet === "verify"} onOpenChange={(o) => !o && setSheet(null)} title="Test a restore" description="Checking a backup decrypts needs your private backup key, which never goes to the server or to this browser.">
-        <p className="note">
-          On the computer that has the key, run:
-        </p>
+      <Sheet open={sheet === "verify"} onOpenChange={(o) => !o && setSheet(null)} title="Test a restore" description="Your private backup key never leaves your computer, so run this where it is:">
         <pre className="progress">crabploy backup verify --identity crabploy-backup-identity.txt</pre>
-        <p className="note">(The file <span className="mono">crabploy backup init</span> wrote; yours may have another name or place.)</p>
-        <p className="note">It downloads the newest backups and checks that each one opens, without touching the live data.</p>
+        <p className="note">Checks the newest backups open, without touching live data.</p>
         <div className="sheet-actions">
           <Button block onClick={() => setSheet(null)}>
             Done
@@ -244,7 +240,7 @@ function UpgradeSheet({ open, ver, close, done }: { open: boolean; ver: ServerVe
       open={open}
       onOpenChange={(o) => !o && !busy && close()}
       title={`Upgrade to ${ver?.latest ?? "the newest release"}?`}
-      description="The server backs up its state, installs the new version and restarts the daemon. If the new version does not come up healthy, the previous one is put back by itself. Apps keep serving throughout."
+      description="Backs up, installs and restarts. If the new version is not healthy, the old one comes back. Apps keep serving."
     >
       {status && (
         <pre className="progress" aria-live="polite">
@@ -305,7 +301,7 @@ function BackupSheet({ open, close, done }: { open: boolean; close: () => void; 
     }
   };
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && !running && close()} title="Back up now?" description="Saves the server's state and every app's data, encrypted, to your backup bucket. Apps keep running.">
+    <Sheet open={open} onOpenChange={(o) => !o && !running && close()} title="Back up now?" description="The server and every app's data, encrypted, to your bucket. Apps keep running.">
       {job && job.progress.length > 0 && (
         <pre className="progress" aria-live="polite">
           {job.progress.join("\n")}
