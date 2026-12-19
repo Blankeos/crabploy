@@ -88,8 +88,9 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
       void tail(
         name,
         ctl.signal,
-        (l) => setLines((x) => insert(x, { ...l, svc: name })),
-        (state, error) => setConns((c) => ({ ...c, [name]: { state, error } })),
+        // a line already on its way when the picked service changed belongs to the old view
+        (l) => !ctl.signal.aborted && setLines((x) => insert(x, { ...l, svc: name })),
+        (state, error) => !ctl.signal.aborted && setConns((c) => ({ ...c, [name]: { state, error } })),
       );
     }
     return () => ctl.abort();

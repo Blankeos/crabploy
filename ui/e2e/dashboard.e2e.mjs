@@ -275,10 +275,16 @@ for (const [browserType, opts, label, b] of [
     expect(g.max - g.top < 32, `not following the newest line: ${JSON.stringify(g)}`);
     // the panel fills the screen: the page itself has nothing to scroll
     expect(g.fits, "the page is taller than the screen with the log open");
-    // a wheel over the log moves the log, not the page
-    const box = await body.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.wheel(0, -600);
+    // a wheel over the log moves the log, not the page; mobile WebKit has no wheel, so there the
+    // log is moved the way a swipe moves it, and its scroll must not chain on to the page
+    if (b === "ios") {
+      expect((await body.evaluate((el) => getComputedStyle(el).overscrollBehaviorY)) === "contain", "the log's scroll chains on to the page");
+      await body.evaluate((el) => el.scrollBy(0, -600));
+    } else {
+      const box = await body.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -600);
+    }
     await page.waitForFunction(() => {
       const el = document.querySelector(".term-body");
       return el.scrollHeight - el.clientHeight - el.scrollTop > 100;
