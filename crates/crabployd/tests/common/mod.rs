@@ -28,9 +28,37 @@ pub fn test_config(tls_off_http_port: u16) -> Config {
     toml_config(&format!(
         "host = \"deploy.test\"\nbootstrap_key_hash = \"{hash}\"\nserver_id = \"test-{run}\"\ntls = false\n\
          http_listen = \"127.0.0.1:{tls_off_http_port}\"\napi_listen = \"127.0.0.1:0\"\n\
-         data_dir = \"{}\"\ndrain_secs = 3\nhealth_deadline_secs = 20\n",
+         data_dir = \"{}\"\ndrain_secs = 3\nhealth_deadline_secs = 20\nhealth_interval_ms = 50\n",
         dir.display()
     ))
+}
+
+/// For a test that runs `crabployd init` and then the real binary: probe a new version's health
+/// every 50 ms instead of the production 2 s (a deploy needs two good probes in a row), so each
+/// deploy goes live in a fraction of a second instead of 2-4 s, and give a version that never
+/// becomes healthy 10 s instead of the production 60 s. Also a `test-` server id, so the
+/// containers it makes are swept up after the run (scripts/sweep-test-docker.sh). Top-level
+/// keys, so they go first.
+pub fn fast_health_probes(config: &std::path::Path) {
+    let text = std::fs::read_to_string(config).unwrap();
+    let rest: String = text
+        .lines()
+        .filter(|l| {
+            let l = l.trim_start();
+            !l.starts_with("health_interval_ms")
+                && !l.starts_with("health_deadline_secs")
+                && !l.starts_with("server_id")
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(
+        config,
+        format!(
+            "health_interval_ms = 50\nhealth_deadline_secs = 10\nserver_id = \"test-{}\"\n{rest}",
+            crabployd::util::random_hex(4)
+        ),
+    )
+    .unwrap();
 }
 
 fn toml_config(text: &str) -> Config {
@@ -233,7 +261,9 @@ pub fn registry_image() -> String {
 }
 
 /// A busybox web app. `index.html` says which version it is, `/up` is the health check and
-/// `/cgi-bin/env` prints the container's environment.
+/// `/cgi-bin/env` prints the container's environment. Its process runs as PID 1 with no signal
+/// handler, so it would ignore Docker's SIGTERM and every stop would wait out the whole grace
+/// period (10 s per swap, 30 s per recreate): `STOPSIGNAL SIGKILL` stops it at once.
 fn dockerfile(version: &str, cmd: &str) -> String {
     let busybox = busybox_image();
     format!(
@@ -242,6 +272,7 @@ fn dockerfile(version: &str, cmd: &str) -> String {
          && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nenv\\n' > /www/cgi-bin/env \
          && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nwget -qO- -T 3 \"http://$UPSTREAM\" 2>&1\\n' > /www/cgi-bin/fetch \
          && chmod +x /www/cgi-bin/env /www/cgi-bin/fetch\n\
+         STOPSIGNAL SIGKILL\n\
          CMD {cmd}\n"
     )
 }
@@ -276,6 +307,10 @@ impl Drop for SetupLock {
     }
 }
 
+/// Pushed last, so its presence means the whole current set is in the registry. Bump it when
+/// `dockerfile` changes.
+const IMAGE_REV: &str = "rev-2";
+
 fn images_ready() -> bool {
     let out = Command::new("curl")
         .args([
@@ -288,7 +323,8 @@ fn images_ready() -> bool {
     let text = out
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    ["v1", "v2", "v3", "broken", "crash", "slow"]
+    // `rev-2`: the set built with `STOPSIGNAL SIGKILL`; an older set in the registry is rebuilt
+    ["v1", "v2", "v3", "broken", "crash", "slow", IMAGE_REV]
         .iter()
         .all(|t| text.contains(&format!("\"{t}\"")))
 }
@@ -347,12 +383,12 @@ pub fn ensure_test_images() {
         ];
         let slow = dockerfile(
             "slow",
-            r#"["sh","-c","sleep 4; exec httpd -f -p 3000 -h /www"]"#,
+            r#"["sh","-c","sleep 2; exec httpd -f -p 3000 -h /www"]"#,
         );
         for (tag, df) in variants
             .iter()
             .map(|(t, d)| (*t, d.as_str()))
-            .chain([("slow", slow.as_str())])
+            .chain([("slow", slow.as_str()), (IMAGE_REV, variants[0].1.as_str())])
         {
             let dir = std::env::temp_dir().join(format!(
                 "crabploy-img-{tag}-{}",

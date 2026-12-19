@@ -5,19 +5,10 @@
 use std::time::Duration;
 
 use crate::common::*;
-use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::router::RouterOpts;
 use crabploy_proxy::server::{HttpOpts, Limits};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-
-fn fast_health() -> HealthOpts {
-    HealthOpts {
-        deadline: Duration::from_secs(3),
-        interval: Duration::from_millis(50),
-        ..HealthOpts::default()
-    }
-}
 
 fn plain() -> HttpOpts {
     HttpOpts {
@@ -56,7 +47,7 @@ fn status_line(resp: &str) -> &str {
 #[tokio::test]
 async fn a_client_that_stalls_its_request_head_is_cut_off() {
     let limits = Limits {
-        header_read_timeout: Duration::from_millis(400),
+        header_read_timeout: Duration::from_millis(150),
         ..Limits::default()
     };
     let (p, a) = proxy_for_a(limits, RouterOpts::default()).await;
@@ -260,19 +251,15 @@ async fn a_request_without_a_host_is_a_clean_400() {
 #[tokio::test]
 async fn an_app_that_never_answers_gets_a_504() {
     let router_opts = RouterOpts {
-        response_header_timeout: Duration::from_millis(300),
+        response_header_timeout: Duration::from_millis(100),
         ..RouterOpts::default()
     };
     let (p, _a) = proxy_for_a(Limits::default(), router_opts).await;
     let c = client();
     let started = tokio::time::Instant::now();
-    let (status, _) = get(&c, p.http, "a.test", "/slow").await.unwrap(); // the app takes 1.5 s
+    let (status, _) = get(&c, p.http, "a.test", "/slow").await.unwrap(); // the app takes SLOW
     assert_eq!(status, hyper::StatusCode::GATEWAY_TIMEOUT);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(started.elapsed() < SLOW, "{:?}", started.elapsed());
 }
 
 // A route that points nowhere is a 502, not a hang and not a panic.
@@ -344,7 +331,7 @@ async fn an_upgrade_to_anything_but_websocket_is_not_passed_on() {
     let (p, _a) = proxy_for_a(Limits::default(), RouterOpts::default()).await;
     let r = raw(
         p.http,
-        b"GET /echo HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n\r\n",
+        b"GET /echo HTTP/1.1\r\nHost: a.test\r\nConnection: close, Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n\r\n",
         Duration::from_secs(2),
     )
     .await
@@ -435,7 +422,7 @@ async fn a_websocket_keeps_its_connection_slot_until_it_closes() {
 #[tokio::test]
 async fn an_idle_websocket_is_closed() {
     let router_opts = RouterOpts {
-        upgrade_idle_timeout: Duration::from_millis(300),
+        upgrade_idle_timeout: Duration::from_millis(100),
         ..RouterOpts::default()
     };
     let (p, _a) = proxy_for_a(Limits::default(), router_opts).await;
@@ -505,7 +492,7 @@ async fn read_status_line(s: &mut TcpStream) -> String {
 /// serving everyone else.
 #[tokio::test]
 async fn a_request_body_that_stalls_is_cut_off_with_a_408() {
-    let (p, _a) = proxy_for_a(Limits::default(), paced(Duration::from_millis(300), 100)).await;
+    let (p, _a) = proxy_for_a(Limits::default(), paced(Duration::from_millis(100), 100)).await;
     let mut s = TcpStream::connect(p.http).await.unwrap();
     s.write_all(
         b"POST /echo-body HTTP/1.1\r\nHost: a.test\r\nContent-Length: 1000\r\n\r\n0123456789",
@@ -526,15 +513,16 @@ async fn a_request_body_that_stalls_is_cut_off_with_a_408() {
 /// network: they are the behaviour under test, not a wait for something to happen.)
 #[tokio::test]
 async fn a_slow_but_steady_request_body_gets_through() {
-    let (p, _a) = proxy_for_a(Limits::default(), paced(Duration::from_millis(300), 100)).await;
+    let (p, _a) = proxy_for_a(Limits::default(), paced(Duration::from_millis(150), 100)).await;
     let mut s = TcpStream::connect(p.http).await.unwrap();
     s.write_all(b"POST /echo-body HTTP/1.1\r\nHost: a.test\r\nContent-Length: 600\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     for _ in 0..12 {
-        // 50 bytes every 100 ms: 150 per 300 ms window, above the 100 asked for
+        // 50 bytes every 40 ms: about 190 per 150 ms window, above the 100 asked for, and the
+        // whole upload (480 ms) spans several windows
         s.write_all(&[b'x'; 50]).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
     }
     let mut out = String::new();
     tokio::time::timeout(Duration::from_secs(5), s.read_to_string(&mut out))

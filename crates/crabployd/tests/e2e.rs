@@ -96,6 +96,7 @@ async fn the_whole_flow_with_the_real_binaries() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     let key = String::from_utf8_lossy(&init.stdout)
         .lines()
         .find_map(|l| {

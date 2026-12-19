@@ -22,7 +22,7 @@ fn config(http_port: u16, extra: &str) -> Config {
     let mut cfg: Config = toml::from_str(&format!(
         "host = \"deploy.test\"\nbootstrap_key_hash = \"{hash}\"\nserver_id = \"test-{run}\"\ntls = false\n\
          http_listen = \"127.0.0.1:{http_port}\"\napi_listen = \"127.0.0.1:0\"\n\
-         data_dir = \"{}\"\ndrain_secs = 2\nhealth_deadline_secs = 20\n{extra}",
+         data_dir = \"{}\"\ndrain_secs = 2\nhealth_deadline_secs = 20\nhealth_interval_ms = 50\n{extra}",
         dir.display()
     ))
     .unwrap();
@@ -238,7 +238,7 @@ fn images(repo: &str) -> Vec<String> {
 
 fn dockerfile(extra: &str) -> String {
     format!(
-        "FROM {}\nRUN mkdir -p /www && echo ok > /www/up\nCOPY version.txt /www/index.html\n{extra}\
+        "FROM {}\nRUN mkdir -p /www && echo ok > /www/up\nCOPY version.txt /www/index.html\n{extra}STOPSIGNAL SIGKILL\n\
          CMD [\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]\n",
         busybox_image()
     )

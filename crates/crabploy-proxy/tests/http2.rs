@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use crate::common::*;
 use bytes::Bytes;
-use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::server::serve_https;
 use crabploy_proxy::tls::CertEntry;
 use http_body_util::{BodyExt, Full};
@@ -19,14 +18,6 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
-
-fn fast_health() -> HealthOpts {
-    HealthOpts {
-        deadline: Duration::from_secs(3),
-        interval: Duration::from_millis(50),
-        ..HealthOpts::default()
-    }
-}
 
 fn self_signed(name: &str) -> (CertEntry, CertificateDer<'static>) {
     let ck = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
@@ -393,7 +384,7 @@ async fn an_idle_http2_connection_is_closed() {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     let limits = crabploy_proxy::server::Limits {
-        idle_timeout: Duration::from_millis(300),
+        idle_timeout: Duration::from_millis(100),
         ..Default::default()
     };
     tokio::spawn(crabploy_proxy::server::serve_https_with(

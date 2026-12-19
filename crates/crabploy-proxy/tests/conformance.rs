@@ -80,12 +80,12 @@ async fn probe_reports_error_status_refused_connection_and_timeout() {
     )
     .await;
     let started = Instant::now();
-    let e = probe(slow, "/up", Duration::from_millis(300))
+    let e = probe(slow, "/up", Duration::from_millis(100))
         .await
         .unwrap_err();
     assert!(e.contains("timed out"), "{e}");
     assert!(
-        started.elapsed() < Duration::from_secs(2),
+        started.elapsed() < Duration::from_secs(1),
         "the probe must give up at its own timeout"
     );
 }
@@ -118,20 +118,15 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
                     .await;
                 let _ = s.write_all(b"8\r\ndata: 1\n\r\n").await;
-                // part of the scenario: a stream with a 0.7 s gap between events
-                tokio::time::sleep(Duration::from_millis(700)).await;
+                // sleep-ok: part of the scenario, a stream with a 0.4 s gap between events
+                tokio::time::sleep(Duration::from_millis(400)).await;
                 let _ = s.write_all(b"8\r\ndata: 2\n\r\n0\r\n\r\n").await;
             });
         }
     });
     let p = proxy().await;
     p.router
-        .swap(
-            "sse.test",
-            addr,
-            &Default::default(),
-            Duration::from_secs(1),
-        )
+        .swap("sse.test", addr, &fast_health(), Duration::from_secs(1))
         .await
         .unwrap();
 
@@ -159,11 +154,11 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
         "{text}"
     );
     assert!(
-        first_at.unwrap() < Duration::from_millis(500),
+        first_at.unwrap() < Duration::from_millis(250),
         "the first event must not wait for the stream to end (arrived after {:?})",
         first_at
     );
-    assert!(started.elapsed() >= Duration::from_millis(650));
+    assert!(started.elapsed() >= Duration::from_millis(350));
 }
 
 // ---- Let's Encrypt automation (kamal-proxy tls_on_demand_test.go) --------------------------

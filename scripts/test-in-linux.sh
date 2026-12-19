@@ -38,7 +38,11 @@ while ! mkdir "$LOCK" 2>/dev/null; do
 done
 echo $$ > "$LOCK/pid"
 echo "$PWD $*" > "$LOCK/what"
-trap 'rm -rf "$LOCK"' EXIT INT TERM
+# Holding the lock, no other test run is live: remove what earlier runs left behind, and what
+# this one leaves, whether it passes, fails or is stopped with Ctrl-C.
+scripts/sweep-test-docker.sh
+trap 'scripts/sweep-test-docker.sh; rm -rf "$LOCK"' EXIT
+trap 'exit 130' INT TERM
 
 docker build -q -t crabploy-linux-test -f scripts/linux-test.Dockerfile scripts >/dev/null
 # Optional: mount a templates folder (one folder per template) for the templates smoke test:

@@ -150,6 +150,7 @@ async fn certificates_are_issued_served_redirected_and_reused_after_a_crash() {
         "{}",
         String::from_utf8_lossy(&init.stderr)
     );
+    fast_health_probes(&config);
     let key = String::from_utf8_lossy(&init.stdout)
         .lines()
         .find_map(|l| {

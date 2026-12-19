@@ -410,7 +410,7 @@ async fn an_upgrade_backs_up_swaps_and_restarts_and_rolls_back_by_itself_while_a
 
     // ---- 3. the new version does not start: the previous one is put back --------------------
     github.set(&tag, &broken_crabployd(&this, "run"));
-    let (ok, out) = s.upgrade(&["--force", "--wait", "5"]).await;
+    let (ok, out) = s.upgrade(&["--force", "--wait", "2"]).await;
     assert!(!ok, "{out}");
     let st = s.status();
     assert_eq!(st.state, UpgradeStatus::ROLLED_BACK, "{out}");

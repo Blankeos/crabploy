@@ -9,11 +9,11 @@ dev *args:
 serve *args:
     cargo r -p crabployd -- {{ args }}
 
-# Fast tests: unit, CLI, API and proxy tests that need no Docker (about 40 s warm). Run on every change.
+# Fast tests: unit, CLI, API and proxy tests that need no Docker (about 20 s warm). Run on every change.
 test-fast *args:
     scripts/test-fast.sh {{ args }}
 
-# Every test, with real Docker, in a Linux container like a VPS (about 15 minutes). Run once per task.
+# Every test, with real Docker, in a Linux container like a VPS (about 2 minutes warm). Run once per task.
 # Set CRABPLOY_LINUX_TARGET_VOLUME=<name> to give a parallel run its own build cache.
 test-full:
     scripts/test-in-linux.sh --workspace
@@ -31,6 +31,11 @@ ui-build:
 ui-e2e:
     scripts/dashboard-e2e.sh
     scripts/dashboard-google-e2e.sh
+
+# The dashboard browser test alone, for a quick loop: `just e2e`, `just e2e --only 'logs|Server'`,
+# `just e2e --browser webkit`. After a dashboard-only change it reuses the cached daemon (no Rust build).
+e2e *args:
+    scripts/dashboard-e2e.sh {{ args }}
 
 # The pages the daemon renders itself (GitHub setup, the CLI's sign-in approval page, ...): render
 # them again into crates/crabployd/tests/server-pages/, then check their layout on a phone (WebKit

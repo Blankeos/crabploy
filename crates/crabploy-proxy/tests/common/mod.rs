@@ -127,8 +127,8 @@ async fn app(
     }
     match path.as_str() {
         "/slow" => {
-            // part of the scenario, not a wait: an app that takes 1.5 s to answer
-            tokio::time::sleep(Duration::from_millis(1500)).await;
+            // part of the scenario, not a wait: an app that takes SLOW to answer
+            tokio::time::sleep(SLOW).await;
             Response::new(Full::new(Bytes::from(name)))
         }
         "/echo" => {
@@ -237,4 +237,26 @@ pub async fn get(
         .map_err(|e| e.to_string())?
         .to_bytes();
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// How long the stand-in app's `/slow` takes to answer: long enough to be in flight across a
+/// swap or a drain, short enough not to slow the suite down.
+pub const SLOW: Duration = Duration::from_millis(600);
+
+/// Health checks for a test swap: probes every 10 ms (two good ones in a row make a version
+/// healthy), so a swap to a healthy app takes a few ms instead of the production interval.
+pub fn fast_health() -> crabploy_proxy::health::HealthOpts {
+    crabploy_proxy::health::HealthOpts {
+        deadline: Duration::from_secs(3),
+        interval: Duration::from_millis(10),
+        ..crabploy_proxy::health::HealthOpts::default()
+    }
+}
+
+/// For a swap that must fail its health check: give up after 200 ms, not the usual seconds.
+pub fn failing_health() -> crabploy_proxy::health::HealthOpts {
+    crabploy_proxy::health::HealthOpts {
+        deadline: Duration::from_millis(200),
+        ..fast_health()
+    }
 }

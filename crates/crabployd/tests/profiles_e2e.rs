@@ -61,6 +61,7 @@ fn start(dir: &Path, tag: &str) -> Daemon2 {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     let text = String::from_utf8_lossy(&init.stdout).into_owned();
     let after = |label: &str| -> String {
         text.lines()

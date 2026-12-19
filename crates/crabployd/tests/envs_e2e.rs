@@ -55,6 +55,7 @@ fn dockerfile() -> String {
          RUN mkdir -p /www/cgi-bin && echo ok > /www/up && echo \"$GREETING\" > /www/greeting.txt \\\n\
           && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nenv\\n' > /www/cgi-bin/env && chmod +x /www/cgi-bin/env\n\
          COPY version.txt /www/index.html\n\
+         STOPSIGNAL SIGKILL\n\
          CMD [\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]\n",
         busybox_image()
     )
@@ -128,6 +129,7 @@ async fn server_envs_end_to_end() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     // this test looks inside previews; who can open them is tested on its own (ADR 0043)
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str("\n[previews]\nprotect = false\n");

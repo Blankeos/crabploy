@@ -303,7 +303,7 @@ async fn a_redeploy_replaces_the_service_with_a_short_gap() {
 async fn a_broken_redeploy_starts_the_previous_version_again() {
     need_docker!();
     let mut cfg = test_config(18080);
-    cfg.health_deadline_secs = 6;
+    cfg.health_deadline_secs = 3;
     let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
     let app = unique("gs-rollback");
     let good = game(&app, 19161, 19162);

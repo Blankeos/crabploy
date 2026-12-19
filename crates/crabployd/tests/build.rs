@@ -65,6 +65,7 @@ fn dockerfile(extra: &str) -> String {
          COPY . /ctx\n\
          RUN ls -A /ctx > /www/ctx.txt\n\
          {extra}\
+         STOPSIGNAL SIGKILL\n\
          CMD [\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]\n",
         busybox_image()
     )
@@ -201,6 +202,7 @@ async fn building_on_the_server_works_end_to_end() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     // this test looks inside previews; who can open them is tested on its own (ADR 0043)
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str("\n[previews]\nprotect = false\n");
@@ -222,7 +224,7 @@ async fn building_on_the_server_works_end_to_end() {
     let text = text
         .replace("build_keep_images = 3", "build_keep_images = 2")
         .replace("build_max_context_mb = 256", "build_max_context_mb = 1")
-        .replace("build_timeout_secs = 900", "build_timeout_secs = 25");
+        .replace("build_timeout_secs = 900", "build_timeout_secs = 15");
     std::fs::write(&config, text).unwrap();
     let server = Server(
         Command::new(env!("CARGO_BIN_EXE_crabployd"))
@@ -585,7 +587,7 @@ async fn building_on_the_server_works_end_to_end() {
         "",
     );
     for d in [&slow_a, &slow_b] {
-        std::fs::write(d.join("Dockerfile"), dockerfile("RUN sleep 5\n")).unwrap();
+        std::fs::write(d.join("Dockerfile"), dockerfile("RUN sleep 2\n")).unwrap();
     }
     let a = spawn_cli(slow_a.clone(), &["deploy", "--json"]);
     assert!(
@@ -688,7 +690,7 @@ async fn building_on_the_server_works_end_to_end() {
         (200, "c".into())
     );
 
-    // ---- 10b. a build that runs too long is stopped (the limit is 25 s in this test) ------------
+    // ---- 10b. a build that runs too long is stopped (the limit is 15 s in this test) ------------
     let t3 = Instant::now();
     std::fs::write(work.join("Dockerfile"), dockerfile("RUN sleep 120\n")).unwrap();
     std::fs::write(work.join("version.txt"), "slow\n").unwrap();
@@ -698,11 +700,11 @@ async fn building_on_the_server_works_end_to_end() {
         "a build over the limit is a rejected deploy: {o}\n{e}"
     );
     assert!(
-        o.contains("took longer than 25 seconds and was stopped"),
+        o.contains("took longer than 15 seconds and was stopped"),
         "{o}"
     );
     assert!(
-        t3.elapsed() < Duration::from_secs(60),
+        t3.elapsed() < Duration::from_secs(40),
         "it stopped at the limit, not later"
     );
     assert_eq!(

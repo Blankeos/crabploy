@@ -75,25 +75,34 @@ fn ip_of(container: &str, network: &str) -> String {
 /// back on a different IP. Returns the filler container (remove it when done) and the new IP.
 fn move_to_a_new_ip(container: &str, network: &str) -> (String, String) {
     let old = ip_of(container, network);
-    docker(&["stop", "-t", "1", container]);
-    let filler = docker(&[
-        "run",
-        "-d",
-        "--network",
-        network,
-        &busybox_image(),
-        "sleep",
-        "600",
-    ]);
-    docker(&["start", container]);
-    let new = ip_of(container, network);
-    assert_ne!(
-        old,
-        new,
-        "the test needs the container on a new address (filler took {})",
-        ip_of(&filler, network)
-    );
-    (filler, new)
+    // Other tests take addresses on Docker at the same time, so now and then the freed address
+    // goes elsewhere and the container gets its old one back: then try again.
+    let mut fillers = Vec::new();
+    for _ in 0..5 {
+        docker(&["stop", "-t", "1", container]);
+        fillers.push(docker(&[
+            "run",
+            "-d",
+            "--network",
+            network,
+            // swept up after the run if this test stops before removing it
+            "--label",
+            "crabploy.test=1",
+            &busybox_image(),
+            "sleep",
+            "600",
+        ]));
+        docker(&["start", container]);
+        let new = ip_of(container, network);
+        if new != old {
+            let filler = fillers.pop().unwrap();
+            for f in &fillers {
+                docker(&["rm", "-f", f]);
+            }
+            return (filler, new);
+        }
+    }
+    panic!("the container kept its address {old} after five tries");
 }
 
 async fn health_of(d: &Daemon, app: &str) -> Health {

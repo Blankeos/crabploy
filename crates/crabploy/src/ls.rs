@@ -728,18 +728,21 @@ pub fn select(
             .and_then(parse_rfc3339)
             .unwrap_or(0)
     };
-    // an app's time is the newest of its own row and its previews', so the group moves as one
-    let group_time: std::collections::BTreeMap<String, i64> =
+    // an app's time is the newest of its own row and its previews', so the group moves as one.
+    // Deploy ids sort by time to the millisecond, so they order deploys made in the same second.
+    let group_time: std::collections::BTreeMap<String, (i64, String)> =
         rows.iter().fold(Default::default(), |mut m, r| {
-            let e = m.entry(base(r)).or_insert(0);
-            *e = (*e).max(time(r));
+            let e = m.entry(base(r)).or_insert((0, String::new()));
+            *e = (*e).clone().max((time(r), r.deploy_id.clone()));
             m
         });
     rows.sort_by(|a, b| {
         let key = |r: &Row| {
             let g = match sort {
-                Sort::Name => 0,
-                Sort::Deployed => -group_time.get(&base(r)).copied().unwrap_or(0),
+                Sort::Name => std::cmp::Reverse((0, String::new())),
+                Sort::Deployed => {
+                    std::cmp::Reverse(group_time.get(&base(r)).cloned().unwrap_or_default())
+                }
             };
             (
                 r.server.clone().unwrap_or_default(),

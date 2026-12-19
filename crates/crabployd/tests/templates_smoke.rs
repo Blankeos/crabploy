@@ -166,6 +166,7 @@ async fn native_templates_deploy_and_answer_http() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     let key = String::from_utf8_lossy(&init.stdout)
         .lines()
         .find_map(|l| {

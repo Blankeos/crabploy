@@ -7,16 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
-use crabploy_proxy::health::HealthOpts;
 use hyper::StatusCode;
 
-fn fast_health() -> HealthOpts {
-    HealthOpts {
-        deadline: Duration::from_secs(3),
-        interval: Duration::from_millis(50),
-        ..HealthOpts::default()
-    }
-}
 const DRAIN: Duration = Duration::from_secs(5);
 
 // ---- proof 2: host routing -------------------------------------------------
@@ -371,7 +363,7 @@ async fn swap_under_continuous_load_has_zero_failed_requests() {
             saw_v2.clone(),
             p.http,
         );
-        // Two workers send slow (1.5 s) requests so some are in flight when the swap happens.
+        // Two workers send slow requests so some are in flight when the swap happens.
         let path = if i < 2 { "/slow" } else { "/" };
         workers.push(tokio::spawn(async move {
             let c = client();
@@ -475,7 +467,7 @@ async fn drain_lets_an_inflight_request_finish_before_the_swap_returns() {
     v1.kill(); // stop the old container the moment swap() returns
     assert_eq!(report.abandoned, 0);
     assert!(
-        took >= Duration::from_millis(1000),
+        took >= SLOW * 2 / 3,
         "swap returned before the slow request ended: {took:?}"
     );
     // The slow request completed on the OLD version, untouched.
@@ -511,13 +503,15 @@ async fn drain_gives_up_after_the_timeout_and_reports_what_it_abandoned() {
             "app.test",
             v2.addr,
             &fast_health(),
-            Duration::from_millis(300),
+            Duration::from_millis(100),
         )
         .await
         .unwrap();
     assert_eq!(report.abandoned, 1);
-    assert!(t0.elapsed() < Duration::from_millis(1200));
-    let _ = slow.await; // spike: we report it; cancelling it is a product decision (see README)
+    // the swap gave up on the slow request after the drain timeout instead of waiting for it
+    assert!(t0.elapsed() < SLOW, "{:?}", t0.elapsed());
+    // spike: we report it; cancelling it is a product decision (see README)
+    slow.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -578,7 +572,7 @@ async fn unhealthy_target_is_rejected_and_the_old_one_keeps_serving() {
 
     let err = p
         .router
-        .swap("app.test", bad.addr, &fast_health(), DRAIN)
+        .swap("app.test", bad.addr, &failing_health(), DRAIN)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("503"), "{err}");
@@ -590,7 +584,7 @@ async fn unhealthy_target_is_rejected_and_the_old_one_keeps_serving() {
     };
     assert!(p
         .router
-        .swap("app.test", dead, &fast_health(), DRAIN)
+        .swap("app.test", dead, &failing_health(), DRAIN)
         .await
         .is_err());
 
@@ -623,8 +617,8 @@ async fn target_that_becomes_healthy_after_a_few_retries_is_swapped_in() {
 
     let flip = v2.healthy.clone();
     tokio::spawn(async move {
-        // part of the scenario: the new version becomes healthy only after 0.6 s
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        // sleep-ok: part of the scenario, the new version becomes healthy only after 0.3 s
+        tokio::time::sleep(Duration::from_millis(300)).await;
         flip.store(true, Ordering::SeqCst);
     });
     // During the wait the old version must keep serving.

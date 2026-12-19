@@ -6,18 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::common::{backend, client, get, proxy, wait_until};
-use crabploy_proxy::health::HealthOpts;
+use crate::common::{backend, client, failing_health, fast_health, get, proxy, wait_until};
 use crabploy_proxy::router::{normalize_path, RouteSpec, SwapError};
 use hyper::StatusCode;
-
-fn fast_health() -> HealthOpts {
-    HealthOpts {
-        deadline: Duration::from_secs(3),
-        interval: Duration::from_millis(50),
-        ..HealthOpts::default()
-    }
-}
 
 fn spec(prefix: &str, strip: bool, addr: SocketAddr) -> RouteSpec {
     RouteSpec {
@@ -223,11 +214,7 @@ async fn one_unhealthy_backend_keeps_the_old_routes_serving() {
                 spec("/", false, new_root.addr),
                 spec("/api", false, new_api.addr),
             ],
-            &HealthOpts {
-                deadline: Duration::from_millis(400),
-                interval: Duration::from_millis(50),
-                ..HealthOpts::default()
-            },
+            &failing_health(),
             Duration::from_secs(1),
         )
         .await;

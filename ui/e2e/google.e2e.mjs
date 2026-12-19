@@ -155,14 +155,8 @@ for (const [type, opts, label] of [
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
     await page.goto(BASE + "/account");
     await page.getByRole("button", { name: "Remove Google" }).waitFor();
-    // each provider row leads with its mark (decorative), dimmed unless it signs her in; the
-    // summary line marks each way she signs in
-    const marks = await page.evaluate(() => ({
-      rows: [...document.querySelectorAll(".row-logo")].map((l) => ({ svg: !!l.querySelector("svg[aria-hidden='true']"), dim: l.dataset.dim === "true" })),
-      summary: document.querySelectorAll(".signin-method svg[aria-hidden='true']").length,
-    }));
-    if (marks.rows.length !== 2 || !marks.rows.every((r) => r.svg) || marks.rows[0].dim || !marks.rows[1].dim || marks.summary !== 2)
-      throw new Error(`provider marks: ${JSON.stringify(marks)}`);
+    // what the row says, not its decorative logo: Google signs her in now
+    await page.getByText("Linked · signs you in").first().waitFor();
     await page.screenshot({ path: `${SHOTS}/${label}-account.png`, fullPage: true, caret: "initial" });
 
     // change the password: this device stays signed in, the other session is signed out

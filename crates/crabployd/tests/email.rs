@@ -169,9 +169,11 @@ impl Catcher {
         self.got.lock().unwrap().len()
     }
 
-    /// Nothing more arrives for a moment.
+    /// Nothing more arrives for a moment. Sends go over loopback and arrive within a few ms; a
+    /// late extra email would also break the exact count at the next step.
     async fn quiet(&self, expect: usize) {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        // sleep-ok: a negative check (no extra email) needs a window of time
+        tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(self.count(), expect, "an email nobody asked for");
     }
 }

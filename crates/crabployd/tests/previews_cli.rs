@@ -83,6 +83,7 @@ async fn previews_work_through_the_real_cli_and_the_daemons_own_timer() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     let key = String::from_utf8_lossy(&init.stdout)
         .lines()
         .find_map(|l| {

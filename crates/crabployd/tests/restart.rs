@@ -91,6 +91,7 @@ async fn kill_9_mid_deploy_leaves_the_old_version_serving_and_nothing_orphaned()
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    fast_health_probes(&config);
     let key = String::from_utf8_lossy(&out.stdout)
         .lines()
         .find_map(|l| {
@@ -140,11 +141,21 @@ async fn kill_9_mid_deploy_leaves_the_old_version_serving_and_nothing_orphaned()
 
     // Start a deploy of a slow app, then kill -9 the daemon while it waits for health.
     let slow = tokio::spawn(post("slow"));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // the slow version's container exists (next to the live one) while it waits for health
+    let docker = crabployd::docker::Docker::new("/var/run/docker.sock");
+    let wait = Deadline::new("the slow version's container", Duration::from_secs(30));
+    while docker
+        .list_by_label(crabployd::docker::LABEL_APP, Some(&app))
+        .await
+        .map(|c| c.len())
+        .unwrap_or(0)
+        < 2
+    {
+        wait.tick().await;
+    }
     server.child.kill().unwrap(); // SIGKILL
     server.child.wait().unwrap();
     let _ = slow.await;
-    let docker = crabployd::docker::Docker::new("/var/run/docker.sock");
     let during = docker
         .list_by_label(crabployd::docker::LABEL_APP, Some(&app))
         .await

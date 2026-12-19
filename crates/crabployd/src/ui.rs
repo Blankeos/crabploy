@@ -110,7 +110,7 @@ fn mime(path: &str) -> &'static str {
 
 /// Whether the dashboard is built into this binary (a build from a checkout without `ui-dist/`
 /// has none, and then serves none).
-pub fn available() -> bool {
+fn available() -> bool {
     file("index.html").is_some()
 }
 

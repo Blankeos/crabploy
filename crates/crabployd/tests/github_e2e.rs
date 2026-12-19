@@ -17,6 +17,7 @@ fn dockerfile() -> String {
          && printf '#!/bin/sh\\necho \"Content-type: text/plain\"\\necho\\nenv\\n' > /www/cgi-bin/env \
          && chmod +x /www/cgi-bin/env\n\
          COPY version.txt /www/index.html\n\
+         STOPSIGNAL SIGKILL\n\
          CMD [\"httpd\",\"-f\",\"-p\",\"3000\",\"-h\",\"/www\"]\n",
         busybox_image()
     )

@@ -93,6 +93,7 @@ async fn the_ledger_postgres_example_deploys_keeps_its_data_and_is_protected() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    fast_health_probes(&config);
     let key = String::from_utf8_lossy(&init.stdout)
         .lines()
         .find_map(|l| {

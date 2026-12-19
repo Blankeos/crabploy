@@ -1390,7 +1390,8 @@ mod tests {
 
     // The race the load test can't hit on purpose: a request that loaded the old
     // target just before the swap must not get a slot once draining started.
-    #[tokio::test]
+    // paused clock: the 50 ms below only lets the drain task start; no real time passes
+    #[tokio::test(start_paused = true)]
     async fn a_draining_target_refuses_new_slots_and_waits_for_old_ones() {
         let t = Target::new("127.0.0.1:1".parse().unwrap());
         let held = t.acquire().expect("slot before drain");

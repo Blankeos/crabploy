@@ -14,16 +14,28 @@ import { spacingProblems } from "./spacing.mjs";
 const BASE = process.env.CRABPLOY_E2E_BASE;
 const PROXY = process.env.CRABPLOY_E2E_PROXY;
 const PASSWORD = process.env.CRABPLOY_E2E_PASSWORD;
-const SHOTS = process.env.CRABPLOY_E2E_SHOTS || "/tmp/crabploy-dash-shots";
+// Screenshots only when asked for (CRABPLOY_E2E_SHOTS=<folder>): nothing compares them, and
+// taking them is a good part of a run's time.
+const SHOTS = process.env.CRABPLOY_E2E_SHOTS || "";
 // The daemon's container, to change its server.env the way `crabployd auth set` would.
 const CONTAINER = process.env.CRABPLOY_E2E_CONTAINER || "crabploy-dash-e2e";
 const serverEnv = (text) =>
   execFileSync("docker", ["exec", CONTAINER, "sh", "-c", text === null ? "rm -f /tmp/dash-e2e/server.env" : `printf '${text}' > /tmp/dash-e2e/server.env`]);
 if (!BASE || !PROXY || !PASSWORD) throw new Error("run me through scripts/dashboard-e2e.sh");
-mkdirSync(SHOTS, { recursive: true });
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
+// `scripts/dashboard-e2e.sh --only <regex>` runs just the checks whose name matches, plus the few
+// marked `always` that later checks stand on (signing in as the Developer, then as the Owner).
+// The full run is the gate; --only is for a quick loop while working on one screen.
+const ONLY = process.env.CRABPLOY_E2E_ONLY ? new RegExp(process.env.CRABPLOY_E2E_ONLY, "i") : null;
+const BROWSER = process.env.CRABPLOY_E2E_BROWSER || "";
 let failures = 0;
-async function check(name, fn) {
+let skipped = 0;
+async function check(name, fn, { always = false } = {}) {
+  if (ONLY && !always && !ONLY.test(name)) {
+    skipped++;
+    return;
+  }
   try {
     await fn();
     console.log(`ok   ${name}`);
@@ -66,13 +78,17 @@ const DEV = "dev@example.com";
 
 // Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation. The same
 // scan checks the layout (below), so every screen and sheet that is scanned is measured too.
+// The pages are the same DOM in both browsers (the layout differs only by CSS width), so the axe
+// scan runs once, in Chromium; the layout checks below run in both.
 async function axe(page, screen) {
-  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-  const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(
-    bad.length === 0,
-    `${screen}: ${bad.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")}`).join("; ")}`,
-  );
+  if (page.context().browser()?.browserType().name() !== "webkit") {
+    const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(
+      bad.length === 0,
+      `${screen}: ${bad.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")}`).join("; ")}`,
+    );
+  }
   await layout(page, screen);
 }
 
@@ -167,10 +183,9 @@ async function signOut(page) {
 const phone = { ...devices["iPhone 15"] };
 const desktop = { viewport: { width: 1280, height: 860 } };
 
-for (const [browserType, opts, label, b] of [
-  [webkit, phone, "webkit-iphone", "ios"],
-  [chromium, desktop, "chromium-desktop", "desk"],
-]) {
+// Everything one browser checks. The two browsers use their own apps and accounts
+// (dashboard-e2e.sh deploys `shop-ios` and `shop-desk`, ...), so they run side by side.
+async function runBrowser([browserType, opts, label, b]) {
   const shop = `shop-${b}`;
   const scratch = `scratch-${b}`;
   // an app's row (its name is followed by a space: "shop-ios Running ...", not "shop-ios--pr-7")
@@ -178,13 +193,7 @@ for (const [browserType, opts, label, b] of [
   const s = await session(browserType, opts, label);
   const { page, context } = s;
   // caret: "initial" so the screenshot does not insert its own caret-hiding style (a CSP report)
-  const shot = (n) => page.screenshot({ path: `${SHOTS}/${label}-${n}.png`, fullPage: false, caret: "initial" });
-
-  await check(`${label}: the page is served with a strict CSP`, async () => {
-    const r = await page.goto(BASE + "/");
-    const csp = r.headers()["content-security-policy"] || "";
-    expect(csp.includes("script-src 'self'") && !csp.includes("unsafe"), `CSP: ${csp}`);
-  });
+  const shot = (n) => SHOTS && page.screenshot({ path: `${SHOTS}/${label}-${n}.png`, fullPage: false, caret: "initial" });
 
   await check(`${label}: the sign-in screen passes the accessibility scan`, async () => {
     await page.goto(BASE + "/");
@@ -201,7 +210,7 @@ for (const [browserType, opts, label, b] of [
     expect(c && c.httpOnly && c.sameSite === "Strict", `cookie flags: ${JSON.stringify(c)}`);
     expect(!(await page.evaluate(() => document.cookie)).includes("crabploy_session"), "page scripts can read the session");
     await shot("apps");
-  });
+  }, { always: true });
 
   await check(`${label}: a multi-service app is one app, with its services inside`, async () => {
     const blog = `blog-${b}`;
@@ -232,7 +241,9 @@ for (const [browserType, opts, label, b] of [
     expect((await pick.getByRole("button", { name: "All" }).getAttribute("aria-pressed")) === "true", "All is not the default");
     await page.getByText(`web-ready-${b}`).waitFor({ timeout: 20000 });
     await page.getByText(`db-ready-${b}`).waitFor({ timeout: 20000 });
-    await page.locator(".logline-s", { hasText: "db" }).first().waitFor();
+    // with All, each line carries its service's name
+    const log = page.getByLabel(/^Logs of /);
+    await log.getByText("db", { exact: true }).first().waitFor();
     await axe(page, "multi-service logs");
     await shot("stack-logs");
     await pick.getByRole("button", { name: "db" }).click();
@@ -241,7 +252,7 @@ for (const [browserType, opts, label, b] of [
     await page.getByText(`db-ready-${b}`).waitFor({ timeout: 20000 });
     expect((await page.getByText(`web-ready-${b}`).count()) === 0, "web's lines under db");
     // one service at a time: no service column
-    expect((await page.locator(".logline-s").count()) === 0, "a service column with one service");
+    expect((await log.getByText("db", { exact: true }).count()) === 0, "a service column with one service");
     // back where the next checks start
     await page.goto(`${BASE}/`);
     await row(shop).waitFor();
@@ -278,9 +289,16 @@ for (const [browserType, opts, label, b] of [
     const batch = `/fill-${label}-${Date.now()}`;
     for (let i = 0; i < 80; i++) await hit(`${shop}.test`, `${batch}-${i}`);
     await page.getByText(`${batch}-79`, { exact: false }).first().waitFor({ timeout: 20000 });
-    const body = page.locator(".term-body");
+    const body = page.getByLabel(/^Logs of /);
     const geo = () =>
       body.evaluate((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight, page: window.scrollY, fits: document.documentElement.scrollHeight <= window.innerHeight + 1 }));
+    // following: the newest line is in view once the log has placed it (a frame or two later)
+    await page
+      .waitForFunction(() => {
+        const el = document.querySelector('[aria-label^="Logs of "]');
+        return el.scrollHeight - el.clientHeight - el.scrollTop < 32;
+      }, null, { timeout: 5000 })
+      .catch(() => {});
     let g = await geo();
     expect(g.max > 200, `the log does not scroll inside itself (overflow ${g.max}px)`);
     expect(g.max - g.top < 32, `not following the newest line: ${JSON.stringify(g)}`);
@@ -297,7 +315,7 @@ for (const [browserType, opts, label, b] of [
       await page.mouse.wheel(0, -600);
     }
     await page.waitForFunction(() => {
-      const el = document.querySelector(".term-body");
+      const el = document.querySelector('[aria-label^="Logs of "]');
       return el.scrollHeight - el.clientHeight - el.scrollTop > 100;
     });
     g = await geo();
@@ -318,19 +336,15 @@ for (const [browserType, opts, label, b] of [
     await hit(`${shop}.test`, next);
     await page.getByText(next, { exact: false }).first().waitFor({ timeout: 20000 });
     await page.waitForFunction(() => {
-      const el = document.querySelector(".term-body");
+      const el = document.querySelector('[aria-label^="Logs of "]');
       return el.scrollHeight - el.clientHeight - el.scrollTop < 32;
     });
     expect((await geo()).page === 0, "the page scrolled");
   });
 
-  await check(`${label}: a Developer sees env names, never values, not even in the network answer`, async () => {
-    const answer = page.waitForResponse((r) => r.url().includes(`/v1/apps/${shop}/envs`) && r.request().method() === "GET");
+  // that the API answers a Developer with names only is proven in Rust (envs_api.rs)
+  await check(`${label}: a Developer sees env names, never values`, async () => {
     await page.goto(`${BASE}/apps/${shop}/env`);
-    const json = await (await answer).json();
-    expect(json.envs.length >= 2, `env names: ${JSON.stringify(json)}`);
-    expect(json.envs.every((e) => !("value" in e)), `values in the answer: ${JSON.stringify(json)}`);
-    expect(!JSON.stringify(json).includes("sk_test_"), "a secret in the answer");
     await page.getByText("Names only").waitFor();
     await page.getByText("STRIPE_KEY").waitFor();
     expect((await page.getByRole("button", { name: /^Reveal / }).count()) === 0, "a Reveal button for a Developer");
@@ -341,18 +355,16 @@ for (const [browserType, opts, label, b] of [
 
   await check(`${label}: a Developer is told a required name is missing, and who can add it`, async () => {
     await page.goto(`${BASE}/apps/${scratch}`);
-    const banner = page.locator(".banner", { hasText: "Missing MAILER_KEY" });
+    const banner = page.getByRole("status").or(page.getByRole("alert")).filter({ hasText: "Missing MAILER_KEY" });
     await banner.waitFor();
     await banner.getByText("Ask an Admin").waitFor();
     expect((await page.getByRole("button", { name: /^Add / }).count()) === 0, "an Add action for a Developer");
   });
 
   await check(`${label}: a Developer reads the activity feed, without where people signed in from`, async () => {
-    const answer = page.waitForResponse((r) => r.url().includes("/v1/audit"));
+    // that the API leaves out IPs and token ids for a Developer is proven in Rust
+    // (roles::developers_read_the_activity_feed_without_where_people_signed_in_from)
     await page.goto(`${BASE}/activity`);
-    const json = await (await answer).json();
-    expect(json.entries.length > 0, "an empty feed");
-    expect(json.entries.every((e) => !e.ip && !e.token_id), "IPs or token ids for a Developer");
     await page.getByText(new RegExp(`carlo@example\\.com deployed ${shop}`)).first().waitFor();
     await axe(page, "activity (developer)");
     await page.goto(`${BASE}/people`);
@@ -361,9 +373,13 @@ for (const [browserType, opts, label, b] of [
     await axe(page, "people (developer)");
   });
 
-  await check(`${label}: the Owner rolls back from the history, with a confirm sheet`, async () => {
+  // the rest is the Owner's
+  await check(`${label}: the Owner signs in`, async () => {
     await signOut(page);
     await signIn(page, OWNER);
+  }, { always: true });
+
+  await check(`${label}: the Owner rolls back from the history, with a confirm sheet`, async () => {
     await page.goto(`${BASE}/apps/${shop}`);
     await page.getByRole("heading", { name: "Deploy history" }).waitFor();
     await page.getByRole("button", { name: "Roll back" }).first().click();
@@ -488,7 +504,7 @@ for (const [browserType, opts, label, b] of [
     // a preview's missing name is on the Preview side of Env, naming the preview
     await page.goto(`${BASE}/apps/${shop}/env`);
     await page.getByRole("group", { name: "Environment" }).getByRole("button", { name: /^Preview/ }).click();
-    const banner = page.locator(".banner", { hasText: "Missing SENTRY_DSN" });
+    const banner = page.getByRole("status").or(page.getByRole("alert")).filter({ hasText: "Missing SENTRY_DSN" });
     await banner.getByText("pr-7 runs without it").waitFor();
     expect((await page.getByText("Missing DATABASE_URL").count()) === 0, "a name with a preview value is called missing");
     // the pills fade to their new colors: scan once nothing is moving
@@ -540,12 +556,14 @@ for (const [browserType, opts, label, b] of [
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Label").fill(keyLabel);
     await dialog.getByRole("button", { name: "Create key" }).click();
-    const first = (await dialog.locator(".secret-value .mono").textContent()).trim();
+    // the key the dialog shows (next to its Copy button)
+    const shown = async () => (await dialog.getByRole("definition").filter({ has: page.getByRole("button", { name: /^Copy/ }) }).first().textContent()).match(/cbk_[0-9a-f]+/)?.[0];
+    const first = await shown();
     await dialog.getByRole("button", { name: "Done" }).click();
     expect((await apiAs(first, "GET", "whoami")).status === 200, "the new key does not work");
     await page.getByRole("button", { name: `Roll ${keyLabel}` }).click();
     await dialog.getByRole("button", { name: "Roll key" }).click();
-    const second = (await dialog.locator(".secret-value .mono").textContent()).trim();
+    const second = await shown();
     await dialog.getByRole("button", { name: "Done" }).click();
     expect(second !== first, "rolling gave the same secret");
     expect((await apiAs(first, "GET", "whoami")).status === 401, "the rolled-away secret still works");
@@ -629,6 +647,19 @@ for (const [browserType, opts, label, b] of [
   }
 
   await check(`${label}: the Server screen shows the machine's CPU and memory over time, and memory by app`, async () => {
+    // The daemon keeps one point a minute, and a line needs two: a fresh test daemon has had no
+    // second minute yet. The real answer is used, with its latest point repeated one minute
+    // earlier, so the screen draws now; how the sampler collects them is proven in Rust
+    // (dashboard::the_sampler_sees_the_machine_and_each_apps_cpu_and_memory).
+    const pad = (a) => (a.length > 1 && a.at(-2) == null && a.at(-1) != null ? [...a.slice(0, -2), a.at(-1), a.at(-1)] : a);
+    await page.route("**/v1/metrics*", async (route) => {
+      const r = await route.fetch();
+      const m = await r.json();
+      m.host.cpu = pad(m.host.cpu);
+      m.host.mem = pad(m.host.mem);
+      for (const a of Object.values(m.apps)) Object.assign(a, { cpu: pad(a.cpu), mem: pad(a.mem) });
+      await route.fulfill({ response: r, json: m });
+    });
     await page.goto(`${BASE}/server`);
     // the sparkline's name carries its latest value, low and high once there is data
     const cpu = page.getByRole("img", { name: /^CPU, (last 24 hours|since \d\d:\d\d): now \d/ });
@@ -643,17 +674,20 @@ for (const [browserType, opts, label, b] of [
     // the crosshair answers the keyboard
     await cpu.focus();
     await page.keyboard.press("ArrowLeft");
-    await page.locator(".spark-tip").first().waitFor();
+    await page.getByRole("status").filter({ hasText: /%/ }).first().waitFor();
     await axe(page, "server");
     await shot("server");
     // the Apps list carries each app's memory (its CPU line, one point per 30 minutes, needs an
     // hour of samples before it is a line)
     await page.goto(`${BASE}/`);
-    await row(shop).locator(".row-usage").getByText(/^\d+(\.\d)? (KB|MB)$/).waitFor();
+    await row(shop).getByText(/^\d+(\.\d)? (KB|MB)$/).waitFor();
     await axe(page, "apps with usage");
+    await page.unroute("**/v1/metrics*");
   });
 
-  await check(`${label}: the setup checklist reads the real settings, with commands to copy`, async () => {
+  // Server-wide state (it writes the daemon's server.env): one browser, so the two browsers
+  // running side by side never see each other's change. Chromium, where the axe scans run.
+  if (label === "chromium-desktop") await check(`${label}: the setup checklist reads the real settings, with commands to copy`, async () => {
     const list = page.getByRole("list", { name: "Server setup" });
     const item = (title) => list.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
     const head = page.getByRole("button", { name: /^Setup/ });
@@ -718,23 +752,9 @@ for (const [browserType, opts, label, b] of [
     expect(dev.status === 403, `a Developer got ${dev.status}`);
   });
 
-  await check(`${label}: an old /dashboard/ link signs in and lands on the apps`, async () => {
-    const fresh = await s.browser.newContext(opts);
-    const p = await fresh.newPage();
-    await p.goto(`${BASE}/dashboard/`);
-    // a focused field: its text is 16px, so iOS keeps the page at its size (no zoom-in)
-    await p.getByLabel("Email").focus();
-    await layout(p, "sign-in with a focused field");
-    await p.screenshot({ path: `${SHOTS}/${label}-focused-input.png`, caret: "initial" });
-    await p.getByLabel("Email").fill(OWNER);
-    await p.getByLabel("Password").fill(PASSWORD);
-    await p.getByRole("button", { name: "Sign in" }).click();
-    await p.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
-    expect(new URL(p.url()).pathname === "/", `ended on ${p.url()}`);
-    await fresh.close();
-  });
-
-  for (const width of [390, 320]) await check(`${label}: long names, hosts and emails fit a ${width}px screen`, async () => {
+  // 320px only: the dashboard has no breakpoint under 900px, so a narrower screen is strictly
+  // harder, and every scan already measures the real phone width (393px)
+  for (const width of [320]) await check(`${label}: long names, hosts and emails fit a ${width}px screen`, async () => {
     // the worst real shapes (a Backblaze bucket host, long app names and domains, long emails,
     // many apps), answered in place of the server's own data; the screens are the real ones
     const narrow = await s.browser.newContext({ ...opts, viewport: { width, height: 844 } });
@@ -794,19 +814,21 @@ for (const [browserType, opts, label, b] of [
       await p.goto(`${BASE}${path}`);
       await ready();
       await layout(p, `${name} with long data`);
-      await p.screenshot({ path: `${SHOTS}/${label}-${width}-long-${name.replace(" ", "-")}.png`, fullPage: true, caret: "initial" });
+      if (SHOTS) await p.screenshot({ path: `${SHOTS}/${label}-${width}-long-${name.replace(" ", "-")}.png`, fullPage: true, caret: "initial" });
     }
     // a sheet titled with the long email
     await p.getByRole("button", { name: /^Manage very\.long\.first/ }).click();
     await p.getByRole("dialog").waitFor();
     await layout(p, "manage sheet with a long email");
-    await p.screenshot({ path: `${SHOTS}/${label}-${width}-long-manage-sheet.png`, caret: "initial" });
+    if (SHOTS) await p.screenshot({ path: `${SHOTS}/${label}-${width}-long-manage-sheet.png`, caret: "initial" });
     await p.keyboard.press("Escape");
     await p.getByRole("dialog").waitFor({ state: "detached" });
     // the Backups section on its own, for the record
-    await p.goto(`${BASE}/server`);
-    await p.getByText("example-backups-with-a-much-longer-bucket-name").waitFor();
-    await p.locator("section", { has: p.getByRole("heading", { name: "Backups" }) }).screenshot({ path: `${SHOTS}/${label}-${width}-long-backups.png`, caret: "initial" });
+    if (SHOTS) {
+      await p.goto(`${BASE}/server`);
+      await p.getByText("example-backups-with-a-much-longer-bucket-name").waitFor();
+      await p.locator("section", { has: p.getByRole("heading", { name: "Backups" }) }).screenshot({ path: `${SHOTS}/${label}-${width}-long-backups.png`, caret: "initial" });
+    }
     await narrow.close();
   });
 
@@ -816,10 +838,19 @@ for (const [browserType, opts, label, b] of [
   await s.browser.close();
 }
 
+await Promise.all(
+  [
+    [webkit, phone, "webkit-iphone", "ios"],
+    [chromium, desktop, "chromium-desktop", "desk"],
+  ]
+    .filter(([, , label]) => !BROWSER || label.startsWith(BROWSER))
+    .map(runBrowser),
+);
+
 // Previews need a sign-in (ADR 0043), the whole hop in a real browser at phone size: the preview
 // sends a signed-out browser to the dashboard, the person signs in, and lands back on the
 // preview. Chromium maps every *.test name to this machine so the hosts are real hosts.
-await check("a preview needs a sign-in, and a sign-in opens it", async () => {
+if (!BROWSER || BROWSER === "chromium") await check("a preview needs a sign-in, and a sign-in opens it", async () => {
   const port = new URL(PROXY).port;
   const preview = `http://pr-9.hop.test:${port}`;
   const dash = `http://deploy.test:${port}`;
@@ -836,7 +867,7 @@ await check("a preview needs a sign-in, and a sign-in opens it", async () => {
   await p.getByLabel("Email").waitFor();
   expect(new URL(p.url()).host === `deploy.test:${port}`, `sign-in at ${p.url()}`);
   await layout(p, "preview sign-in");
-  await p.screenshot({ path: `${SHOTS}/preview-signin.png`, caret: "initial" });
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/preview-signin.png`, caret: "initial" });
   await p.getByLabel("Email").fill(OWNER);
   await p.getByLabel("Password").fill(PASSWORD);
   await p.getByRole("button", { name: "Sign in" }).click();
@@ -844,7 +875,7 @@ await check("a preview needs a sign-in, and a sign-in opens it", async () => {
   await p.waitForURL(`${preview}/up?x=1`);
   const body = await p.locator("body").innerText();
   expect(!/sign-in|Sign in/.test(body), `still at a sign-in: ${body.slice(0, 80)}`);
-  await p.screenshot({ path: `${SHOTS}/preview-open.png`, caret: "initial" });
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/preview-open.png`, caret: "initial" });
   // the next visit goes straight in (the cookie); the app never sees it
   const r = await p.goto(`${preview}/up`);
   expect(r.status() === 200 && new URL(p.url()).host === `pr-9.hop.test:${port}`, `second visit: ${r.status()} ${p.url()}`);
@@ -852,13 +883,13 @@ await check("a preview needs a sign-in, and a sign-in opens it", async () => {
   await p.goto(`${dash}/apps/hop/previews`);
   await p.getByTestId("preview-access").getByText(/Access: Sign-in required/).waitFor();
   await axe(p, "previews: sign-in required");
-  await p.screenshot({ path: `${SHOTS}/previews-sign-in-required.png`, caret: "initial" });
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/previews-sign-in-required.png`, caret: "initial" });
   expect(errors.length === 0, errors.join("\n"));
   await browser.close();
 });
 
 // Reduced motion: the sheet opens with no transition.
-await check("reduced motion: the sheet opens without animation", async () => {
+if (!BROWSER || BROWSER === "chromium") await check("reduced motion: the sheet opens without animation", async () => {
   const s = await session(chromium, { ...desktop, reducedMotion: "reduce" }, "reduced");
   await signIn(s.page, OWNER);
   await s.page.goto(BASE + "/apps/shop-desk");
@@ -872,7 +903,7 @@ await check("reduced motion: the sheet opens without animation", async () => {
 
 // A sheet on desktop slides up from the same centre it rests at: sampled every frame while it
 // opens and closes, its horizontal centre never moves (it once came in shifted and snapped).
-await check("desktop: a sheet opens and closes on the same centre", async () => {
+if (!BROWSER || BROWSER === "chromium") await check("desktop: a sheet opens and closes on the same centre", async () => {
   const s = await session(chromium, desktop, "sheet-centre");
   await signIn(s.page, OWNER);
   await s.page.goto(BASE + "/apps/shop-desk");
@@ -915,5 +946,6 @@ await check("desktop: a sheet opens and closes on the same centre", async () => 
   await s.browser.close();
 });
 
+if (skipped) console.log(`\n${skipped} skipped (--only)`);
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

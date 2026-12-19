@@ -7,21 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::common::*;
-use crabploy_proxy::health::HealthOpts;
 use crabploy_proxy::server::{serve_https, HttpOpts};
 use crabploy_proxy::tls::{CertEntry, CertStore};
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
-
-fn fast_health() -> HealthOpts {
-    HealthOpts {
-        deadline: Duration::from_secs(3),
-        interval: Duration::from_millis(50),
-        ..HealthOpts::default()
-    }
-}
 
 /// Self-signed cert for `name`; returns (entry, der so a client can trust it).
 fn self_signed(name: &str) -> (CertEntry, CertificateDer<'static>) {

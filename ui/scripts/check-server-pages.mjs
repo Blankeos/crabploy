@@ -90,13 +90,16 @@ for (const [type, opts, label] of [
   [chromium, { viewport: { width: 320, height: 640 } }, "narrow"],
 ]) {
   const browser = await type.launch();
-  for (const scheme of ["light", "dark"]) {
+  // dark changes only colour variables, not the layout: measure it only when taking screenshots
+  for (const scheme of shots ? ["light", "dark"] : ["light"]) {
     const context = await browser.newContext({ ...opts, colorScheme: scheme });
     const page = await context.newPage();
     for (const file of pages) {
       await page.goto(`${base}/${file}`);
       await page.evaluate(() => document.fonts.ready);
       const found = await page.evaluate(problems);
+      // a page without its <main> would measure nothing and pass
+      if (!(await page.locator("main").count())) found.push("no <main>: nothing on this page was measured");
       // the first command's Copy button: "Copied" with a clipboard, else the command selected
       const copy = page.locator(".cmd .copy").first();
       if (label === "iphone" && scheme === "light" && (await copy.count())) {

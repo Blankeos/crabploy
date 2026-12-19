@@ -129,7 +129,7 @@ async fn deploy_during_a_curl_loop_has_zero_failures() {
 async fn broken_image_is_rejected_and_the_old_version_keeps_serving() {
     need_docker!();
     let mut cfg = test_config(18080);
-    cfg.health_deadline_secs = 6; // a never-listening app should not make the test wait a minute
+    cfg.health_deadline_secs = 3; // a never-listening app should not make the test wait a minute
     let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
     let (app, host) = (unique("broken"), format!("{}.test", unique("broken")));
     let s = spec(&app, &host);
@@ -504,11 +504,14 @@ async fn status_notices_an_app_that_stops_and_one_that_comes_back() {
     assert_eq!(health(&d, app.clone()).await, Health::Healthy);
     let container = containers_of(&d, &app).await.remove(0);
     d.state.docker.stop(&container, 1).await.unwrap();
-    assert_eq!(
-        health(&d, app.clone()).await,
-        Health::Unhealthy,
-        "a stopped app is reported"
+    // status follows Docker's events, so it notices a moment after the stop, not at once
+    let wait = Deadline::new(
+        "status to report the stopped app",
+        std::time::Duration::from_secs(10),
     );
+    while health(&d, app.clone()).await != Health::Unhealthy {
+        wait.tick().await;
+    }
     d.state.docker.start(&container).await.unwrap();
     let mut back = false;
     for _ in 0..30 {
@@ -723,7 +726,7 @@ async fn an_internal_app_with_a_volume_is_reachable_by_name_and_keeps_its_data()
 async fn tcp_health_rejects_an_app_that_never_listens() {
     need_docker!();
     let mut cfg = test_config(18080);
-    cfg.health_deadline_secs = 5;
+    cfg.health_deadline_secs = 3;
     let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
     let app = unique("tcp");
     let mut s = spec(&app, "");

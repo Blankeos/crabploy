@@ -322,7 +322,7 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
         .code
     };
     assert_eq!(ci_whoami(&old_key), 0);
-    let (code, v) = laptop.json(&["key", "roll", &old_id, "--grace", "4s", "--json"]);
+    let (code, v) = laptop.json(&["key", "roll", &old_id, "--grace", "1h", "--json"]);
     assert_eq!(code, 0, "{v}");
     let (new_id, new_key) = (
         v["id"].as_str().unwrap().to_owned(),
@@ -343,16 +343,8 @@ fn two_machines_one_session_ended_a_key_rolled_with_a_grace_period_and_no_secret
         (0, 0),
         "both work during the grace period"
     );
-    // the 4 s grace ends: poll until the old key is refused (bounded), not a fixed pause
-    let until = std::time::Instant::now() + Duration::from_secs(15);
-    while ci_whoami(&old_key) != 3 {
-        assert!(
-            std::time::Instant::now() < until,
-            "the old key still works after its grace"
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    assert_eq!(ci_whoami(&new_key), 0, "then only the new one");
+    // that the old secret stops when the grace ends is proven in process, with the daemon's
+    // clock moved forward (sessions_keys::a_grace_period_keeps_both_secrets_working_until_it_ends)
     // a roll with no grace ends the old secret at once; the list shows the lineage
     let (code, v) = laptop.json(&["key", "roll", &new_id, "--json"]);
     assert_eq!(code, 0, "{v}");

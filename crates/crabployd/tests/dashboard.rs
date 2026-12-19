@@ -225,9 +225,6 @@ async fn the_dashboard_is_served_on_the_api_host_with_its_security_headers() {
 #[tokio::test]
 async fn old_dashboard_links_land_on_the_dashboard_at_the_root() {
     let (addr, _) = server(true).await;
-    if !crabployd::ui::available() {
-        return; // a build without the dashboard files has no dashboard to send anyone to
-    }
     for (from, to) in [
         ("/dashboard", "/"),
         ("/dashboard/", "/"),

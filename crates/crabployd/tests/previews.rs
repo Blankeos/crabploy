@@ -206,12 +206,12 @@ async fn the_cleanup_route_and_the_scheduler_use_the_same_code() {
     tokio::spawn(previews::scheduler(d.state.clone()));
     d.state.preview_wake.notify_one();
     let mut gone = false;
-    for _ in 0..40 {
+    for _ in 0..200 {
         if d.state.store.get_app(&p.name).unwrap().is_none() {
             gone = true;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(gone, "the scheduler did not remove the expired preview");
     assert!(containers_of(&d, &p.name).await.is_empty());

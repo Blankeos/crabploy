@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use crabploy_proxy::gate::{Gate, BYPASS_HEADER, COOKIE};
-use crabploy_proxy::health::HealthOpts;
 use http_body_util::{BodyExt, Empty};
 use hyper::{Request, StatusCode};
 
@@ -32,11 +31,7 @@ struct Setup {
 async fn setup(protect: bool) -> Setup {
     let (prev, prod) = (backend("PREVIEW").await, backend("PROD").await);
     let p = proxy().await;
-    let health = HealthOpts {
-        deadline: Duration::from_secs(3),
-        interval: Duration::from_millis(50),
-        ..HealthOpts::default()
-    };
+    let health = fast_health();
     p.router
         .swap(PREVIEW, prev.addr, &health, Duration::from_secs(1))
         .await

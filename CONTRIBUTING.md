@@ -6,8 +6,9 @@
 
 | Tier | Command | What runs | Time |
 | --- | --- | --- | --- |
-| Fast | `just test-fast` | Unit tests, the CLI against a stand-in server, the daemon API in-process, the proxy with stand-in apps. No Docker. | About 40 s warm |
-| Full | `just test-full` | Everything, with real Docker, in a Linux container like a VPS (`scripts/test-in-linux.sh`). | About 15 minutes |
+| Fast | `just test-fast` | Unit tests, the CLI against a stand-in server, the daemon API in-process, the proxy with stand-in apps. No Docker. | About 20 s warm |
+| Full | `just test-full` | Everything, with real Docker, in a Linux container like a VPS (`scripts/test-in-linux.sh`). | About 2 minutes warm |
+| Dashboard | `just e2e` | The dashboard in Chromium and WebKit (iPhone) against a real daemon in the Linux container (`scripts/dashboard-e2e.sh`). | About 45 s |
 
 Run the fast tier on every change and the full tier once before you push a piece of work. CI runs the fast tier on every push and pull request that changes code, and the full tier on pull requests, every Monday and by hand (`.github/workflows/ci.yml`). The repo is private, so CI minutes come out of a monthly quota: a change to only docs, the docs site, Markdown or the dashboard source skips the Rust workflow, the dashboard has its own (`ui.yml`), and the dependency checks run when the dependencies change. Check the docs site yourself with `just docs-deploy`. After changing a page Crabploy renders on the server side (`crates/crabploy-proxy/src/page.rs`, `crates/crabployd/src/pages.rs` and the pages that use them), run `just server-pages-check`: it renders them again into `crates/crabployd/tests/server-pages/` (commit those) and checks their layout on a phone.
 
@@ -24,6 +25,29 @@ The volume is shared by every worktree so third-party crates build once, but Car
 The fast tier's list of daemon test files is in `scripts/test-fast.sh`. A new test file that needs no Docker goes on that list; one that needs Docker stays off it (the fast tier points the daemon's Docker client at nothing, so a test that needs Docker fails there instead of quietly getting slow).
 
 Per-test times of the last full run are in `docs/spec/test-timings.md`.
+
+### The dashboard in real browsers
+
+`just e2e` (`scripts/dashboard-e2e.sh`) starts a daemon in the Linux test container, deploys a few test apps through its API and drives the dashboard it serves in Chromium (desktop) and WebKit (an iPhone), both at once. `just ui-e2e` runs it and then the Google and GitHub sign-in flows.
+
+- **Changed only the dashboard?** Run `just ui-build`, then `just e2e --only 'logs|Server'` (a regex over the check names) or `just e2e --browser webkit`. The full run is the gate before you push.
+- **The daemon binary is cached** per source (a hash of `crates/`, the built dashboard included, `Cargo.toml` and `Cargo.lock`) in the shared build volume, so a run on unchanged source starts it at once and a changed one rebuilds only our own crates, in seconds.
+- **Screenshots** only when asked for: `CRABPLOY_E2E_SHOTS=/tmp/shots just e2e`. Nothing compares them.
+- `DASH_E2E_KEEP=1` leaves the daemon running afterwards (port 18991).
+
+### Fast tests
+
+A test that waits for real time costs every run. So:
+
+- **Wait for a condition, not a duration.** Poll and return the moment it holds (`Deadline`, `wait_until`, Playwright's `waitFor`), with a ceiling only as a timeout. For time-based behaviour, move a clock instead: `#[tokio::test(start_paused = true)]`, or the daemon's `State::advance_clock`.
+- **`scripts/check-test-sleeps.sh`** (run by the fast tier) fails on a fixed pause over 50 ms in test code. A pause that is part of the scenario (an app that answers slowly, a stream with a gap) says so with `sleep-ok: <why>`.
+- **Test daemons probe health every 50 ms** (`health_interval_ms = 50`) instead of the production 2 s, and give up on a never-healthy version after 10 s. Tests that run `crabployd init` call `fast_health_probes(&config)`.
+- **Test images stop at once** (`STOPSIGNAL SIGKILL`): their process runs as PID 1 with no signal handler and would ignore Docker's SIGTERM, so every stop waited the whole grace period (10 s per swap, 30 s per recreate).
+- **One owner per contract.** A behaviour is proven once, at its strongest boundary: the API's rules in Rust, what a person sees in the browser test. The browser test finds things by role and visible text, not by class names.
+
+### Docker leftovers
+
+Everything a test run makes on Docker is swept up by `scripts/sweep-test-docker.sh` at the start and the end of every real-Docker run (`scripts/test-in-linux.sh` and `scripts/dashboard-e2e.sh`, which hold the Docker test lock), whether the run passes, fails or is stopped. It removes containers whose `crabploy.server` label starts with `test-` (every test daemon's server id does) or is `dash-e2e`, containers named `crabploy-test-*` (but not the shared image registry) or labelled `crabploy.test=1`, and the networks and named volumes they used. A helper container a test starts itself gets `--label crabploy.test=1` or a `crabploy-test-` name.
 
 Give each worktree its own Cargo build folder (the default `target/` inside it). Two worktrees of this repository that share one `CARGO_TARGET_DIR` can reuse each other's compiled crates (Cargo sees them as the same crate) and build or test code that is not in your worktree.
 
