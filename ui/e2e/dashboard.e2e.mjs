@@ -258,6 +258,53 @@ for (const [browserType, opts, label, b] of [
     await shot("logs");
   });
 
+  await check(`${label}: the log scrolls inside its own panel, follows new lines, and Jump to latest comes back`, async () => {
+    await page.goto(`${BASE}/apps/${shop}/logs`);
+    await page.getByText("Live ·", { exact: false }).waitFor({ timeout: 20000 });
+    // enough lines to scroll: each request makes httpd print one
+    const batch = `/fill-${label}-${Date.now()}`;
+    for (let i = 0; i < 80; i++) await hit(`${shop}.test`, `${batch}-${i}`);
+    await page.getByText(`${batch}-79`, { exact: false }).first().waitFor({ timeout: 20000 });
+    const body = page.locator(".term-body");
+    const geo = () =>
+      body.evaluate((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight, page: window.scrollY, fits: document.documentElement.scrollHeight <= window.innerHeight + 1 }));
+    let g = await geo();
+    expect(g.max > 200, `the log does not scroll inside itself (overflow ${g.max}px)`);
+    expect(g.max - g.top < 32, `not following the newest line: ${JSON.stringify(g)}`);
+    // the panel fills the screen: the page itself has nothing to scroll
+    expect(g.fits, "the page is taller than the screen with the log open");
+    // a wheel over the log moves the log, not the page
+    const box = await body.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -600);
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".term-body");
+      return el.scrollHeight - el.clientHeight - el.scrollTop > 100;
+    });
+    g = await geo();
+    expect(g.page === 0, `the page scrolled with the log (scrollY ${g.page})`);
+    // scrolled up: it stops following, and says how to get back
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    await jump.waitFor();
+    const held = (await geo()).top;
+    const more = `/while-up-${label}-${Date.now()}`;
+    await hit(`${shop}.test`, more);
+    await page.getByText(more, { exact: false }).first().waitFor({ timeout: 20000 });
+    expect(Math.abs((await geo()).top - held) < 2, "a new line pulled the log down while you were reading");
+    await shot("logs-scrolled-up");
+    await jump.click();
+    await jump.waitFor({ state: "detached" });
+    // following again: the next line shows at the bottom by itself
+    const next = `/after-jump-${label}-${Date.now()}`;
+    await hit(`${shop}.test`, next);
+    await page.getByText(next, { exact: false }).first().waitFor({ timeout: 20000 });
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".term-body");
+      return el.scrollHeight - el.clientHeight - el.scrollTop < 32;
+    });
+    expect((await geo()).page === 0, "the page scrolled");
+  });
+
   await check(`${label}: a Developer sees env names, never values, not even in the network answer`, async () => {
     const answer = page.waitForResponse((r) => r.url().includes(`/v1/apps/${shop}/envs`) && r.request().method() === "GET");
     await page.goto(`${BASE}/apps/${shop}/env`);

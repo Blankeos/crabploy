@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { followLogs, HttpError, type AppStatus, type LogLine } from "@/api";
 import { Icon } from "@/components/ui-kit";
 import { clock, level } from "@/format";
@@ -63,6 +63,22 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
   const [follow, setFollow] = useState(true);
   const [q, setQ] = useState("");
   const body = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // The panel fills the screen under the page's header and tabs and scrolls inside itself, so a
+  // wheel or a swipe over the log moves the log, never the page. Where the panel starts depends on
+  // the header above it, so it is measured (again when the window changes size).
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => panel.current && setTop(Math.round(panel.current.getBoundingClientRect().top + window.scrollY));
+    measure();
+    // once more after the tab's entry motion has settled
+    const t = window.setTimeout(measure, 250);
+    window.addEventListener("resize", measure);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -82,6 +98,10 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
   useEffect(() => {
     if (follow && body.current) body.current.scrollTop = body.current.scrollHeight;
   }, [lines, follow]);
+  const latest = () => {
+    setFollow(true);
+    if (body.current) body.current.scrollTop = body.current.scrollHeight;
+  };
 
   const term = q.trim().toLowerCase();
   const shown = useMemo(() => (term ? lines.filter((l) => l.line.toLowerCase().includes(term)) : lines), [lines, term]);
@@ -99,7 +119,7 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
   const mark = many && pick === "all";
 
   return (
-    <div className="term">
+    <div className="term" ref={panel} style={{ "--term-top": `${top}px` } as CSSProperties}>
       {many && (
         <div className="term-chips" role="group" aria-label="Which service">
           <button type="button" className="term-chip" aria-pressed={pick === "all"} onClick={() => setPick("all")}>
@@ -133,28 +153,37 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
               ? "Connection dropped, reconnecting…"
               : error}
       </div>
-      <div
-        className="term-body"
-        ref={body}
-        tabIndex={0}
-        aria-label={`Logs of ${pick === "all" ? title : label(pick)}`}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
-          if (!atBottom && follow) setFollow(false);
-        }}
-      >
-        {shown.map((l, i) => (
-          <div key={i} className="logline" data-level={level(l.stream, l.line)}>
-            <span className="logline-t">{clock(l.ts)}</span>
-            {mark && (
-              <span className="logline-s" data-svc={tone(l.svc)}>
-                {label(l.svc)}
-              </span>
-            )}
-            <span className="logline-m">{highlight(l.line, term)}</span>
-          </div>
-        ))}
+      <div className="term-view">
+        <div
+          className="term-body"
+          ref={body}
+          tabIndex={0}
+          aria-label={`Logs of ${pick === "all" ? title : label(pick)}`}
+          onScroll={(e) => {
+            // scrolling up stops following; coming back to the end follows again
+            const el = e.currentTarget;
+            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+            if (atBottom !== follow) setFollow(atBottom);
+          }}
+        >
+          {shown.map((l, i) => (
+            <div key={i} className="logline" data-level={level(l.stream, l.line)}>
+              <span className="logline-t">{clock(l.ts)}</span>
+              {mark && (
+                <span className="logline-s" data-svc={tone(l.svc)}>
+                  {label(l.svc)}
+                </span>
+              )}
+              <span className="logline-m">{highlight(l.line, term)}</span>
+            </div>
+          ))}
+        </div>
+        {!follow && shown.length > 0 && (
+          <button type="button" className="term-jump" onClick={latest}>
+            <Icon name="arrow-down-to-line" small />
+            Jump to latest
+          </button>
+        )}
       </div>
     </div>
   );

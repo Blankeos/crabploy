@@ -277,9 +277,21 @@ a.row:hover { background: var(--color-ground-2); }
 .seg .bg-active { box-shadow: var(--shadow-raised); }
 
 /* Logs */
+/* The log is a panel that fills the screen under the header and tabs (--term-top, measured) and
+   above the bottom nav, and scrolls inside itself; short screens get a floor and scroll the page. */
 .term {
+  --term-bottom: calc(var(--size-bottomnav) + env(safe-area-inset-bottom) + var(--space-6));
   margin: 0 calc(-1 * var(--page-pad)); background: var(--color-term); color: var(--color-term-ink);
-  min-height: 60dvh; display: flex; flex-direction: column;
+  height: calc(100dvh - var(--term-top, 0px) - var(--term-bottom)); min-height: var(--size-term-min);
+  display: flex; flex-direction: column;
+}
+@media (min-width: 900px) { .term { --term-bottom: var(--space-12); } }
+.term-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.term-jump {
+  position: absolute; right: var(--page-pad); bottom: var(--space-4);
+  display: inline-flex; align-items: center; gap: var(--space-2); height: var(--size-control-sm); padding: 0 var(--space-3);
+  border: 0; border-radius: var(--radius-full); cursor: pointer; box-shadow: var(--shadow-raised);
+  background: var(--color-term-ink); color: var(--color-term); font: 500 var(--text-sm) / 1 var(--font-sans);
 }
 .term-bar {
   display: flex; align-items: center; gap: var(--inline-gap); flex-wrap: wrap;
@@ -312,7 +324,7 @@ a.row:hover { background: var(--color-ground-2); }
 [data-svc="1"] { --svc: var(--color-part-2); }
 [data-svc="2"] { --svc: var(--color-part-3); }
 [data-svc="3"] { --svc: var(--color-part-4); }
-.term-body { flex: 1; overflow: auto; padding: var(--space-2) 0 var(--space-6); overscroll-behavior: contain; }
+.term-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-2) 0 var(--space-6); overscroll-behavior: contain; }
 .term-status { padding: var(--space-2) var(--page-pad); font: 400 var(--text-xs) / 1 var(--font-sans); color: var(--color-term-dim); }
 .logline { display: flex; gap: var(--space-3); padding: var(--space-1) var(--page-pad); font: 400 var(--text-xs) / var(--leading-log) var(--font-mono); }
 .logline-t { color: var(--color-term-dim); flex: none; }

@@ -116,6 +116,7 @@
   --size-bottomnav: 64px;
   --size-sidebar: 248px;
   --size-content: 720px;
+  --size-term-min: 320px; /* the log panel on a short screen: never smaller than this */
   --size-hairline: 1px;
   --size-spark: 64px; /* a row's sparkline: 64 x 20 */
   --size-spark-h: 20px;
