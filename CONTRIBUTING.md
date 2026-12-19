@@ -9,7 +9,7 @@
 | Fast | `just test-fast` | Unit tests, the CLI against a stand-in server, the daemon API in-process, the proxy with stand-in apps. No Docker. | About 40 s warm |
 | Full | `just test-full` | Everything, with real Docker, in a Linux container like a VPS (`scripts/test-in-linux.sh`). | About 15 minutes |
 
-Run the fast tier on every change and the full tier once before you push a piece of work. CI runs the fast tier on every push and pull request, and the full tier on pull requests, every night and by hand (`.github/workflows/ci.yml`).
+Run the fast tier on every change and the full tier once before you push a piece of work. CI runs the fast tier on every push and pull request that changes code, and the full tier on pull requests, every Monday and by hand (`.github/workflows/ci.yml`). The repo is private, so CI minutes come out of a monthly quota: a change to only docs, the docs site, Markdown or the dashboard source skips the Rust workflow, the dashboard has its own (`ui.yml`), and the dependency checks run when the dependencies change. Check the docs site yourself with `just docs-deploy`.
 
 The full tier builds in the shared Docker volume `crabploy-linux-target`. Do not give runs volumes of their own (`CRABPLOY_LINUX_TARGET_VOLUME`) on a machine short of disk: each is several GB.
 

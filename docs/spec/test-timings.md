@@ -74,7 +74,7 @@ All of the slowest tests are end-to-end stories with real Docker. Each deploy in
 - The `ports.rs` tests deploy services with raw TCP/UDP ports, which are replaced stop-then-start (two containers cannot hold the same host port) and checked over raw TCP and UDP; nine such stories, several with failures on purpose.
 - `engine.rs` has 17 tests that run in parallel; the file takes as long as its slowest test (a database with a volume).
 
-They prove what only a real daemon with real containers can (zero failed requests across a swap, a rollback without a rebuild, data surviving a restore), so they stay in the full tier, which runs once per piece of work, on pull requests and nightly, not on every change.
+They prove what only a real daemon with real containers can (zero failed requests across a swap, a rollback without a rebuild, data surviving a restore), so they stay in the full tier, which runs once per piece of work, on pull requests and weekly, not on every change.
 
 ## The flaky test, fixed
 
