@@ -410,6 +410,14 @@ async fn deploy(state: &Arc<State>, row: &GitConnectionRow, target: &Target, com
                     .find_map(|o| o.dns_hint.as_ref())
                     .map(preview_dns_line)
                     .unwrap_or_default();
+                // who can open it (ADR 0043)
+                let line = if url.is_empty() {
+                    line
+                } else if state.router.gate().is_some_and(|g| g.enabled()) {
+                    format!("{line}\n\n🔒 Sign-in required: only people signed in to this Crabploy server can open it.")
+                } else {
+                    format!("{line}\n\nPublic: anyone with the link can open it.")
+                };
                 comment(
                     state,
                     &token,

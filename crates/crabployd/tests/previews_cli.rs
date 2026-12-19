@@ -157,7 +157,22 @@ async fn previews_work_through_the_real_cli_and_the_daemons_own_timer() {
         "the preview url uses the label as a subdomain: {out}"
     );
     assert_eq!(get(proxy, &domain, "/").await.unwrap(), (200, "v1".into()));
-    assert_eq!(get(proxy, &pv_host, "/").await.unwrap(), (200, "v2".into()));
+    // previews need a sign-in by default (ADR 0043): a script without one gets 401, and the
+    // app's bypass secret from the CLI opens it
+    let (code, text) = get(proxy, &pv_host, "/").await.unwrap();
+    assert_eq!(code, 401, "{text}");
+    let (c, bypass, err) = cli(s(&["preview", "bypass", &app])).await;
+    assert_eq!(c, 0, "{err}");
+    let bypass = bypass.trim().to_owned();
+    assert!(
+        bypass.starts_with("cpb_"),
+        "only the secret on stdout: {bypass}"
+    );
+    assert!(err.contains("x-crabploy-preview-bypass"), "{err}");
+    assert_eq!(
+        get_with(proxy, &pv_host, "/", &bypass).await,
+        (200, "v2".into())
+    );
 
     // status names the preview and its expiry; production has none
     let (c, out, _) = cli(s(&["status", "--json"])).await;
@@ -204,9 +219,12 @@ async fn previews_work_through_the_real_cli_and_the_daemons_own_timer() {
     let (c, out, err) = cli(s(&["deploy", "--tag", "v3", "--preview", "pr-8", "--json"])).await;
     assert_eq!(c, 0, "{out}\n{err}");
     assert_eq!(
-        get(proxy, &format!("pr-8.{domain}"), "/").await.unwrap(),
+        get_with(proxy, &format!("pr-8.{domain}"), "/", &bypass).await,
         (200, "v3".into())
     );
+    // ls says who can open it
+    let (_, out, _) = cli(s(&["ls", "--previews", "--json"])).await;
+    assert!(out.contains("\"access\":\"sign-in\""), "{out}");
     // preview extend keeps it longer, never shorter, and checks the length before sending
     let (c, out, err) = cli(s(&[
         "preview", "extend", &app, "pr-8", "--for", "30d", "--json",
@@ -237,4 +255,27 @@ async fn previews_work_through_the_real_cli_and_the_daemons_own_timer() {
     let (c, out, _) = cli(s(&["destroy", &app, "--yes", "--json"])).await;
     assert_eq!(c, 0, "{out}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// GET through the proxy with the preview bypass header.
+async fn get_with(
+    proxy: std::net::SocketAddr,
+    host: &str,
+    path: &str,
+    bypass: &str,
+) -> (u16, String) {
+    use http_body_util::BodyExt;
+    let client: hyper_util::client::legacy::Client<_, http_body_util::Empty<bytes::Bytes>> =
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http();
+    let req = hyper::Request::builder()
+        .uri(format!("http://{proxy}{path}"))
+        .header("host", host)
+        .header("x-crabploy-preview-bypass", bypass)
+        .body(http_body_util::Empty::new())
+        .unwrap();
+    let resp = client.request(req).await.unwrap();
+    let code = resp.status().as_u16();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    (code, String::from_utf8_lossy(&body).trim().to_owned())
 }

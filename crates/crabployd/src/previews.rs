@@ -49,6 +49,7 @@ pub async fn destroy_app(state: &Arc<State>, row: &AppRow) -> Result<(), String>
         }
     }
     let deleted = state.store.delete_app(app).map_err(|e| e.to_string());
+    crate::preview_gate::sync(state);
     // the last service of a multi-service app takes its private network with it
     if !row.spec.group.is_empty()
         && state

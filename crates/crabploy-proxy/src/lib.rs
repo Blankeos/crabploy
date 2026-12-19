@@ -5,6 +5,7 @@
 //! (4) never swap in a broken target, in one small process?
 
 pub mod acme;
+pub mod gate;
 pub mod health;
 pub mod page;
 pub mod router;

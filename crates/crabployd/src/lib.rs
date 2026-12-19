@@ -21,6 +21,7 @@ pub mod metrics;
 pub mod notify;
 pub mod oidc;
 pub mod pages;
+pub mod preview_gate;
 pub mod previews;
 pub mod routes;
 pub mod s3;

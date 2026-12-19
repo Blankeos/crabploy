@@ -110,6 +110,31 @@ pub struct Config {
     /// the config is loaded from a file; `None` means no providers (tests).
     #[serde(skip)]
     pub env_path: Option<PathBuf>,
+    /// `[previews]`: who can open a preview (ADR 0043).
+    #[serde(default, skip_serializing_if = "Previews::is_default")]
+    pub previews: Previews,
+}
+
+/// `[previews]` in server.toml.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Previews {
+    /// Only people signed in to this server (any role) can open a preview in a browser;
+    /// automation sends the app's bypass secret. `false` makes previews public (ADR 0043).
+    #[serde(default = "d_true")]
+    pub protect: bool,
+}
+
+impl Default for Previews {
+    fn default() -> Self {
+        Self { protect: true }
+    }
+}
+
+impl Previews {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 fn d_google_issuer() -> String {
@@ -331,10 +356,11 @@ mod tests {
             verified_emails_only: true,
             // not a key of the file: where server.env is (ADR 0039), documented in its own section
             env_path: None,
+            previews: Previews { protect: false },
         };
         assert!(page.contains("## 🗝️ server.env"));
         let table: toml::Table = toml::from_str(&toml::to_string(&every).unwrap()).unwrap();
-        assert_eq!(table.len(), 28, "every field serialized: {table:?}");
+        assert_eq!(table.len(), 29, "every field serialized: {table:?}");
         for key in table.keys() {
             assert!(
                 page.contains(&format!("#### `{key}`")),

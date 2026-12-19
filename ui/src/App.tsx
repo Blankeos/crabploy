@@ -7,6 +7,7 @@ import { Link, useRouter } from "@/router";
 import { SetupNudge, seesSetup } from "@/components/Setup";
 import { Apps } from "@/screens/Apps";
 import { SignIn } from "@/screens/SignIn";
+import { takeNext } from "@/lib/next";
 import type { AppTab } from "@/screens/AppPage";
 
 const SECTIONS: { to: string; label: string; icon: IconName }[] = [
@@ -43,7 +44,15 @@ export function App() {
   useEffect(() => {
     api
       .me()
-      .then((m) => setMe({ user: m.user, role: m.role }))
+      .then((m) => {
+        // back from a Google or GitHub sign-in that a preview started (ADR 0043)
+        const next = takeNext();
+        if (next) {
+          window.location.replace(next);
+          return;
+        }
+        setMe({ user: m.user, role: m.role });
+      })
       .catch(() => setMe(null));
   }, []);
 
@@ -94,6 +103,11 @@ export function App() {
     return (
       <SignIn
         onSignedIn={(m) => {
+          const next = takeNext();
+          if (next) {
+            window.location.replace(next);
+            return;
+          }
           setMe(m);
           go(path === "/signin" ? "/" : path, true);
         }}

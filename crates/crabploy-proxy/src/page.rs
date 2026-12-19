@@ -131,16 +131,23 @@ pub enum Problem {
     NotAnswering,
     /// The app did not send its response headers in time.
     TooSlow,
+    /// A preview that needs a sign-in, asked without one by something that is not a page load
+    /// (a form post, a script). Page loads are sent to sign in instead (ADR 0043).
+    SignInRequired,
+    /// The sign-in link back to a preview was used, expired, or is for another address.
+    SignInLinkExpired,
 }
 
 impl Problem {
-    pub const ALL: [Problem; 6] = [
+    pub const ALL: [Problem; 8] = [
         Problem::NoApp,
         Problem::NoRoute,
         Problem::Restarting,
         Problem::CertificatePending,
         Problem::NotAnswering,
         Problem::TooSlow,
+        Problem::SignInRequired,
+        Problem::SignInLinkExpired,
     ];
 
     pub fn status(self) -> StatusCode {
@@ -149,6 +156,8 @@ impl Problem {
             Problem::Restarting | Problem::CertificatePending => StatusCode::SERVICE_UNAVAILABLE,
             Problem::NotAnswering => StatusCode::BAD_GATEWAY,
             Problem::TooSlow => StatusCode::GATEWAY_TIMEOUT,
+            Problem::SignInRequired => StatusCode::UNAUTHORIZED,
+            Problem::SignInLinkExpired => StatusCode::FORBIDDEN,
         }
     }
 
@@ -163,6 +172,10 @@ impl Problem {
             }
             Problem::NotAnswering => "the app did not answer\n",
             Problem::TooSlow => "the app took too long to answer\n",
+            Problem::SignInRequired => {
+                "this preview needs a sign-in (or the app's preview bypass header)\n"
+            }
+            Problem::SignInLinkExpired => "this sign-in link has expired\n",
         }
     }
 
@@ -175,6 +188,8 @@ impl Problem {
             Problem::CertificatePending => "certificate-pending",
             Problem::NotAnswering => "not-answering",
             Problem::TooSlow => "too-slow",
+            Problem::SignInRequired => "sign-in-required",
+            Problem::SignInLinkExpired => "sign-in-link-expired",
         }
     }
 
@@ -205,6 +220,14 @@ impl Problem {
             Problem::TooSlow => (
                 "This app took too long to answer",
                 "Try again in a moment.",
+            ),
+            Problem::SignInRequired => (
+                "Sign-in required",
+                "This is a preview. Open its address again to sign in.",
+            ),
+            Problem::SignInLinkExpired => (
+                "This sign-in link has expired",
+                "Open the preview's address again to get a new one.",
             ),
         };
         // the restarting page reloads itself, like its Retry-After says

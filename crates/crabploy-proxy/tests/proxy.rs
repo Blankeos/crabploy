@@ -5,6 +5,7 @@ mod acme_renewal;
 mod behavior;
 mod common;
 mod conformance;
+mod gate;
 mod hardening;
 mod http2;
 mod routes;

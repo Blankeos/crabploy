@@ -1147,6 +1147,10 @@ pub struct AppStatus {
     /// A preview on a generated address: the DNS record that would give it its own (ADR 0041).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_hint: Option<DnsHint>,
+    /// For a preview: `sign-in` (only people signed in to this server can open it) or `public`
+    /// (ADR 0043). Empty for anything that is not a preview.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub access: String,
 }
 
 /// One preview that `cleanup` removed, or would remove with `--dry-run`.
@@ -1184,6 +1188,20 @@ pub struct ExtendResponse {
     pub expires_at: String,
     /// False when it already lived at least that long: extending never shortens a preview.
     pub extended: bool,
+}
+
+/// `POST /v1/apps/{app}/preview-bypass`: what automation sends to open the app's previews
+/// (ADR 0043).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PreviewBypassResponse {
+    pub app: String,
+    /// The header to send it in.
+    pub header: String,
+    pub secret: String,
+    /// True when this call made it (the first time, or with `roll`).
+    pub created: bool,
+    /// Whether previews need a sign-in on this server (`[previews] protect`).
+    pub protect: bool,
 }
 
 /// `GET /v1/status`.

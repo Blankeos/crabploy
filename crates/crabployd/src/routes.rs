@@ -159,6 +159,7 @@ pub async fn dispatch(
         Route::Destroy { app } => destroy(&state, &app, req.uri().query()).await,
         Route::Cleanup => cleanup(&state, req.uri().query()).await,
         Route::Extend { app } => extend(&state, &app, req).await,
+        Route::PreviewBypass { app } => preview_bypass(&state, &app, req),
         // handled in api.rs, or not a route
         _ => error(
             StatusCode::NOT_FOUND,
@@ -262,6 +263,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 } else {
                     crabploy_types::env_source_name(&app.spec)
                 },
+                access: crate::preview_gate::access_label(state, &app.spec).to_owned(),
                 build: building
                     .get(&app.spec.name)
                     .map(|s| (*s).to_owned())
@@ -722,6 +724,68 @@ async fn extend(state: &Arc<State>, app: &str, req: Request<Incoming>) -> Respon
             extended,
         },
     )
+}
+
+/// `POST /v1/apps/{app}/preview-bypass[?roll=1]`: the secret automation sends in
+/// `x-crabploy-preview-bypass` to open the app's previews (ADR 0043). Made on first use; `roll`
+/// replaces it, and the old one stops working at once.
+fn preview_bypass(state: &Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
+    let who = req.extensions().get::<crate::accounts::Identity>().cloned();
+    let ip = req
+        .extensions()
+        .get::<crate::accounts::PeerIp>()
+        .cloned()
+        .unwrap_or_default();
+    let roll = query_flag(req.uri().query(), "roll");
+    // an app by its name: a single-service app's row, or a multi-service app's group
+    match state.store.get_app(app) {
+        Ok(Some(row)) if !row.spec.preview.is_empty() => {
+            return error_for(ErrorBody::new(
+                code::BAD_REQUEST,
+                format!(
+                    "{app} is a preview; the bypass belongs to its app, {}",
+                    crate::preview_gate::parent_app(&row.spec)
+                ),
+            ))
+        }
+        Ok(Some(_)) => {}
+        Ok(None) => match state.store.list_group(app) {
+            Ok(l) if !l.is_empty() => {}
+            Ok(_) => return not_found(app),
+            Err(e) => return internal(e),
+        },
+        Err(e) => return internal(e),
+    }
+    match crate::preview_gate::bypass(state, app, roll) {
+        Ok((secret, created)) => {
+            if created {
+                crate::accounts::record(
+                    state,
+                    who.as_ref(),
+                    &ip,
+                    if roll {
+                        "preview-bypass-roll"
+                    } else {
+                        "preview-bypass"
+                    },
+                    app,
+                    "ok",
+                    "",
+                );
+            }
+            json(
+                StatusCode::OK,
+                &crabploy_types::PreviewBypassResponse {
+                    app: app.to_owned(),
+                    header: crabploy_proxy::gate::BYPASS_HEADER.to_owned(),
+                    secret,
+                    created,
+                    protect: state.router.gate().is_some_and(|g| g.enabled()),
+                },
+            )
+        }
+        Err(e) => internal(e),
+    }
 }
 
 /// `POST /v1/cleanup[?dry_run=1]`: remove the previews that are due, or list them.

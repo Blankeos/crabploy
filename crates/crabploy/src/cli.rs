@@ -200,7 +200,7 @@ pub enum Command {
     },
     /// Put data back from a backup: one service, or --all after rebuilding a server.
     Restore(RestoreArgs),
-    /// Preview deployments: keep one longer.
+    /// Preview deployments: keep one longer, or get the secret automation uses to open them.
     Preview {
         #[command(subcommand)]
         action: PreviewAction,
@@ -522,6 +522,15 @@ pub enum PreviewAction {
         /// How long from now: 90s, 30m, 12h or 7d, up to 30d.
         #[arg(long = "for", value_name = "DURATION", default_value = "7d")]
         duration: String,
+    },
+    /// The secret that opens an app's previews without a sign-in, for CI tests and webhooks.
+    /// Send it in the x-crabploy-preview-bypass header. Made the first time you ask.
+    Bypass {
+        /// The app whose previews it opens.
+        app: String,
+        /// Make a new one; the old one stops working at once.
+        #[arg(long)]
+        roll: bool,
     },
 }
 
@@ -925,6 +934,9 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
                     duration,
                 },
         } => extend(out, &api, app, label, duration).await,
+        Command::Preview {
+            action: PreviewAction::Bypass { app, roll },
+        } => preview_bypass(out, &api, app, *roll).await,
         Command::Login(_)
         | Command::Logout { .. }
         | Command::Whoami
@@ -2195,6 +2207,42 @@ async fn extend(out: &Out, api: &Api, app: &str, label: &str, duration: &str) ->
             "Preview {label} of {app} already lives longer: it expires {} (in {left}). Nothing changed.",
             r.expires_at
         );
+    }
+    exit::OK
+}
+
+async fn preview_bypass(out: &Out, api: &Api, app: &str, roll: bool) -> i32 {
+    let path = if roll {
+        format!("/v1/apps/{app}/preview-bypass?roll=1")
+    } else {
+        format!("/v1/apps/{app}/preview-bypass")
+    };
+    let r: crabploy_types::PreviewBypassResponse = match api
+        .json(Method::POST, &path, Some(&serde_json::json!({})))
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return api_failure(out, e),
+    };
+    if out.json {
+        out.json_value(&r);
+        return exit::OK;
+    }
+    // the secret alone on stdout, so `$(crabploy preview bypass shop)` works in a script
+    println!("{}", r.secret);
+    let what = if roll {
+        "A new bypass secret; the old one no longer works."
+    } else if r.created {
+        "A new bypass secret."
+    } else {
+        "The bypass secret."
+    };
+    eprintln!(
+        "{what} Send it as `{}: <secret>` to open {}'s previews without a sign-in.",
+        r.header, r.app
+    );
+    if !r.protect {
+        eprintln!("Previews on this server are public right now ([previews] protect = false), so it is not needed.");
     }
     exit::OK
 }

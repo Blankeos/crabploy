@@ -492,6 +492,8 @@ for (const [browserType, opts, label, b] of [
 
   await check(`${label}: a preview is deleted from the Previews tab`, async () => {
     await page.goto(`${BASE}/apps/${shop}/previews`);
+    // who can open previews here (ADR 0043)
+    await page.getByTestId("preview-access").getByText("Sign-in required.").waitFor();
     await page.getByText(`pr-7.${shop}.test`).waitFor();
     await axe(page, "previews");
     await shot("previews");
@@ -793,6 +795,47 @@ for (const [browserType, opts, label, b] of [
   });
   await s.browser.close();
 }
+
+// Previews need a sign-in (ADR 0043), the whole hop in a real browser at phone size: the preview
+// sends a signed-out browser to the dashboard, the person signs in, and lands back on the
+// preview. Chromium maps every *.test name to this machine so the hosts are real hosts.
+await check("a preview needs a sign-in, and a sign-in opens it", async () => {
+  const port = new URL(PROXY).port;
+  const preview = `http://pr-9.hop.test:${port}`;
+  const dash = `http://deploy.test:${port}`;
+  // a script gets 401, never a page or a redirect
+  expect((await hit("pr-9.hop.test", "/")) === 401, "a script without a sign-in is let in");
+  const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP *.test 127.0.0.1"] });
+  const { defaultBrowserType: _, ...iphone } = devices["iPhone 15"];
+  const context = await browser.newContext(iphone);
+  const p = await context.newPage();
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.goto(`${preview}/up?x=1`);
+  // signed out: the dashboard's sign-in, on the dashboard's own host
+  await p.getByLabel("Email").waitFor();
+  expect(new URL(p.url()).host === `deploy.test:${port}`, `sign-in at ${p.url()}`);
+  await layout(p, "preview sign-in");
+  await p.screenshot({ path: `${SHOTS}/preview-signin.png`, caret: "initial" });
+  await p.getByLabel("Email").fill(OWNER);
+  await p.getByLabel("Password").fill(PASSWORD);
+  await p.getByRole("button", { name: "Sign in" }).click();
+  // back on the preview, at the path it asked for, with the app's own answer
+  await p.waitForURL(`${preview}/up?x=1`);
+  const body = await p.locator("body").innerText();
+  expect(!/sign-in|Sign in/.test(body), `still at a sign-in: ${body.slice(0, 80)}`);
+  await p.screenshot({ path: `${SHOTS}/preview-open.png`, caret: "initial" });
+  // the next visit goes straight in (the cookie); the app never sees it
+  const r = await p.goto(`${preview}/up`);
+  expect(r.status() === 200 && new URL(p.url()).host === `pr-9.hop.test:${port}`, `second visit: ${r.status()} ${p.url()}`);
+  // the app's Previews tab says so, on the phone
+  await p.goto(`${dash}/apps/hop/previews`);
+  await p.getByTestId("preview-access").getByText("Sign-in required.").waitFor();
+  await axe(p, "previews: sign-in required");
+  await p.screenshot({ path: `${SHOTS}/previews-sign-in-required.png`, caret: "initial" });
+  expect(errors.length === 0, errors.join("\n"));
+  await browser.close();
+});
 
 // Reduced motion: the sheet opens with no transition.
 await check("reduced motion: the sheet opens without animation", async () => {

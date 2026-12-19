@@ -519,6 +519,8 @@ pub struct Router {
     /// `X-Forwarded-For` only when this header is present and right, so another process on the
     /// server cannot claim an address by talking to the API port directly.
     internal: std::sync::OnceLock<(String, HeaderValue)>,
+    /// Sign-in for previews (ADR 0043), when the daemon sets it.
+    gate: std::sync::OnceLock<Arc<crate::gate::Gate>>,
 }
 
 /// The header that marks a request as forwarded by this proxy (see `Router::set_internal`).
@@ -547,7 +549,17 @@ impl Router {
             client: Client::builder(TokioExecutor::new()).build(http),
             opts,
             internal: std::sync::OnceLock::new(),
+            gate: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Put preview hosts behind a sign-in (ADR 0043). Set once, when the daemon starts.
+    pub fn set_gate(&self, gate: Arc<crate::gate::Gate>) {
+        let _ = self.gate.set(gate);
+    }
+
+    pub fn gate(&self) -> Option<&Arc<crate::gate::Gate>> {
+        self.gate.get()
     }
 
     /// Mark requests forwarded to `host` (the daemon's API host) with `value` in
@@ -878,6 +890,14 @@ impl Router {
         if secure_host && scheme == "http" {
             return Ok(problem(Problem::CertificatePending, html, &host));
         }
+        if let Some(gate) = self.gate.get() {
+            if let Some(app) = gate.app_for(&host) {
+                if let Some(resp) = check_preview_access(gate, &app, &mut req, &host, scheme, html)
+                {
+                    return Ok(resp);
+                }
+            }
+        }
 
         // Resolve dot segments first, so the route (and the app) sees the path it was routed by.
         let raw_path = req.uri().path().to_owned();
@@ -1165,6 +1185,108 @@ fn empty_body() -> RespBody {
     http_body_util::Empty::<Bytes>::new()
         .map_err(|n| match n {})
         .boxed()
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn redirect(location: &str) -> Response<RespBody> {
+    let mut r = full(StatusCode::SEE_OTHER, "");
+    r.headers_mut().insert(
+        hyper::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    if let Ok(v) = HeaderValue::from_str(location) {
+        r.headers_mut().insert(hyper::header::LOCATION, v);
+    }
+    r
+}
+
+/// Sign-in for a preview host (ADR 0043). `None`: the request may go on to the app (with the
+/// proxy's own cookie and the bypass header taken out). `Some`: the proxy's own answer.
+fn check_preview_access<B>(
+    gate: &crate::gate::Gate,
+    app: &str,
+    req: &mut Request<B>,
+    host: &str,
+    scheme: &str,
+    html: bool,
+) -> Option<Response<RespBody>> {
+    use crate::gate::{query_param, safe_path, AUTH_PATH, BYPASS_HEADER, COOKIE, COOKIE_SECS};
+    let now = now_secs();
+    // the hop back from the dashboard: trade the token for this host's cookie
+    if req.uri().path() == AUTH_PATH {
+        let q = req.uri().query().unwrap_or("");
+        let token = query_param(q, "token").unwrap_or_default();
+        let to = query_param(q, "to").unwrap_or_else(|| "/".into());
+        return Some(match gate.redeem_token(host, &token, now) {
+            Some(cookie) => {
+                let mut r = redirect(safe_path(&to));
+                let secure = if scheme == "https" { "; Secure" } else { "" };
+                let c = format!(
+                    "{COOKIE}={cookie}; Path=/; Max-Age={COOKIE_SECS}; HttpOnly; SameSite=Lax{secure}"
+                );
+                if let Ok(v) = HeaderValue::from_str(&c) {
+                    r.headers_mut().insert(hyper::header::SET_COOKIE, v);
+                }
+                r
+            }
+            None => problem(Problem::SignInLinkExpired, html, host),
+        });
+    }
+    // automation: the app's bypass secret
+    if let Some(v) = req.headers().get(BYPASS_HEADER) {
+        let ok = v.to_str().is_ok_and(|v| gate.bypass_ok(app, v));
+        req.headers_mut().remove(BYPASS_HEADER);
+        return (!ok).then(|| problem(Problem::SignInRequired, false, host));
+    }
+    // a browser that signed in: its cookie, which the app never sees
+    let mut signed_in = false;
+    let mut kept: Vec<String> = Vec::new();
+    for v in req.headers().get_all(hyper::header::COOKIE) {
+        for part in v.to_str().unwrap_or("").split(';') {
+            let part = part.trim();
+            match part.split_once('=') {
+                Some((k, val)) if k == COOKIE => {
+                    signed_in |= gate.cookie_ok(host, val, now);
+                }
+                _ if !part.is_empty() => kept.push(part.to_owned()),
+                _ => {}
+            }
+        }
+    }
+    if signed_in {
+        req.headers_mut().remove(hyper::header::COOKIE);
+        if !kept.is_empty() {
+            if let Ok(v) = HeaderValue::from_str(&kept.join("; ")) {
+                req.headers_mut().insert(hyper::header::COOKIE, v);
+            }
+        }
+        return None;
+    }
+    // a page load goes to sign in; anything else gets a plain 401
+    let is_page = html && matches!(*req.method(), Method::GET | Method::HEAD);
+    if is_page {
+        let authority = req
+            .headers()
+            .get(HOST)
+            .and_then(|h| h.to_str().ok())
+            .map(str::to_owned)
+            .or_else(|| req.uri().authority().map(|a| a.as_str().to_owned()))
+            .unwrap_or_else(|| host.to_owned());
+        let pq = req
+            .uri()
+            .path_and_query()
+            .map(|p| p.as_str())
+            .unwrap_or("/");
+        let url = format!("{scheme}://{authority}{pq}");
+        return Some(redirect(&gate.signin_url(&url)));
+    }
+    Some(problem(Problem::SignInRequired, html, host))
 }
 
 pub fn request_host<B>(req: &Request<B>) -> Option<String> {

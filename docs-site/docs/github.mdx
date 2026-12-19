@@ -42,6 +42,8 @@ That's it. Push a commit.
 | A pull request opened, or a push to it | A preview `pr-<number>` at `pr-<number>.<your domain>` (a [generated address](#preview-addresses) until its DNS record exists), with the **preview** server envs; each push refreshes its 7-day lifetime (an [extended](/previews) preview keeps its longer one) | One comment on the pull request with the preview's link, updated on every push |
 | The pull request closed or merged | The preview is removed | The comment says so |
 
+Previews need a sign-in by default: whoever opens the link from the pull request signs in to your Crabploy server first, and the comment says so. To make them public, or to open them from CI, see [who can open a preview](/previews#who-can-open-a-preview).
+
 - **The repository's `crabploy.toml` decides**, at that commit: the services, the Dockerfile, the domain. Its `name` must be the connected app.
 - **Values come from server envs.** A push has no laptop shell or `.env`: `${VAR}` in `crabploy.toml` is filled in from the app's [server envs](/server-envs) (`--target preview` for previews). A missing one stops the deploy with the `crabploy env set` to run.
 - **Builds run on your server**, one at a time (see [where builds happen](/build-on-the-server)). The server keeps a checkout per app and fetches only the pushed commit, not the history. `image` services in the file (a database) are pulled as usual.

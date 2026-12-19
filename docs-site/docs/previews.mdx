@@ -12,7 +12,10 @@ crabploy status                            # shows each preview and when it expi
 crabploy preview extend myapp pr-42 --for 14d  # keep it 14 days from now (up to 30d)
 crabploy cleanup --dry-run                 # what the server would delete right now
 crabploy destroy myapp --preview pr-42     # remove one at once
+crabploy preview bypass myapp              # the secret CI and webhooks use to open previews
 ```
+
+A preview needs a sign-in by default: only people signed in to this server can open it. See [who can open a preview](#who-can-open-a-preview).
 
 ## 🔖 What a preview is
 
@@ -21,6 +24,48 @@ crabploy destroy myapp --preview pr-42     # remove one at once
 - **Data:** volumes are named after the preview, so it never touches the real app. A preview of an app with a database gets its own empty database. To use an existing test database, give previews their own `DATABASE_URL` (see below).
 - **Never protected:** previews expire, databases included.
 - **Label rule:** lowercase letters, digits and dashes, 1 to 30 characters.
+
+<span id="who-can-open-a-preview"></span>
+
+## 🔒 Who can open a preview
+
+By default, **only people signed in to this Crabploy server** can open a preview, whatever their role. It works like Vercel's deployment protection. Production addresses are never affected: they stay public.
+
+**In a browser**
+
+1. You open a preview's link, from the pull request comment for example.
+2. If this browser hasn't opened that preview yet, it goes to your server's dashboard for a moment. Signed in, you are sent straight back. Signed out, you sign in first (email, Google or GitHub), then you are sent back.
+3. The browser then keeps access to that preview for 12 hours. Each preview address is separate: opening another preview does the same short hop.
+
+The app never sees Crabploy's sign-in: its own cookies and logins work as usual.
+
+**From scripts, CI and webhooks**
+
+Something that can't sign in, like end-to-end tests in CI or a webhook from Stripe, sends the app's **bypass secret** in a header:
+
+```bash
+crabploy preview bypass myapp          # prints the secret (made the first time you ask)
+crabploy preview bypass myapp --roll   # a new one; the old one stops working at once
+```
+
+```bash
+curl -H "x-crabploy-preview-bypass: $SECRET" https://pr-42.myapp.example.com/api/health
+```
+
+- One secret per app opens all of its previews. Any role that can manage previews can see it.
+- Keep it in your CI's secrets. Roll it if it leaks.
+- Without a sign-in or the header, a page load goes to sign in, and anything else (`curl`, `fetch`, a form post) gets `401`.
+
+**Make previews public**
+
+In [`/etc/crabploy/server.toml`](/server-toml#previews):
+
+```toml
+[previews]
+protect = false
+```
+
+Then restart the daemon: `sudo systemctl restart crabployd`. Every preview opens for anyone with its link, as before. The app's **Previews** tab in the [dashboard](/dashboard), `crabploy ls --previews` and the pull request comment say which way your server is set: **Sign-in required** or **Public**.
 
 ## 🌗 Preview settings
 

@@ -128,6 +128,10 @@ async fn server_envs_end_to_end() {
         .output()
         .unwrap();
     assert!(init.status.success());
+    // this test looks inside previews; who can open them is tested on its own (ADR 0043)
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[previews]\nprotect = false\n");
+    std::fs::write(&config, text).unwrap();
     let key = String::from_utf8_lossy(&init.stdout)
         .lines()
         .find_map(|l| {

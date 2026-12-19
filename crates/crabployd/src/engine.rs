@@ -758,6 +758,8 @@ async fn attempt(
     // (other services behind the same domain) keep serving. `addr` is the container's IP; a
     // route that names another port uses it.
     let mut old_targets = Vec::new();
+    // a preview's hosts need a sign-in from its very first request (ADR 0043)
+    crate::preview_gate::protect(state, spec);
     for c in spec.claims() {
         let route_addr = SocketAddr::new(addr.ip(), c.port);
         let route = crabploy_proxy::router::RouteSpec {

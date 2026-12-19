@@ -18,6 +18,7 @@ mod github_signin;
 mod lifecycle;
 mod oidc;
 mod oidc_cli;
+mod preview_access;
 mod preview_extend;
 mod roles;
 mod roles_cli;

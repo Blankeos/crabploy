@@ -166,6 +166,8 @@ pub struct Row {
     /// The app a preview copies.
     pub parent: Option<String>,
     pub expires_at: Option<String>,
+    /// For a preview: `sign-in` or `public` (ADR 0043).
+    pub access: Option<String>,
     /// Set for a server that could not be asked (`--all-servers`).
     pub error: Option<String>,
 }
@@ -285,6 +287,10 @@ pub fn build_rows(apps: &[AppStatus], server: Option<&str>) -> Vec<Row> {
                 .iter()
                 .find(|m| !m.expires_at.is_empty())
                 .map(|m| m.expires_at.clone()),
+            access: members
+                .iter()
+                .find(|m| !m.access.is_empty())
+                .map(|m| m.access.clone()),
             error: None,
         });
     }
@@ -580,6 +586,12 @@ pub fn table_lines(
                 .and_then(parse_rfc3339)
                 .map(|t| format!("expires in {}", until(t - now)))
                 .unwrap_or_default();
+            // who can open it (ADR 0043)
+            let left = match r.access.as_deref() {
+                Some(a @ ("sign-in" | "public")) if !left.is_empty() => format!("{left}, {a}"),
+                Some(a @ ("sign-in" | "public")) => a.to_owned(),
+                _ => left,
+            };
             if r.hosts.is_empty() {
                 left
             } else {
@@ -667,6 +679,7 @@ pub fn row_json(r: &Row) -> Value {
         "preview": r.preview,
         "parent": r.parent,
         "expires_at": r.expires_at,
+        "access": r.access,
     });
     if let Some(s) = &r.server {
         v["server"] = json!(s);
@@ -919,6 +932,7 @@ pub async fn all_servers(cli: &Cli, out: &Out, store: &Store, a: &LsArgs) -> i32
                 preview: None,
                 parent: None,
                 expires_at: None,
+                access: None,
                 error: Some(why),
             }),
         }

@@ -138,6 +138,20 @@ Default: `60`. How long a new version gets to answer its health check before the
 #### `health_interval_ms`
 Default: `2000`. Milliseconds between health checks of a new version.
 
+### 🔍 Previews
+
+<span id="previews"></span>
+
+#### `previews`
+A table. Its one key, `protect`, decides who can open a [preview](/previews#who-can-open-a-preview):
+
+```toml
+[previews]
+protect = true   # the default: only people signed in to this server can open a preview
+```
+
+`false` makes previews public: anyone with the link opens them, as before. Restart the daemon (`sudo systemctl restart crabployd`) after changing it. Production addresses are never affected.
+
 ### 🏗️ Builds on the server
 
 #### `build_max_context_mb`

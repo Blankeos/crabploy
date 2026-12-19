@@ -34,8 +34,11 @@ pub fn test_config(tls_off_http_port: u16) -> Config {
 }
 
 fn toml_config(text: &str) -> Config {
-    let cfg: Config = toml::from_str(text).unwrap();
+    let mut cfg: Config = toml::from_str(text).unwrap();
     cfg.validate().unwrap();
+    // Most tests look inside previews through the proxy; the ones about who can open a preview
+    // (ADR 0043) turn the sign-in back on.
+    cfg.previews.protect = false;
     cfg
 }
 

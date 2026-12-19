@@ -102,6 +102,8 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     }
 
     // Put the apps that were live before a restart back behind the proxy, and clean up after a crash.
+    // previews are behind a sign-in before any route comes back (ADR 0043)
+    crate::preview_gate::start(&state);
     crate::build::clean_on_start(&state);
     crate::backup::clean_on_start(&cfg.data_dir);
     for note in crate::engine::restore_on_start(&state).await {

@@ -4,7 +4,11 @@ import { LazyMotion, MotionConfig, domAnimation } from "motion/react";
 import { setNonce } from "get-nonce";
 import { App } from "@/App";
 import { Router } from "@/router";
+import { captureNext } from "@/lib/next";
 import "@/index.css";
+
+// a preview sent this browser here to sign in: keep where to go back (ADR 0043)
+captureNext();
 
 // The page's CSP allows inserted <style> elements only by hash or by this page load's nonce,
 // which the daemon writes into <meta name="csp-nonce"> (ADR 0035). The sheet's scroll lock reads

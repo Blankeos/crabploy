@@ -207,6 +207,39 @@ async fn every_server_page_matches_its_copy_for_the_layout_check() {
         &mut changed,
     );
 
+    // The stop between a preview and its sign-in (ADR 0043): checking the sign-in, and an
+    // address that is not a preview here
+    let mut cfg = test_config(0);
+    cfg.previews.protect = true;
+    let state = test_state(cfg);
+    let mut pv = spec("shop--pr-7", "pr-7.shop.example.com");
+    pv.preview = "pr-7".into();
+    state.store.upsert_app(&pv).unwrap();
+    crabployd::preview_gate::start(&state);
+    let api = start_api(state).await;
+    for (name, path) in [
+        (
+            "preview-access-checking",
+            "/preview-access?to=https%3A%2F%2Fpr-7.shop.example.com%2F",
+        ),
+        (
+            "preview-access-not-a-preview",
+            "/preview-access?to=https%3A%2F%2Fother.example.com%2F",
+        ),
+    ] {
+        let body = call(api, Method::GET, path, None, None).await.body;
+        // the checking page reloads itself at once; its copy is for the layout check, which
+        // must not be navigated away from mid-check
+        let body = match body.find("<meta http-equiv=\"refresh\"") {
+            Some(i) => {
+                let end = i + body[i..].find('>').unwrap() + 1;
+                format!("{}{}", &body[..i], &body[end..])
+            }
+            None => body,
+        };
+        keep(name, &body, &mut changed);
+    }
+
     // The proxy's own answers to a browser, for a host with no app, an app restarting or not
     // answering, a certificate on its way (crabploy_proxy::page)
     for p in crabploy_proxy::page::Problem::ALL {

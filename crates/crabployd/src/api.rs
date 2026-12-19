@@ -132,6 +132,10 @@ pub enum Route {
     Extend {
         app: String,
     },
+    /// The app's preview bypass secret, for automation (ADR 0043).
+    PreviewBypass {
+        app: String,
+    },
     Cleanup,
     Login,
     /// The dashboard's cookie login and sign-out (ADR 0035).
@@ -287,6 +291,9 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["apps", app, "extend"], &Method::POST) => Route::Extend {
             app: app.to_string(),
         },
+        (["apps", app, "preview-bypass"], &Method::POST) => Route::PreviewBypass {
+            app: app.to_string(),
+        },
         (["cleanup"], &Method::POST) => Route::Cleanup,
         (["login"], &Method::POST) => Route::Login,
         (["login", "device"], &Method::POST) => Route::LoginDevice,
@@ -417,7 +424,9 @@ fn action_for(route: &Route) -> Option<Action> {
         Route::EnvChange { .. } => Some(Action::EnvEdit),
         Route::EnvOne { .. } => Some(Action::EnvRead),
         Route::Logs { .. } => Some(Action::Logs),
-        Route::Cleanup | Route::Extend { .. } => Some(Action::Previews),
+        Route::Cleanup | Route::Extend { .. } | Route::PreviewBypass { .. } => {
+            Some(Action::Previews)
+        }
         Route::Destroy { .. } => Some(Action::DestroyApp),
         Route::Users | Route::UserOne { .. } => Some(Action::ManageDevelopers),
         Route::UserRole { .. } | Route::OwnerTransfer => Some(Action::ManageAdmins),
@@ -498,6 +507,10 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
     // else outside `/v1/`.
     if crate::github::is_public_path(req.uri().path()) {
         return crate::github::public(state, req).await;
+    }
+    // The stop between a preview and its sign-in (ADR 0043).
+    if crate::preview_gate::is_web_path(req.uri().path()) {
+        return crate::preview_gate::web(state, req).await;
     }
     // Everything outside `/v1/` on the API host is the dashboard (ADR 0035), when it is on.
     if let Some(page) = crate::ui::serve(&state, req.method(), req.uri().path(), req.headers()) {
@@ -966,11 +979,12 @@ mod tests {
                 Route::PasswordReset => 59,
                 Route::EmailVerify => 60,
                 Route::ServerSetup => 61,
-                Route::NotFound => 62,
-                Route::MethodNotAllowed => 63,
+                Route::PreviewBypass { .. } => 62,
+                Route::NotFound => 63,
+                Route::MethodNotAllowed => 64,
             }
         }
-        const ROUTES: usize = 62; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 63; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -1046,6 +1060,7 @@ mod tests {
             (Method::GET, "/v1/metrics", Some(A::Status)),
             (Method::POST, "/v1/apps/a/extend", Some(A::Previews)),
             (Method::GET, "/v1/apps/a/preview-dns", Some(A::Status)),
+            (Method::POST, "/v1/apps/a/preview-bypass", Some(A::Previews)),
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (m, path, want) in table {

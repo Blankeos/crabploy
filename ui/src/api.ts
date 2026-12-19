@@ -34,6 +34,8 @@ export interface AppStatus {
   env_from?: string;
   /** A preview on a generated address: the DNS record that gives it its own (ADR 0041). */
   dns_hint?: DnsHint;
+  /** For a preview: "sign-in" (only people signed in here can open it) or "public" (ADR 0043). */
+  access?: string;
 }
 
 /** Where an app's previews are served, read live from DNS (ADR 0041). */

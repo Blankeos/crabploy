@@ -12,6 +12,9 @@ const DOCS_URL = "https://crabploy.carloantonioct.workers.dev";
 
 /** The previews of the app `name` (a multi-service app's preview is all its services together:
  *  one row, and Extend or Delete acts on every one of them). */
+// how a preview opens, for its row (ADR 0043)
+const accessWord = (a?: string) => (a === "sign-in" || a === "public" ? a : "");
+
 export function Previews({
   name,
   services,
@@ -57,10 +60,26 @@ export function Previews({
       .catch(() => setRemoved([]));
   }, [name, svcKey]);
   useEffect(loadRemoved, [loadRemoved]);
+  // who can open them (ADR 0043): the same for every preview on a server
+  const access = apps.find((a) => a.preview && a.access)?.access;
 
   return (
     <div className="page-flow">
       <p className="note">Every pull request can get its own address. Previews clean themselves up when they expire.</p>
+      {access === "sign-in" && (
+        <p className="note" data-testid="preview-access">
+          <strong>Sign-in required.</strong> Only people signed in to this server can open a preview. CI and webhooks use{" "}
+          <span className="mono">crabploy preview bypass {name}</span>.{" "}
+          <a href={`${DOCS_URL}/previews#who-can-open-a-preview`} target="_blank" rel="noreferrer noopener">
+            How it works
+          </a>
+        </p>
+      )}
+      {access === "public" && (
+        <p className="note" data-testid="preview-access">
+          <strong>Public.</strong> Anyone with a preview's link can open it.
+        </p>
+      )}
       <section className="section" aria-labelledby="pv-live">
         <SectionLabel note={String(live.length)}>
           <span id="pv-live">Live previews</span>
@@ -86,7 +105,7 @@ export function Previews({
                         <span className="row-url">{stackAddress(p)}</span>
                       )}
                       <span className="row-meta">
-                        {[p.preview, imageTag(web.image), p.grouped && `${p.members.length} services`, until(p.expires_at), web.deployed_by && `by ${web.deployed_by}`]
+                        {[p.preview, accessWord(web.access), imageTag(web.image), p.grouped && `${p.members.length} services`, until(p.expires_at), web.deployed_by && `by ${web.deployed_by}`]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
