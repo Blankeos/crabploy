@@ -263,14 +263,18 @@ pub fn build(from: &str, msg: &Message, now: i64, id: &str) -> String {
         out.push_str(&format!("{k}: {v}\r\n"));
     }
     out.push_str("\r\n");
-    for (kind, body) in [("plain", &msg.text), ("html", &msg.html)] {
-        out.push_str(&format!(
-            "--{boundary}\r\nContent-Type: text/{kind}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n",
-            base64_lines(body.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes())
-        ));
-    }
+    out.push_str(&text_part(&boundary, "plain", &msg.text));
+    out.push_str(&text_part(&boundary, "html", &msg.html));
     out.push_str(&format!("--{boundary}--\r\n"));
     out
+}
+
+/// One text part of a multipart message, base64 with CRLF lines.
+fn text_part(boundary: &str, kind: &str, body: &str) -> String {
+    format!(
+        "--{boundary}\r\nContent-Type: text/{kind}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+        base64_lines(body.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes())
+    )
 }
 
 /// Lines starting with a dot get another one (RFC 5321 4.5.2).
@@ -291,15 +295,103 @@ fn dot_stuff(data: &str) -> String {
 // What the emails look like
 // ---------------------------------------------------------------------------------------------
 
+/// The Crabploy mark for emails: a PNG at twice its shown size (mail apps do not show SVG), on
+/// the public docs site. One place to change when the site moves to its final domain.
+pub const LOGO_URL: &str =
+    "https://crabploy.carloantonioct.workers.dev/static/brand/crabploy-mark-red-email@2x.png";
+
 /// A button in an email: a link that looks like the dashboard's.
 pub struct Action<'a> {
     pub label: &'a str,
     pub url: &'a str,
 }
 
-/// An email in the Crabploy look: a heading, paragraphs, at most one button, and a muted footer.
-/// `paragraphs` are plain text (escaped here). The plain-text part says the same, with the link
-/// written out.
+/// Text with `code` spans, split into (is code, text). An unclosed backtick stays as written.
+fn spans(s: &str) -> Vec<(bool, String)> {
+    let parts: Vec<&str> = s.split('`').collect();
+    let mut out: Vec<(bool, String)> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i % 2 == 1, (*p).to_owned()))
+        .collect();
+    if parts.len().is_multiple_of(2) {
+        // an odd number of backticks: the last one opens nothing
+        let (_, last) = out.pop().expect("at least two parts");
+        let (_, before) = out.pop().expect("at least two parts");
+        out.push((false, format!("{before}`{last}")));
+    }
+    out
+}
+
+/// The plain-text part's version of a line: commands without their backticks.
+fn plain_inline(s: &str) -> String {
+    spans(s).into_iter().map(|(_, t)| t).collect()
+}
+
+/// The HTML version of a line: escaped, commands in `<code>`, and domain names and email
+/// addresses outside code kept from turning into links (mail apps link any `name.tld`).
+fn html_inline(s: &str, code_bg: &str) -> String {
+    spans(s)
+        .into_iter()
+        .map(|(code, t)| {
+            if code {
+                format!(
+                    "<code class=\"cp-code\" style=\"font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.875em;background:{code_bg};padding:2px 6px;border-radius:6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;\">{}</code>",
+                    html_escape(&t)
+                )
+            } else {
+                no_autolink(&html_escape(&t))
+            }
+        })
+        .collect()
+}
+
+/// A zero-width non-joiner before each `.` and `@` of a host name or an email address, so mail apps
+/// do not link it. It reads the same; a real link is always a button or an `<a>`.
+fn no_autolink(escaped: &str) -> String {
+    fn is_name(w: &str) -> bool {
+        let domain = match w.rsplit_once('@') {
+            Some((local, d)) if !local.is_empty() => d,
+            Some(_) => return false,
+            None => w,
+        };
+        let labels: Vec<&str> = domain.split('.').collect();
+        labels.len() >= 2
+            && labels
+                .iter()
+                .all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            && labels
+                .last()
+                .is_some_and(|t| t.len() >= 2 && t.chars().all(|c| c.is_ascii_alphabetic()))
+    }
+    fn word(w: &str, out: &mut String) {
+        let core = w.trim_end_matches(['.', '-']);
+        if is_name(core) {
+            out.push_str(&core.replace('.', "&#8204;.").replace('@', "&#8204;@"));
+            out.push_str(&w[core.len()..]);
+        } else {
+            out.push_str(w);
+        }
+    }
+    let mut out = String::with_capacity(escaped.len());
+    let mut w = String::new();
+    for c in escaped.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '@' | '-' | '_' | '+') {
+            w.push(c);
+        } else {
+            word(&w, &mut out);
+            w.clear();
+            out.push(c);
+        }
+    }
+    word(&w, &mut out);
+    out
+}
+
+/// An email in the Crabploy look: the mark, a heading, paragraphs, at most one button, and a
+/// muted footer. `paragraphs` and `footer` are plain text (escaped here) in which `code` marks a
+/// command. The plain-text part says the same, with the link written out. Light by default; mail
+/// apps that honour `prefers-color-scheme` get the dark colours.
 pub fn compose(
     to: &str,
     subject: &str,
@@ -308,54 +400,65 @@ pub fn compose(
     action: Option<Action<'_>>,
     footer: &str,
 ) -> Message {
-    let mut text = format!("{heading}\n\n");
+    let mut text = format!("{}\n\n", plain_inline(heading));
     for p in paragraphs {
-        text.push_str(p);
+        text.push_str(&plain_inline(p));
         text.push_str("\n\n");
     }
     if let Some(a) = &action {
         text.push_str(&format!("{}: {}\n\n", a.label, a.url));
     }
     text.push_str("-- \n");
-    text.push_str(footer);
+    text.push_str(&plain_inline(footer));
     text.push('\n');
 
     let ink = "#2a1f17";
     let muted = "#6e6158";
     let ground = "#fbf5ec";
-    let brand = "#c2381f";
+    let code_bg = "rgba(42,31,23,0.07)";
     let font = "'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+    let dark = "@media (prefers-color-scheme: dark){\
+.cp-ground{background:#17120e !important;}\
+.cp-ink{color:#f3ebe1 !important;}\
+.cp-muted,.cp-muted a{color:#a8998c !important;}\
+.cp-button{background:#f3ebe1 !important;color:#17120e !important;}\
+.cp-code{background:rgba(243,235,225,0.1) !important;}\
+.cp-rule{border-top-color:rgba(243,235,225,0.14) !important;}}";
     let mut html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-<meta name=\"color-scheme\" content=\"light\"><title>{title}</title></head>\
-<body style=\"margin:0;padding:0;background:{ground};\">\
-<div style=\"max-width:480px;margin:0 auto;padding:40px 20px;font-family:{font};font-size:16px;line-height:1.5;color:{ink};\">\
-<div style=\"font-weight:600;margin-bottom:24px;\"><span style=\"color:{brand};\">&#9632;</span>&nbsp;crabploy</div>\
-<h1 style=\"font-size:22px;line-height:1.3;margin:0 0 16px;\">{h}</h1>",
+<meta name=\"color-scheme\" content=\"light dark\"><meta name=\"supported-color-schemes\" content=\"light dark\">\
+<title>{title}</title><style>{dark}</style></head>\
+<body class=\"cp-ground\" style=\"margin:0;padding:0;background:{ground};\">\
+<div class=\"cp-ground\" style=\"background:{ground};\">\
+<div class=\"cp-ink\" style=\"max-width:480px;margin:0 auto;padding:40px 24px;font-family:{font};font-size:16px;line-height:1.5;color:{ink};\">\
+<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;margin:0 0 32px;\"><tr>\
+<td style=\"padding:0 10px 0 0;vertical-align:middle;\"><img src=\"{LOGO_URL}\" width=\"26\" height=\"16\" alt=\"Crabploy\" style=\"display:block;border:0;outline:none;\"></td>\
+<td class=\"cp-ink\" style=\"vertical-align:middle;font-family:{font};font-size:17px;line-height:16px;font-weight:700;color:{ink};\">crabploy</td></tr></table>\
+<h1 class=\"cp-ink\" style=\"font-size:24px;line-height:1.25;font-weight:700;margin:0 0 16px;color:{ink};\">{h}</h1>",
         title = html_escape(subject),
-        h = html_escape(heading),
+        h = html_inline(heading, code_bg),
     );
     for p in paragraphs {
         html.push_str(&format!(
-            "<p style=\"margin:0 0 16px;overflow-wrap:anywhere;\">{}</p>",
-            html_escape(p)
+            "<p class=\"cp-ink\" style=\"margin:0 0 16px;overflow-wrap:anywhere;color:{ink};\">{}</p>",
+            html_inline(p, code_bg)
         ));
     }
     if let Some(a) = &action {
         html.push_str(&format!(
-            "<p style=\"margin:24px 0;\"><a href=\"{u}\" style=\"display:inline-block;padding:12px 20px;border-radius:10px;background:{ink};color:{ground};font-weight:600;text-decoration:none;\">{l}</a></p>\
-<p style=\"margin:0 0 16px;font-size:13px;color:{muted};overflow-wrap:anywhere;\">Or open this link: <a href=\"{u}\" style=\"color:{muted};\">{u}</a></p>",
+            "<p style=\"margin:24px 0 16px;\"><a class=\"cp-button\" href=\"{u}\" style=\"display:inline-block;padding:12px 20px;border-radius:10px;background:{ink};color:{ground};font-weight:600;text-decoration:none;\">{l}</a></p>\
+<p class=\"cp-muted\" style=\"margin:0 0 16px;font-size:14px;line-height:1.5;color:{muted};overflow-wrap:anywhere;\">Or open this link: <a href=\"{u}\" style=\"color:{muted};\">{u}</a></p>",
             u = html_escape(a.url),
             l = html_escape(a.label),
         ));
     }
     html.push_str(&format!(
-        "<p style=\"margin:32px 0 0;padding-top:16px;border-top:1px solid rgba(42,31,23,0.1);font-size:13px;color:{muted};\">{}</p></div></body></html>",
-        html_escape(footer)
+        "<p class=\"cp-muted cp-rule\" style=\"margin:32px 0 0;padding-top:16px;border-top:1px solid rgba(42,31,23,0.12);font-size:14px;line-height:1.5;color:{muted};\">{}</p></div></div></body></html>",
+        html_inline(footer, code_bg)
     ));
     Message {
         to: to.to_owned(),
-        subject: subject.to_owned(),
+        subject: plain_inline(subject),
         text,
         html,
     }
@@ -702,6 +805,11 @@ mod tests {
         assert!(data.contains("Auto-Submitted: auto-generated\r\n"));
         assert!(data.contains("Content-Type: text/plain; charset=utf-8"));
         assert!(data.contains("Content-Type: text/html; charset=utf-8"));
+        // the mark is a hosted PNG with its size set, so the layout holds when images are off
+        assert!(LOGO_URL.starts_with("https://") && LOGO_URL.ends_with(".png"));
+        assert!(msg.html.contains(&format!(
+            "<img src=\"{LOGO_URL}\" width=\"26\" height=\"16\" alt=\"Crabploy\""
+        )));
         assert!(data.lines().all(|l| l.len() <= 998));
         // a header cannot be split by a newline in a value
         let evil = Message {
@@ -712,6 +820,41 @@ mod tests {
         };
         assert!(!build("a@example.com", &evil, 0, "x").contains("\r\nBcc:"));
         assert_eq!(dot_stuff(".a\r\nb\r\n..c"), "..a\r\nb\r\n...c");
+    }
+
+    #[test]
+    fn commands_are_code_and_names_do_not_become_links() {
+        let msg = compose(
+            "ana@example.com",
+            "shop is down",
+            "shop is down",
+            &["Ask ana@example.com about deploy.example.com. `crabploy logs shop.example.com` shows why, at 0.5% load.".into()],
+            None,
+            "Sent by `crabployd email test` on deploy.example.com.",
+        );
+        // the text part reads as written, without backticks
+        assert!(msg.text.contains(
+            "Ask ana@example.com about deploy.example.com. crabploy logs shop.example.com shows why, at 0.5% load."
+        ));
+        assert!(msg
+            .text
+            .contains("Sent by crabployd email test on deploy.example.com."));
+        assert!(!msg.text.contains('`'));
+        // in HTML a command is code, kept whole so it can be copied
+        assert!(msg.html.contains(">crabploy logs shop.example.com</code>"));
+        assert!(msg.html.contains(">crabployd email test</code> on deploy"));
+        assert!(!msg.html.contains('`'));
+        // names outside code cannot be auto-linked; numbers are left alone
+        let before_code = msg.html.split("<code").next().unwrap();
+        for name in ["ana@example.com", "deploy.example.com", "example.com"] {
+            assert!(!before_code.contains(name), "{name} would be linked");
+        }
+        assert!(msg.html.contains("ana&#8204;@example&#8204;.com"));
+        assert!(msg.html.contains("deploy&#8204;.example&#8204;.com."));
+        assert!(msg.html.contains("0.5% load"));
+        // an unclosed backtick is shown, not swallowed
+        let odd = compose("a@example.com", "s", "h", &["a `b".into()], None, "f");
+        assert!(odd.text.contains("a `b"));
     }
 
     #[test]

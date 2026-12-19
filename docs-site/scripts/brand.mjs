@@ -267,6 +267,8 @@ put("crabploy-lockup-horizontal@2x.png", png(hz, 2400))
 put("crabploy-lockup-horizontal-dark@2x.png", png(horizontal(RED_DARK, CREAM), 2400))
 put("crabploy-lockup-stacked.png", png(stacked(RED, INK), 900))
 put("og.png", png(og(), OG_W, OG_H))
+// emails show the mark at 26 x 16 (2 px per pixel); this is it at 2x for sharp screens (crates/crabployd/src/mail.rs)
+put("crabploy-mark-red-email@2x.png", png(mark(RED), GW * 4, GH * 4))
 
 /** favicon.ico: three PNGs in one container (16, 32, 48). */
 function ico(images) {

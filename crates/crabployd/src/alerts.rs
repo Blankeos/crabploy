@@ -120,7 +120,8 @@ fn email_sender(state: &Arc<State>, ev: &Event) -> bool {
                 url: &dashboard,
             }),
             &format!(
-                "Alert from the Crabploy server at {host}. Turn alerts off for yourself under Your account."
+                "Alert from your Crabploy server{}. Turn alerts off for yourself under Your account.",
+                crate::notify::at_host(host)
             ),
         );
         crate::notify::send(state, msg, "alert");

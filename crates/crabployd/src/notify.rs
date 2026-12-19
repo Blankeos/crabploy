@@ -46,10 +46,21 @@ fn base(state: &State) -> String {
     crate::oidc::base_for(&state.cfg)
 }
 
+/// " at <host>" when the server has an address of its own to name, else nothing: emails then say
+/// "your Crabploy server". The sender's address (`SMTP_FROM`) is never the server's name.
+pub(crate) fn at_host(host: &str) -> String {
+    let h = host.trim().trim_end_matches('.');
+    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") {
+        String::new()
+    } else {
+        format!(" at {h}")
+    }
+}
+
 fn footer(state: &State) -> String {
     format!(
-        "Sent by the Crabploy server at {}. You get this because you have an account there.",
-        state.cfg.host
+        "Sent by your Crabploy server{}. You get this because you have an account there.",
+        at_host(&state.cfg.host)
     )
 }
 
@@ -207,7 +218,8 @@ pub fn invite(
         &paragraphs,
         Some(Action { label, url: &url }),
         &format!(
-            "Sent by the Crabploy server at {host}. If you did not expect this, you can ignore it."
+            "Sent by your Crabploy server{}. If you did not expect this, you can ignore it.",
+            at_host(host)
         ),
     );
     if send(state, msg, "invite") {
@@ -321,15 +333,46 @@ pub fn notice(state: &Arc<State>, to: &str, n: Notice) -> bool {
 
 /// The email `crabployd email test` sends.
 pub fn test_message(cfg: &crate::config::Config, to: &str) -> Message {
+    let at = at_host(&cfg.host);
     compose(
         to,
-        &format!("Test email from {}", cfg.host),
+        &match at.strip_prefix(" at ") {
+            Some(h) => format!("Test email from {h}"),
+            None => "Test email from your Crabploy server".into(),
+        },
         "Email works",
         &[format!(
-            "The Crabploy server at {} can send email. Account emails and alerts will reach people from now on.",
-            cfg.host
+            "Your Crabploy server{at} can send email. Account emails and alerts will reach people from now on."
         )],
         None,
-        &format!("Sent by `crabployd email test` on {}.", cfg.host),
+        &format!("Sent by `crabployd email test`{}.", at.replacen(" at ", " on ", 1)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    fn cfg(host: &str) -> crate::config::Config {
+        toml::from_str(&format!(
+            "host = \"{host}\"\nbootstrap_key_hash = \"sha256:{}\"",
+            "0".repeat(64)
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_test_email_names_the_server_by_its_own_address() {
+        let m = super::test_message(&cfg("deploy.example.com"), "ana@example.com");
+        assert_eq!(m.subject, "Test email from deploy.example.com");
+        assert!(m
+            .text
+            .contains("Your Crabploy server at deploy.example.com can send email."));
+        assert!(m
+            .text
+            .contains("Sent by crabployd email test on deploy.example.com."));
+        // a server without an address of its own is named plainly
+        let m = super::test_message(&cfg("localhost"), "ana@example.com");
+        assert_eq!(m.subject, "Test email from your Crabploy server");
+        assert!(m.text.contains("Your Crabploy server can send email."));
+        assert!(!m.text.contains("localhost"));
+    }
 }
