@@ -9,7 +9,7 @@ import { AgentDemo, agentCss } from "./_components/agent-demo"
 
 export const sidebar = false
 export const toc = false
-export const title = "Crabploy"
+export const title = "Deploy to your own server"
 export const description = "Zero-downtime deploys, rollbacks and preview deployments from your terminal."
 
 /* Icons: Lucide (ISC) for the interface (see _components/icons.tsx), real brand marks for "Works with".

@@ -6,13 +6,14 @@
  *   node docs-site/scripts/brand.mjs inject <dist>   after a docs build: add the favicon and share tags to every page
  *
  * The crab is 13 x 8 pixels (CRAB below). Everything else is built from it: marks in four colours, app icons,
- * horizontal and stacked lockups, the favicon, the share image. The "crabploy" wordmark and the tagline are plain
+ * horizontal and stacked lockups, the favicon, the share image. The "crabploy" wordmark and the share image's words are plain
  * outlines (brand-glyphs.json, made by brand-glyphs.py), so no file needs a font.
  *
  * Output goes to docs-site/docs/[static]/brand/ (served by the docs site at /static/brand/) and to assets/brand/
  * (for the README and anyone who needs the files). PNGs need `rsvg-convert` (brew install librsvg).
  */
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -126,32 +127,95 @@ const favicon = svg(
   ` role="img" aria-label="Crabploy"`,
 )
 
-// ---- the share image (1280 x 640) ----------------------------------------------------------------------------------------
+// ---- the share image (1200 x 630, what link previews expect) -------------------------------------------------------------
+// The landing hero as a card: the pixel lockup, the headline and lede, and a short `crabploy deploy` in a terminal.
+// Every word is an outline (brand-glyphs.json), drawn at a font size in px: 1000 font units = 1 em.
+const OG_W = 1200
+const OG_H = 630
+const LINE = "#e6d9c6"
+const TERM = "#1f1712"
+const TERM_INK = "#f3e8dc"
+const TERM_MUTE = "#a99888"
+const TERM_KEY = "#ffa98d"
+const TERM_OK = "#9fd8a9"
+
+/** One outlined line of text with its baseline at (x, y), `size` px per em. */
+const words = (g, x, y, size, fill) => {
+  const k = size / 1000
+  return `<path fill="${fill}" transform="translate(${+(x - g.bounds[0] * k).toFixed(2)} ${y}) scale(${k})" d="${g.d}"/>`
+}
+const widthOf = (g, size) => ((g.bounds[2] - g.bounds[0]) * size) / 1000
+
 function og() {
-  const T = glyphs.tagline
-  const [tx0, ty0, tx1, ty1] = T.bounds
-  const k = 14
-  const crabW = GW * k
-  const crabH = GH * k
-  const ws = 560 / wordW // wordmark scale
-  const wordH = (wy1 - wy0) * ws
-  const ts = 700 / (tx1 - tx0) // tagline scale
-  const tagH = (ty1 - ty0) * ts
-  const gap1 = 52
-  const gap2 = 40
-  const total = crabH + gap1 + wordH + gap2 + tagH
-  const top = Math.round((640 - total) / 2)
-  const cx = Math.round((1280 - crabW) / 2)
-  const wordTop = top + crabH + gap1
-  const tagTop = wordTop + wordH + gap2
-  const dots = `<pattern id="d" width="32" height="32" patternUnits="userSpaceOnUse"><rect x="15" y="15" width="2" height="2" fill="${INK}" fill-opacity="0.08"/></pattern>`
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Crabploy. Deploy to your own server.">
-<title>Crabploy. Deploy to your own server.</title>
-<defs>${dots}</defs>
-<rect width="1280" height="640" fill="${CREAM}"/><rect width="1280" height="640" fill="url(#d)"/>
-<g shape-rendering="crispEdges">${crab(RED, cx, top, k)}</g>
-<path fill="${INK}" transform="translate(${Math.round(640 - (wordW * ws) / 2 - wx0 * ws)} ${Math.round(wordTop - wy0 * ws)}) scale(${ws})" d="${W.d}"/>
-<path fill="${MUTE}" transform="translate(${Math.round(640 - ((tx1 - tx0) * ts) / 2 - tx0 * ts)} ${Math.round(tagTop - ty0 * ts)}) scale(${ts})" d="${T.d}"/>
+  const G = glyphs.og
+  const left = 76
+
+  // lockup: crab + wordmark, the crab as tall as the letters' x-height-ish
+  const ck = 5 // px per crab pixel
+  const lockTop = 100
+  const wordSize = 46
+  const lockup =
+    crab(RED, left, lockTop, ck) +
+    `<path fill="${INK}" transform="translate(${left + GW * ck + 16 - wx0 * (wordSize / 1000)} ${lockTop + GH * ck - 2}) scale(${wordSize / 1000})" d="${W.d}"/>`
+
+  // headline (two lines, the second in the accent) and lede
+  const hs = 90
+  const h1y = 284
+  const h2y = h1y + Math.round(hs * 0.98)
+  const ls = 29
+  const l1y = h2y + 82
+  const l2y = l1y + Math.round(ls * 1.4)
+  const text =
+    words(G.head1, left, h1y, hs, INK) +
+    words(G.head2, left, h2y, hs, RED) +
+    words(G.lede1, left + 2, l1y, ls, MUTE) +
+    words(G.lede2, left + 2, l2y, ls, MUTE)
+
+  // terminal
+  const ts = 21
+  const lh = 38
+  const pad = 30
+  const bar = 46
+  const tw = 432
+  const tx = OG_W - 64 - tw
+  const th = bar + pad * 2 - 8 + lh * (G.term.length - 1) + 10
+  const ty = Math.round((OG_H - th) / 2) + 8
+  const colors = [TERM_INK, TERM_MUTE, TERM_MUTE, TERM_MUTE, TERM_OK, TERM_KEY]
+  const ink = colors.map((c, i) => {
+    const y = ty + bar + pad + 8 + i * lh
+    const done = i === 4
+    const x = tx + pad + (done ? 28 : 0)
+    // the hero draws a check before "done"; the font has none, so it is a stroke here
+    const check = done
+      ? `<path d="M${tx + pad + 1} ${y - 7}l6 6l11 -13" fill="none" stroke="${TERM_OK}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`
+      : ""
+    const underline = i === 5 ? `<rect x="${x}" y="${y + 6}" width="${widthOf(G.term[i], ts).toFixed(1)}" height="1.6" fill="${TERM_KEY}" fill-opacity="0.55"/>` : ""
+    return check + words(G.term[i], x, y, ts, c) + underline
+  })
+  const dotsBar = [0, 1, 2]
+    .map((i) => `<circle cx="${tx + 26 + i * 20}" cy="${ty + bar / 2}" r="6" fill="${["#ff7d5b", "#f2c879", "#9fd8a9"][i]}" fill-opacity="0.9"/>`)
+    .join("")
+  const terminal =
+    `<rect x="${tx}" y="${ty + 14}" width="${tw}" height="${th}" rx="20" fill="${INK}" fill-opacity="0.22" filter="url(#blur)"/>` +
+    `<rect x="${tx}" y="${ty}" width="${tw}" height="${th}" rx="20" fill="${TERM}"/>` +
+    `<rect x="${tx}" y="${ty + bar}" width="${tw}" height="1" fill="#ffffff" fill-opacity="0.08"/>` +
+    dotsBar +
+    ink.join("")
+
+  // the hero's dotted paper, fading out towards the edges; a thin frame like the site's cards
+  const defs =
+    `<pattern id="d" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="13" cy="13" r="1.5" fill="${LINE}"/></pattern>` +
+    `<radialGradient id="f" cx="0.42" cy="0.45" r="0.75"><stop offset="0.2" stop-color="#fff"/><stop offset="0.85" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
+    `<mask id="m"><rect width="${OG_W}" height="${OG_H}" fill="url(#f)"/></mask>` +
+    `<filter id="blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="18"/></filter>`
+  const title = "Crabploy. Deploy to your own server."
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${OG_W} ${OG_H}" width="${OG_W}" height="${OG_H}" role="img" aria-label="${title}">
+<title>${title}</title>
+<defs>${defs}</defs>
+<rect width="${OG_W}" height="${OG_H}" fill="${CREAM}"/><rect width="${OG_W}" height="${OG_H}" fill="url(#d)" mask="url(#m)"/>
+<g shape-rendering="crispEdges">${lockup}</g>
+${text}
+${terminal}
 </svg>
 `
 }
@@ -202,7 +266,7 @@ put("crabploy-lockup-horizontal.png", png(hz, 1200))
 put("crabploy-lockup-horizontal@2x.png", png(hz, 2400))
 put("crabploy-lockup-horizontal-dark@2x.png", png(horizontal(RED_DARK, CREAM), 2400))
 put("crabploy-lockup-stacked.png", png(stacked(RED, INK), 900))
-put("og.png", png(og(), 1280, 640))
+put("og.png", png(og(), OG_W, OG_H))
 
 /** favicon.ico: three PNGs in one container (16, 32, 48). */
 function ico(images) {
@@ -272,18 +336,54 @@ function walk(dir, out = []) {
   return out
 }
 
+/**
+ * The share tags gittydocs does not write (it writes og:title, og:description, og:image and the twitter card).
+ * The site's address comes from the page's own og:image (gittydocs.jsonc site.socialBanner), so there is one place to change.
+ * The image gets ?v=<content hash>: Slack, X and iMessage cache a preview by its image URL, so a new card needs a new URL.
+ */
+function shareTags(html, path, version) {
+  const origin = html.match(/property="og:image" content="(https?:\/\/[^/"]+)/)?.[1]
+  if (!origin) return { html, tags: "" }
+  html = html.replace(/(\/static\/brand\/og\.png)(?=")/g, `$1?v=${version}`)
+  const alt = "Crabploy: deploy to your own server. A terminal running crabploy deploy."
+  const tags = [
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:site_name" content="Crabploy">`,
+    path === null ? "" : `<meta property="og:url" content="${origin}${path}">`,
+    path === null ? "" : `<link rel="canonical" href="${origin}${path}">`,
+    `<meta property="og:image:width" content="1200">`,
+    `<meta property="og:image:height" content="630">`,
+    `<meta property="og:image:type" content="image/png">`,
+    `<meta property="og:image:alt" content="${alt}">`,
+    `<meta name="twitter:image:alt" content="${alt}">`,
+  ].join("")
+  return { html, tags }
+}
+
+/** A built file's address on the site: index.html -> /, footprint/index.html -> /footprint/. Null for the 404 page. */
+function pagePath(dist, file) {
+  const rel = file.slice(dist.length + 1).split("\\").join("/")
+  if (rel === "404.html") return null
+  if (rel === "index.html") return "/"
+  if (rel.endsWith("/index.html")) return "/" + rel.slice(0, -"index.html".length)
+  return "/" + rel.replace(/\.html$/, "")
+}
+
 function inject(dist) {
   for (const f of ROOT_FILES) copyFileSync(join(SITE_OUT, f), join(dist, f))
+  const version = createHash("sha256").update(readFileSync(join(SITE_OUT, "og.png"))).digest("hex").slice(0, 10)
   let n = 0
   for (const page of walk(dist)) {
     let html = readFileSync(page, "utf8")
     if (html.includes('rel="apple-touch-icon"') || !html.includes("</head>")) continue
     // The docs framework already writes a plain <link rel="icon">; ours replace it so there is one set.
-    html = html.replace(/<link[^>]*rel="icon"[^>]*>/g, "").replace("</head>", `${TAGS}</head>`)
+    html = html.replace(/<link[^>]*rel="icon"[^>]*>/g, "")
+    const share = shareTags(html, pagePath(dist, page), version)
+    html = share.html.replace("</head>", `${TAGS}${share.tags}</head>`)
     writeFileSync(page, html)
     n++
   }
-  console.log(`added the favicon tags to ${n} pages in ${dist}`)
+  console.log(`added the favicon and share tags to ${n} pages in ${dist}`)
 }
 
 const [cmd, arg] = process.argv.slice(2)

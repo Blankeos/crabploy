@@ -16,7 +16,7 @@ node docs-site/scripts/brand.mjs     # rewrites this folder and docs-site/docs/[
 | `crabploy-icon-red-on-cream.svg`, `crabploy-icon-white-on-black.svg` | Rounded app icons. |
 | `favicon.svg`, `favicon.ico`, `favicon-16/32/48.png` | Browser tab icons. The SVG switches to a lighter red on a dark tab. |
 | `apple-touch-icon.png`, `android-chrome-192/512.png`, `site.webmanifest` | Home-screen icons. |
-| `og.png` (`og.svg`) | The 1280 × 640 link-preview image. |
+| `og.png` (`og.svg`) | The 1200 × 630 link-preview image: the landing hero with a short `crabploy deploy`. |
 
 The wordmark is outlines, not text: no file needs a font.
 
