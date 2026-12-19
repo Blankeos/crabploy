@@ -16,8 +16,8 @@ description: How people prove who they are on a Crabploy server. Email and passw
 Google and GitHub are set up the same way: a client ID and a secret you create in your own Google or GitHub account, given to the server with one command:
 
 ```bash
-sudo crabployd auth set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
-sudo crabployd auth set GITHUB_CLIENT_ID=... GITHUB_CLIENT_SECRET=...
+sudo crabployd env set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
+sudo crabployd env set GITHUB_CLIENT_ID=... GITHUB_CLIENT_SECRET=...
 ```
 
 They are the same names other tools (Better Auth, for one) use. Leave out a value and it is asked for, hidden.
@@ -28,6 +28,7 @@ They are the same names other tools (Better Auth, for one) use. Leave out a valu
 - **Google and GitHub only find accounts; they never make one.** A sign-in gets in only if the email the provider has **verified** belongs to an account here. For GitHub that is your primary address.
 - **Then the provider's own id sticks.** After the first sign-in, the account is tied to that Google or GitHub account, so a new address there still signs you in, and someone who later gets your old address cannot.
 - **Mix freely.** One account can have a password, Google and GitHub at once. Sessions, roles and API keys are the same whichever way you signed in.
+- **Optional email.** With an SMTP account set up, invitations, password resets and email verification go out by email, and `verified_emails_only = true` lets in only verified addresses ([Email](/email)).
 - **Yours to change.** On **Your account** in the dashboard, each person changes or sets their password and links or removes Google and GitHub for their own account, but never their last way in.
 
 ## 💻 What people see
@@ -46,7 +47,7 @@ GITHUB_CLIENT_ID=Ov23li...
 GITHUB_CLIENT_SECRET=...
 ```
 
-- **`sudo crabployd auth set|ls|unset` only edits this file**, so you can also edit it by hand. Either way the server picks up the change at once, with no restart.
+- **`sudo crabployd env set|ls|unset` only edits this file** (`auth` is the same command by its older name), so you can also edit it by hand. The optional [email](/email) settings live here too. Either way the server picks up the change at once, with no restart.
 - **Typos are caught.** An unknown key or half a provider (an ID without its secret) is refused by `auth set`, and reported by the server if you typed it by hand. That provider stays off until it is fixed; apps and passwords keep working.
 - **Backups.** The file travels inside the encrypted server backup. A restore puts it next to the data as `restored-server.env`, for reference, and never turns it on by itself ([Backups and recovery](/recovery)).
 

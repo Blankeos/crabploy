@@ -30,6 +30,8 @@ crabploy login https://deploy.example.com --email dev@example.com
 
 With Google or GitHub turned on, `user add` asks for no password: they sign in there instead. In the dashboard: **People**, then **Invite someone**.
 
+With [email](/email) set up, the server emails them the invitation itself: a link to choose their own password, so there is nothing to pass on.
+
 ## 🔑 Change your password
 
 In the dashboard: tap your account (the round button on the apps list, or your email in the sidebar), then **Change password**. It asks for the current one and the new one twice, and your phone can suggest and save a strong one. Or in the CLI:
@@ -46,7 +48,7 @@ Either way you stay signed in where you changed it, and every other session of y
 crabploy user email dev@example.com dev.new@example.com
 ```
 
-The account is renamed. Its sessions, keys and history move with it, and it signs in with the new email from then on. A Google or GitHub account tied to the old address is let go, and links again on its next sign-in.
+The account is renamed. Its sessions, keys and history move with it, and it signs in with the new email from then on. With [email](/email) set up, the old address is told, and the new one gets a link to verify it. A Google or GitHub account tied to the old address is let go, and links again on its next sign-in.
 
 ## 🔒 What protects it
 
@@ -56,7 +58,9 @@ The account is renamed. Its sessions, keys and history move with it, and it sign
 
 ## 🛟 Getting back in
 
-A lost Owner password is reset on the server itself:
+With [email](/email) set up, **Forgot password?** on the sign-in screen emails a link that works for 30 minutes, once. Setting a new password with it signs you out everywhere.
+
+Without email, an Admin resets someone's password with `crabploy user passwd <email>`. A lost Owner password is reset on the server itself:
 
 ```bash
 sudo crabployd reset-admin --email you@example.com

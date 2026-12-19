@@ -72,6 +72,7 @@ What we didn't pick, and why.
 | 0039 | Sign in with GitHub; sign-in clients live in server.env | ✅ |
 | 0040 | Your account page: your password and your sign-in providers | ✅ |
 | 0041 | Preview addresses without DNS setup: a generated address until the record exists | ✅ |
+| 0042 | Optional email: account emails, failure alerts, and "verified emails only" | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

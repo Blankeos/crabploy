@@ -673,13 +673,14 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                 Err(c) => return c,
             };
             // no password with --no-password, or by default when the server has Google or GitHub
-            // sign-in and no password is piped in (ADR 0032, 0039): nothing to share with them
+            // sign-in, or sends email, and no password is piped in (ADR 0032, 0039, 0042): nothing
+            // to share with them
             let google = !*password_stdin
                 && std::env::var("CRABPLOY_NEW_PASSWORD").map_or(true, |v| v.is_empty())
                 && api
                     .json::<AuthMethods>(Method::GET, "/v1/auth/methods", None::<&()>)
                     .await
-                    .is_ok_and(|m| m.google || m.github);
+                    .is_ok_and(|m| m.google || m.github || m.email);
             let passwordless = *no_password || google;
             let password = if passwordless {
                 String::new()
@@ -713,7 +714,20 @@ pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i
                             "user": made.user,
                             "role": role,
                             "password": made.password,
+                            "emailed": made.emailed,
                         }));
+                    } else if made.emailed && !made.password {
+                        println!(
+                            "Invited {} as {}. We emailed them a link to choose their password (it works for 7 days).",
+                            made.user,
+                            role.as_str(),
+                        );
+                    } else if made.emailed {
+                        println!(
+                            "Added {} as {}. Pass the password on; we emailed them a link to verify their email.",
+                            made.user,
+                            role.as_str()
+                        );
                     } else if !made.password {
                         println!(
                             "Invited {} as {}. They sign in with Google or GitHub (whichever this server has): `crabploy login <this server>`.",

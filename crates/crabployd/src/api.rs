@@ -147,6 +147,13 @@ pub enum Route {
     WhoAmI,
     /// Your own account page (ADR 0040).
     Account,
+    /// Email (ADR 0042): send yourself a "verify your email" link, your alerts on or off, and
+    /// the open pages for "forgot password", a reset or invitation link, and a verify link.
+    AccountVerify,
+    AccountAlerts,
+    PasswordForgot,
+    PasswordReset,
+    EmailVerify,
     /// Turn a sign-in provider on (POST) or off (DELETE) for your own account.
     AccountSignin {
         provider: String,
@@ -288,6 +295,11 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["logout"], &Method::POST) => Route::Logout,
         (["whoami"] | ["me"], &Method::GET) => Route::WhoAmI,
         (["account"], &Method::GET) => Route::Account,
+        (["account", "verify"], &Method::POST) => Route::AccountVerify,
+        (["account", "alerts"], &Method::PUT) => Route::AccountAlerts,
+        (["password", "forgot"], &Method::POST) => Route::PasswordForgot,
+        (["password", "reset"], &Method::POST) => Route::PasswordReset,
+        (["email", "verify"], &Method::POST) => Route::EmailVerify,
         (["account", "signin", p], &Method::POST | &Method::DELETE) => Route::AccountSignin {
             provider: p.to_string(),
         },
@@ -363,6 +375,9 @@ pub fn route(method: &Method, path: &str) -> Route {
         | (["apps", _, "restart" | "redeploy" | "envs" | "extend" | "preview-dns"], _)
         | (["session" | "me" | "account"], _)
         | (["account", "signin", _], _)
+        | (["account", "verify" | "alerts"], _)
+        | (["password", "forgot" | "reset"], _)
+        | (["email", "verify"], _)
         | (["auth", "methods"], _)
         | (["metrics"], _)
         | (["apps", _, "envs", _], _)
@@ -431,6 +446,11 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::WhoAmI
         | Route::Account
         | Route::AccountSignin { .. }
+        | Route::AccountVerify
+        | Route::AccountAlerts
+        | Route::PasswordForgot
+        | Route::PasswordReset
+        | Route::EmailVerify
         | Route::UserPassword { .. }
         | Route::Sessions
         | Route::SessionOne { .. }
@@ -510,9 +530,14 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
                     password: true,
                     google: on.contains(&crate::oidc::Kind::Google),
                     github: on.contains(&crate::oidc::Kind::Github),
+                    email: crate::notify::email_on(&state),
                 },
             );
         }
+        // the links people get by email (ADR 0042): open, like the sign-in itself
+        Route::PasswordForgot => return accounts::forgot_password(state, req).await,
+        Route::PasswordReset => return accounts::reset_password(state, req).await,
+        Route::EmailVerify => return accounts::verify_email(state, req).await,
         Route::SessionLogin => return crate::ui::login(state, req).await,
         _ => {}
     }
@@ -599,6 +624,8 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::SessionLogout => crate::ui::logout(&state, &who),
         Route::WhoAmI => accounts::whoami(&who),
         Route::Account => accounts::account(&state, &who),
+        Route::AccountVerify => accounts::send_verify(&state, &who, &ip),
+        Route::AccountAlerts => accounts::set_alerts(state.clone(), &who, &ip, req).await,
         Route::AccountSignin { provider } => {
             accounts::set_signin(&state, &who, &ip, provider, req.method() == Method::DELETE)
         }
@@ -929,11 +956,16 @@ mod tests {
                 Route::Account => 53,
                 Route::AccountSignin { .. } => 54,
                 Route::PreviewDns { .. } => 55,
-                Route::NotFound => 56,
-                Route::MethodNotAllowed => 57,
+                Route::AccountVerify => 56,
+                Route::AccountAlerts => 57,
+                Route::PasswordForgot => 58,
+                Route::PasswordReset => 59,
+                Route::EmailVerify => 60,
+                Route::NotFound => 61,
+                Route::MethodNotAllowed => 62,
             }
         }
-        const ROUTES: usize = 56; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 61; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -955,6 +987,12 @@ mod tests {
             (Method::POST, "/v1/logout", None),
             (Method::GET, "/v1/whoami", None),
             (Method::GET, "/v1/account", None),
+            // email (ADR 0042): your own verify link and alerts, and the open link pages
+            (Method::POST, "/v1/account/verify", None),
+            (Method::PUT, "/v1/account/alerts", None),
+            (Method::POST, "/v1/password/forgot", None),
+            (Method::POST, "/v1/password/reset", None),
+            (Method::POST, "/v1/email/verify", None),
             (Method::DELETE, "/v1/account/signin/github", None),
             (Method::GET, "/v1/users", Some(A::ManageDevelopers)),
             (Method::POST, "/v1/users", Some(A::ManageDevelopers)),

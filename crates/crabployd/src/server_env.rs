@@ -1,14 +1,20 @@
-//! `server.env` next to `server.toml` (ADR 0039): the sign-in providers' client credentials, in
-//! the same `KEY=value` form an app's `.env` uses and with Better Auth's names. It is the one
-//! place they live: the daemon reads it at start and again whenever the file changes, and
-//! `sudo crabployd auth set|unset` only edits this file. So a hand edit and the command never
-//! disagree.
+//! `server.env` next to `server.toml` (ADR 0039, 0042): the server's secrets: the sign-in
+//! providers' client credentials and the optional SMTP settings for email, in the same
+//! `KEY=value` form an app's `.env` uses and with Better Auth's names. It is the one place they
+//! live: the daemon reads it at start and again whenever the file changes, and
+//! `sudo crabployd env set|unset` (or its older name `auth`) only edits this file. So a hand edit
+//! and the command never disagree.
 //!
 //! ```text
 //! GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 //! GOOGLE_CLIENT_SECRET=...
 //! GITHUB_CLIENT_ID=Ov23li...
 //! GITHUB_CLIENT_SECRET=...
+//! SMTP_HOST=smtp.example.com
+//! SMTP_PORT=587
+//! SMTP_USER=...
+//! SMTP_PASSWORD=...
+//! SMTP_FROM="Crabploy <crabploy@example.com>"
 //! ```
 //!
 //! The file is owned by the service user and readable by it only (mode 600), like `server.toml`.
@@ -24,11 +30,17 @@ pub const KEYS: &[&str] = &[
     "GOOGLE_CLIENT_SECRET",
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_TLS",
+    "SMTP_USER",
+    "SMTP_PASSWORD",
+    "SMTP_FROM",
 ];
 
 /// The keys that are secrets: never printed, and asked for without echo.
 pub fn is_secret(key: &str) -> bool {
-    key.ends_with("_SECRET")
+    key.ends_with("_SECRET") || key.ends_with("_PASSWORD")
 }
 
 /// One provider's OAuth client.
@@ -38,11 +50,13 @@ pub struct Client {
     pub secret: String,
 }
 
-/// The sign-in providers this server offers, from `server.env`.
+/// What `server.env` turns on: the sign-in providers, and email (ADR 0042).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SignIn {
+pub struct ServerEnv {
     pub google: Option<Client>,
     pub github: Option<Client>,
+    /// SMTP for account emails and alerts; `None`: no email is sent.
+    pub smtp: Option<crate::mail::Smtp>,
 }
 
 /// `server.env` for a config file: in the same folder.
@@ -150,9 +164,10 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(out)
 }
 
-/// The providers a set of values turns on. A provider with only one of its two values is an
-/// error: half a client cannot sign anyone in, and saying so beats a button that fails.
-pub fn sign_in(values: &BTreeMap<String, String>) -> Result<SignIn, String> {
+/// What a set of values turns on. A provider with only one of its two values is an error: half a
+/// client cannot sign anyone in, and saying so beats a button that fails. The same for email:
+/// `SMTP_HOST` without `SMTP_FROM` (and the like) is an error, not a quiet "off".
+pub fn settings(values: &BTreeMap<String, String>) -> Result<ServerEnv, String> {
     let client = |name: &str| -> Result<Option<Client>, String> {
         let get = |k: &str| {
             values
@@ -171,9 +186,16 @@ pub fn sign_in(values: &BTreeMap<String, String>) -> Result<SignIn, String> {
             )),
         }
     };
-    Ok(SignIn {
+    let smtp = crate::mail::settings(|k| {
+        values
+            .get(k)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    })?;
+    Ok(ServerEnv {
         google: client("GOOGLE")?,
         github: client("GITHUB")?,
+        smtp,
     })
 }
 
@@ -187,8 +209,8 @@ pub fn read_values(path: &Path) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// The providers in the file, checked as at start.
-pub fn read(path: &Path) -> Result<SignIn, String> {
-    sign_in(&read_values(path)?).map_err(|e| format!("{}: {e}", path.display()))
+pub fn read(path: &Path) -> Result<ServerEnv, String> {
+    settings(&read_values(path)?).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The file's text after setting (`Some`) or removing (`None`) keys: lines for other keys and
@@ -223,8 +245,8 @@ pub fn edit(text: &str, changes: &BTreeMap<String, Option<String>>) -> String {
 
 /// The header a new file starts with.
 pub const HEADER: &str = "\
-# Crabploy server secrets (ADR 0039). Read by crabployd at start and whenever this file changes.
-# Edit by hand, or with `sudo crabployd auth set KEY=value` / `auth unset KEY`. Keep it mode 600.
+# Crabploy server secrets (ADR 0039, 0042). Read by crabployd at start and whenever this file
+# changes. Edit by hand, or with `sudo crabployd env set KEY=value` / `env unset KEY`. Mode 600.
 ";
 
 /// Replace the file with `text`, mode 600, through a temporary file in the same folder (a crash
@@ -299,7 +321,7 @@ pub struct Live {
 #[derive(Default)]
 struct Seen {
     stamp: Option<(SystemTime, u64)>,
-    current: Arc<SignIn>,
+    current: Arc<ServerEnv>,
     /// Bumps on every change, so caches built from the credentials know to start again.
     generation: u64,
     complained: Option<String>,
@@ -320,7 +342,7 @@ impl Live {
     }
 
     /// The providers now, and the generation they belong to.
-    pub fn current(&self) -> (Arc<SignIn>, u64) {
+    pub fn current(&self) -> (Arc<ServerEnv>, u64) {
         let Some(path) = &self.path else {
             return (Arc::default(), 0);
         };
@@ -338,7 +360,7 @@ impl Live {
                 }
                 Err(e) => {
                     if seen.complained.as_deref() != Some(&e) {
-                        eprintln!("crabployd: {e}; keeping the sign-in settings read before");
+                        eprintln!("crabployd: {e}; keeping the settings read before");
                         seen.complained = Some(e);
                     }
                     if seen.generation == 0 {
@@ -387,18 +409,18 @@ mod tests {
         assert!(parse("GITHUB_CLIENT_ID=a\nGITHUB_CLIENT_ID=b\n")
             .unwrap_err()
             .contains("twice"));
-        let e = sign_in(&values(&[("GITHUB_CLIENT_ID", "a")])).unwrap_err();
+        let e = settings(&values(&[("GITHUB_CLIENT_ID", "a")])).unwrap_err();
         assert!(e.contains("GITHUB_CLIENT_SECRET"), "{e}");
-        let e = sign_in(&values(&[("GOOGLE_CLIENT_SECRET", "s")])).unwrap_err();
+        let e = settings(&values(&[("GOOGLE_CLIENT_SECRET", "s")])).unwrap_err();
         assert!(e.contains("GOOGLE_CLIENT_ID"), "{e}");
         // an empty value counts as not set
         assert_eq!(
-            sign_in(&values(&[
+            settings(&values(&[
                 ("GITHUB_CLIENT_ID", ""),
                 ("GITHUB_CLIENT_SECRET", "")
             ]))
             .unwrap(),
-            SignIn::default()
+            ServerEnv::default()
         );
     }
 
@@ -486,7 +508,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("server.env");
         let live = Live::new(Some(path.clone()));
-        assert_eq!(*live.current().0, SignIn::default(), "no file: nothing on");
+        assert_eq!(
+            *live.current().0,
+            ServerEnv::default(),
+            "no file: nothing on"
+        );
         write(&path, "GITHUB_CLIENT_ID=a\nGITHUB_CLIENT_SECRET=b\n", None).unwrap();
         let (on, g1) = live.current();
         assert_eq!(on.github.as_ref().map(|c| c.id.as_str()), Some("a"));

@@ -1,0 +1,79 @@
+---
+title: Email (optional)
+description: Give your server an SMTP account and it sends invitations, password resets, email verification and failure alerts. Without one, everything works as before.
+---
+
+**Email is optional.** A server without it works exactly the same: you pass passwords on yourself, `crabployd reset-admin` gets you back in, and nobody gets alerts. Add an SMTP account and the server starts sending a few useful emails on its own.
+
+## ✉️ What it sends
+
+**Account emails**
+
+| Email | When |
+|---|---|
+| **You're invited** | An Admin adds someone. Without a password, the link lets them choose one (7 days). With one, it asks them to verify their email. |
+| **Verify your email** | Asked for on Your account, sent after an email change, and sent when [verified emails only](#-verified-emails-only) holds a sign-in back (24 hours). |
+| **Reset your password** | Someone taps **Forgot password?** on the sign-in screen (30 minutes, once). Using it signs out every session. |
+| **Security notices** | Your password changed, Google or GitHub was removed from your account, your email changed (to the old address), you made an API key. |
+
+**Alerts**, to the Owner and Admins, only when something breaks:
+
+- 🚫 A **deploy failed** (from the CLI or a GitHub push). The version that was running keeps serving.
+- 💥 An app is **down**, or **keeps restarting**.
+- 🗄️ A **backup failed**, or none has finished for twice its interval.
+- 💾 The **disk is almost full** (90%).
+- 🔒 An **HTTPS certificate does not renew**.
+- ↩️ An **upgrade was rolled back**.
+
+One email per problem, and one more when it is over. Never one for a success. Each person can turn alerts off for themselves under **Your account**. Previews don't alert: their pull request already says what happened.
+
+## 🛠️ Set it up
+
+Any SMTP provider works: Postmark, Resend, Mailgun, Amazon SES, Fastmail, your own relay. The values go in `server.env`, next to the sign-in keys:
+
+```bash
+sudo crabployd env set SMTP_HOST=smtp.example.com SMTP_PORT=587 \
+  SMTP_USER=apikey SMTP_PASSWORD SMTP_FROM="Crabploy <crabploy@example.com>"
+sudo crabployd email test you@example.com
+```
+
+`SMTP_PASSWORD` with no value is asked for, hidden. The server picks the change up at once, no restart. `email test` sends one email and prints exactly what the mail server answered.
+
+| Key | |
+|---|---|
+| `SMTP_HOST` | The provider's SMTP host. Needed. |
+| `SMTP_FROM` | The sender: `crabploy@example.com` or `Crabploy <crabploy@example.com>`. Needed. Use an address on a domain your provider lets you send from. |
+| `SMTP_PORT` | `587` (default), or `465`. |
+| `SMTP_TLS` | `starttls` (default on 587) or `tls` (default on 465). Encryption is required: if the server does not offer it, nothing is sent. `none` is accepted only for a relay on the server itself (`localhost`). |
+| `SMTP_USER`, `SMTP_PASSWORD` | The login, if the provider wants one (most do). |
+
+- `sudo crabployd env ls` shows what is set (never the password) and whether email is on.
+- `sudo crabployd env unset SMTP_HOST` turns email off again: every `SMTP_` key goes.
+- A half-set file (`SMTP_HOST` without `SMTP_FROM`) is refused by `env set` and reported by the server, and email stays off until it is fixed.
+
+`crabployd auth set|ls|unset` is the same command by its older name: sign-in and email keys live in one file.
+
+## ✅ Verified emails only
+
+By default an account signs in as soon as it has a password. To let in only people who proved their email, add to [`server.toml`](/server-toml#verified_emails_only):
+
+```toml
+verified_emails_only = true
+```
+
+and restart the server (`sudo systemctl restart crabployd`). Then:
+
+- An email counts as verified when its owner opened a link we emailed, or signed in with **Google** or **GitHub**, which only match verified addresses.
+- With the right password but an unverified email, the sign-in screen says **Verify your email** and a fresh link goes out. After opening it, they sign in as usual.
+- **Owners are never held back by it**, so the server always has someone who can sign in. Your account shows whether your email is verified, with a button to send yourself the link.
+- It needs a way to verify: email, or Google or GitHub sign-in. With none of them, the server says so in its log and leaves the setting off.
+
+## 🔁 Without email
+
+| Need | Without email |
+|---|---|
+| Invite someone | `crabploy user add` with a password you pass on, or with Google or GitHub on, no password at all. |
+| Lost password | An Admin runs `crabploy user passwd <email>`. The Owner: `sudo crabployd reset-admin --email <email>` on the server. |
+| Know something broke | `crabploy status`, the dashboard, and the activity log. |
+
+The design is in [ADR 0042](https://github.com/Blankeos/crabploy/blob/main/docs/adr/0042-optional-email-and-alerts.md).

@@ -100,6 +100,12 @@ pub struct Config {
         skip_serializing_if = "is_default_google_issuer"
     )]
     pub google_issuer: String,
+    /// Only accounts whose email is verified may sign in (ADR 0042): a link we emailed, or a
+    /// Google or GitHub sign-in. Off by default. It needs a way to verify: email (`SMTP_*` in
+    /// `server.env`) or Google or GitHub sign-in; without any, the daemon says so and leaves it
+    /// off. Owners are never locked out by it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub verified_emails_only: bool,
     /// `server.env` next to this file (ADR 0039): the sign-in providers' credentials. Set when
     /// the config is loaded from a file; `None` means no providers (tests).
     #[serde(skip)]
@@ -138,6 +144,9 @@ fn d_metrics_secs() -> u64 {
 
 fn d_true() -> bool {
     true
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 fn d_api() -> SocketAddr {
     "127.0.0.1:8787".parse().unwrap()
@@ -319,12 +328,13 @@ mod tests {
             github_api_url: "http://127.0.0.1:1".into(),
             github_url: "http://127.0.0.1:2".into(),
             google_issuer: "http://127.0.0.1:3".into(),
+            verified_emails_only: true,
             // not a key of the file: where server.env is (ADR 0039), documented in its own section
             env_path: None,
         };
         assert!(page.contains("## 🗝️ server.env"));
         let table: toml::Table = toml::from_str(&toml::to_string(&every).unwrap()).unwrap();
-        assert_eq!(table.len(), 27, "every field serialized: {table:?}");
+        assert_eq!(table.len(), 28, "every field serialized: {table:?}");
         for key in table.keys() {
             assert!(
                 page.contains(&format!("#### `{key}`")),

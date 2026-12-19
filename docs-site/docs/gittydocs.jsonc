@@ -61,6 +61,11 @@
       ]
     },
     {
+      "label": "Email",
+      "icon": "settings",
+      "items": [{ "label": "Email (optional)", "path": "/email", "icon": "settings" }]
+    },
+    {
       "label": "Roles & access",
       "icon": "settings",
       "items": [

@@ -111,47 +111,61 @@ Every account needs an email. A server whose store has an account without one do
 
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
-### auth set
+### env set
 
 ```bash
-crabployd auth set KEY=VALUE... [--config PATH]
+crabployd env set KEY=VALUE... [--config PATH]
 ```
 
-Turn on Sign in with Google or GitHub with your own OAuth client.
+Set the server's secrets: Google or GitHub sign-in with your own OAuth client, and SMTP for email.
 
-Writes the values to `server.env` next to `server.toml` (mode 600, owned by the service user) and prints the callback URL to register with Google or GitHub. Keys: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`. A key without `=VALUE` is asked for, secrets without echo; a client ID given alone asks for its secret. The server picks the change up at once, no restart. Editing `server.env` by hand works the same.
+Writes the values to `server.env` next to `server.toml` (mode 600, owned by the service user). Keys: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (prints the callback URL to register), and `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (email is optional; see [Email](/email)). A key without `=VALUE` is asked for, secrets and passwords without echo; a client ID given alone asks for its secret. The server picks the change up at once, no restart. Editing `server.env` by hand works the same. `crabployd auth set` is the same command, by its older name.
 
 **Options:**
 
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
-### auth ls
+### env ls
 
 ```bash
-crabployd auth ls [--config PATH]
+crabployd env ls [--config PATH]
 ```
 
-Show which sign-in keys are set (never a secret), and each callback URL.
+Show which keys are set (never a secret or a password), each callback URL, and whether email is on.
 
-Also says when `server.env` has a problem (an unknown key, or a client ID without its secret).
+Also says when `server.env` has a problem (an unknown key, a client ID without its secret, `SMTP_HOST` without `SMTP_FROM`). `crabployd auth ls` is the same.
 
 **Options:**
 
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
-### auth unset
+### env unset
 
 ```bash
-crabployd auth unset KEY... [--yes] [--config PATH]
+crabployd env unset KEY... [--yes] [--config PATH]
 ```
 
-Turn a sign-in provider off: its client ID and secret go together.
+Remove keys: a provider's client ID and secret go together, and `SMTP_HOST` or `SMTP_FROM` turns email off (every `SMTP_` key goes).
 
-Refused when no Owner has a password, unless `--yes`.
+Turning a sign-in provider off is refused when no Owner has a password, unless `--yes`. `crabployd auth unset` is the same.
 
 **Options:**
 
 - `--yes`: Remove it even if no Owner could then sign in without it.
+- `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
+
+### email test
+
+```bash
+crabployd email test <email> [--config PATH]
+```
+
+Send a test email with the SMTP settings in `server.env`, and say exactly what the mail server answered.
+
+Needs no running daemon. Nothing else uses email until it works: account emails and alerts are only offered once `SMTP_HOST` and `SMTP_FROM` are set.
+
+**Options:**
+
 - `--config PATH`: The server's config file. Default: `/etc/crabploy/server.toml`.
 
 ## Upgrades

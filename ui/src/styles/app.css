@@ -444,6 +444,9 @@ a.row:hover { background: var(--color-ground-2); }
 .or::before, .or::after { content: ""; flex: 1; height: var(--size-hairline); background: var(--color-line); }
 .btn-google { color: var(--color-ink); }
 .signin-foot { margin: 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
+/* a label with a small link on its right ("Forgot password?", ADR 0042) */
+.field-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--inline-gap); }
+.field-link { font-size: var(--text-sm); color: var(--color-ink-2); text-decoration: underline; text-underline-offset: var(--space-1); }
 
 /* ---- v3: Server screen, sparklines and meters ----------------------------------------------- */
 /* A sparkline: a thin line in the de-emphasis ink over a soft fill, the latest point marked. */

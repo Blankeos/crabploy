@@ -154,7 +154,27 @@ pub fn image_ref(image: &str, tag: &str) -> String {
 }
 
 /// Run a deploy. On success the new version is live; on any error the old one still serves.
+/// A real app's failed build or health check opens an alert, and its next good deploy closes it
+/// (ADR 0042).
 pub async fn run_deploy(
+    state: &Arc<State>,
+    input: DeployInput,
+    tx: &Events,
+) -> Result<DeployOk, ErrorBody> {
+    let app = input.spec.name.clone();
+    let preview = !input.spec.preview.is_empty();
+    let result = run_deploy_inner(state, input, tx).await;
+    match &result {
+        Ok(_) => crate::alerts::deploy_result(state, &app, preview, None),
+        Err(e) if code::is_deploy_rejection(&e.code) => {
+            crate::alerts::deploy_result(state, &app, preview, Some(&e.message))
+        }
+        Err(_) => {}
+    }
+    result
+}
+
+async fn run_deploy_inner(
     state: &Arc<State>,
     mut input: DeployInput,
     tx: &Events,

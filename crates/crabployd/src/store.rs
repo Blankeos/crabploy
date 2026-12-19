@@ -436,7 +436,44 @@ CREATE UNIQUE INDEX users_github_id ON users (github_id) WHERE github_id IS NOT 
 -- email either, until they turn it on again.
 ALTER TABLE users ADD COLUMN signin_off TEXT NOT NULL DEFAULT '';
 ",
+    "
+-- Email (ADR 0042): whether the account's email is proven to be theirs (a link we mailed, or a
+-- Google or GitHub sign-in, which only match a verified address), and whether it gets alerts.
+ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN alerts_off INTEGER NOT NULL DEFAULT 0;
+UPDATE users SET email_verified = 1 WHERE oidc_sub IS NOT NULL OR github_id IS NOT NULL;
+-- One-time links sent by email: verify an address, set a password (an invitation), or reset one.
+-- Only the SHA-256 of the token is kept; using one deletes it.
+CREATE TABLE mail_tokens (
+    hash       TEXT PRIMARY KEY,
+    kind       TEXT NOT NULL CHECK (kind IN ('verify', 'invite', 'reset')),
+    username   TEXT NOT NULL,
+    email      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX mail_tokens_user ON mail_tokens (username);
+-- Open problems the server alerts about, one row each until it recovers, so one problem sends
+-- one email (and one when it is over), however often it is seen.
+CREATE TABLE alerts (
+    key         TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    detail      TEXT NOT NULL,
+    opened_at   INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL,
+    notified_at INTEGER
+);
+",
 ];
+
+/// The migration that adds email (ADR 0042), counted from zero.
+fn mail_step() -> usize {
+    MIGRATIONS
+        .iter()
+        .position(|m| m.contains("ADD COLUMN email_verified"))
+        .expect("the email migration")
+}
 
 /// The migration that adds `users.signin_off` (ADR 0040), counted from zero.
 fn signin_off_step() -> usize {
@@ -478,6 +515,7 @@ fn accounts_without_email(conn: &Connection) -> Result<Vec<String>> {
 /// The records that name an account by its key (ADR 0038), renamed with it.
 const ACCOUNT_REFS: &[(&str, &str)] = &[
     ("tokens", "owner"),
+    ("mail_tokens", "username"),
     ("audit", "actor"),
     ("deploys", "created_by"),
     ("server_envs", "updated_by"),
@@ -663,8 +701,11 @@ impl Store {
             user_cols: USER_COLS,
         };
         store.migrate(upto)?;
-        if store.schema_version() <= signin_off_step() {
+        let v = store.schema_version();
+        if v <= signin_off_step() {
             store.user_cols = USER_COLS_BEFORE_SIGNIN_OFF;
+        } else if v <= mail_step() {
+            store.user_cols = USER_COLS_BEFORE_MAIL;
         }
         store.seal_old_environments()?;
         Ok(store)
@@ -1068,6 +1109,11 @@ pub struct UserRow {
     pub github_id: Option<String>,
     /// Providers this person turned off for their account (ADR 0040), comma separated.
     pub signin_off: String,
+    /// The email is proven to be theirs (ADR 0042): a link we mailed, or a Google or GitHub
+    /// sign-in with it.
+    pub email_verified: bool,
+    /// They turned email alerts off for themselves (ADR 0042).
+    pub alerts_off: bool,
 }
 
 /// The column that links an account to a sign-in provider: `google`, `github`.
@@ -1097,6 +1143,32 @@ impl UserRow {
     pub fn has_password(&self) -> bool {
         !self.password_hash.is_empty()
     }
+}
+
+/// An open problem the server alerts about (ADR 0042).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertRow {
+    pub key: String,
+    pub kind: String,
+    pub subject: String,
+    pub detail: String,
+    pub opened_at: i64,
+    pub last_seen: i64,
+    pub notified_at: Option<i64>,
+}
+
+const ALERT_COLS: &str = "key, kind, subject, detail, opened_at, last_seen, notified_at";
+
+fn alert_row(r: &Row) -> rusqlite::Result<AlertRow> {
+    Ok(AlertRow {
+        key: r.get(0)?,
+        kind: r.get(1)?,
+        subject: r.get(2)?,
+        detail: r.get(3)?,
+        opened_at: r.get(4)?,
+        last_seen: r.get(5)?,
+        notified_at: r.get(6)?,
+    })
 }
 
 /// The server's GitHub App (ADR 0037). The client secret, the webhook secret and the private
@@ -1252,13 +1324,17 @@ fn user_row(r: &Row) -> rusqlite::Result<UserRow> {
         oidc_sub: r.get(6)?,
         github_id: r.get(7)?,
         signin_off: r.get(8)?,
+        email_verified: r.get::<_, i64>(9)? != 0,
+        alerts_off: r.get::<_, i64>(10)? != 0,
     })
 }
 
 const USER_COLS: &str =
-    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, signin_off";
+    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, signin_off, email_verified, alerts_off";
+const USER_COLS_BEFORE_MAIL: &str =
+    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, signin_off, 0 AS email_verified, 0 AS alerts_off";
 const USER_COLS_BEFORE_SIGNIN_OFF: &str =
-    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, '' AS signin_off";
+    "username, role, password_hash, created_at, last_login, email, oidc_sub, github_id, '' AS signin_off, 0 AS email_verified, 0 AS alerts_off";
 
 const TOKEN_COLS: &str = "id, kind, owner, label, role, created_at, last_used, expires_at, revoked, ip, user_agent, rolled_from, ttl_days";
 
@@ -1406,6 +1482,7 @@ impl Store {
             "DELETE FROM tokens WHERE owner = ?1 AND kind = 'session'",
             [username],
         )?;
+        tx.execute("DELETE FROM mail_tokens WHERE username = ?1", [username])?;
         let n = tx.execute("DELETE FROM users WHERE username = ?1", [username])?;
         tx.commit()?;
         Ok(n > 0)
@@ -1538,6 +1615,9 @@ impl Store {
         email: &str,
     ) -> Result<std::result::Result<Option<String>, Exists>> {
         let new = email.trim().to_lowercase();
+        // a store opened short of the email migration (`open_to_add_emails`) has no
+        // `email_verified` column and no `mail_tokens` table yet
+        let has_mail = self.schema_version() > mail_step();
         let mut conn = self.conn.lock().expect("store lock");
         let tx = conn.transaction()?;
         let found: Option<Option<String>> = tx
@@ -1565,8 +1645,19 @@ impl Store {
              WHERE username = ?1",
             params![key, new, keep_links],
         )?;
+        if has_mail && !keep_links {
+            // a new address is not verified, and links mailed to the old one prove nothing
+            tx.execute(
+                "UPDATE users SET email_verified = 0 WHERE username = ?1",
+                [&new],
+            )?;
+            tx.execute("DELETE FROM mail_tokens WHERE username = ?1", [key])?;
+        }
         if key != new {
             for (table, column) in ACCOUNT_REFS {
+                if *table == "mail_tokens" && !has_mail {
+                    continue;
+                }
                 tx.execute(
                     &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
                     params![key, new],
@@ -1648,6 +1739,153 @@ impl Store {
              WHERE username = ?1 AND (oidc_sub IS NOT NULL OR github_id IS NOT NULL)",
             [username],
         )? > 0)
+    }
+
+    // ---- email (ADR 0042) ----------------------------------------------------------------
+
+    /// Mark the account's email as proven to be theirs.
+    pub fn set_email_verified(&self, username: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE users SET email_verified = 1 WHERE username = ?1",
+            [username],
+        )? > 0)
+    }
+
+    /// Turn email alerts off (or on again) for one person.
+    pub fn set_alerts_off(&self, username: &str, off: bool) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn.execute(
+            "UPDATE users SET alerts_off = ?2 WHERE username = ?1",
+            params![username, off as i64],
+        )? > 0)
+    }
+
+    /// Keep a one-time link's hash. A new link of the same kind for the account replaces the
+    /// older ones, so only the latest email works. Expired links of everyone go at the same time.
+    pub fn mail_token_create(
+        &self,
+        hash: &str,
+        kind: &str,
+        username: &str,
+        email: &str,
+        now: i64,
+        expires_at: i64,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM mail_tokens WHERE expires_at <= ?1", [now])?;
+        tx.execute(
+            "DELETE FROM mail_tokens WHERE username = ?1 AND kind = ?2",
+            params![username, kind],
+        )?;
+        tx.execute(
+            "INSERT INTO mail_tokens (hash, kind, username, email, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![hash, kind, username, email, now, expires_at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Use a one-time link: `(account, email)` when it is one of `kinds`, not expired, and the
+    /// account still has that email. It is deleted either way (used or useless).
+    pub fn mail_token_take(
+        &self,
+        hash: &str,
+        kinds: &[&str],
+        now: i64,
+    ) -> Result<Option<(String, String, String)>> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let row: Option<(String, String, String, i64)> = tx
+            .query_row(
+                "SELECT kind, username, email, expires_at FROM mail_tokens WHERE hash = ?1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((kind, username, email, expires_at)) = row else {
+            return Ok(None);
+        };
+        if !kinds.contains(&kind.as_str()) {
+            // a verify link is no password link: leave it for its own page
+            return Ok(None);
+        }
+        tx.execute("DELETE FROM mail_tokens WHERE hash = ?1", [hash])?;
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT email FROM users WHERE username = ?1",
+                [&username],
+                |r| r.get(0),
+            )
+            .optional()?;
+        tx.commit()?;
+        if expires_at <= now || current.as_deref() != Some(email.as_str()) {
+            return Ok(None);
+        }
+        Ok(Some((kind, username, email)))
+    }
+
+    /// Open a problem, or see it again. True when it is new (nobody was told yet).
+    pub fn alert_open(
+        &self,
+        key: &str,
+        kind: &str,
+        subject: &str,
+        detail: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().expect("store lock");
+        let n = conn.execute(
+            "INSERT INTO alerts (key, kind, subject, detail, opened_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (key) DO NOTHING",
+            params![key, kind, subject, detail, now],
+        )?;
+        if n == 0 {
+            conn.execute(
+                "UPDATE alerts SET last_seen = ?2, detail = ?3 WHERE key = ?1",
+                params![key, now, detail],
+            )?;
+        }
+        Ok(n > 0)
+    }
+
+    /// Record that the people were told about a problem.
+    pub fn alert_notified(&self, key: &str, now: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock");
+        conn.execute(
+            "UPDATE alerts SET notified_at = ?2 WHERE key = ?1",
+            params![key, now],
+        )?;
+        Ok(())
+    }
+
+    /// Close a problem: the open one, if there was one.
+    pub fn alert_close(&self, key: &str) -> Result<Option<AlertRow>> {
+        let mut conn = self.conn.lock().expect("store lock");
+        let tx = conn.transaction()?;
+        let row = tx
+            .query_row(
+                &format!("SELECT {ALERT_COLS} FROM alerts WHERE key = ?1"),
+                [key],
+                alert_row,
+            )
+            .optional()?;
+        tx.execute("DELETE FROM alerts WHERE key = ?1", [key])?;
+        tx.commit()?;
+        Ok(row)
+    }
+
+    /// The open problems, oldest first.
+    pub fn alerts_open(&self) -> Result<Vec<AlertRow>> {
+        let conn = self.conn.lock().expect("store lock");
+        let mut st = conn.prepare(&format!(
+            "SELECT {ALERT_COLS} FROM alerts ORDER BY opened_at, key"
+        ))?;
+        let rows = st
+            .query_map([], alert_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Owners that have a password (so they can sign in without Google).

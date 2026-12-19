@@ -56,6 +56,9 @@ pub mod code {
     pub const TOO_LARGE: &str = "too_large";
     /// The server is being upgraded: deploys wait until it is back (HTTP 503).
     pub const UPGRADING: &str = "upgrading";
+    /// The server only lets verified emails sign in, and this one is not yet (HTTP 403, ADR
+    /// 0042). The message says whether a link was sent.
+    pub const EMAIL_UNVERIFIED: &str = "email_unverified";
     /// GitHub (or another service the server calls) refused or failed (HTTP 502).
     pub const UPSTREAM: &str = "upstream";
 
@@ -1328,6 +1331,9 @@ pub struct UserCreated {
     pub user: String,
     /// False for a Google-only account.
     pub password: bool,
+    /// The server emailed them an invitation (only when email is set up, ADR 0042).
+    #[serde(default)]
+    pub emailed: bool,
 }
 
 /// `GET /v1/auth/methods` (no token): how people can sign in to this server, so the dashboard's
@@ -1341,6 +1347,9 @@ pub struct AuthMethods {
     /// GitHub sign-in is set up (`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, ADR 0039).
     #[serde(default)]
     pub github: bool,
+    /// Email is set up (ADR 0042): "Forgot password?" works.
+    #[serde(default)]
+    pub email: bool,
 }
 
 /// `POST /v1/login/device`: start a Google sign-in for the CLI (ADR 0032).
@@ -1637,6 +1646,47 @@ pub struct AccountInfo {
     pub password: bool,
     /// The providers this server signs in with (set up in server.env), in a fixed order.
     pub providers: Vec<AccountProvider>,
+    /// The email is proven to be theirs (a link we emailed, or Google or GitHub, ADR 0042).
+    #[serde(default)]
+    pub email_verified: bool,
+    /// Email is set up on this server, so links and alerts can be sent.
+    #[serde(default)]
+    pub email: bool,
+    /// For an Owner or Admin: they get failure alerts by email. `None` for a Developer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<bool>,
+}
+
+/// `POST /v1/password/forgot`: email a link to reset the password (ADR 0042).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForgotPassword {
+    pub email: String,
+}
+
+/// `POST /v1/password/reset`: a new password with the token from a reset or invitation link.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResetPassword {
+    pub token: String,
+    pub password: String,
+}
+
+/// `POST /v1/email/verify`: the token from a "verify your email" link.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VerifyEmail {
+    pub token: String,
+}
+
+/// The answer to a reset or a verify link: the account it was for.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LinkUsed {
+    pub ok: bool,
+    pub user: String,
+}
+
+/// `PUT /v1/account/alerts`: turn your own email alerts on or off.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetAlerts {
+    pub on: bool,
 }
 
 /// One sign-in provider on your account page.

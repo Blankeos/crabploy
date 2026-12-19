@@ -25,6 +25,8 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
   // the providers this server signs in with, as people read them: "Google", "GitHub", "Google or GitHub"
   const [providers, setProviders] = useState("");
+  // the server emails invitations (ADR 0042): nothing to pass on
+  const [emailOn, setEmailOn] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Open | null>(null);
 
@@ -35,7 +37,10 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
       api.users().then((r) => setUsers(r.users), fail);
       api.keys().then((r) => setKeys(r.keys.filter((k) => !k.revoked)), fail);
       api.authMethods().then(
-        (m) => setProviders([m.google && "Google", m.github && "GitHub"].filter(Boolean).join(" or ")),
+        (m) => {
+          setProviders([m.google && "Google", m.github && "GitHub"].filter(Boolean).join(" or "));
+          setEmailOn(!!m.email);
+        },
         () => setProviders(""),
       );
     }
@@ -188,7 +193,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         </Button>
       </section>
 
-      <PeopleSheet me={me} providers={providers} open={open} close={() => setOpen(null)} changed={load} />
+      <PeopleSheet me={me} providers={providers} emailOn={emailOn} open={open} close={() => setOpen(null)} changed={load} />
     </div>
   );
 }
@@ -210,7 +215,7 @@ function newPassword(): string {
   return `${pick(4).join("-")}-${String(digits).padStart(2, "0")}`;
 }
 
-function PeopleSheet({ me, providers, open, close, changed }: { me: Me; providers: string; open: Open | null; close: () => void; changed: () => void }) {
+function PeopleSheet({ me, providers, emailOn, open, close, changed }: { me: Me; providers: string; emailOn: boolean; open: Open | null; close: () => void; changed: () => void }) {
   const [kept, setKept] = useState<Open | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -233,8 +238,9 @@ function PeopleSheet({ me, providers, open, close, changed }: { me: Me; provider
   }
   const o = open ?? kept;
   const isEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(name);
-  // with Google or GitHub on, an invitation needs no password: they sign in there
-  const googleOnly = providers !== "";
+  // with Google or GitHub on, or with email (they choose their own from the invitation), an
+  // invitation needs no password
+  const googleOnly = providers !== "" || emailOn;
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -262,7 +268,9 @@ function PeopleSheet({ me, providers, open, close, changed }: { me: Me; provider
 
   if (o?.kind === "invite") {
     title = "Invite someone";
-    desc = googleOnly
+    desc = emailOn
+      ? `We email them a link to choose their password${providers ? `, or they sign in with ${providers}` : ""}. Nothing to pass on.`
+      : googleOnly
       ? `They sign in with ${providers} using this email. Nothing to pass on.`
       : "They sign in with this email and the password below. They can change it after signing in.";
     body = (
@@ -296,7 +304,9 @@ function PeopleSheet({ me, providers, open, close, changed }: { me: Me; provider
           setSecret({
             title: `${r.user} can sign in`,
             lines: googleOnly ? [["Email", r.user]] : [["Email", r.user], ["Password", password]],
-            note: googleOnly
+            note: r.emailed
+              ? `We emailed ${r.user} an invitation. The link works for 7 days.`
+              : googleOnly
               ? `They choose Continue with ${providers.replace(" or ", " or with ")} on the sign-in screen, with this email.`
               : "Pass these on privately. The password is not shown again.",
           });

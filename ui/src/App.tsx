@@ -25,6 +25,9 @@ const Activity = lazy(() => import("@/screens/Activity").then((m) => ({ default:
 const People = lazy(() => import("@/screens/People").then((m) => ({ default: m.People })));
 const Server = lazy(() => import("@/screens/Server").then((m) => ({ default: m.Server })));
 const Account = lazy(() => import("@/screens/Account").then((m) => ({ default: m.Account })));
+// The pages behind emailed links (ADR 0042) load only when one is opened.
+const EmailLink = lazy(() => import("@/screens/EmailLinks").then((m) => ({ default: m.EmailLink })));
+const LINK_PATHS = ["/forgot-password", "/reset-password", "/invite", "/verify-email"];
 // Each app's CPU and memory for the Apps list and the app page: one point per 30 minutes over
 // the last day, asked for once a minute (the server samples once a minute).
 const USAGE_MS = 60_000;
@@ -77,6 +80,14 @@ export function App() {
     return () => window.clearInterval(t);
   }, [me]);
 
+  // the pages behind emailed links work signed in or out
+  if (LINK_PATHS.includes(path)) {
+    return (
+      <Suspense fallback={null}>
+        <EmailLink path={path} />
+      </Suspense>
+    );
+  }
   if (me === undefined) return null;
   if (me === null) {
     return (

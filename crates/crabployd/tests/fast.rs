@@ -11,6 +11,7 @@ mod api_skeleton;
 mod backups_api;
 mod dashboard;
 mod e2e_accounts;
+mod email;
 mod envs_api;
 mod github_api;
 mod github_signin;

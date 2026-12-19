@@ -29,6 +29,8 @@ pub const META_CONFIG: &str = "backup_config";
 const META_LAST_RUN: &str = "backup_last_run";
 const META_LAST_OK: &str = "backup_last_ok";
 const META_LAST_ERROR: &str = "backup_last_error";
+/// When backups were first set up (the overdue alert counts from here until the first run).
+const META_CONFIGURED_AT: &str = "backup_configured_at";
 
 /// A dump or restore that takes longer than this is abandoned.
 const HELPER_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
@@ -55,6 +57,9 @@ pub fn save_config(store: &Store, cfg: &BackupConfig) -> Result<(), String> {
     let mut sealed = cfg.clone();
     sealed.secret_key = store.seal_secret(META_CONFIG, &cfg.secret_key);
     let text = serde_json::to_string(&sealed).map_err(|e| e.to_string())?;
+    if meta_i64(store, META_CONFIGURED_AT).is_none() {
+        let _ = store.meta_set(META_CONFIGURED_AT, &now_secs().to_string());
+    }
     store
         .meta_set(META_CONFIG, &text)
         .map_err(|e| e.to_string())
@@ -62,6 +67,16 @@ pub fn save_config(store: &Store, cfg: &BackupConfig) -> Result<(), String> {
 
 fn meta_i64(store: &Store, key: &str) -> Option<i64> {
     store.meta_get(key).ok().flatten()?.parse().ok()
+}
+
+/// When the last backup run finished with no failure.
+pub fn last_ok(store: &Store) -> Option<i64> {
+    meta_i64(store, META_LAST_OK)
+}
+
+/// When backups were first set up on this server.
+pub fn configured_at(store: &Store) -> Option<i64> {
+    meta_i64(store, META_CONFIGURED_AT)
 }
 
 /// Write a new file that only its owner can read (0600 from the moment it exists).
@@ -730,13 +745,15 @@ pub async fn scheduler(state: Arc<State>) {
             _ = tokio::time::sleep(wait) => {
                 let p = Progress(Box::new(|_| {}));
                 match run_backup(&state, "all", None, &p).await {
-                    Ok(r) if r.ok => {}
+                    Ok(r) if r.ok => crate::alerts::backup_result(&state, None),
                     Ok(r) => {
                         eprintln!("crabployd: backup run had failures: {}", r.failures.join("; "));
+                        crate::alerts::backup_result(&state, Some(&r.failures.join("; ")));
                         retry_sooner(&state, &cfg);
                     }
                     Err(e) => {
                         eprintln!("crabployd: backup run failed: {e}");
+                        crate::alerts::backup_result(&state, Some(&e.to_string()));
                         retry_sooner(&state, &cfg);
                     }
                 }

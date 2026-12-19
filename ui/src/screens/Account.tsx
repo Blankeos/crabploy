@@ -40,6 +40,33 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   // another way in when this provider goes: a password, or another provider tied to the account
   const otherWay = (p: AccountProvider) => !!a && (a.password || a.providers.some((o) => o.provider !== p.provider && o.linked && !o.off));
 
+  const sendVerify = async () => {
+    setBusy("verify");
+    setError("");
+    try {
+      await api.sendVerify();
+      setDone(`We emailed a link to ${me.user}. Open it to verify your email.`);
+    } catch (e) {
+      setError(e instanceof HttpError ? e.body.message : "It did not work.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const toggleAlerts = async (on: boolean) => {
+    setBusy("alerts");
+    setError("");
+    try {
+      await api.setAlerts(on);
+      setDone(on ? "Alerts are on. You get one email per problem, and one when it is over." : "Alerts are off for you.");
+      load();
+    } catch (e) {
+      setError(e instanceof HttpError ? e.body.message : "It did not work.");
+    } finally {
+      setBusy("");
+    }
+  };
+
   const link = async (p: AccountProvider) => {
     setBusy(p.provider);
     setError("");
@@ -71,6 +98,7 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           label="Account"
           rows={[
             ["Email", me.user],
+            a && ["Verified", a.email_verified ? "Yes" : "Not yet"],
             ["Role", ROLE[me.role]],
             a && [
               "Signs in with",
@@ -89,7 +117,43 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             ],
           ]}
         />
+        {a && a.email && !a.email_verified && (
+          <Button block tone="secondary" disabled={busy !== ""} onClick={sendVerify}>
+            {busy === "verify" ? "Sending…" : "Email me a verification link"}
+          </Button>
+        )}
       </section>
+
+      {a && a.alerts !== undefined && (
+        <section className="section" aria-labelledby="alerts">
+          <SectionLabel>
+            <span id="alerts">Alerts</span>
+          </SectionLabel>
+          {a.email ? (
+            <ul className="list" aria-label="Alerts">
+              <li>
+                <div className="row">
+                  <span className="row-main">
+                    <span className="row-name">Email me when something breaks</span>
+                    <span className="row-meta">
+                      {a.alerts
+                        ? "On · failed deploys, apps down, backups, disk, certificates"
+                        : "Off · you get no alert emails"}
+                    </span>
+                  </span>
+                  <span className="row-trail">
+                    <Button tone="ghost" size="sm" disabled={busy !== ""} onClick={() => toggleAlerts(!a.alerts)}>
+                      {busy === "alerts" ? "Saving…" : a.alerts ? "Turn off" : "Turn on"}
+                    </Button>
+                  </span>
+                </div>
+              </li>
+            </ul>
+          ) : (
+            <p className="note">This server does not send email yet, so alerts are off. Set up SMTP to get them (see Email in the docs).</p>
+          )}
+        </section>
+      )}
 
       <section className="section" aria-labelledby="pw">
         <SectionLabel>

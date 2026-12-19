@@ -1,5 +1,6 @@
 //! The Crabploy daemon as a library, so integration tests can drive it.
 pub mod accounts;
+pub mod alerts;
 pub mod api;
 pub mod auth;
 pub mod backup;
@@ -15,7 +16,9 @@ pub mod engine;
 pub mod envcrypt;
 pub mod envs;
 pub mod github;
+pub mod mail;
 pub mod metrics;
+pub mod notify;
 pub mod oidc;
 pub mod pages;
 pub mod previews;

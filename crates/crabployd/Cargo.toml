@@ -49,6 +49,9 @@ hyper-rustls = { version = "0.27", default-features = false, features = ["http1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # RS256 signatures of Google ID tokens (ADR 0032); already linked through rustls.
 ring = "0.17"
+# Email over SMTP (ADR 0042): TLS on a plain socket, with the same rustls and roots as the rest.
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 toml = "1.2.3"

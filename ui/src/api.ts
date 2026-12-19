@@ -152,6 +152,12 @@ export interface AccountInfo {
   password: boolean;
   /** The providers this server signs in with. */
   providers: AccountProvider[];
+  /** The email is proven to be theirs (a link we emailed, or Google or GitHub). ADR 0042. */
+  email_verified?: boolean;
+  /** Email is set up on this server. */
+  email?: boolean;
+  /** Owner or Admin: whether they get failure alerts by email. Absent for a Developer. */
+  alerts?: boolean;
 }
 
 export interface AccountProvider {
@@ -307,7 +313,13 @@ export const api = {
   previewDns: (app: string) => call<PreviewDns>("GET", `apps/${encodeURIComponent(app)}/preview-dns`),
   extend: (app: string, secs: number) =>
     call<{ app: string; preview: string; expires_at: string; extended: boolean }>("POST", `apps/${encodeURIComponent(app)}/extend`, { secs }),
-  authMethods: () => call<{ password: boolean; google: boolean; github?: boolean }>("GET", "auth/methods"),
+  authMethods: () => call<{ password: boolean; google: boolean; github?: boolean; email?: boolean }>("GET", "auth/methods"),
+  // email (ADR 0042): open pages for the links people get, and your own verify link and alerts
+  forgotPassword: (email: string) => call<{ ok: boolean }>("POST", "password/forgot", { email }),
+  resetPassword: (token: string, password: string) => call<{ ok: boolean; user: string }>("POST", "password/reset", { token, password }),
+  verifyEmail: (token: string) => call<{ ok: boolean; user: string }>("POST", "email/verify", { token }),
+  sendVerify: () => call<{ ok: boolean }>("POST", "account/verify"),
+  setAlerts: (on: boolean) => call<{ ok: boolean }>("PUT", "account/alerts", { on }),
 
   envs: (app: string, reveal = false) => call<EnvList>("GET", `apps/${enc(app)}/envs${reveal ? "?reveal=1" : ""}`),
   /** One value, for a role that may read it (each read is in the audit log). */
@@ -325,7 +337,7 @@ export const api = {
 
   users: () => call<{ users: UserInfo[] }>("GET", "users"),
   addUser: (body: { email: string; password?: string; role: Role }) =>
-    call<{ user: string; password: boolean }>("POST", "users", body),
+    call<{ user: string; password: boolean; emailed?: boolean }>("POST", "users", body),
   setRole: (name: string, role: Role) => call<unknown>("PUT", `users/${enc(name)}/role`, { role }),
   removeUser: (name: string) => call<unknown>("DELETE", `users/${enc(name)}`),
 

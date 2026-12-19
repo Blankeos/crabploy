@@ -294,12 +294,13 @@ fn read_secret(prompt: &str) -> Result<String, String> {
     Ok(line.trim().to_owned())
 }
 
-/// `crabployd auth set|ls|unset`: the sign-in providers' client credentials (ADR 0039), kept in
-/// `server.env` next to `server.toml`. Only a helper for that file: a hand edit works the same,
-/// and the daemon re-reads the file when it changes.
-fn auth_cmd(args: &[String]) -> Result<(), String> {
+/// `crabployd env set|ls|unset` (also by its older name, `auth`): the server's secrets kept in
+/// `server.env` next to `server.toml`: the sign-in providers' client credentials (ADR 0039) and
+/// the optional SMTP settings (ADR 0042). Only a helper for that file: a hand edit works the
+/// same, and the daemon re-reads the file when it changes.
+fn env_cmd(args: &[String]) -> Result<(), String> {
     use crabployd::server_env::{self as env, KEYS};
-    let usage = "usage: crabployd auth set KEY=VALUE... | auth ls | auth unset KEY...\n  keys: GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET";
+    let usage = "usage: crabployd env set KEY=VALUE... | env ls | env unset KEY...\n  keys: GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET\n        SMTP_HOST SMTP_PORT SMTP_TLS SMTP_USER SMTP_PASSWORD SMTP_FROM";
     let conf = config_path(args);
     let cfg = Config::load(&conf)?;
     let path = env::path_for(&conf);
@@ -345,11 +346,12 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 let state = match values.get(*k).filter(|v| !v.is_empty()) {
                     None => "not set".to_owned(),
                     Some(_) if env::is_secret(k) => "set (hidden)".to_owned(),
+                    Some(v) if v.chars().any(char::is_whitespace) => format!("{v:?}"),
                     Some(v) => v.clone(),
                 };
                 println!("  {k:<22} {state}");
             }
-            match env::sign_in(&values) {
+            match env::settings(&values) {
                 Ok(on) => {
                     for (name, set, kind) in [
                         ("Google", on.google.is_some(), crabployd::oidc::Kind::Google),
@@ -362,7 +364,18 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                         );
                     }
                 }
-                Err(e) => println!("problem: {e}. That provider stays off until it is fixed."),
+                Err(e) => println!("problem: {e}. It stays off until it is fixed."),
+            }
+            if let Ok(Some(smtp)) = env::settings(&values).map(|s| s.smtp) {
+                println!(
+                    "Email: on  ({}:{}, {}, from {}). Test it: sudo crabployd email test you@example.com",
+                    smtp.host,
+                    smtp.port,
+                    smtp.tls.name(),
+                    smtp.from
+                );
+            } else if env::settings(&values).is_ok() {
+                println!("Email: off  (optional; set SMTP_HOST and SMTP_FROM to send account emails and alerts)");
             }
             Ok(())
         }
@@ -416,7 +429,13 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
             }
             let text = env::edit(&text_now, &changes);
             let values = env::parse(&text).map_err(|e| e.to_string())?;
-            let on = env::sign_in(&values)?;
+            let on = env::settings(&values).map_err(|e| {
+                if e.contains("SMTP_") {
+                    format!("{e}. Nothing was saved: set them in one command, like\n  sudo crabployd env set SMTP_HOST=smtp.example.com SMTP_FROM=crabploy@example.com SMTP_USER=... SMTP_PASSWORD")
+                } else {
+                    e
+                }
+            })?;
             env::write(&path, &text, Some(&conf))?;
             let _ = store.add_audit(
                 "local-admin",
@@ -448,9 +467,15 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                     crabployd::oidc::GITHUB_CALLBACK_PATH
                 );
             }
-            println!(
-                "Invite people by email: crabploy user add someone@example.com --role developer"
-            );
+            if changes.keys().any(|k| k.starts_with("SMTP_")) {
+                if on.smtp.is_some() {
+                    println!("Email is on. Send yourself a test: sudo crabployd email test you@example.com");
+                }
+            } else {
+                println!(
+                    "Invite people by email: crabploy user add someone@example.com --role developer"
+                );
+            }
             Ok(())
         }
         Some("unset") => {
@@ -463,6 +488,21 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                     return Err(format!("unknown key {k:?}\n{usage}"));
                 }
                 changes.insert(k.clone(), None);
+                // email without a host or a sender is no email: every SMTP_ key goes
+                if k == "SMTP_HOST" || k == "SMTP_FROM" {
+                    for s in KEYS.iter().filter(|s| s.starts_with("SMTP_")) {
+                        changes.insert(s.to_string(), None);
+                    }
+                    continue;
+                }
+                if k == "SMTP_USER" || k == "SMTP_PASSWORD" {
+                    changes.insert("SMTP_USER".into(), None);
+                    changes.insert("SMTP_PASSWORD".into(), None);
+                    continue;
+                }
+                if k.starts_with("SMTP_") {
+                    continue;
+                }
                 // half a client cannot sign anyone in: its other half goes with it
                 let other = if let Some(p) = k.strip_suffix("_CLIENT_ID") {
                     format!("{p}_CLIENT_SECRET")
@@ -472,9 +512,9 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 changes.insert(other, None);
             }
             let before =
-                env::sign_in(&env::parse(&text_now).unwrap_or_default()).unwrap_or_default();
+                env::settings(&env::parse(&text_now).unwrap_or_default()).unwrap_or_default();
             let text = env::edit(&text_now, &changes);
-            let after = env::sign_in(&env::parse(&text).map_err(|e| e.to_string())?)?;
+            let after = env::settings(&env::parse(&text).map_err(|e| e.to_string())?)?;
             let turns_off = (before.google.is_some() && after.google.is_none())
                 || (before.github.is_some() && after.github.is_none());
             if turns_off
@@ -504,14 +544,62 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 path.display()
             );
             println!(
-                "Google sign-in: {}. GitHub sign-in: {}.",
+                "Google sign-in: {}. GitHub sign-in: {}. Email: {}.",
                 if after.google.is_some() { "on" } else { "off" },
-                if after.github.is_some() { "on" } else { "off" }
+                if after.github.is_some() { "on" } else { "off" },
+                if after.smtp.is_some() { "on" } else { "off" }
             );
             Ok(())
         }
         _ => Err(usage.into()),
     }
+}
+
+/// `crabployd email test <email>`: send one email with the SMTP settings in `server.env`, and
+/// say what the mail server answered (ADR 0042). Needs no running daemon.
+fn email_cmd(args: &[String]) -> Result<(), String> {
+    let usage = "usage: crabployd email test <email> [--config PATH]";
+    if args.get(1).map(String::as_str) != Some("test") {
+        return Err(usage.into());
+    }
+    let mut words = Vec::new();
+    let mut it = args.iter().skip(2);
+    while let Some(a) = it.next() {
+        if a == "--config" {
+            it.next();
+        } else {
+            words.push(a.clone());
+        }
+    }
+    let [to] = words.as_slice() else {
+        return Err(usage.into());
+    };
+    let to = to.trim().to_lowercase();
+    crabploy_types::valid_email(&to)?;
+    let conf = config_path(args);
+    let cfg = Config::load(&conf)?;
+    let path = crabployd::server_env::path_for(&conf);
+    let on = crabployd::server_env::read(&path)?;
+    let Some(smtp) = on.smtp else {
+        return Err(format!(
+            "email is not set up: {} has no SMTP_HOST and SMTP_FROM.\n  sudo crabployd env set SMTP_HOST=smtp.example.com SMTP_FROM=crabploy@example.com SMTP_USER=... SMTP_PASSWORD",
+            path.display()
+        ));
+    };
+    let msg = crabployd::notify::test_message(&cfg, &to);
+    println!(
+        "Sending a test email to {to} through {}:{} ({})...",
+        smtp.host,
+        smtp.port,
+        smtp.tls.name()
+    );
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(crabployd::mail::send(&smtp, &cfg.host, &msg))?;
+    println!("Sent. If it is not in the inbox in a minute, look in spam, and check that SMTP_FROM is an address your provider lets you send from.");
+    Ok(())
 }
 
 /// `crabployd restore`: put a server's state back from an off-server backup. The server must be
@@ -611,7 +699,9 @@ fn main() {
         Some("reset-admin") => reset_admin(&args),
         Some("user") => user_email(&args),
         Some("create-owner") => create_owner(&args),
-        Some("auth") => auth_cmd(&args),
+        // `auth` is the older name of `env` (ADR 0042)
+        Some("env") | Some("auth") => env_cmd(&args),
+        Some("email") => email_cmd(&args),
         Some("upgrade") => crabployd::upgrade::cli(&args),
         Some("migrate") => migrate(&args),
         Some("restore") => restore(&args),

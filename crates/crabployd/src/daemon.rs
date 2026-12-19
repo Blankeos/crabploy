@@ -41,7 +41,17 @@ fn check_server_env(store: &Store, path: &std::path::Path) {
         ),
     }
     if let Err(e) = crate::server_env::read(path) {
-        eprintln!("crabployd: {e}. Google and GitHub sign-in stay off until it is fixed (`sudo crabployd auth ls` shows the file's state).");
+        eprintln!("crabployd: {e}. Sign-in providers and email stay off until it is fixed (`sudo crabployd env ls` shows the file's state).");
+    }
+}
+
+/// `verified_emails_only` needs a way to verify: email, or Google or GitHub sign-in (ADR 0042).
+/// Without one it would lock out everyone but the Owner, so it stays off, and the log says why.
+fn check_verified_only(state: &State) {
+    if state.cfg.verified_emails_only && !crate::notify::can_verify(state) {
+        eprintln!(
+            "crabployd: verified_emails_only is on in server.toml, but nobody could verify an email here: set up email (SMTP_HOST and SMTP_FROM in server.env) or Google or GitHub sign-in. It stays off until then."
+        );
     }
 }
 
@@ -115,6 +125,8 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         ));
     }
     crate::upgrade::audit_outcome(&state);
+    check_verified_only(&state);
+    tokio::spawn(crate::alerts::watch(state.clone()));
     tokio::spawn(crate::api::serve(api, state.clone()));
     router.restore(&cfg.host, api_addr);
     router.set_internal(&cfg.host, &state.proxy_token);
@@ -153,6 +165,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         );
         // Issues for every routed host that has no certificate, renews before expiry, and never
         // asks for a host the router does not serve.
+        let _ = state.cert_board.set(acme.board());
         tokio::spawn(renew_loop(acme, router.clone(), certs.clone(), ACME_POLL));
     }
 

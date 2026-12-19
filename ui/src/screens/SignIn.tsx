@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, HttpError, type Me } from "@/api";
-import { Button } from "@/components/ui-kit";
+import { Banner, Button } from "@/components/ui-kit";
 import { ProviderLogo } from "@/components/ProviderLogo";
+import { Link } from "@/router";
 
 // Why a Google or GitHub sign-in came back without a session (the daemon sends a fixed code and
 // the provider's name, never text).
@@ -27,29 +28,67 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState(reasonFromUrl);
   const [busy, setBusy] = useState(false);
-  const [methods, setMethods] = useState({ google: false, github: false });
+  const [methods, setMethods] = useState({ google: false, github: false, email: false });
+  // the password was right but the server only lets verified emails in (ADR 0042)
+  const [unverified, setUnverified] = useState("");
 
   useEffect(() => {
     api.authMethods().then(
-      (m) => setMethods({ google: m.google, github: !!m.github }),
-      () => setMethods({ google: false, github: false }),
+      (m) => setMethods({ google: m.google, github: !!m.github, email: !!m.email }),
+      () => setMethods({ google: false, github: false, email: false }),
     );
     // the reason is shown once; a reload should not show it again
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
     setBusy(true);
     setError("");
     try {
       onSignedIn(await api.signIn(email.trim(), password));
     } catch (err) {
-      setError(err instanceof HttpError ? err.body.message : "Could not reach the server.");
+      if (err instanceof HttpError && err.body.code === "email_unverified") {
+        setUnverified(err.body.hint ?? "Verify your email, then sign in again.");
+      } else {
+        setUnverified("");
+        setError(err instanceof HttpError ? err.body.message : "Could not reach the server.");
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  if (unverified) {
+    return (
+      <main className="signin">
+        <div className="signin-head">
+          <picture>
+            <source srcSet="/img/crabploy-mark-red-dark.svg" media="(prefers-color-scheme: dark)" />
+            <img src="/img/crabploy-mark-red.svg" alt="" width={48} height={30} />
+          </picture>
+          <h1>Verify your email</h1>
+          <div className="signin-host">{window.location.host}</div>
+        </div>
+        <div className="form">
+          <Banner tone="warn" title="One step left">
+            {unverified}
+          </Banner>
+          <div aria-live="polite" className="form-error">
+            {error}
+          </div>
+          {methods.email && (
+            <Button block disabled={busy} onClick={() => submit()}>
+              {busy ? "Sending…" : "Send the link again"}
+            </Button>
+          )}
+          <Button block tone="secondary" disabled={busy} onClick={() => setUnverified("")}>
+            I verified it: sign in
+          </Button>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="signin">
@@ -79,7 +118,14 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
           />
         </div>
         <div className="field">
-          <label htmlFor="password">Password</label>
+          <span className="field-head">
+            <label htmlFor="password">Password</label>
+            {methods.email && (
+              <Link to="/forgot-password" className="field-link">
+                Forgot password?
+              </Link>
+            )}
+          </span>
           <input
             id="password"
             name="password"

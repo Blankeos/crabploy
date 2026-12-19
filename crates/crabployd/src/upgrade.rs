@@ -349,9 +349,34 @@ pub async fn request(
 }
 
 /// At start: write the outcome of the last upgrade into the audit log, once.
-pub fn audit_outcome(state: &State) {
+pub fn audit_outcome(state: &std::sync::Arc<State>) {
     record_outcome(&state.store, &state.cfg.data_dir);
+    // an upgrade that was put back tells the Owner and Admins, once (ADR 0042)
+    let Some(st) = read_status(&state.cfg.data_dir) else {
+        return;
+    };
+    if st.state != UpgradeStatus::ROLLED_BACK || !st.finished() {
+        return;
+    }
+    let seen = format!("{}:{}", st.id, st.finished_at);
+    if state.store.meta_get(META_ALERTED).ok().flatten().as_deref() == Some(seen.as_str()) {
+        return;
+    }
+    let _ = state.store.meta_set(META_ALERTED, &seen);
+    crate::alerts::once(
+        state,
+        &format!("upgrade:{}", st.to),
+        crate::alerts::Kind::UpgradeRolledBack,
+        &format!("The upgrade to {} was rolled back", st.to),
+        &format!(
+            "The server tried {} and put {} back: {} Your apps keep running on {}.",
+            st.to, st.from, st.message, st.from
+        ),
+    );
 }
+
+/// The rolled-back upgrade the Owner and Admins were last told about.
+const META_ALERTED: &str = "upgrade_rollback_alerted";
 
 /// Write the outcome of the last upgrade into the audit log, unless it already is.
 fn record_outcome(store: &crate::store::Store, data: &Path) {

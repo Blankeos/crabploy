@@ -14,6 +14,7 @@ use crabploy_types::{
     SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserInfo, UserRemoved,
     UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
+use crabploy_types::{ForgotPassword, LinkUsed, ResetPassword, SetAlerts, VerifyEmail};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 
@@ -323,6 +324,45 @@ fn rate_limited(what: &str) -> Response<ApiBody> {
     )
 }
 
+/// With `verified_emails_only` on, an account must prove its email before it signs in with a
+/// password (ADR 0042). Owners never wait for it: the server must always have someone who can
+/// sign in and fix it.
+pub fn must_verify(state: &State, u: &crate::store::UserRow) -> bool {
+    crate::notify::verified_only(state) && !u.email_verified && u.role != Role::Owner
+}
+
+/// The answer for a right password on an account whose email is not verified yet.
+fn unverified(email: &str, sent: crate::notify::Sent, state: &State) -> Response<ApiBody> {
+    use crate::notify::Sent;
+    let providers: Vec<&str> = crate::oidc::configured(state)
+        .iter()
+        .map(|k| k.label())
+        .collect();
+    let other = if providers.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Or sign in with {} using {email}, which verifies it too.",
+            providers.join(" or ")
+        )
+    };
+    let hint = match sent {
+        Sent::Sent => format!("We emailed a link to {email}. Open it, then sign in again.{other}"),
+        Sent::TooMany => format!(
+            "We already emailed a link to {email}: look for it (and in spam). Wait a few minutes to ask for another.{other}"
+        ),
+        Sent::Off => format!("Sign in with {} using {email} once to verify it.", providers.join(" or ")),
+    };
+    error(
+        StatusCode::FORBIDDEN,
+        ErrorBody::new(
+            code::EMAIL_UNVERIFIED,
+            "this server only lets verified emails sign in, and yours is not verified yet",
+        )
+        .hint(hint),
+    )
+}
+
 /// `POST /v1/login`: password login, or first-admin creation with the setup code.
 pub async fn login(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
     let ip = req
@@ -396,6 +436,22 @@ pub async fn login_with(
         .unwrap_or_else(|| dummy_hash().to_owned());
     let matched = verify_blocking(&state, stored, body.password.clone()).await;
     match (user, matched) {
+        (Some(u), true) if u.has_password() && must_verify(&state, &u) => {
+            // the password was right: no failure counted, but no session until the email is
+            // proven (ADR 0042). A link goes out when email is set up.
+            state.accounts.clear(&user_key);
+            let sent = crate::notify::verify(&state, &u);
+            record(
+                &state,
+                None,
+                &ip,
+                "login",
+                &u.username,
+                "denied",
+                "email not verified",
+            );
+            unverified(&u.username, sent, &state)
+        }
         (Some(u), true) if u.has_password() => {
             state.accounts.clear(&user_key);
             let _ = state.store.touch_login(&u.username);
@@ -640,6 +696,14 @@ pub async fn add_user(
     };
     match state.store.create_user(&email, body.role, &hash) {
         Ok(Ok(())) => {
+            // with email set up, the invitation goes out by itself (ADR 0042)
+            let emailed = match state.store.get_user(&email) {
+                Ok(Some(u)) => {
+                    crate::notify::invite(&state, &u, &who.username, body.role)
+                        == crate::notify::Sent::Sent
+                }
+                _ => false,
+            };
             record(
                 &state,
                 Some(who),
@@ -663,6 +727,7 @@ pub async fn add_user(
                     ok: true,
                     user: email.clone(),
                     password: !passwordless,
+                    emailed,
                 },
             )
         }
@@ -839,6 +904,13 @@ pub async fn set_password(
             if own {
                 state.accounts.clear(&format!("pw:{name}"));
             }
+            crate::notify::notice(
+                &state,
+                name,
+                crate::notify::Notice::PasswordChanged {
+                    by: Some(who.username.clone()),
+                },
+            );
             record(
                 &state,
                 Some(who),
@@ -884,11 +956,15 @@ pub fn account(state: &State, who: &Identity) -> Response<ApiBody> {
             off: user.provider_off(k.name()),
         })
         .collect();
+    let admin = matches!(user.role, Role::Owner | Role::Admin);
     json(
         StatusCode::OK,
         &AccountInfo {
             ok: true,
             password: user.has_password(),
+            email_verified: user.email_verified,
+            email: crate::notify::email_on(state),
+            alerts: admin.then_some(!user.alerts_off),
             user: user.username,
             role: user.role,
             providers,
@@ -900,7 +976,7 @@ pub fn account(state: &State, who: &Identity) -> Response<ApiBody> {
 /// `DELETE` turns it off (and unlinks it). Only from a signed-in session, never with an API key,
 /// and never your last way in.
 pub fn set_signin(
-    state: &State,
+    state: &Arc<State>,
     who: &Identity,
     ip: &PeerIp,
     provider: &str,
@@ -959,6 +1035,15 @@ pub fn set_signin(
     {
         Ok(true) => {
             record(state, Some(who), ip, action, kind.name(), "ok", "");
+            if off {
+                crate::notify::notice(
+                    state,
+                    &who.username,
+                    crate::notify::Notice::SignInRemoved {
+                        provider: kind.label().to_owned(),
+                    },
+                );
+            }
             json(StatusCode::OK, &Done { ok: true })
         }
         Ok(false) => forbidden("this is not a person's account"),
@@ -1297,6 +1382,16 @@ pub async fn add_key(
         "ok",
         &format!("{} ({})", label, body.role.as_str()),
     );
+    if who.kind == "session" {
+        crate::notify::notice(
+            &state,
+            &who.username,
+            crate::notify::Notice::ApiKeyCreated {
+                label: label.to_owned(),
+                role: body.role.as_str().to_owned(),
+            },
+        );
+    }
     json(
         StatusCode::CREATED,
         &NewKeyResponse {
@@ -1787,6 +1882,20 @@ pub async fn set_email(
                 "ok",
                 &format!("was {name}"),
             );
+            if user != name {
+                // the old address hears about it; the new one is asked to prove it is theirs
+                crate::notify::notice(
+                    &state,
+                    name,
+                    crate::notify::Notice::EmailChanged {
+                        to: user.clone(),
+                        by: Some(who.username.clone()),
+                    },
+                );
+                if let Ok(Some(u)) = state.store.get_user(&user) {
+                    crate::notify::verify(&state, &u);
+                }
+            }
             json(StatusCode::OK, &EmailSet { ok: true, user })
         }
         Ok(Ok(None)) => error(
@@ -1800,6 +1909,240 @@ pub async fn set_email(
                 "another account already has that email",
             ),
         ),
+        Err(e) => internal(e),
+    }
+}
+
+// ---- email links (ADR 0042) -------------------------------------------------------------------
+
+/// Forgot-password requests per client address in a window (a reset link costs an email).
+const MAX_FORGOT_IP: u32 = 10;
+
+/// `POST /v1/password/forgot`: email a reset link. The same answer whether or not an account
+/// has that email, so nobody learns who has an account here.
+pub async fn forgot_password(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
+    let ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .cloned()
+        .unwrap_or_default();
+    let body: ForgotPassword = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if !crate::notify::email_on(&state) {
+        return error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(code::STATE_CONFLICT, "this server does not send email")
+                .hint("An admin can set a new password with `crabploy user passwd <email>`, or on the server with `crabployd reset-admin`."),
+        );
+    }
+    let now = state.now();
+    let ip_key = format!("forgot:{}", ip.0.as_deref().unwrap_or("?"));
+    if state
+        .accounts
+        .blocked(&ip_key, MAX_FORGOT_IP, FAIL_WINDOW_SECS, now)
+    {
+        return rate_limited("password reset requests");
+    }
+    state.accounts.fail(&ip_key, FAIL_WINDOW_SECS, now);
+    let key = crabploy_types::account_key(&body.email);
+    if crabploy_types::valid_email(&key).is_ok() && body.email.len() <= 320 {
+        if let Ok(Some(u)) = state.store.get_user(&key) {
+            if crate::notify::reset(&state, &u) == crate::notify::Sent::Sent {
+                record(
+                    &state,
+                    None,
+                    &ip,
+                    "password.forgot",
+                    &u.username,
+                    "ok",
+                    "reset link emailed",
+                );
+            }
+        }
+    }
+    json(StatusCode::OK, &Done { ok: true })
+}
+
+fn link_refused() -> Response<ApiBody> {
+    error(
+        StatusCode::GONE,
+        ErrorBody::new(
+            code::NOT_FOUND,
+            "this link does not work any more: it was used, it expired, or a newer one was sent",
+        )
+        .hint("Ask for a new one."),
+    )
+}
+
+/// `POST /v1/password/reset`: a new password with a reset or invitation link. Every session of
+/// the account ends; the email counts as verified (the link reached it).
+pub async fn reset_password(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
+    let ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .cloned()
+        .unwrap_or_default();
+    let body: ResetPassword = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if let Err(m) = valid_password(&body.password) {
+        return bad(m);
+    }
+    if body.token.len() > 128 {
+        return link_refused();
+    }
+    let hash = auth::hash_key(body.token.trim());
+    let taken = match state
+        .store
+        .mail_token_take(&hash, &["reset", "invite"], state.now())
+    {
+        Ok(t) => t,
+        Err(e) => return internal(e),
+    };
+    let Some((kind, username, _)) = taken else {
+        return link_refused();
+    };
+    let new_hash = match hash_blocking(&state, body.password).await {
+        Ok(h) => h,
+        Err(e) => return error_for(e),
+    };
+    match state.store.set_password(&username, &new_hash) {
+        Ok(true) => {}
+        Ok(false) => return link_refused(),
+        Err(e) => return internal(e),
+    }
+    let _ = state.store.set_email_verified(&username);
+    let what = if kind == "invite" {
+        "invitation"
+    } else {
+        "reset link"
+    };
+    record(
+        &state,
+        None,
+        &ip,
+        "user.passwd",
+        &username,
+        "ok",
+        &format!("by {what}; sessions revoked"),
+    );
+    if kind == "reset" {
+        crate::notify::notice(
+            &state,
+            &username,
+            crate::notify::Notice::PasswordChanged { by: None },
+        );
+    }
+    json(
+        StatusCode::OK,
+        &LinkUsed {
+            ok: true,
+            user: username,
+        },
+    )
+}
+
+/// `POST /v1/email/verify`: the link from a "verify your email" message.
+pub async fn verify_email(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody> {
+    let ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .cloned()
+        .unwrap_or_default();
+    let body: VerifyEmail = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if body.token.len() > 128 {
+        return link_refused();
+    }
+    let hash = auth::hash_key(body.token.trim());
+    let taken = match state.store.mail_token_take(&hash, &["verify"], state.now()) {
+        Ok(t) => t,
+        Err(e) => return internal(e),
+    };
+    let Some((_, username, _)) = taken else {
+        return link_refused();
+    };
+    let _ = state.store.set_email_verified(&username);
+    record(&state, None, &ip, "email.verify", &username, "ok", "");
+    json(
+        StatusCode::OK,
+        &LinkUsed {
+            ok: true,
+            user: username,
+        },
+    )
+}
+
+/// `POST /v1/account/verify`: send yourself a "verify your email" link.
+pub fn send_verify(state: &Arc<State>, who: &Identity, ip: &PeerIp) -> Response<ApiBody> {
+    let user = match state.store.get_user(&who.username) {
+        Ok(Some(u)) => u,
+        Ok(None) => return forbidden("this is not a person's account"),
+        Err(e) => return internal(e),
+    };
+    if user.email_verified {
+        return json(StatusCode::OK, &Done { ok: true });
+    }
+    match crate::notify::verify(state, &user) {
+        crate::notify::Sent::Sent => {
+            record(
+                state,
+                Some(who),
+                ip,
+                "email.verify-sent",
+                &who.username,
+                "ok",
+                "",
+            );
+            json(StatusCode::OK, &Done { ok: true })
+        }
+        crate::notify::Sent::TooMany => rate_limited("verification emails"),
+        crate::notify::Sent::Off => error(
+            StatusCode::CONFLICT,
+            ErrorBody::new(code::STATE_CONFLICT, "this server does not send email"),
+        ),
+    }
+}
+
+/// `PUT /v1/account/alerts`: turn your own failure alerts on or off.
+pub async fn set_alerts(
+    state: Arc<State>,
+    who: &Identity,
+    ip: &PeerIp,
+    req: Request<Incoming>,
+) -> Response<ApiBody> {
+    let body: SetAlerts = match read_json(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if who.kind != "session" {
+        return forbidden(
+            "alerts are changed from your own signed-in session, not with an API key",
+        );
+    }
+    match state.store.set_alerts_off(&who.username, !body.on) {
+        Ok(true) => {
+            record(
+                &state,
+                Some(who),
+                ip,
+                if body.on {
+                    "account.alerts-on"
+                } else {
+                    "account.alerts-off"
+                },
+                &who.username,
+                "ok",
+                "",
+            );
+            json(StatusCode::OK, &Done { ok: true })
+        }
+        Ok(false) => forbidden("this is not a person's account"),
         Err(e) => internal(e),
     }
 }

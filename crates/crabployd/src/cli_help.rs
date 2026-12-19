@@ -11,7 +11,7 @@ pub struct Opt {
 
 /// One command.
 pub struct ServerCommand {
-    /// The words after `crabployd`: `auth set`.
+    /// The words after `crabployd`: `env set`.
     pub name: &'static str,
     /// The short form after the name, for the usage line: `--host HOST [--email EMAIL]`.
     pub args: &'static str,
@@ -106,28 +106,35 @@ pub const GROUPS: &[Group] = &[
                 options: &[CONFIG],
             },
             ServerCommand {
-                name: "auth set",
+                name: "env set",
                 args: "KEY=VALUE... [--config PATH]",
-                summary: "Turn on Sign in with Google or GitHub with your own OAuth client.",
-                details: "Writes the values to `server.env` next to `server.toml` (mode 600, owned by the service user) and prints the callback URL to register with Google or GitHub. Keys: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`. A key without `=VALUE` is asked for, secrets without echo; a client ID given alone asks for its secret. The server picks the change up at once, no restart. Editing `server.env` by hand works the same.",
+                summary: "Set the server's secrets: Google or GitHub sign-in with your own OAuth client, and SMTP for email.",
+                details: "Writes the values to `server.env` next to `server.toml` (mode 600, owned by the service user). Keys: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (prints the callback URL to register), and `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (email is optional; see [Email](/email)). A key without `=VALUE` is asked for, secrets and passwords without echo; a client ID given alone asks for its secret. The server picks the change up at once, no restart. Editing `server.env` by hand works the same. `crabployd auth set` is the same command, by its older name.",
                 options: &[CONFIG],
             },
             ServerCommand {
-                name: "auth ls",
+                name: "env ls",
                 args: "[--config PATH]",
-                summary: "Show which sign-in keys are set (never a secret), and each callback URL.",
-                details: "Also says when `server.env` has a problem (an unknown key, or a client ID without its secret).",
+                summary: "Show which keys are set (never a secret or a password), each callback URL, and whether email is on.",
+                details: "Also says when `server.env` has a problem (an unknown key, a client ID without its secret, `SMTP_HOST` without `SMTP_FROM`). `crabployd auth ls` is the same.",
                 options: &[CONFIG],
             },
             ServerCommand {
-                name: "auth unset",
+                name: "env unset",
                 args: "KEY... [--yes] [--config PATH]",
-                summary: "Turn a sign-in provider off: its client ID and secret go together.",
-                details: "Refused when no Owner has a password, unless `--yes`.",
+                summary: "Remove keys: a provider's client ID and secret go together, and `SMTP_HOST` or `SMTP_FROM` turns email off (every `SMTP_` key goes).",
+                details: "Turning a sign-in provider off is refused when no Owner has a password, unless `--yes`. `crabployd auth unset` is the same.",
                 options: &[
                     Opt { flag: "--yes", help: "Remove it even if no Owner could then sign in without it." },
                     CONFIG,
                 ],
+            },
+            ServerCommand {
+                name: "email test",
+                args: "<email> [--config PATH]",
+                summary: "Send a test email with the SMTP settings in `server.env`, and say exactly what the mail server answered.",
+                details: "Needs no running daemon. Nothing else uses email until it works: account emails and alerts are only offered once `SMTP_HOST` and `SMTP_FROM` are set.",
+                options: &[CONFIG],
             },
         ],
     },
@@ -275,8 +282,12 @@ mod tests {
             if ["-V", "-h", "--help"].contains(&w.as_str()) {
                 continue;
             }
-            // `auth` and `upgrade` are checked by their own words below
-            if w == "auth" || w == "upgrade" || w == "config" {
+            // `env` (and its older name `auth`) and `upgrade` are checked by their own words below
+            if w == "auth" || w == "env" || w == "upgrade" || w == "config" {
+                continue;
+            }
+            if w == "email" {
+                assert!(documented("email test"), "crabployd email test");
                 continue;
             }
             if w == "user" {
@@ -285,9 +296,9 @@ mod tests {
             }
             assert!(documented(&w), "crabployd {w} is not in cli_help.rs");
         }
-        let auth = main.split("fn auth_cmd").nth(1).expect("auth_cmd");
-        for w in arms(auth.split("\nfn ").next().unwrap()) {
-            assert!(documented(&format!("auth {w}")), "crabployd auth {w}");
+        let env = main.split("fn env_cmd").nth(1).expect("env_cmd");
+        for w in arms(env.split("\nfn ").next().unwrap()) {
+            assert!(documented(&format!("env {w}")), "crabployd env {w}");
         }
         let upgrade = include_str!("upgrade.rs");
         let cli = upgrade.split("pub fn cli(").nth(1).expect("upgrade cli");

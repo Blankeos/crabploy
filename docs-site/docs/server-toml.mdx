@@ -50,7 +50,8 @@ Secrets and accounts are never in `server.toml`. The sign-in clients are in **`s
 
 | What | How |
 | --- | --- |
-| Google and GitHub sign-in (client IDs and secrets) | `sudo crabployd auth set`, which edits `server.env` ([Sign-in](/sign-in)) |
+| Google and GitHub sign-in (client IDs and secrets) | `sudo crabployd env set`, which edits `server.env` ([Sign-in](/sign-in)) |
+| Email over SMTP (optional) | `sudo crabployd env set SMTP_...`, which edits `server.env` ([Email](/email)) |
 | Backups (bucket, keys, schedule) | `crabploy backup init` from your machine ([Backups and recovery](/recovery)) |
 | GitHub token for upgrades while the repository is private | `crabploy server github-token set`, or `sudo crabployd upgrade token set` |
 | The GitHub App for push to deploy | `crabploy git setup` ([Push to deploy from GitHub](/github)) |
@@ -59,16 +60,21 @@ Secrets and accounts are never in `server.toml`. The sign-in clients are in **`s
 
 ## 🗝️ server.env
 
-`/etc/crabploy/server.env` sits next to `server.toml`, owned by the service user, mode 600. It holds the sign-in clients in `.env` form:
+`/etc/crabploy/server.env` sits next to `server.toml`, owned by the service user, mode 600. It holds the server's secrets in `.env` form: the sign-in clients, and the optional SMTP account for [email](/email):
 
 ```bash
 GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=...
 GITHUB_CLIENT_ID=Ov23li...
 GITHUB_CLIENT_SECRET=...
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=apikey
+SMTP_PASSWORD=...
+SMTP_FROM="Crabploy <crabploy@example.com>"
 ```
 
-Unlike `server.toml`, it is **read again whenever it changes**: no restart. Edit it by hand or with `sudo crabployd auth set|ls|unset` ([crabployd CLI](/crabployd-cli)); they never disagree, because the command only edits this file. An unknown key or a client ID without its secret is reported in `journalctl -u crabployd` and by `auth ls`, and that provider stays off until it is fixed. It is in the encrypted server backup. More: [Sign-in](/sign-in).
+Unlike `server.toml`, it is **read again whenever it changes**: no restart. Edit it by hand or with `sudo crabployd env set|ls|unset` ([crabployd CLI](/crabployd-cli); `auth` is the same command by its older name). They never disagree, because the command only edits this file. An unknown key, a client ID without its secret, or `SMTP_HOST` without `SMTP_FROM` is reported in `journalctl -u crabployd` and by `env ls`, and that part stays off until it is fixed. It is in the encrypted server backup. More: [Sign-in](/sign-in), [Email](/email).
 
 ## 🔑 Every key
 
@@ -145,6 +151,11 @@ Default: `900` (15 minutes). How long a build may run before it is stopped.
 
 #### `build_keep_images`
 Default: `3`. How many built images of each app are kept for rollbacks; older ones are removed. At least 1.
+
+### ✉️ Accounts
+
+#### `verified_emails_only`
+Default: `false`. `true` lets an account sign in only once its email is verified: a link the server emailed, or a Google or GitHub sign-in. Owners are never held back by it. It needs a way to verify ([email](/email) or Google or GitHub sign-in); without one the server logs why and leaves it off. More: [Email](/email#-verified-emails-only).
 
 ### 🔒 First login
 

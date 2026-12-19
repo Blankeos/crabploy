@@ -1721,11 +1721,16 @@ const TURNED_OFF: &str = "turned off for";
 fn find_account(state: &State, kind: Kind, who: &Who) -> Result<(UserRow, bool), String> {
     let store_err = |e: crate::store::StoreError| e.to_string();
     let provider = kind.name();
-    if let Some(u) = state
+    if let Some(mut u) = state
         .store
         .get_user_by_provider(provider, &who.id)
         .map_err(store_err)?
     {
+        // the provider vouches for this address (ADR 0042)
+        if !u.email_verified && who.email.eq_ignore_ascii_case(&u.username) {
+            let _ = state.store.set_email_verified(&u.username);
+            u.email_verified = true;
+        }
         return Ok((u, false));
     }
     let not_invited = format!(
@@ -1762,6 +1767,8 @@ fn find_account(state: &State, kind: Kind, who: &Who) -> Result<(UserRow, bool),
     {
         return Err(not_invited);
     }
+    // linked by the provider's verified address: the email is proven (ADR 0042)
+    let _ = state.store.set_email_verified(&u.username);
     let u = state
         .store
         .get_user(&u.username)

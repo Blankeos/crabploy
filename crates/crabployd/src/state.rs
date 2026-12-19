@@ -48,6 +48,11 @@ pub struct State {
     /// stored). The API takes the client address from `X-Forwarded-For` only on requests that
     /// carry it, so nothing else on the server can claim an address.
     pub proxy_token: String,
+    /// The certificate status board of the renewal loop, once TLS is on: the alerts read it for
+    /// failing renewals (ADR 0042).
+    pub cert_board: std::sync::OnceLock<Arc<crabploy_proxy::acme::CertStatusBoard>>,
+    /// Alert emails sent this hour (`(hour, count)`): a storm of problems cannot flood inboxes.
+    pub alert_budget: Mutex<(i64, u32)>,
 }
 
 /// A long operation the client polls (`GET /v1/jobs/{id}`). The identity of a restore never
@@ -106,6 +111,8 @@ impl State {
             release: Mutex::new(Default::default()),
             metrics: Default::default(),
             proxy_token: crate::util::random_hex(32),
+            cert_board: std::sync::OnceLock::new(),
+            alert_budget: Mutex::new((0, 0)),
         })
     }
 
@@ -126,6 +133,11 @@ impl State {
     }
 
     /// `None` when another deploy of this app is already running.
+    /// Is a deploy, restart or rollback of this app running now?
+    pub fn is_deploying(&self, app: &str) -> bool {
+        self.deploying.lock().expect("lock").contains(app)
+    }
+
     pub fn try_lock_app(self: &Arc<Self>, app: &str) -> Option<DeployGuard> {
         let mut set = self.deploying.lock().expect("lock");
         if !set.insert(app.to_owned()) {
