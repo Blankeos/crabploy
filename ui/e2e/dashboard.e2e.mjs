@@ -497,7 +497,7 @@ for (const [browserType, opts, label, b] of [
   await check(`${label}: a preview is deleted from the Previews tab`, async () => {
     await page.goto(`${BASE}/apps/${shop}/previews`);
     // who can open previews here (ADR 0043)
-    await page.getByTestId("preview-access").getByText("Sign-in required.").waitFor();
+    await page.getByTestId("preview-access").getByText(/Access: Sign-in required/).waitFor();
     await page.getByText(`pr-7.${shop}.test`).waitFor();
     await axe(page, "previews");
     await shot("previews");
@@ -838,7 +838,7 @@ await check("a preview needs a sign-in, and a sign-in opens it", async () => {
   expect(r.status() === 200 && new URL(p.url()).host === `pr-9.hop.test:${port}`, `second visit: ${r.status()} ${p.url()}`);
   // the app's Previews tab says so, on the phone
   await p.goto(`${dash}/apps/hop/previews`);
-  await p.getByTestId("preview-access").getByText("Sign-in required.").waitFor();
+  await p.getByTestId("preview-access").getByText(/Access: Sign-in required/).waitFor();
   await axe(p, "previews: sign-in required");
   await p.screenshot({ path: `${SHOTS}/previews-sign-in-required.png`, caret: "initial" });
   expect(errors.length === 0, errors.join("\n"));

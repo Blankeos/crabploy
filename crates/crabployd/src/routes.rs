@@ -284,10 +284,15 @@ async fn preview_dns(state: &Arc<State>, app: &str) -> Response<ApiBody> {
         Err(e) => return internal(e),
     };
     let domain = row.spec.public_host().unwrap_or_default();
-    json(
-        StatusCode::OK,
-        &crate::wildcard_dns::preview_dns(&domain, state.cfg.public_ip).await,
-    )
+    let mut out = crate::wildcard_dns::preview_dns(&domain, state.cfg.public_ip).await;
+    // who can open a preview, from server.toml now: shown on the Previews tab even with none live
+    out.access = if state.router.gate().is_some_and(|g| g.enabled()) {
+        "sign-in"
+    } else {
+        "public"
+    }
+    .into();
+    json(StatusCode::OK, &out)
 }
 
 fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {

@@ -321,6 +321,10 @@ pub struct PreviewDnsResponse {
     /// For `generated`: the record to add, next to the app's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<DnsHint>,
+    /// Who can open a preview in a browser, as server.toml says now (ADR 0043): `sign-in` or
+    /// `public`. Empty from an older server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub access: String,
 }
 
 /// What the server needs to know about a build; the context itself is uploaded separately

@@ -166,6 +166,7 @@ pub async fn preview_dns(domain: &str, ip: Option<IpAddr>) -> crabploy_types::Pr
         own: String::new(),
         generated: String::new(),
         hint: None,
+        access: String::new(),
     };
     if domain.is_empty() || domain == crabploy_types::AUTO_DOMAIN || is_generated(domain) {
         return none;
@@ -188,6 +189,7 @@ pub async fn preview_dns(domain: &str, ip: Option<IpAddr>) -> crabploy_types::Pr
         }),
         own,
         generated,
+        access: String::new(),
     }
 }
 

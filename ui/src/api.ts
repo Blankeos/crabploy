@@ -47,6 +47,8 @@ export interface PreviewDns {
   /** pr-<n>-myapp-example.203-0-113-10.sslip.io */
   generated?: string;
   hint?: DnsHint;
+  /** Who can open a preview, from server.toml now (ADR 0043). */
+  access?: "sign-in" | "public";
 }
 
 export interface DnsHint {

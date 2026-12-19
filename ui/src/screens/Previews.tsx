@@ -60,26 +60,9 @@ export function Previews({
       .catch(() => setRemoved([]));
   }, [name, svcKey]);
   useEffect(loadRemoved, [loadRemoved]);
-  // who can open them (ADR 0043): the same for every preview on a server
-  const access = apps.find((a) => a.preview && a.access)?.access;
-
   return (
     <div className="page-flow">
       <p className="note">One preview per pull request, with the Preview env values. They expire on their own.</p>
-      {access === "sign-in" && (
-        <p className="note" data-testid="preview-access">
-          <strong>Sign-in required.</strong> Only people signed in to this server can open a preview. CI and webhooks use{" "}
-          <span className="mono">crabploy preview bypass {name}</span>.{" "}
-          <a href={`${DOCS_URL}/previews#who-can-open-a-preview`} target="_blank" rel="noreferrer noopener">
-            How it works
-          </a>
-        </p>
-      )}
-      {access === "public" && (
-        <p className="note" data-testid="preview-access">
-          <strong>Public.</strong> Anyone with a preview's link can open it.
-        </p>
-      )}
       <Section id="pv-live" title="Live previews" note={String(live.length)}>
         {live.length === 0 ? (
           <div className="empty">
@@ -294,7 +277,20 @@ function PreviewAddresses({ app }: { app: string }) {
       .finally(() => setChecking(false));
   }, [app]);
   useEffect(check, [check]);
-  if (!dns || dns.state === "none") return null;
+  if (!dns) return null;
+  // who can open a preview (ADR 0043), from server.toml now: there even when none is live
+  const access = dns.access ? (
+    <p className="preview-dns-line" data-testid="preview-access">
+      <Icon name="lock" small />
+      <span>
+        Access: {dns.access === "sign-in" ? "Sign-in required" : "Public"}{" "}
+        <a className="row-link" href={`${DOCS_URL}/previews#who-can-open-a-preview`} target="_blank" rel="noreferrer noopener">
+          Docs
+        </a>
+      </span>
+    </p>
+  ) : null;
+  if (dns.state === "none") return access ? <div className="note preview-dns">{access}</div> : null;
   // `pr-<n>` stays together; the rest may wrap on a phone
   const addr = (text = "") => {
     const [head, rest] = text.startsWith("pr-<n>") ? ["pr-<n>", text.slice(6)] : ["", text];
@@ -308,10 +304,11 @@ function PreviewAddresses({ app }: { app: string }) {
   if (dns.state === "own") {
     return (
       <div className="note preview-dns" data-testid="preview-dns" data-state="own">
+        {access}
         <p className="preview-dns-line">
           <Icon name="check" small />
           <span>
-            Preview addresses: {addr(dns.own)}. Wildcard DNS points here.
+            Addresses: {addr(dns.own)}
           </span>
         </p>
       </div>
@@ -320,9 +317,10 @@ function PreviewAddresses({ app }: { app: string }) {
   const h = dns.hint;
   return (
     <div className="note preview-dns" data-testid="preview-dns" data-state="generated">
+      {access}
       <p>
-        Previews use a generated address ({addr(dns.generated)}). For {addr(dns.own)}, keep your {addr(dns.domain)} record and add{" "}
-        {addr(h ? `${h.record} → ${h.value}` : `*.${dns.domain}`)} next to it (DNS only).
+        Addresses: {addr(dns.generated)}. For {addr(dns.own)}, add {addr(h ? `${h.record} → ${h.value}` : `*.${dns.domain}`)} (DNS only) next to your{" "}
+        {addr(dns.domain)} record.
       </p>
       <p className="preview-dns-actions">
         <a className="row-link" href={`${DOCS_URL}/previews#nice-preview-addresses`} target="_blank" rel="noreferrer noopener">

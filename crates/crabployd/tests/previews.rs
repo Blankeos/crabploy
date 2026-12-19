@@ -351,6 +351,8 @@ async fn a_preview_without_dns_gets_a_working_generated_address_and_the_hint() {
     let live: crabploy_types::PreviewDnsResponse = serde_json::from_str(&r.body).unwrap();
     assert_eq!(live.state, "generated");
     assert_eq!(live.own, format!("pr-<n>.{domain}"));
+    // who can open a preview, as server.toml says (the test servers turn protection off)
+    assert_eq!(live.access, "public");
     assert!(
         live.generated.ends_with(".203-0-113-10.sslip.io"),
         "{}",
