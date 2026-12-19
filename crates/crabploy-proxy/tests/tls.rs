@@ -3,7 +3,6 @@
 //! Scenarios inspired by Haloy's certs_test.go (`RejectsMaliciousSNI`,
 //! `DoesNotServePreloadedUnknownCertificate`) and kamal-proxy's cert and redirect tests.
 
-
 use std::sync::Arc;
 use std::time::Duration;
 

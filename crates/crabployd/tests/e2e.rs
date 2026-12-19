@@ -2,7 +2,6 @@
 //! a person or agent uses them: login, deploy with env from a schema file (what
 //! `varlock run -- crabploy deploy` produces), status --json, rollback, logs, destroy.
 
-
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

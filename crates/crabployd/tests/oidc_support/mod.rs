@@ -383,7 +383,9 @@ impl FakeGithubOauth {
         let i2 = inner.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else { break };
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
                 let inner = i2.clone();
                 tokio::spawn(async move {
                     let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
@@ -412,9 +414,15 @@ impl FakeGithubOauth {
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
         assert_eq!(q["client_id"], GH_CLIENT_ID);
-        assert_eq!(q["scope"], "user:email", "only the email scope is asked for");
+        assert_eq!(
+            q["scope"], "user:email",
+            "only the email scope is asked for"
+        );
         assert_eq!(q["code_challenge_method"], "S256");
-        assert!(!q.contains_key("nonce"), "GitHub gets no OpenID Connect nonce");
+        assert!(
+            !q.contains_key("nonce"),
+            "GitHub gets no OpenID Connect nonce"
+        );
         let code = format!("ghcode-{}", crabployd::util::random_hex(8));
         self.inner.lock().unwrap().grants.insert(
             code.clone(),
@@ -445,8 +453,8 @@ async fn gh_answer(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
-    let body = String::from_utf8_lossy(&req.into_body().collect().await.unwrap().to_bytes())
-        .into_owned();
+    let body =
+        String::from_utf8_lossy(&req.into_body().collect().await.unwrap().to_bytes()).into_owned();
     let mut i = inner.lock().unwrap();
     i.seen.push((method.clone(), path.clone(), body.clone()));
     let reply = |status: u16, v: Value| {

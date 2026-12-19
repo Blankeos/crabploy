@@ -116,11 +116,20 @@ fn user_email(args: &[String]) -> Result<(), String> {
     let email = email.trim().to_lowercase();
     crabploy_types::valid_email(&email)?;
     let cfg = Config::load(&config_path(args))?;
-    let store = crabployd::store::Store::open_to_add_emails(&cfg.db_path()).map_err(|e| e.to_string())?;
+    let store =
+        crabployd::store::Store::open_to_add_emails(&cfg.db_path()).map_err(|e| e.to_string())?;
     let key = crabploy_types::account_key(account);
     match store.set_email(&key, &email).map_err(|e| e.to_string())? {
         Ok(Some(new)) => {
-            let _ = store.add_audit("local-admin", None, "user.email", &new, "ok", &format!("was {key}"), None);
+            let _ = store.add_audit(
+                "local-admin",
+                None,
+                "user.email",
+                &new,
+                "ok",
+                &format!("was {key}"),
+                None,
+            );
             println!("{key} now signs in as {new}.");
         }
         Ok(None) => return Err(format!("no account {key}")),
@@ -300,7 +309,10 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
     let store = crabployd::store::Store::open(&cfg.db_path()).map_err(|e| e.to_string())?;
     // Google settings an older build kept in the database move into the file first
     if env::move_from_store(&store, &path, Some(&conf))? {
-        println!("Moved the Google sign-in settings from the database into {}.", path.display());
+        println!(
+            "Moved the Google sign-in settings from the database into {}.",
+            path.display()
+        );
     }
     let base = crabployd::oidc::base_for(&cfg);
     // the words after `auth <action>`, without --config and its value
@@ -381,7 +393,9 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 };
                 let v = v.trim().to_owned();
                 if v.is_empty() || v.len() > 512 || v.chars().any(char::is_control) {
-                    return Err(format!("{k} looks wrong (empty, too long, or with control characters)"));
+                    return Err(format!(
+                        "{k} looks wrong (empty, too long, or with control characters)"
+                    ));
                 }
                 changes.insert(k, Some(v));
             }
@@ -389,7 +403,10 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
             let current = env::parse(&text_now).map_err(|e| format!("{}: {e}", path.display()))?;
             for p in ["GOOGLE", "GITHUB"] {
                 let (id, secret) = (format!("{p}_CLIENT_ID"), format!("{p}_CLIENT_SECRET"));
-                if changes.contains_key(&id) && !changes.contains_key(&secret) && !current.contains_key(&secret) {
+                if changes.contains_key(&id)
+                    && !changes.contains_key(&secret)
+                    && !current.contains_key(&secret)
+                {
                     let v = read_secret(&format!("{secret} (hidden): "))?;
                     if v.trim().is_empty() {
                         return Err(format!("{secret} is needed too"));
@@ -410,19 +427,30 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 "",
                 None,
             );
-            println!("Saved {} (the server picks it up now, no restart).", path.display());
+            println!(
+                "Saved {} (the server picks it up now, no restart).",
+                path.display()
+            );
             if on.google.is_some() && changes.keys().any(|k| k.starts_with("GOOGLE_")) {
                 println!("Google sign-in is on.");
-                println!("  Authorized redirect URI (in your Google OAuth client): {}", crabployd::oidc::redirect_uri_for(&cfg));
+                println!(
+                    "  Authorized redirect URI (in your Google OAuth client): {}",
+                    crabployd::oidc::redirect_uri_for(&cfg)
+                );
                 if let Some(problem) = crabployd::oidc::redirect_problem(&cfg) {
                     eprintln!("  warning: {problem}. Google will refuse to sign anyone in until the server has its own domain with HTTPS.");
                 }
             }
             if on.github.is_some() && changes.keys().any(|k| k.starts_with("GITHUB_")) {
                 println!("GitHub sign-in is on.");
-                println!("  Authorization callback URL (in your GitHub OAuth app): {base}{}", crabployd::oidc::GITHUB_CALLBACK_PATH);
+                println!(
+                    "  Authorization callback URL (in your GitHub OAuth app): {base}{}",
+                    crabployd::oidc::GITHUB_CALLBACK_PATH
+                );
             }
-            println!("Invite people by email: crabploy user add someone@example.com --role developer");
+            println!(
+                "Invite people by email: crabploy user add someone@example.com --role developer"
+            );
             Ok(())
         }
         Some("unset") => {
@@ -443,7 +471,8 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 };
                 changes.insert(other, None);
             }
-            let before = env::sign_in(&env::parse(&text_now).unwrap_or_default()).unwrap_or_default();
+            let before =
+                env::sign_in(&env::parse(&text_now).unwrap_or_default()).unwrap_or_default();
             let text = env::edit(&text_now, &changes);
             let after = env::sign_in(&env::parse(&text).map_err(|e| e.to_string())?)?;
             let turns_off = (before.google.is_some() && after.google.is_none())
@@ -470,7 +499,10 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
                 "",
                 None,
             );
-            println!("Saved {} (the server picks it up now, no restart).", path.display());
+            println!(
+                "Saved {} (the server picks it up now, no restart).",
+                path.display()
+            );
             println!(
                 "Google sign-in: {}. GitHub sign-in: {}.",
                 if after.google.is_some() { "on" } else { "off" },

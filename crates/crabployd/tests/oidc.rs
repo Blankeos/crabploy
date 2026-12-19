@@ -2,19 +2,18 @@
 //! Connect provider with its own keys: ID token checks, the CLI's device sign-in, invitations by
 //! email, linking by subject id, refusals, key rotation. No Docker and no real Google.
 
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 
-use bytes::Bytes;
 use crate::common::*;
+use crate::oidc_support::*;
+use bytes::Bytes;
 use crabploy_types::{DeviceStarted, LoginResponse, UserCreated, UsersResponse, WhoAmI};
 use crabployd::oidc::{self, Expect, VerifyError};
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
-use crate::oidc_support::*;
 use serde_json::json;
 
 // ---- ID token verification (no network) -------------------------------------------------------

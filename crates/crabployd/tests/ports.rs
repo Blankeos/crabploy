@@ -4,7 +4,6 @@
 //!
 //! Each test uses its own host ports so the tests can run side by side.
 
-
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 

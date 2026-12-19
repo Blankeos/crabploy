@@ -2,14 +2,14 @@
 //! OAuth token endpoint with PKCE, `/user` and `/user/emails`). In process, no Docker, no real
 //! GitHub.
 
-use bytes::Bytes;
 use crate::common::*;
+use crate::oidc_support::*;
+use bytes::Bytes;
 use crabploy_types::{AuditResponse, DeviceStarted, LoginResponse, UsersResponse, WhoAmI};
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
-use crate::oidc_support::*;
 use serde_json::json;
 use std::net::SocketAddr;
 
@@ -117,8 +117,12 @@ async fn dashboard_sign_in(s: &Setup, person: GhPerson) -> (String, Option<Strin
 }
 
 async fn users(s: &Setup) -> UsersResponse {
-    serde_json::from_str(&call(s.addr, Method::GET, "/v1/users", Some(KEY), None).await.body)
-        .unwrap()
+    serde_json::from_str(
+        &call(s.addr, Method::GET, "/v1/users", Some(KEY), None)
+            .await
+            .body,
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -135,7 +139,12 @@ async fn the_dashboard_signs_an_invited_email_in_with_github_and_links_the_accou
         (me.user.as_str(), me.kind.as_str()),
         ("ana@example.com", "session")
     );
-    let ana = users(&s).await.users.into_iter().find(|u| u.user == "ana@example.com").unwrap();
+    let ana = users(&s)
+        .await
+        .users
+        .into_iter()
+        .find(|u| u.user == "ana@example.com")
+        .unwrap();
     assert!(ana.github && !ana.google && !ana.password);
 
     // linked by GitHub's id: a new primary address at GitHub is still Ana
@@ -149,18 +158,21 @@ async fn the_dashboard_signs_an_invited_email_in_with_github_and_links_the_accou
     );
 
     // the user token went to GitHub's API only: never in the activity log
-    let audit = call(s.addr, Method::GET, "/v1/audit", Some(KEY), None).await.body;
+    let audit = call(s.addr, Method::GET, "/v1/audit", Some(KEY), None)
+        .await
+        .body;
     let a: AuditResponse = serde_json::from_str(&audit).unwrap();
     assert!(a.entries.iter().any(|e| e.action == "login.github"
         && e.actor == "ana@example.com"
         && e.detail.contains("linked")));
-    assert!(!audit.contains("gho_") && !audit.contains(GH_CLIENT_SECRET), "{audit}");
+    assert!(
+        !audit.contains("gho_") && !audit.contains(GH_CLIENT_SECRET),
+        "{audit}"
+    );
     // the code went back with its PKCE verifier
-    assert!(s
-        .gh
-        .seen()
-        .iter()
-        .any(|(m, p, b)| m == "POST" && p == "/login/oauth/access_token" && b.contains("code_verifier=")));
+    assert!(s.gh.seen().iter().any(|(m, p, b)| m == "POST"
+        && p == "/login/oauth/access_token"
+        && b.contains("code_verifier=")));
 }
 
 /// `crabploy login` asking the server for a sign-in code (`--github` names the provider).
@@ -169,7 +181,14 @@ async fn start(s: &Setup, provider: Option<&str>) -> DeviceStarted {
         Some(p) => json!({"label": "dev-laptop", "provider": p}),
         None => json!({"label": "dev-laptop"}),
     };
-    let r = call(s.addr, Method::POST, "/v1/login/device", None, Some(&body.to_string())).await;
+    let r = call(
+        s.addr,
+        Method::POST,
+        "/v1/login/device",
+        None,
+        Some(&body.to_string()),
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     serde_json::from_str(&r.body).unwrap()
 }
@@ -185,7 +204,12 @@ async fn the_terminal_signs_in_with_github_through_the_approval_page() {
     invite(&s, "dev@example.com").await;
     let both: DeviceStarted = start(&s, None).await;
     assert_eq!(both.provider, "google,github");
-    let page = get(s.addr, &format!("/login/device?code={}", both.user_code), None).await;
+    let page = get(
+        s.addr,
+        &format!("/login/device?code={}", both.user_code),
+        None,
+    )
+    .await;
     assert!(
         page.body.contains("Continue with Google") && page.body.contains("Continue with GitHub"),
         "{}",
@@ -200,7 +224,8 @@ async fn the_terminal_signs_in_with_github_through_the_approval_page() {
         "{page}"
     );
     assert_eq!(status, 302, "{page}");
-    let back = s.gh.authorize(&location.unwrap(), GhPerson::verified(7, "dev@example.com"));
+    let back =
+        s.gh.authorize(&location.unwrap(), GhPerson::verified(7, "dev@example.com"));
     let done = get(s.addr, &back, None).await;
     assert_eq!(done.status, 200, "{}", done.body);
     assert!(done.body.contains("dev@example.com"), "{}", done.body);
@@ -216,7 +241,9 @@ async fn the_terminal_signs_in_with_github_through_the_approval_page() {
     let login: LoginResponse = serde_json::from_str(&r.body).unwrap();
     assert_eq!(login.user, "dev@example.com");
     let me: WhoAmI = serde_json::from_str(
-        &call(s.addr, Method::GET, "/v1/whoami", Some(&login.token), None).await.body,
+        &call(s.addr, Method::GET, "/v1/whoami", Some(&login.token), None)
+            .await
+            .body,
     )
     .unwrap();
     assert_eq!(me.user, "dev@example.com");
@@ -227,25 +254,40 @@ async fn only_a_verified_primary_email_of_an_invited_account_signs_in() {
     let s = setup(&[]).await;
     invite(&s, "bob@example.com").await;
     // GitHub has not verified the address
-    let (to, session) = dashboard_sign_in(&s, GhPerson {
-        id: 1,
-        emails: vec![("bob@example.com".into(), true, false)],
-    })
+    let (to, session) = dashboard_sign_in(
+        &s,
+        GhPerson {
+            id: 1,
+            emails: vec![("bob@example.com".into(), true, false)],
+        },
+    )
     .await;
-    assert_eq!((to.as_str(), session), ("/?signin=failed&provider=github", None));
+    assert_eq!(
+        (to.as_str(), session),
+        ("/?signin=failed&provider=github", None)
+    );
     // verified, but not the primary one
-    let (to, session) = dashboard_sign_in(&s, GhPerson {
-        id: 2,
-        emails: vec![
-            ("someone@example.org".into(), true, false),
-            ("bob@example.com".into(), false, true),
-        ],
-    })
+    let (to, session) = dashboard_sign_in(
+        &s,
+        GhPerson {
+            id: 2,
+            emails: vec![
+                ("someone@example.org".into(), true, false),
+                ("bob@example.com".into(), false, true),
+            ],
+        },
+    )
     .await;
-    assert_eq!((to.as_str(), session), ("/?signin=failed&provider=github", None));
+    assert_eq!(
+        (to.as_str(), session),
+        ("/?signin=failed&provider=github", None)
+    );
     // verified and primary, but nobody invited it: no account is ever made
     let (to, session) = dashboard_sign_in(&s, GhPerson::verified(3, "carol@example.com")).await;
-    assert_eq!((to.as_str(), session), ("/?signin=no-access&provider=github", None));
+    assert_eq!(
+        (to.as_str(), session),
+        ("/?signin=no-access&provider=github", None)
+    );
     let names: Vec<String> = users(&s).await.users.into_iter().map(|u| u.user).collect();
     assert_eq!(names, ["bob@example.com"]);
 }
@@ -255,14 +297,26 @@ async fn a_callback_this_server_did_not_start_for_github_is_refused() {
     let s = setup(&[]).await;
     invite(&s, "ana@example.com").await;
     // a made-up state
-    let r = get(s.addr, "/auth/oidc/github/callback?code=x&state=nonsense", None).await;
+    let r = get(
+        s.addr,
+        "/auth/oidc/github/callback?code=x&state=nonsense",
+        None,
+    )
+    .await;
     assert_eq!(r.status, 400, "{}", r.body);
     // a real GitHub sign-in's state, sent to Google's callback: refused, and spent
     let go = get(s.addr, "/auth/oidc/github/dashboard", None).await;
-    let binding = pair(go.cookies.iter().find(|c| c.starts_with("crabploy_oidc=")).unwrap()).to_owned();
-    let back = s
-        .gh
-        .authorize(go.location.as_deref().unwrap(), GhPerson::verified(42, "ana@example.com"));
+    let binding = pair(
+        go.cookies
+            .iter()
+            .find(|c| c.starts_with("crabploy_oidc="))
+            .unwrap(),
+    )
+    .to_owned();
+    let back = s.gh.authorize(
+        go.location.as_deref().unwrap(),
+        GhPerson::verified(42, "ana@example.com"),
+    );
     let wrong = back.replace("/auth/oidc/github/callback", "/auth/oidc/google/callback");
     let r = get(s.addr, &wrong, Some(&binding)).await;
     assert_eq!(
@@ -282,7 +336,9 @@ async fn server_env_is_read_again_when_it_changes() {
     let s = setup(&[]).await;
     let methods = || async {
         serde_json::from_str::<crabploy_types::AuthMethods>(
-            &call(s.addr, Method::GET, "/v1/auth/methods", None, None).await.body,
+            &call(s.addr, Method::GET, "/v1/auth/methods", None, None)
+                .await
+                .body,
         )
         .unwrap()
     };

@@ -3,7 +3,6 @@
 //! server's platform, `docker save`s the image, uploads it, and the daemon loads it and swaps it
 //! in like an image it built itself. The first test needs no Docker.
 
-
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;

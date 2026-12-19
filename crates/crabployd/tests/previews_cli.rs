@@ -2,7 +2,6 @@
 //! --dry-run`, the daemon's own timer deleting an expired preview, and `destroy --preview`.
 //! Uses the local test registry from `common`, so it needs Docker but not the internet.
 
-
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

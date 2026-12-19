@@ -10,7 +10,6 @@
 //!
 //! Templates run one at a time and are destroyed (containers, network and volumes) afterwards.
 
-
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

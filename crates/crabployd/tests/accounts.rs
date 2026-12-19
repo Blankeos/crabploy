@@ -1,7 +1,6 @@
 //! Slice 2: logins, the setup code, roles, API keys, revocation and the audit log, through the
 //! real HTTP API (in process, no Docker needed).
 
-
 use crate::common::*;
 use crabploy_types::{
     AuditResponse, ErrorResponse, KeysResponse, LoginResponse, NewKeyResponse, Role, UsersResponse,
@@ -762,12 +761,22 @@ async fn a_new_email_renames_the_account_and_the_session_keeps_working() {
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
     // the session keeps working, now under the new name
-    let w: WhoAmI =
-        serde_json::from_str(&call(addr, Method::GET, "/v1/whoami", Some(&token), None).await.body)
-            .unwrap();
+    let w: WhoAmI = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/whoami", Some(&token), None)
+            .await
+            .body,
+    )
+    .unwrap();
     assert_eq!(w.user, "carlo.t@example.com");
-    assert_eq!(login(addr, "carlo@example.com", PASSWORD).await.status, 401, "the old email no longer signs in");
-    assert_eq!(login(addr, "CARLO.T@example.com", PASSWORD).await.status, 200);
+    assert_eq!(
+        login(addr, "carlo@example.com", PASSWORD).await.status,
+        401,
+        "the old email no longer signs in"
+    );
+    assert_eq!(
+        login(addr, "CARLO.T@example.com", PASSWORD).await.status,
+        200
+    );
 
     // people are named by email, in paths too (as browsers encode them), and nothing else is one
     let r = call(
@@ -778,8 +787,17 @@ async fn a_new_email_renames_the_account_and_the_session_keeps_working() {
         Some(r#"{"email":"dev","password":"a long enough password"}"#),
     )
     .await;
-    assert_eq!((r.status, error_code(&r).as_str()), (400, "bad_request"), "{}", r.body);
-    assert_eq!(login(addr, "carlo", PASSWORD).await.status, 401, "no name but an email signs in");
+    assert_eq!(
+        (r.status, error_code(&r).as_str()),
+        (400, "bad_request"),
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        login(addr, "carlo", PASSWORD).await.status,
+        401,
+        "no name but an email signs in"
+    );
     add_member(addr, &token, "Dev@Example.com").await;
     let r = call(
         addr,
@@ -790,22 +808,41 @@ async fn a_new_email_renames_the_account_and_the_session_keeps_working() {
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
-    let users: UsersResponse =
-        serde_json::from_str(&call(addr, Method::GET, "/v1/users", Some(&token), None).await.body)
-            .unwrap();
-    let names: Vec<_> = users.users.iter().map(|u| (u.user.as_str(), u.role)).collect();
-    assert_eq!(
-        names,
-        [("carlo.t@example.com", Role::Owner), ("dev@example.com", Role::Admin)]
-    );
-    let audit: AuditResponse = serde_json::from_str(
-        &call(addr, Method::GET, "/v1/audit?actor=carlo.t%40example.com", Some(&token), None)
+    let users: UsersResponse = serde_json::from_str(
+        &call(addr, Method::GET, "/v1/users", Some(&token), None)
             .await
             .body,
     )
     .unwrap();
+    let names: Vec<_> = users
+        .users
+        .iter()
+        .map(|u| (u.user.as_str(), u.role))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("carlo.t@example.com", Role::Owner),
+            ("dev@example.com", Role::Admin)
+        ]
+    );
+    let audit: AuditResponse = serde_json::from_str(
+        &call(
+            addr,
+            Method::GET,
+            "/v1/audit?actor=carlo.t%40example.com",
+            Some(&token),
+            None,
+        )
+        .await
+        .body,
+    )
+    .unwrap();
     assert!(
-        audit.entries.iter().any(|e| e.action == "setup" && e.result == "ok"),
+        audit
+            .entries
+            .iter()
+            .any(|e| e.action == "setup" && e.result == "ok"),
         "its earlier history moved to the new name: {:?}",
         audit.entries
     );

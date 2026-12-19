@@ -234,10 +234,7 @@ pub fn write(path: &Path, text: &str, owner_of: Option<&Path>) -> Result<(), Str
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(
-        ".server.env.{}.tmp",
-        crate::util::random_hex(4)
-    ));
+    let tmp = dir.join(format!(".server.env.{}.tmp", crate::util::random_hex(4)));
     let result = (|| {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
@@ -250,8 +247,9 @@ pub fn write(path: &Path, text: &str, owner_of: Option<&Path>) -> Result<(), Str
             .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
         if let Some(owner) = owner_of.and_then(|p| std::fs::metadata(p).ok()) {
             if std::fs::metadata(&tmp).map(|m| m.uid()).ok() != Some(owner.uid()) {
-                std::os::unix::fs::chown(&tmp, Some(owner.uid()), Some(owner.gid()))
-                    .map_err(|e| format!("cannot give {} to the service user: {e}", path.display()))?;
+                std::os::unix::fs::chown(&tmp, Some(owner.uid()), Some(owner.gid())).map_err(
+                    |e| format!("cannot give {} to the service user: {e}", path.display()),
+                )?;
             }
         }
         std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
@@ -381,7 +379,10 @@ mod tests {
     #[test]
     fn a_typo_a_stray_line_or_half_a_client_is_an_error_naming_it() {
         let e = parse("GOOGLE_CLIENT_ID=a\nGOGLE_CLIENT_SECRET=b\n").unwrap_err();
-        assert!(e.contains("line 2") && e.contains("GOGLE_CLIENT_SECRET"), "{e}");
+        assert!(
+            e.contains("line 2") && e.contains("GOGLE_CLIENT_SECRET"),
+            "{e}"
+        );
         assert!(parse("just words\n").unwrap_err().contains("line 1"));
         assert!(parse("GITHUB_CLIENT_ID=a\nGITHUB_CLIENT_ID=b\n")
             .unwrap_err()
@@ -392,7 +393,11 @@ mod tests {
         assert!(e.contains("GOOGLE_CLIENT_ID"), "{e}");
         // an empty value counts as not set
         assert_eq!(
-            sign_in(&values(&[("GITHUB_CLIENT_ID", ""), ("GITHUB_CLIENT_SECRET", "")])).unwrap(),
+            sign_in(&values(&[
+                ("GITHUB_CLIENT_ID", ""),
+                ("GITHUB_CLIENT_SECRET", "")
+            ]))
+            .unwrap(),
             SignIn::default()
         );
     }
@@ -428,7 +433,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("crabploy-env-{}", crate::util::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("server.env");
-        std::fs::write(&path, "# mine\nGITHUB_CLIENT_ID=gh\nGITHUB_CLIENT_SECRET=ghs\n").unwrap();
+        std::fs::write(
+            &path,
+            "# mine\nGITHUB_CLIENT_ID=gh\nGITHUB_CLIENT_SECRET=ghs\n",
+        )
+        .unwrap();
 
         assert!(move_from_store(&store, &path, None).unwrap());
         let on = read(&path).unwrap();
@@ -439,16 +448,34 @@ mod tests {
                 secret: "secret-of-id-1".into()
             })
         );
-        assert_eq!(on.github.map(|c| c.id).as_deref(), Some("gh"), "the rest of the file stays");
-        assert!(std::fs::read_to_string(&path).unwrap().starts_with("# mine\n"));
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert!(store.oidc_get().unwrap().is_none(), "the database copy is gone");
-        assert!(!move_from_store(&store, &path, None).unwrap(), "nothing left to move");
+        assert_eq!(
+            on.github.map(|c| c.id).as_deref(),
+            Some("gh"),
+            "the rest of the file stays"
+        );
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("# mine\n"));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            store.oidc_get().unwrap().is_none(),
+            "the database copy is gone"
+        );
+        assert!(
+            !move_from_store(&store, &path, None).unwrap(),
+            "nothing left to move"
+        );
 
         // a file that already names Google wins; the database copy is dropped all the same
         store.oidc_set(&old("id-2")).unwrap();
         assert!(move_from_store(&store, &path, None).unwrap());
-        assert_eq!(read(&path).unwrap().google.map(|c| c.id).as_deref(), Some("id-1"));
+        assert_eq!(
+            read(&path).unwrap().google.map(|c| c.id).as_deref(),
+            Some("id-1")
+        );
         assert!(store.oidc_get().unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -464,7 +491,11 @@ mod tests {
         let (on, g1) = live.current();
         assert_eq!(on.github.as_ref().map(|c| c.id.as_str()), Some("a"));
         // a half-finished hand edit: the last good settings stay
-        std::fs::write(&path, "GITHUB_CLIENT_ID=a\nGITHUB_CLIENT_SECRET=b\nGOOGLE_CLIENT_ID=x\n").unwrap();
+        std::fs::write(
+            &path,
+            "GITHUB_CLIENT_ID=a\nGITHUB_CLIENT_SECRET=b\nGOOGLE_CLIENT_ID=x\n",
+        )
+        .unwrap();
         let (still, _) = live.current();
         assert_eq!(still.github.as_ref().map(|c| c.secret.as_str()), Some("b"));
         assert!(still.google.is_none());

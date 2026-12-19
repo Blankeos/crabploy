@@ -7,7 +7,6 @@
 //!
 //! The daemon's log output is covered in `sessions_e2e.rs`, which runs the real binary.
 
-
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;

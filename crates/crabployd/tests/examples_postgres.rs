@@ -5,7 +5,6 @@
 //! Pulls `postgres:17-alpine` from Docker Hub, so it only runs with CRABPLOY_TEST_REAL_IMAGES=1
 //! (CI does not set it: Docker Hub rate-limits shared runners).
 
-
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

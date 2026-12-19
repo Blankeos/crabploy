@@ -2,7 +2,6 @@
 //! Scenarios are ours, inspired by what kamal-proxy's and Haloy's suites check
 //! (named in comments); no upstream code is copied.
 
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

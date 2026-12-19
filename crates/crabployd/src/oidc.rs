@@ -570,7 +570,11 @@ impl Oidc {
         for u in [&p.authorization_endpoint, &p.token_endpoint, &p.jwks_uri] {
             issuer_allowed(u).map_err(|_| format!("the provider endpoint {u} must use https"))?;
         }
-        let keys = parse_jwks(&self.fetch_json(Method::GET, &p.jwks_uri, None, None).await?);
+        let keys = parse_jwks(
+            &self
+                .fetch_json(Method::GET, &p.jwks_uri, None, None)
+                .await?,
+        );
         let p = Provider {
             keys,
             keys_at: now,
@@ -589,7 +593,11 @@ impl Oidc {
         if now - p.keys_at < JWKS_REFETCH_SECS {
             return Ok(None);
         }
-        p.keys = parse_jwks(&self.fetch_json(Method::GET, &p.jwks_uri, None, None).await?);
+        p.keys = parse_jwks(
+            &self
+                .fetch_json(Method::GET, &p.jwks_uri, None, None)
+                .await?,
+        );
         p.keys_at = now;
         Ok(Some(p.clone()))
     }
@@ -713,7 +721,10 @@ pub async fn device_start(state: Arc<State>, req: Request<Incoming>) -> Response
             None => {
                 return error(
                     StatusCode::BAD_REQUEST,
-                    ErrorBody::new(code::BAD_REQUEST, format!("unknown provider {name:?}: use google or github")),
+                    ErrorBody::new(
+                        code::BAD_REQUEST,
+                        format!("unknown provider {name:?}: use google or github"),
+                    ),
                 )
             }
         },
@@ -791,7 +802,11 @@ pub async fn device_start(state: Arc<State>, req: Request<Incoming>) -> Response
         StatusCode::OK,
         &DeviceStarted {
             ok: true,
-            provider: offered.iter().map(|k| k.name()).collect::<Vec<_>>().join(","),
+            provider: offered
+                .iter()
+                .map(|k| k.name())
+                .collect::<Vec<_>>()
+                .join(","),
             verification_url: format!(
                 "{}/login/device?code={}",
                 public_base(&state),
@@ -1486,7 +1501,8 @@ async fn dashboard_callback(
         state.accounts.fail(ip_key, WINDOW_SECS, now);
         crate::accounts::record(state, None, ip, &audit_action(kind), "", "failed", msg);
     };
-    let back = |reason: &str| back_to_dashboard(&reason_url(kind, reason), std::slice::from_ref(&clear));
+    let back =
+        |reason: &str| back_to_dashboard(&reason_url(kind, reason), std::slice::from_ref(&clear));
     // The browser that comes back must be the one that started: otherwise a callback link made
     // with someone else's account could sign this browser in as them.
     let came_back_with = cookie_value(headers, BINDING_COOKIE).unwrap_or_default();
@@ -1524,7 +1540,15 @@ async fn dashboard_callback(
             return back("no-access");
         }
     };
-    match crate::accounts::provider_session(state, kind, &user, Some("browser"), ip, user_agent, linked) {
+    match crate::accounts::provider_session(
+        state,
+        kind,
+        &user,
+        Some("browser"),
+        ip,
+        user_agent,
+        linked,
+    ) {
         Ok(resp) => {
             state.accounts.clear(ip_key);
             back_to_dashboard(
@@ -1543,7 +1567,8 @@ async fn dashboard_callback(
 async fn identify(state: &State, p: &BrowserSignIn, code_: &str, now: i64) -> Result<Who, String> {
     match p.kind {
         Kind::Google => {
-            let settings = google(state).ok_or("Google sign-in was turned off during the sign-in")?;
+            let settings =
+                google(state).ok_or("Google sign-in was turned off during the sign-in")?;
             let c = exchange_and_verify(state, &settings, code_, p, now).await?;
             Ok(Who {
                 id: c.sub,
@@ -1617,11 +1642,19 @@ async fn github_identify(state: &State, code_: &str, p: &BrowserSignIn) -> Resul
     let web = state.cfg.github_url.trim_end_matches('/');
     let tok = state
         .oidc
-        .fetch_json(Method::POST, &format!("{web}/login/oauth/access_token"), Some(form), None)
+        .fetch_json(
+            Method::POST,
+            &format!("{web}/login/oauth/access_token"),
+            Some(form),
+            None,
+        )
         .await?;
     // GitHub answers a bad code with 200 and an `error` field
     if let Some(e) = tok.get("error").and_then(|v| v.as_str()) {
-        return Err(format!("GitHub refused the code: {}", e.chars().take(60).collect::<String>()));
+        return Err(format!(
+            "GitHub refused the code: {}",
+            e.chars().take(60).collect::<String>()
+        ));
     }
     let token = tok
         .get("access_token")
@@ -1640,11 +1673,15 @@ async fn github_identify(state: &State, code_: &str, p: &BrowserSignIn) -> Resul
         .to_string();
     let emails = state
         .oidc
-        .fetch_json(Method::GET, &format!("{api}/user/emails"), None, Some(&token))
+        .fetch_json(
+            Method::GET,
+            &format!("{api}/user/emails"),
+            None,
+            Some(&token),
+        )
         .await?;
-    let email = primary_verified_email(&emails).ok_or(
-        "your GitHub account has no verified primary email (GitHub > Settings > Emails)",
-    )?;
+    let email = primary_verified_email(&emails)
+        .ok_or("your GitHub account has no verified primary email (GitHub > Settings > Emails)")?;
     Ok(Who { id, email })
 }
 
@@ -1676,7 +1713,11 @@ fn find_account(state: &State, kind: Kind, who: &Who) -> Result<(UserRow, bool),
         "{} is not invited to this server. Ask the Owner or an Admin to run `crabploy user add {}`.",
         who.email, who.email
     );
-    let Some(u) = state.store.get_user_by_email(&who.email).map_err(store_err)? else {
+    let Some(u) = state
+        .store
+        .get_user_by_email(&who.email)
+        .map_err(store_err)?
+    else {
         return Err(not_invited);
     };
     if u.provider_id(provider).is_some() {

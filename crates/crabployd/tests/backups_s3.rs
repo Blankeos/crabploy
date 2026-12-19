@@ -2,7 +2,6 @@
 //! Gateway in a throwaway container). Needs Docker and CRABPLOY_TEST_REAL_IMAGES=1 (it pulls
 //! the server image from Docker Hub).
 
-
 use crate::common::*;
 use crabployd::backup;
 use crabployd::s3::S3;

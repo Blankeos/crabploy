@@ -1,7 +1,6 @@
 //! Keeping a preview longer (`POST /v1/apps/{preview}/extend`), in process: only the record and
 //! the clock matter, so no Docker. Time is injected through `previews::cleanup(now)`.
 
-
 use crate::common::*;
 use crabploy_types::{
     code, preview_domain, preview_name, AuditResponse, ErrorResponse, ExtendResponse,

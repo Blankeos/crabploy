@@ -1,7 +1,6 @@
 //! Several routes per host (task T5): longest prefix wins, optional prefix stripping, dot
 //! segments cannot jump between routes, and the whole table swaps atomically.
 
-
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;

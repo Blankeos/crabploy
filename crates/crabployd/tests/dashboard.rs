@@ -2,9 +2,8 @@
 //! their security headers, the browser's cookie session and its cross-site checks, and (with
 //! real Docker) the log stream, Redeploy and the deploy history the dashboard reads.
 
-
-use bytes::Bytes;
 use crate::common::*;
+use bytes::Bytes;
 use crabploy_types::{DeploysResponse, LoginResponse, Role};
 use crabployd::auth::hash_key;
 use http_body_util::{BodyExt, Full};
@@ -239,7 +238,12 @@ async fn old_dashboard_links_land_on_the_dashboard_at_the_root() {
         assert_eq!((r.status, r.header("location")), (301, to), "{from}");
     }
     // a name that only starts with it is an app route like any other
-    assert_eq!(send(addr, Method::GET, "/dashboards", &[], None).await.status, 200);
+    assert_eq!(
+        send(addr, Method::GET, "/dashboards", &[], None)
+            .await
+            .status,
+        200
+    );
 }
 
 #[tokio::test]

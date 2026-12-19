@@ -2,9 +2,8 @@
 //! sessions, who may do it, what ends a session, rolling a key with and without a grace period,
 //! bulk revoke, and the audit trail. Time is moved with the daemon's own clock, so nothing sleeps.
 
-
-use bytes::Bytes;
 use crate::common::*;
+use bytes::Bytes;
 use crabploy_types::{
     KeysResponse, LoginResponse, NewKeyResponse, RevokedResponse, RollKeyResponse,
     SessionsResponse, UserRemoved,

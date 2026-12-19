@@ -620,7 +620,12 @@ impl Store {
 
     /// An in-memory store with a chosen key (tests that move data between stores).
     pub fn open_memory_with(cipher: crate::envcrypt::Cipher) -> Result<Self> {
-        Self::init(Connection::open_in_memory()?, false, cipher, MIGRATIONS.len())
+        Self::init(
+            Connection::open_in_memory()?,
+            false,
+            cipher,
+            MIGRATIONS.len(),
+        )
     }
 
     fn init(
@@ -661,7 +666,12 @@ impl Store {
                 return Err(StoreError::AccountsWithoutEmail(missing));
             }
         }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(have).take(upto.saturating_sub(have)) {
+        for (i, sql) in MIGRATIONS
+            .iter()
+            .enumerate()
+            .skip(have)
+            .take(upto.saturating_sub(have))
+        {
             let tx = conn.transaction()?;
             tx.execute_batch(sql)?;
             tx.pragma_update(None, "user_version", (i + 1) as i64)?;
@@ -1486,7 +1496,8 @@ impl Store {
         if taken {
             return Ok(Err(Exists));
         }
-        let keep_links = old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
+        let keep_links =
+            old_email.as_deref().map(str::to_lowercase).as_deref() == Some(new.as_str());
         tx.execute(
             "UPDATE users SET username = ?2, email = ?2,
                     oidc_sub = CASE WHEN ?3 THEN oidc_sub ELSE NULL END,
@@ -3036,7 +3047,10 @@ mod tests {
             .unwrap()
             .pragma_update(None, "user_version", 99)
             .unwrap();
-        assert!(matches!(s.migrate(MIGRATIONS.len()), Err(StoreError::Corrupt(_))));
+        assert!(matches!(
+            s.migrate(MIGRATIONS.len()),
+            Err(StoreError::Corrupt(_))
+        ));
     }
 
     #[test]
@@ -3313,7 +3327,8 @@ mod tests {
             for sql in &MIGRATIONS[..before] {
                 c.execute_batch(sql).unwrap();
             }
-            c.pragma_update(None, "user_version", before as i64).unwrap();
+            c.pragma_update(None, "user_version", before as i64)
+                .unwrap();
             c.execute_batch(
                 "INSERT INTO users (username, role, password_hash, created_at, email) VALUES
                     ('ana', 'admin', 'h', 1, 'Ana@Example.com'),
@@ -3333,7 +3348,10 @@ mod tests {
             let fix = Store::open_to_add_emails(&path).unwrap();
             assert!(!fix.fully_migrated());
             assert_eq!(
-                fix.set_email("carlo", "Carlo@Example.com").unwrap().unwrap().as_deref(),
+                fix.set_email("carlo", "Carlo@Example.com")
+                    .unwrap()
+                    .unwrap()
+                    .as_deref(),
                 Some("carlo@example.com")
             );
         }
@@ -3382,11 +3400,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            s.set_email("carlo@example.com", "ana@example.com").unwrap().is_err(),
+            s.set_email("carlo@example.com", "ana@example.com")
+                .unwrap()
+                .is_err(),
             "another account has it"
         );
         assert!(
-            s.set_email("carlo@example.com", "ANA@example.com").unwrap().is_err(),
+            s.set_email("carlo@example.com", "ANA@example.com")
+                .unwrap()
+                .is_err(),
             "whatever its case"
         );
         assert_eq!(
@@ -3394,7 +3416,10 @@ mod tests {
             None
         );
 
-        let new = s.set_email("carlo@example.com", "Carlo.T@Example.com").unwrap().unwrap();
+        let new = s
+            .set_email("carlo@example.com", "Carlo.T@Example.com")
+            .unwrap()
+            .unwrap();
         assert_eq!(new.as_deref(), Some("carlo.t@example.com"));
         assert!(s.get_user("carlo@example.com").unwrap().is_none());
         let u = s.get_user("carlo.t@example.com").unwrap().unwrap();

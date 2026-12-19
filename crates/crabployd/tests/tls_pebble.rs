@@ -5,7 +5,6 @@
 //!
 //! What this does NOT prove: a real Let's Encrypt order (task P1, needs a public host and DNS).
 
-
 use std::net::TcpListener as StdListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};

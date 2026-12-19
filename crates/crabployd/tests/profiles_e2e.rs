@@ -7,7 +7,6 @@
 //! CRABPLOY_ALLOW_MACOS=1; `scripts/test-in-linux.sh -p crabployd --test profiles_e2e` runs it in
 //! Linux like a real VPS.
 
-
 use std::io::Write;
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
@@ -120,11 +119,7 @@ impl Machine {
             cmd.env(k, v);
         }
         let mut child = cmd.spawn().unwrap();
-        let _ = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(stdin.as_bytes());
+        let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),

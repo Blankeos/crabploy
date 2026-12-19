@@ -4,7 +4,6 @@
 //! pull request gets its own preview with the preview envs, and closing it removes the preview.
 //! Signatures, replays and forks are covered at the API in `github_api.rs`.
 
-
 use std::time::Duration;
 
 use crate::common::github::*;

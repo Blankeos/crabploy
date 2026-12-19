@@ -7,7 +7,6 @@
 //! The test copies it, lets this build migrate it, and checks through the API that everything is
 //! still there and still works: logins, keys, sealed values and settings. No Docker.
 
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -66,10 +65,15 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
         "{msg}"
     );
     assert!(
-        msg.contains("ana, carlo, dev") && msg.contains("sudo crabployd user email ana you@example.com"),
+        msg.contains("ana, carlo, dev")
+            && msg.contains("sudo crabployd user email ana you@example.com"),
         "{msg}"
     );
-    assert_eq!(Store::schema_of(&db).unwrap(), before, "nothing was migrated");
+    assert_eq!(
+        Store::schema_of(&db).unwrap(),
+        before,
+        "nothing was migrated"
+    );
     // `sudo crabployd user email <name> <email>` for each, as on the server
     {
         let fix = Store::open_to_add_emails(&db).unwrap();
@@ -99,7 +103,10 @@ async fn a_store_made_by_an_older_build_is_migrated_and_everything_in_it_still_w
         Method::POST,
         "/v1/login",
         None,
-        Some(&serde_json::json!({"email": "carlo@example.com", "password": OWNER_PASSWORD}).to_string()),
+        Some(
+            &serde_json::json!({"email": "carlo@example.com", "password": OWNER_PASSWORD})
+                .to_string(),
+        ),
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);

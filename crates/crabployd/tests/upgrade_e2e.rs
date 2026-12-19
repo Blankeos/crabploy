@@ -8,7 +8,6 @@
 //! (systemd's job on a real server; `tests/fixtures/fake-systemctl`). Neither is part of the
 //! product: the upgrade calls `systemctl` as it would on a server.
 
-
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener as StdListener};
 use std::path::{Path, PathBuf};
@@ -16,8 +15,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bytes::Bytes;
 use crate::common::*;
+use bytes::Bytes;
 use crabploy_types::{AuditResponse, UpgradeStatus};
 use http_body_util::Full;
 use hyper::Method;

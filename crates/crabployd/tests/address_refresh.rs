@@ -3,7 +3,6 @@
 //! `status` must follow it, both while the daemon keeps running and when the daemon itself
 //! starts again. Real Docker; skipped (and saying so) without it.
 
-
 use std::future::Future;
 use std::time::Duration;
 

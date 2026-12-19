@@ -5,7 +5,6 @@
 //!
 //! Without Docker these tests pass trivially and say so; CI sets CRABPLOY_REQUIRE_DOCKER=1.
 
-
 use std::time::Duration;
 
 use crate::common::*;

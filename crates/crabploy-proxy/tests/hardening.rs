@@ -2,7 +2,6 @@
 //! malformed framing, header hygiene and backend timeouts. Each test names the attack it
 //! stands for; none of them needs a real network.
 
-
 use std::time::Duration;
 
 use crate::common::*;

@@ -1,9 +1,9 @@
 //! The proxy's tests, one module per file, in one test binary (CONTRIBUTING.md, "Disk and build
 //! time"). Pick a suite with a filter: `cargo test -p crabploy-proxy --test proxy tls::`.
 
-mod common;
 mod acme_renewal;
 mod behavior;
+mod common;
 mod conformance;
 mod hardening;
 mod http2;
@@ -25,13 +25,20 @@ fn every_test_file_belongs_to_a_test_binary() {
     let mut missing = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
-        let Some(name) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
         if path.extension().is_some_and(|e| e == "rs")
             && !ROOTS.contains(&name)
-            && !roots.iter().any(|r| r.lines().any(|l| l == format!("mod {name};")))
+            && !roots
+                .iter()
+                .any(|r| r.lines().any(|l| l == format!("mod {name};")))
         {
             missing.push(name.to_owned());
         }
     }
-    assert!(missing.is_empty(), "add `mod <name>;` to one of {ROOTS:?}: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "add `mod <name>;` to one of {ROOTS:?}: {missing:?}"
+    );
 }

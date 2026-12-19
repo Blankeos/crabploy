@@ -3,19 +3,18 @@
 //! against a fake OpenID Connect provider (the test plays the browser). No Docker and no real
 //! Google.
 
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::oidc_support::*;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
-use crate::oidc_support::*;
 
 struct Kill(Child);
 impl Drop for Kill {
@@ -58,11 +57,7 @@ fn run(bin: &Path, envs: &[(&str, &str)], stdin: &str, args: &[&str]) -> Out {
         cmd.env(k, v);
     }
     let mut child = cmd.spawn().unwrap();
-    let _ = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
     let o = child.wait_with_output().unwrap();
     Out {
         code: o.status.code().unwrap_or(-1),
@@ -165,7 +160,13 @@ async fn google_sign_in_from_the_command_line() {
         &daemon,
         &[],
         &format!("{CLIENT_SECRET}\n"),
-        &["auth", "set", &format!("GOOGLE_CLIENT_ID={CLIENT_ID}"), "--config", &cfg],
+        &[
+            "auth",
+            "set",
+            &format!("GOOGLE_CLIENT_ID={CLIENT_ID}"),
+            "--config",
+            &cfg,
+        ],
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(
@@ -179,7 +180,10 @@ async fn google_sign_in_from_the_command_line() {
     {
         use std::os::unix::fs::PermissionsExt;
         let text = std::fs::read_to_string(&env_file).unwrap();
-        assert!(text.contains(&format!("GOOGLE_CLIENT_ID={CLIENT_ID}")), "{text}");
+        assert!(
+            text.contains(&format!("GOOGLE_CLIENT_ID={CLIENT_ID}")),
+            "{text}"
+        );
         assert_eq!(
             std::fs::metadata(&env_file).unwrap().permissions().mode() & 0o777,
             0o600
@@ -200,7 +204,12 @@ async fn google_sign_in_from_the_command_line() {
         assert!(!text.contains(CLIENT_SECRET));
     }
     // a typo is refused before it reaches the file
-    let typo = run(&daemon, &[], "", &["auth", "set", "GOGLE_CLIENT_ID=x", "--config", &cfg]);
+    let typo = run(
+        &daemon,
+        &[],
+        "",
+        &["auth", "set", "GOGLE_CLIENT_ID=x", "--config", &cfg],
+    );
     assert_eq!(typo.code, 1);
     assert!(typo.stderr.contains("unknown key"), "{}", typo.stderr);
 
@@ -335,11 +344,20 @@ async fn google_sign_in_from_the_command_line() {
         &daemon,
         &[],
         "",
-        &["auth", "unset", "GOOGLE_CLIENT_ID", "--yes", "--config", &cfg],
+        &[
+            "auth",
+            "unset",
+            "GOOGLE_CLIENT_ID",
+            "--yes",
+            "--config",
+            &cfg,
+        ],
     );
     assert_eq!(r.code, 0, "{}", r.stderr);
     // the secret went with its ID: no half client left behind
-    assert!(!std::fs::read_to_string(&env_file).unwrap().contains("GOOGLE_CLIENT"));
+    assert!(!std::fs::read_to_string(&env_file)
+        .unwrap()
+        .contains("GOOGLE_CLIENT"));
     // without Google the CLI says so instead of hanging
     let r = run(
         &cli,

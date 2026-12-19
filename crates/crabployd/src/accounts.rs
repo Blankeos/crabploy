@@ -307,7 +307,10 @@ fn login_ok(
 }
 
 /// The account a sign-in names, by its email.
-fn sign_in_account(state: &State, email: &str) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
+fn sign_in_account(
+    state: &State,
+    email: &str,
+) -> Result<Option<crate::store::UserRow>, crate::store::StoreError> {
     state.store.get_user(&crabploy_types::account_key(email))
 }
 

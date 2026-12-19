@@ -2,7 +2,6 @@
 //! ACME challenges are only answered for hosts we serve. Scenarios are ours; kamal-proxy and
 //! Haloy test names are cited as the behaviors they inspired.
 
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};

@@ -5,7 +5,6 @@
 //! One long test on purpose: one daemon, one story, the builds cost seconds each. It prints
 //! `MEASURED:` lines (upload size, build times, memory) for the report.
 
-
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};

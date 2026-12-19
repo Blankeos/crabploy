@@ -5,7 +5,6 @@
 //! Needs Docker and CRABPLOY_TEST_REAL_IMAGES=1 (pulls postgres and the S3 server). Run it in
 //! Linux with `scripts/test-in-linux.sh -p crabployd --test backups_e2e`.
 
-
 use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
