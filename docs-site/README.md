@@ -6,18 +6,18 @@ The user documentation, built with [gittydocs](https://github.com/Blankeos/gitty
 
 ```sh
 cd <repository root>
-gittydocs build docs-site/docs --out /tmp/crabploy-docs     # 16 pages pre-rendered
+just docs-build /tmp/crabploy-docs                          # every page pre-rendered
 cd /tmp/crabploy-docs && python3 -m http.server 4173        # then open http://127.0.0.1:4173/
 ```
 
-`gittydocs dev docs-site/docs` runs the live dev server instead.
+The gittydocs version is pinned in `docs-site/scripts/docs-build.mjs` (`GITTYDOCS`, run through `bunx`), so a globally installed gittydocs is not used. To move to a new release, change that one line. `bunx gittydocs@0.0.8 dev docs-site/docs` runs the live dev server instead.
 
 ## Logo and favicon
 
 The pixel crab is the logo. `node docs-site/scripts/brand.mjs` generates every logo file from its 13 x 8 pixel grid into `docs-site/docs/[static]/brand/` and `assets/brand/` (usage rules: `assets/brand/README.md`). gittydocs only takes one favicon and one share image, so the rest of the head tags (`favicon.ico`, the Apple touch icon, the web manifest, the theme colour) are added after the build:
 
 ```sh
-gittydocs build docs-site/docs --out /tmp/crabploy-docs
+just docs-build /tmp/crabploy-docs
 node docs-site/scripts/brand.mjs inject /tmp/crabploy-docs     # tags in every page, icons at the site root
 ```
 
@@ -49,15 +49,15 @@ just docs-deploy        # build, then publish with the personal Cloudflare profi
 
 It publishes the folder `docs-site/dist` as Workers static assets (`docs-site/wrangler.jsonc`, Worker `crabploy`) to the personal account, at `https://crabploy.carloantonioct.workers.dev`. It always passes `--profile personal` and never touches another Cloudflare account. First time on a machine: `wrangler auth create personal` (opens a browser), then `wrangler auth activate personal ~/Desktop/projects/crabploy`. Cloudflare Pages is now handled as Workers, so the Pages project command is not used. A custom domain and an automatic deploy from GitHub are not set up yet; the plan is in `docs/spec/docs-hosting.md`.
 
-## A gittydocs 0.0.7 dependency note
+## A gittydocs dependency note (0.0.7 and 0.0.8)
 
-gittydocs 0.0.7 ships a web runtime that pins `vike ^0.4`, while the `vike-solid` it uses needs vike 0.5 or later. On a fresh cache every page returns a 500 in the dev server. The fix is to install vike 0.5 in the cache folder once:
+gittydocs ships a web runtime that pins `vike ^0.4`, while the `vike-solid` it uses needs vike 0.5 or later. On a fresh cache the build fails with "vike-solid requires vike version >=0.5.0" (and every page returns a 500 in the dev server). `just docs-build` fixes this by itself: when the cache holds vike 0.4 it installs vike 0.5 there and retries. By hand (for the dev server):
 
 ```sh
-cd ~/Library/Caches/gittydocs/web/0.0.7 && bun add vike@^0.5
+cd ~/Library/Caches/gittydocs/web/0.0.8 && bun add vike@^0.5
 ```
 
-`gittydocs recache` resets the cache, so repeat it after a recache. The proper fix belongs in gittydocs itself.
+`gittydocs recache` resets the cache, so repeat it after a recache. The proper fix belongs in gittydocs itself (pin `vike ^0.5`).
 
 ## What the pages say
 
