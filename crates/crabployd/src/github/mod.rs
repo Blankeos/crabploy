@@ -220,6 +220,22 @@ fn app_and_jwt(state: &State) -> Result<(GithubAppRow, String), ErrorBody> {
     Ok((a, jwt))
 }
 
+/// The registered app, the accounts it is installed on (asked live from GitHub) and its
+/// installation page, for the setup checklist (ADR 0042). `None`: no app registered.
+pub async fn installed_on(state: &State) -> Option<(String, Result<Vec<String>, String>, String)> {
+    let a = state.store.github_app_get().ok().flatten()?;
+    let accounts = match app_and_jwt(state) {
+        Ok((_, jwt)) => state
+            .github
+            .gh
+            .installations(&jwt)
+            .await
+            .map(|i| i.into_iter().map(|(_, login)| login).collect()),
+        Err(e) => Err(e.message),
+    };
+    Some((a.slug.clone(), accounts, install_url(&a)))
+}
+
 /// `owner/name`, GitHub's characters only.
 pub fn valid_repo(repo: &str) -> bool {
     let ok = |s: &str| {

@@ -585,3 +585,4 @@ a.row:hover { background: var(--color-ground-2); }
 .setup-nudge-link:hover .setup-nudge-title { text-decoration: underline; }
 .setup-nudge-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); }
 .setup-nudge-sub { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
+.setup-link { align-self: flex-start; gap: var(--space-1); margin-top: var(--space-1); text-decoration: none; }

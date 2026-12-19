@@ -722,7 +722,7 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
             },
         },
         Route::Github => crate::github::info(&state),
-        Route::ServerSetup => json(StatusCode::OK, &crate::setup::items(&state)),
+        Route::ServerSetup => json(StatusCode::OK, &crate::setup::items(&state).await),
         Route::GithubSetup if req.method() == Method::DELETE => {
             crate::github::setup_remove(&state, &who, &ip)
         }

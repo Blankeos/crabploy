@@ -2,7 +2,7 @@
 //! where its setting really lives (server.toml, server.env, the store, the certificate store);
 //! nothing here is stored. Adding a row is one function in `items`.
 
-use crabploy_types::{ServerSetup, SetupCommand, SetupItem, DOCS_URL};
+use crabploy_types::{ServerSetup, SetupCommand, SetupItem, SetupLink, DOCS_URL};
 
 use crate::state::State;
 
@@ -25,7 +25,7 @@ fn on_computer(text: &str) -> Option<SetupCommand> {
 }
 
 /// The checklist, in the order it is shown.
-pub fn items(state: &State) -> ServerSetup {
+pub async fn items(state: &State) -> ServerSetup {
     let signin = crate::oidc::configured(state);
     let domain = domain(state);
     let own_domain = domain.done;
@@ -51,7 +51,7 @@ pub fn items(state: &State) -> ServerSetup {
             "/sign-in-github",
         ),
         backups(state),
-        push(state),
+        push(state).await,
     ];
     ServerSetup { ok: true, items }
 }
@@ -145,28 +145,56 @@ fn backups(state: &State) -> SetupItem {
             on_computer("crabploy backup init")
         },
         docs: docs("/recovery"),
+        ..Default::default()
     }
 }
 
-fn push(state: &State) -> SetupItem {
-    let app = state.store.github_app_get().ok().flatten();
-    SetupItem {
+/// Done when the server's GitHub App is registered and installed on at least one account; the
+/// installations are asked live from GitHub (one call).
+async fn push(state: &State) -> SetupItem {
+    let mut item = SetupItem {
         id: "push".into(),
         title: "Push to deploy from GitHub".into(),
         why: "Every push deploys, and every pull request gets a preview.".into(),
-        done: app.is_some(),
-        status: match &app {
-            Some(a) => format!("GitHub App {} under {}", a.slug, a.owner),
-            None => "Not set up".into(),
-        },
-        command: if app.is_some() {
-            None
-        } else {
-            on_computer("crabploy git setup")
-        },
         docs: docs("/github"),
         ..Default::default()
+    };
+    let Some((slug, accounts, install)) = crate::github::installed_on(state).await else {
+        item.status = "Not set up".into();
+        item.command = on_computer(
+            "crabploy git setup\n# or, for an organization: crabploy git setup --org <org>",
+        );
+        return item;
+    };
+    match accounts {
+        Ok(a) if !a.is_empty() => {
+            item.done = true;
+            let apps = state.store.git_connections().map(|c| c.len()).unwrap_or(0);
+            item.status = format!(
+                "Connected as {}{}",
+                a.join(", "),
+                match apps {
+                    0 => String::new(),
+                    1 => ", 1 app connected".into(),
+                    n => format!(", {n} apps connected"),
+                }
+            );
+        }
+        Ok(_) => {
+            item.status =
+                format!("The GitHub App {slug} is registered but not installed on any account yet");
+            item.link = Some(SetupLink {
+                label: "Install it on GitHub".into(),
+                url: install,
+            });
+        }
+        Err(m) => {
+            item.status = format!(
+            "The GitHub App {slug} is registered; could not ask GitHub where it is installed: {m}"
+        )
+        }
     }
+    item
 }
 
 fn capitalize(s: &str) -> String {

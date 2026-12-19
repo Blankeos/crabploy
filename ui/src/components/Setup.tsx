@@ -58,6 +58,12 @@ function SetupRow({ item }: { item: SetupItem }) {
         <span className="setup-why">{item.why}</span>
         {item.status && <span className="row-meta">{item.status}</span>}
         {item.command && <Command where={item.command.where} text={item.command.text} />}
+        {item.link && (
+          <a className="btn setup-link" data-tone="secondary" data-size="sm" href={item.link.url} target="_blank" rel="noreferrer noopener">
+            {item.link.label}
+            <Icon name="external-link" small />
+          </a>
+        )}
         <a className="setup-docs" href={item.docs} target="_blank" rel="noreferrer noopener">
           {item.done ? "Docs" : "How to set it up"}
           <Icon name="external-link" small />

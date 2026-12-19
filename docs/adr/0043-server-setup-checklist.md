@@ -16,7 +16,7 @@ A setting must live in one place. Server settings live in `server.toml` and `ser
 4. **Owner and Admins see it** (a new permission, `ServerSetup`, Admin and up). It is the first section of the Server screen, with **Check again**. The apps list shows a small "2 of 5 set up" reminder that links there; it goes away when everything is done, or when hidden. Hiding is kept on that device, for that set of open rows: a new row brings it back.
 
 ## Consequences
-- The rows today: server domain with HTTPS, Google sign-in, GitHub sign-in, backups, push to deploy from GitHub. Email (SMTP) and "verified emails only" join when they land (ADR 0041).
+- The rows today: server domain with HTTPS, Google sign-in, GitHub sign-in, backups, push to deploy from GitHub. Push to deploy is done when the server's GitHub App is registered and installed on at least one account: the installations are asked live from GitHub (one call per check), and the row says "Connected as <account>" with the number of connected apps. Registered but not installed, it links to GitHub's install page. Email (SMTP) and "verified emails only" join when they land (ADR 0041).
 - The docs address lives in one constant (`crabploy_types::DOCS_URL`), used by the checklist and `crabployd help`.
 
 ## Alternatives considered

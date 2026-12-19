@@ -238,6 +238,8 @@ export interface SetupItem {
   status?: string;
   /** What to run, and where: `server` (a shell on the server) or `computer` (the crabploy CLI). */
   command?: { where: "server" | "computer"; text: string };
+  /** A page that does the next step, like GitHub's page to install the app. */
+  link?: { label: string; url: string };
   docs: string;
 }
 export interface ServerSetup {

@@ -4,9 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Where the docs live. Links in API answers and CLI help are built from this.
-pub const DOCS_URL: &str = "https://crabploy.carloantonioct.workers.dev";
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ServerSetup {
     pub ok: bool,
@@ -39,8 +36,17 @@ pub struct SetupItem {
     /// or when there is nothing to run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<SetupCommand>,
+    /// A page that does the next step (GitHub's page to install the app), when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<SetupLink>,
     /// The docs page that explains it, as a full URL.
     pub docs: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SetupLink {
+    pub label: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

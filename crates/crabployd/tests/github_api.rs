@@ -374,3 +374,42 @@ async fn only_signed_new_deliveries_are_acted_on_and_each_goes_where_it_belongs(
     );
     assert!(!audit.body.contains(INSTALL_TOKEN));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_setup_checklist_asks_github_where_the_app_is_installed() {
+    let fake = FakeGithub::start().await;
+    let api = server(&fake, &tmp("setup-list")).await;
+    let push = |v: &Value| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "push")
+            .cloned()
+            .unwrap()
+    };
+
+    // no app yet: the command to register one, for an account or an organization
+    let r = call(api, Method::GET, "/v1/server/setup", Some(KEY), None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let row = push(&json_of(&r));
+    assert_eq!(row["done"], false);
+    let cmd = row["command"]["text"].as_str().unwrap();
+    assert!(
+        cmd.contains("crabploy git setup") && cmd.contains("--org"),
+        "{cmd}"
+    );
+    assert!(row["docs"].as_str().unwrap().ends_with("/github"));
+
+    // registered and installed (the fake GitHub has one installation, on "acme")
+    set_up(api).await;
+    let r = call(api, Method::GET, "/v1/server/setup", Some(KEY), None).await;
+    let row = push(&json_of(&r));
+    assert_eq!(row["done"], true, "{row}");
+    assert_eq!(row["status"], "Connected as acme");
+    assert!(row.get("command").is_none(), "{row}");
+    assert!(
+        !r.body.contains("PRIVATE KEY") && !r.body.contains(WEBHOOK_SECRET),
+        "never a secret"
+    );
+}
