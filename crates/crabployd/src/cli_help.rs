@@ -253,6 +253,33 @@ pub fn help_text() -> String {
     out
 }
 
+/// What `crabployd <command> --help` prints: the usage line, what it does and its options.
+/// `None` when no listed command starts with these words.
+pub fn command_help(words: &[String]) -> Option<String> {
+    let all = || GROUPS.iter().flat_map(|g| g.commands.iter());
+    // the longest command name that the words start with: `env set` before `env`
+    let c = all()
+        .filter(|c| {
+            let name: Vec<&str> = c.name.split(' ').collect();
+            name.len() <= words.len() && name.iter().zip(words).all(|(a, b)| a == b)
+        })
+        .max_by_key(|c| c.name.len())?;
+    let mut out = format!("crabployd {} {}", c.name, c.args)
+        .trim_end()
+        .to_owned();
+    out.push_str(&format!("\n\n{}\n", c.summary.replace('`', "")));
+    if !c.details.is_empty() {
+        out.push_str(&format!("\n{}\n", c.details.replace('`', "")));
+    }
+    if !c.options.is_empty() {
+        out.push_str("\nOptions:\n");
+        for o in c.options {
+            out.push_str(&format!("  {:<22} {}\n", o.flag, o.help.replace('`', "")));
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +302,15 @@ mod tests {
             })
             .map(|(w, _)| w.to_owned())
             .collect()
+    }
+
+    #[test]
+    fn a_command_with_help_prints_its_own_usage_and_options() {
+        let w = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let restore = command_help(&w("restore --help")).expect("restore");
+        assert!(restore.starts_with("crabployd restore --bucket B"));
+        assert!(restore.contains("--region R"));
+        assert!(command_help(&w("nope --help")).is_none());
     }
 
     #[test]

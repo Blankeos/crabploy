@@ -1192,18 +1192,33 @@ pub async fn run_restore(
                 }),
             }
         }
-        // 3. then everything else; a service whose dependency was not ready gets one more try
+        // 3. then everything else: services marked `database` (a cache, a queue) first, then the
+        // rest side by side, so one slow app never holds up the others. A service whose
+        // dependency was not ready gets one more try.
         let mut retry = Vec::new();
-        for r in &without {
-            progress.say(format!("starting {}", r.spec.name));
-            match bring_up(state, r).await {
-                Ok(d) => items.push(RestoreItem {
-                    app: r.spec.name.clone(),
-                    key: String::new(),
-                    ok: true,
-                    detail: d,
-                }),
-                Err(_) => retry.push(r.clone()),
+        let (dbs, apps): (Vec<AppRow>, Vec<AppRow>) =
+            without.into_iter().partition(|r| r.spec.kind == "database");
+        for tier in [dbs, apps] {
+            let mut set = tokio::task::JoinSet::new();
+            for r in tier {
+                progress.say(format!("starting {}", r.spec.name));
+                let state = state.clone();
+                set.spawn(async move {
+                    let res = bring_up(&state, &r).await;
+                    (r, res)
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                let (r, res) = joined.map_err(|e| format!("a start task failed: {e}"))?;
+                match res {
+                    Ok(d) => items.push(RestoreItem {
+                        app: r.spec.name.clone(),
+                        key: String::new(),
+                        ok: true,
+                        detail: d,
+                    }),
+                    Err(_) => retry.push(r),
+                }
             }
         }
         for r in retry {

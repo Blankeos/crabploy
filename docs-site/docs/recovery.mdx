@@ -75,12 +75,14 @@ On a new VPS with the same host name, install the server the usual way, then:
 sudo systemctl stop crabployd
 export CRABPLOY_BACKUP_ACCESS_KEY=... CRABPLOY_BACKUP_SECRET_KEY=...
 sudo -E crabployd restore --endpoint https://<account>.r2.cloudflarestorage.com --bucket my-backups \
-  --identity ./crabploy-backup-identity.txt
+  --identity ./crabploy-backup-identity.txt          # B2, S3, MinIO: add --region <region>
 sudo systemctl start crabployd
 crabploy restore --all -i crabploy-backup-identity.txt --yes     # from your machine
 ```
 
-Your accounts, API keys and app definitions come back first. `restore --all` then starts the databases, restores their data, and starts everything else.
+Your accounts, API keys, app definitions and server envs come back first, and so do the [sign-in](/sign-in) and [email](/email) settings: `server.env` is put back in place when the new server has none of its own. `restore --all` then starts the databases, restores their data, and starts everything else side by side.
+
+Copy the identity file to the server only for this step, and delete it afterwards.
 
 ## 📏 Limits you should know
 
@@ -91,7 +93,7 @@ Your accounts, API keys and app definitions come back first. `restore --all` the
 - One backup object is limited to about 5 GB for now.
 
 > [!NOTE]
-> ✅ Tested in Linux with real Docker, a real S3 server, real Postgres and the real binaries: set up, encrypted backups (the bucket holds no plaintext), verify (a wrong key fails), restoring a service, the timer, retention, and **rebuilding a deleted server from the bucket**. ✅ Also run on a real VPS against **Backblaze B2**: setup, backups, `verify`, restoring a Postgres database and a volume, and refusing a planted object, a real backup copied under another name with its signature, and a backup with one byte changed. 🟡 Not yet run against **Cloudflare R2**.
+> ✅ Tested in Linux with real Docker, a real S3 server, real Postgres and the real binaries: set up, encrypted backups (the bucket holds no plaintext), verify (a wrong key fails), restoring a service, the timer, retention, and **rebuilding a deleted server from the bucket**. ✅ Also run on a real VPS against **Backblaze B2**: setup, backups, `verify`, restoring a Postgres database and a volume, and refusing a planted object, a real backup copied under another name with its signature, and a backup with one byte changed. ✅ A full **disaster drill** on that VPS: Crabploy wiped with `uninstall --purge` (app containers and volumes too), reinstalled with the installer, and rebuilt from B2. The new server answered with HTTPS 20 seconds after the wipe, and every app, database, sign-in setting and the GitHub push-to-deploy link came back. 🟡 Not yet run against **Cloudflare R2**.
 
 ## 🧱 Also kept from before
 

@@ -639,6 +639,7 @@ fn restore(args: &[String]) -> Result<(), String> {
         data_dir,
         confirm: !has(args, "--yes"),
     };
+    let data_dir_after = r.data_dir.clone();
     let notes = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -647,10 +648,41 @@ fn restore(args: &[String]) -> Result<(), String> {
     for n in notes {
         println!("{n}");
     }
+    if let Some(n) = put_back_server_env(&config_path(args), &data_dir_after)? {
+        println!("{n}");
+    }
     println!("Done. Start the daemon (`systemctl start crabployd`), then from your machine run:");
     println!("  crabploy login <server>   (your existing accounts and API keys work again)");
     println!("  crabploy restore --all --identity <identity file>");
     Ok(())
+}
+
+/// After a restore: the backed-up `server.env` (sign-in clients, email) goes back in place when
+/// this fresh server has none of its own, so Google, GitHub and email work again without a hand
+/// copy. A server that already has settings keeps them, and is told where the old ones are.
+fn put_back_server_env(
+    config: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> Result<Option<String>, String> {
+    use crabployd::server_env;
+    let restored = data_dir.join("restored-server.env");
+    let old = server_env::read_values(&restored)?;
+    if old.is_empty() {
+        return Ok(None);
+    }
+    let path = server_env::path_for(config);
+    if !server_env::read_values(&path)?.is_empty() {
+        return Ok(Some(format!(
+            "This server already has its own {}; the backed-up one is in {} for reference.",
+            path.display(),
+            restored.display()
+        )));
+    }
+    let text = std::fs::read_to_string(&restored)
+        .map_err(|e| format!("cannot read {}: {e}", restored.display()))?;
+    server_env::write(&path, &text, Some(config))?;
+    let keys = old.keys().cloned().collect::<Vec<_>>().join(", ");
+    Ok(Some(format!("put back {} ({keys})", path.display())))
 }
 
 /// Run the store migrations this build knows, before the daemon starts (the upgrade does this as
@@ -690,6 +722,13 @@ fn config_cmd(args: &[String]) -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `crabployd <command> --help`: that command's usage, before it runs (or asks for flags)
+    if args.len() > 1 && args.iter().any(|a| a == "--help" || a == "-h") {
+        if let Some(h) = crabployd::cli_help::command_help(&args) {
+            print!("{h}");
+            return;
+        }
+    }
     let result = match args.first().map(String::as_str) {
         Some("--version") | Some("-V") => {
             println!("crabployd {}", env!("CRABPLOY_VERSION"));

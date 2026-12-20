@@ -498,6 +498,13 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
         )
         .await;
     assert_eq!(code, 0, "{out}\n{err}");
+    // sign-in settings in server.env travel in the state backup
+    let server_env = env.config.parent().unwrap().join("server.env");
+    std::fs::write(
+        &server_env,
+        "GITHUB_CLIENT_ID=Ov23liExample\nGITHUB_CLIENT_SECRET=example-secret\n",
+    )
+    .unwrap();
     // backups are named by the second: this one must come out newer than the one before
     next_second(crabployd::util::now_secs()).await;
     let (code, out, err) = env.go(None, vec!["backup", "now", "--json"]).await;
@@ -518,6 +525,8 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
     }
     docker(&["volume", "rm", "-f", &format!("crabploy_{app}_data")]);
     std::fs::remove_dir_all(env.dir.join("data")).unwrap();
+    // a fresh install has no sign-in settings of its own
+    std::fs::remove_file(&server_env).unwrap();
 
     // a fresh server: its own config stays; the state comes back from the bucket
     let out = Command::new(env!("CARGO_BIN_EXE_crabployd"))
@@ -542,6 +551,11 @@ async fn postgres_is_backed_up_encrypted_verified_restored_and_a_lost_server_is_
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{text}");
     assert!(text.contains("using crabploy/127.0.0.1/state/"), "{text}");
+    // ...and the restore puts them back in place, so sign-in works without a hand copy
+    assert!(text.contains("put back"), "{text}");
+    assert!(std::fs::read_to_string(&server_env)
+        .unwrap()
+        .contains("GITHUB_CLIENT_ID=Ov23liExample"));
     // a wrong identity cannot rebuild anything
     let bad = Command::new(env!("CARGO_BIN_EXE_crabployd"))
         .args([
