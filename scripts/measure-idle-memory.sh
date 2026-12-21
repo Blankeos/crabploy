@@ -14,6 +14,7 @@
 # A container VM may reclaim idle pages, which lowers rss and raises swap: anon + swap is the
 # daemon's real footprint. Results: docs/spec/footprint.md.
 #   SETTLE=120 (seconds idle before each reading)    MEMLAB_KEEP=1 keeps the build volume
+#   MEMLAB_BUILD_ONLY=1 builds the binaries into target/idle-memory/<sha>/ and stops
 set -eu
 cd "$(dirname "$0")/.."
 SETTLE="${SETTLE:-120}"
@@ -42,10 +43,14 @@ for rev in "$@"; do
       rm -rf /src && mkdir /src && tar -x -m -C /src && cd /src
       command -v musl-gcc >/dev/null || { apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null; }
       rustup target add "$TRIPLE" >/dev/null 2>&1
+      # C code (SQLite, ring) for the musl target: the native musl-gcc wrapper
+      export "CC_$(echo "$TRIPLE" | tr - _)=musl-gcc"
       cargo build -q --locked --profile dist --target "$TRIPLE" -p crabploy -p crabployd
       cp "/target/$TRIPLE/dist/crabployd" "/target/$TRIPLE/dist/crabploy" /out/'
 done
 [ -n "${MEMLAB_KEEP:-}" ] || docker volume rm -f "$VOL" >/dev/null
+# scripts/measure-server-memory.sh uses this script to build, then measures its own way
+[ -z "${MEMLAB_BUILD_ONLY:-}" ] || exit 0
 
 # ── measure: one revision at a time, in a plain Linux container on the host network ──
 docker pull -q traefik/whoami:v1.10 >/dev/null

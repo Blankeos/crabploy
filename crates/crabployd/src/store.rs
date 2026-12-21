@@ -175,6 +175,9 @@ pub struct EnvSnapshot {
     pub build_rev: i64,
 }
 
+/// The most SQLite keeps in its own page cache, in KiB (its default is 2,000).
+const PAGE_CACHE_KIB: i64 = 256;
+
 /// Migrations are append-only; `PRAGMA user_version` records how many have run.
 const MIGRATIONS: &[&str] = &[
     "
@@ -694,6 +697,12 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         if wal {
             conn.pragma_update(None, "journal_mode", "WAL")?;
+            // SQLite keeps pages it has read in its own cache, up to 2 MB by default, and that
+            // memory stays with the daemon. On a server with some history (the activity log, past
+            // deploys) the cache fills while the dashboard reads the activity feed, and was most of
+            // the daemon's own memory. The file stays in the system's page cache anyway, so a
+            // smaller cache costs nothing a person can notice (docs/spec/footprint.md).
+            conn.pragma_update(None, "cache_size", -PAGE_CACHE_KIB)?;
         }
         let mut store = Self {
             conn: Mutex::new(conn),
@@ -3784,5 +3793,55 @@ mod tests {
             Some("google-sub"),
             "the same address in another case keeps its Google link"
         );
+    }
+
+    /// A server with a long history: reading the whole activity feed must not leave megabytes in
+    /// SQLite's own cache (it used to grow toward 2 MB and stay with the daemon).
+    #[test]
+    fn reading_a_long_history_keeps_the_page_cache_small() {
+        let dir =
+            std::env::temp_dir().join(format!("crabploy-cache-{}", crate::util::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Store::open(&dir.join("state.db")).unwrap();
+        {
+            let c = s.conn.lock().unwrap();
+            c.execute_batch(
+                "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 40000)
+                 INSERT INTO audit (at, actor, action, target, result, detail)
+                 SELECT x, 'ana@example.com', 'deploy', 'shop', 'ok', 'version ' || x || ' went live after its health check' FROM n;",
+            )
+            .unwrap();
+        }
+        let all = s
+            .list_audit(&AuditFilter {
+                since: None,
+                before: None,
+                actor: None,
+                app: None,
+                kind: AuditKind::All,
+                limit: 100_000,
+            })
+            .unwrap();
+        assert_eq!(all.len(), 40_000);
+        let c = s.conn.lock().unwrap();
+        let (mut used, mut high) = (0, 0);
+        // SAFETY: the handle is valid while the connection lock is held
+        let rc = unsafe {
+            rusqlite::ffi::sqlite3_db_status(
+                c.handle(),
+                rusqlite::ffi::SQLITE_DBSTATUS_CACHE_USED,
+                &mut used,
+                &mut high,
+                0,
+            )
+        };
+        assert_eq!(rc, 0);
+        assert!(
+            used <= (PAGE_CACHE_KIB as i32 + 64) * 1024,
+            "SQLite's page cache holds {used} bytes after reading the history"
+        );
+        drop(c);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
