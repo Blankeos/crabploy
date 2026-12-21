@@ -35,6 +35,9 @@ function inPage(mode) {
       el.textContent.trim().slice(0, 40) ||
       el.tagName.toLowerCase();
     for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      // The shell and its main pane fill the viewport: their edges are the screen's edges, which
+      // the window itself never counted as a clipping ancestor.
+      if (a.classList.contains("shell") || a.classList.contains("shell-main")) continue;
       const s = getComputedStyle(a);
       if (s.overflowX === "visible" && s.overflowY === "visible") continue;
       const ar = a.getBoundingClientRect();

@@ -689,6 +689,36 @@ async function runBrowser([browserType, opts, label, b]) {
     await page.unroute("**/v1/metrics*");
   });
 
+  await check(`${label}: the main pane scrolls on its own while the nav stays put`, async () => {
+    await page.goto(`${BASE}/server`);
+    await page.getByRole("heading", { name: "Server", level: 1 }).waitFor();
+    const main = page.getByRole("main");
+    await main.evaluate((el) => el.scrollTo(0, 300));
+    const m = await main.evaluate((el) => ({
+      top: el.scrollTop, clientH: el.clientHeight, scrollH: el.scrollHeight,
+      pageH: document.documentElement.scrollHeight, winY: window.scrollY, innerH: window.innerHeight,
+      overflow: getComputedStyle(el).overflowY,
+    }));
+    expect(m.overflow === "auto", `main pane overflow ${m.overflow}`);
+    expect(m.scrollH > m.clientH, "the Server screen is not taller than the pane");
+    expect(m.top > 0, `the main pane did not scroll (scrollTop ${m.top})`);
+    expect(m.pageH <= m.innerH + 1, `the document scrolls too (scrollHeight ${m.pageH} > ${m.innerH})`);
+    expect(m.winY === 0, `the window scrolled (scrollY ${m.winY})`);
+    if (label === "chromium-desktop") {
+      const side = page.getByRole("complementary", { name: "Sections" });
+      const sb = await side.boundingBox();
+      expect(sb && Math.abs(sb.y) <= 1 && Math.abs(sb.height - m.innerH) <= 1, `sidebar box ${JSON.stringify(sb)}`);
+    } else {
+      const nav = page.getByRole("navigation", { name: "Sections" });
+      const nb = await nav.boundingBox();
+      expect(nb && Math.abs(nb.y + nb.height - m.innerH) <= 1, `bottom nav box ${JSON.stringify(nb)}`);
+    }
+    // a route change starts the new screen at the top of the pane
+    await page.getByRole("link", { name: /^Activity/ }).click();
+    await page.getByRole("heading", { name: "Activity", level: 1 }).waitFor();
+    expect((await main.evaluate((el) => el.scrollTop)) === 0, "the new screen kept the old scroll position");
+  });
+
   // Server-wide state (it writes the daemon's server.env): one browser, so the two browsers
   // running side by side never see each other's change. Chromium, where the axe scans run.
   if (label === "chromium-desktop") await check(`${label}: the setup checklist reads the real settings, with commands to copy`, async () => {

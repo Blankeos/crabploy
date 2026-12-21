@@ -69,7 +69,13 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
   // the header above it, so it is measured (again when the window changes size).
   const [top, setTop] = useState(0);
   useLayoutEffect(() => {
-    const measure = () => panel.current && setTop(Math.round(panel.current.getBoundingClientRect().top + window.scrollY));
+    const measure = () => {
+      const el = panel.current;
+      if (!el) return;
+      const main = el.closest<HTMLElement>(".shell-main");
+      const top = el.getBoundingClientRect().top - (main?.getBoundingClientRect().top ?? 0) + (main?.scrollTop ?? 0);
+      setTop(Math.round(top));
+    };
     measure();
     // once more after the tab's entry motion has settled
     const t = window.setTimeout(measure, 250);

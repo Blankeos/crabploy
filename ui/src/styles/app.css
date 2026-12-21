@@ -23,9 +23,12 @@ a { color: inherit; }
 }
 
 /* ---- App shell ------------------------------------------------------------------------------ */
-.shell { min-height: 100dvh; display: flex; }
+/* The shell is one screen tall: the main pane (and the sidebar on desktop) scroll on their own, so
+   the document itself never scrolls and the nav stays put. */
+.shell { height: 100vh; height: 100dvh; display: flex; overflow: hidden; }
 .shell-main {
-  flex: 1; min-width: 0;
+  flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scroll-padding-block: var(--space-3);
   padding-bottom: calc(var(--size-bottomnav) + env(safe-area-inset-bottom) + var(--space-6));
 }
 .page {
@@ -95,7 +98,8 @@ a { color: inherit; }
   .shell-main { padding-bottom: var(--space-12); }
   .sidebar {
     display: flex; flex-direction: column; gap: var(--space-6);
-    width: var(--size-sidebar); flex: none; position: sticky; top: 0; height: 100dvh;
+    width: var(--size-sidebar); flex: none; height: 100%; min-height: 0;
+    overflow-y: auto; overscroll-behavior: contain;
     padding: var(--space-6) var(--space-4); border-right: var(--size-hairline) solid var(--color-line);
   }
   .sidebar nav { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -583,6 +587,7 @@ a.row:hover { background: var(--color-ground-2); }
 }
 .setup-more-clip { min-height: 0; overflow: hidden; }
 .setup-more-body {
+  position: relative;
   display: flex; flex-direction: column; gap: var(--space-3);
   padding: 0 var(--page-pad) var(--row-pad-y) calc(var(--page-pad) + var(--size-icon) + var(--space-3));
 }
@@ -612,7 +617,7 @@ a.row:hover { background: var(--color-ground-2); }
 .setup-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-base) var(--ease-in-out); }
 .setup-panel[data-open] { grid-template-rows: 1fr; }
 .setup-panel-body {
-  min-height: 0; overflow: hidden;
+  position: relative; min-height: 0; overflow: hidden;
   display: flex; flex-direction: column; gap: var(--stack-gap);
   margin: 0 calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-1);
 }

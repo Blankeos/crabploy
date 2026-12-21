@@ -7,10 +7,20 @@ const Ctx = createContext<{ path: string; go: (to: string, replace?: boolean) =>
   go: () => {},
 });
 
+// The main pane scrolls, not the window (the shell is one screen tall): a route change starts it
+// at the top.
+function toTop() {
+  window.scrollTo(0, 0);
+  document.querySelector<HTMLElement>(".shell-main")?.scrollTo(0, 0);
+}
+
 export function Router({ children }: { children: ReactNode }) {
   const [path, setPath] = useState(() => window.location.pathname);
   useEffect(() => {
-    const on = () => setPath(window.location.pathname);
+    const on = () => {
+      setPath(window.location.pathname);
+      toTop();
+    };
     window.addEventListener("popstate", on);
     return () => window.removeEventListener("popstate", on);
   }, []);
@@ -19,7 +29,7 @@ export function Router({ children }: { children: ReactNode }) {
     if (replace) window.history.replaceState(null, "", to);
     else window.history.pushState(null, "", to);
     setPath(to);
-    window.scrollTo(0, 0);
+    toTop();
   };
   return <Ctx.Provider value={{ path, go }}>{children}</Ctx.Provider>;
 }
