@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crabploy_types::{
-    app_network_name, backup_stamp, data_key, parse_backup_key, parse_volume, retention_deletes,
+    backup_stamp, data_key, network_name, parse_backup_key, parse_volume, retention_deletes,
     state_key, volume_name, AppSpec, BackupConfig, BackupList, BackupObject, BackupRunResponse,
     BackupVerifyResponse, RestoreItem, RestoreResponse, VerifyItem,
 };
@@ -456,7 +456,7 @@ async fn dump_service(
                 ]),
                 cmd: None,
                 binds: vec![],
-                network: app_network_name(spec),
+                network: network_name(&spec.group),
             };
             let st = state.clone();
             let dest = plain.clone();
@@ -471,7 +471,7 @@ async fn dump_service(
             .await?;
         }
         "volume" => {
-            let vol = volume_for(&row.storage_key, spec, b.volume.as_deref())?;
+            let vol = volume_for(spec, b.volume.as_deref())?;
             let h = HelperSpec {
                 name: helper_name(),
                 image: dep.image.clone(),
@@ -498,11 +498,11 @@ async fn dump_service(
     Ok(plain)
 }
 
-fn volume_for(storage_key: &str, spec: &AppSpec, wanted: Option<&str>) -> Result<String, String> {
+fn volume_for(spec: &AppSpec, wanted: Option<&str>) -> Result<String, String> {
     for v in &spec.volumes {
         let (name, _, _) = parse_volume(v)?;
         if wanted.is_none_or(|w| w == name) {
-            return Ok(volume_name(storage_key, &name));
+            return Ok(volume_name(&spec.name, &name));
         }
     }
     Err(match wanted {
@@ -536,7 +536,7 @@ async fn backup_service(
         .as_ref()
         .map(|b| b.extension())
         .unwrap_or("tar");
-    let key = data_key(&cfg.norm_prefix(), &row.storage_key, ext, now);
+    let key = data_key(&cfg.norm_prefix(), &row.spec.name, ext, now);
     let size = put_signed(state, s3, &key, &enc).await?;
     Ok(BackupObject {
         key,
@@ -702,22 +702,13 @@ pub async fn list(state: &State) -> BackupList {
             signer: None,
         };
     };
-    let (mut objects, listing_error) = match s3_for(&cfg) {
+    let (objects, listing_error) = match s3_for(&cfg) {
         Ok(s3) => match list_objects(&cfg, &s3).await {
             Ok(o) => (o, None),
             Err(e) => (vec![], Some(e)),
         },
         Err(e) => (vec![], Some(e)),
     };
-    // Objects are stored under the app's stable storage key (its first name); show the name
-    // it has now.
-    for o in &mut objects {
-        if o.kind == "data" {
-            if let Ok(Some(name)) = state.store.app_name_for_storage_key(&o.app) {
-                o.app = name;
-            }
-        }
-    }
     BackupList {
         configured: true,
         config: Some(cfg.redacted()),
@@ -995,7 +986,7 @@ async fn restore_service(state: &Arc<State>, row: &AppRow, plain: &Path) -> Resu
                 ]),
                 cmd: None,
                 binds: vec![],
-                network: app_network_name(spec),
+                network: network_name(&spec.group),
             };
             let st = state.clone();
             let p = plain.to_path_buf();
@@ -1011,13 +1002,13 @@ async fn restore_service(state: &Arc<State>, row: &AppRow, plain: &Path) -> Resu
             Ok(format!("restored database {} on {}", t.db, t.host))
         }
         "volume" => {
-            let vol = volume_for(&row.storage_key, spec, b.volume.as_deref())?;
+            let vol = volume_for(spec, b.volume.as_deref())?;
             // the service must not write while its files are replaced
             let container = dep.container.clone();
             let was_running = match &container {
                 Some(c) => state
                     .docker
-                    .inspect(c, &app_network_name(spec))
+                    .inspect(c, &network_name(&spec.group))
                     .await
                     .ok()
                     .flatten()
@@ -1065,7 +1056,7 @@ async fn bring_up(state: &Arc<State>, row: &AppRow) -> Result<String, String> {
     if let Some(c) = &dep.container {
         if state
             .docker
-            .inspect(c, &app_network_name(&row.spec))
+            .inspect(c, &network_name(&row.spec.group))
             .await
             .ok()
             .flatten()
@@ -1120,8 +1111,7 @@ async fn restore_one(
         Some(k) => objects.iter().find(|o| o.key == k).ok_or(format!(
             "there is no backup {k} (`crabploy backup ls` lists them)"
         ))?,
-        None => newest_for(objects, &row.storage_key)
-            .ok_or(format!("there is no backup of {app} yet"))?,
+        None => newest_for(objects, app).ok_or(format!("there is no backup of {app} yet"))?,
     };
     let key = object.key.clone();
     progress.say(format!(
@@ -1797,16 +1787,13 @@ mod tests {
                 "volumes":["uploads:/srv/uploads","cache:/srv/cache:ro"]}"#,
         )
         .unwrap();
+        assert_eq!(volume_for(&spec, None).unwrap(), "crabploy_files_uploads");
         assert_eq!(
-            volume_for("files", &spec, None).unwrap(),
-            "crabploy_files_uploads"
-        );
-        assert_eq!(
-            volume_for("files", &spec, Some("cache")).unwrap(),
+            volume_for(&spec, Some("cache")).unwrap(),
             "crabploy_files_cache"
         );
-        assert!(volume_for("files", &spec, Some("nope")).is_err());
+        assert!(volume_for(&spec, Some("nope")).is_err());
         let none: AppSpec = serde_json::from_str(r#"{"name":"f","image":"x"}"#).unwrap();
-        assert!(volume_for("f", &none, None).is_err());
+        assert!(volume_for(&none, None).is_err());
     }
 }

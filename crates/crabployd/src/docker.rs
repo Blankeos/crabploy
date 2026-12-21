@@ -28,8 +28,6 @@ pub enum ContainerEvent {
     Stopped,
 }
 pub const LABEL_APP: &str = "crabploy.app";
-/// Stable id of the app row (ADR 0045): what finds an app's containers after a rename.
-pub const LABEL_APP_ID: &str = "crabploy.app_id";
 pub const LABEL_DEPLOY: &str = "crabploy.deploy";
 pub const LABEL_KIND: &str = "crabploy.kind";
 /// The id of the daemon that made a container (`server_id` in server.toml): a daemon only

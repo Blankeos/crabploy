@@ -160,15 +160,6 @@ pub fn build_secret_warning(name: &str) -> String {
 /// is a copy of; anything else uses its own. The preview label is in the preview's names
 /// (`myapp--pr-4`, or the group `myapp--pr-4` with the service `web`).
 pub fn env_source_name(spec: &AppSpec) -> String {
-    if !spec.id.is_empty() {
-        return crate::app_row_id(&spec.id, &spec.service, "");
-    }
-    env_display_name(spec)
-}
-
-/// The display name of the app whose server envs a spec uses, derived from names alone (what
-/// older stores keyed envs by). A preview uses the production service it copies.
-pub fn env_display_name(spec: &AppSpec) -> String {
     if spec.preview.is_empty() {
         return spec.name.clone();
     }

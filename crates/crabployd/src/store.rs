@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use crabploy_types::{app_row_id, preview_name, root_name, service_app_name, AppSpec, RouteClaim};
+use crabploy_types::AppSpec;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::util::now_secs;
@@ -28,11 +28,6 @@ pub enum StoreError {
     Corrupt(String),
     /// Accounts without an email (ADR 0038): the store is not migrated until each has one.
     AccountsWithoutEmail(Vec<String>),
-    /// Another app already uses this display name (ADR 0045: a rename hit an existing app).
-    NameTaken {
-        name: String,
-        app: String,
-    },
 }
 
 impl std::fmt::Display for StoreError {
@@ -40,9 +35,6 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::DomainTaken { domain, app } => {
                 write!(f, "domain {domain} is already used by app {app}")
-            }
-            StoreError::NameTaken { name, app } => {
-                write!(f, "app name {name} is already used by {app}")
             }
             StoreError::Db(e) => write!(f, "store error: {e}"),
             StoreError::Corrupt(m) => write!(f, "store error: {m}"),
@@ -75,10 +67,6 @@ type Result<T> = std::result::Result<T, StoreError>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppRow {
     pub spec: AppSpec,
-    /// The stable id of this app row (service), independent of its display name (ADR 0045).
-    pub id: String,
-    /// The name its volumes and backups were made under; never changes on a rename.
-    pub storage_key: String,
     pub kind: String,
     pub live_deploy: Option<String>,
     pub created_at: i64,
@@ -108,23 +96,6 @@ pub fn due_previews(rows: &[AppRow], now: i64) -> Vec<&AppRow> {
     rows.iter()
         .filter(|r| r.preview_expiry().is_some_and(|t| t <= now))
         .collect()
-}
-
-/// What [`Store::upsert_app_identified`] did: the stable ids a deploy needs, and whether the
-/// app's display name changed from an old one (ADR 0045).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Upserted {
-    /// Stable id of this app row (service, or the single app).
-    pub row_id: String,
-    /// Stable root app id (`root_apps.id`).
-    pub root_id: String,
-    /// The name volumes and backups have always used.
-    pub storage_key: String,
-    /// The root's previous display name when this deploy renamed it.
-    pub renamed_from: Option<String>,
-    /// The routes this app row claimed before this deploy, so a changed host (an `auto` domain)
-    /// can be withdrawn after the switch.
-    pub old_claims: Vec<RouteClaim>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -494,25 +465,6 @@ CREATE TABLE alerts (
     notified_at INTEGER
 );
 ",
-    "
--- Stable app identity (ADR 0045): root_apps is the app a crabploy.toml names; apps.id is the
--- stable id of each service (or the single app) and of its previews, storage_key is the name
--- its volumes and backups keep forever. Existing rows are filled in by `adopt_legacy_identities`.
-CREATE TABLE root_apps (
-    id          TEXT PRIMARY KEY,
-    name        TEXT NOT NULL UNIQUE,
-    created_at  INTEGER NOT NULL
-);
-ALTER TABLE apps ADD COLUMN id TEXT;
-ALTER TABLE apps ADD COLUMN root_id TEXT;
-ALTER TABLE apps ADD COLUMN storage_key TEXT;
-ALTER TABLE apps ADD COLUMN service_key TEXT NOT NULL DEFAULT '';
-ALTER TABLE apps ADD COLUMN preview_label TEXT NOT NULL DEFAULT '';
-CREATE UNIQUE INDEX apps_identity ON apps (id) WHERE id IS NOT NULL;
-CREATE UNIQUE INDEX apps_storage_key ON apps (storage_key) WHERE storage_key IS NOT NULL;
-CREATE UNIQUE INDEX apps_root_place ON apps (root_id, service_key, preview_label) WHERE root_id IS NOT NULL;
-CREATE INDEX apps_root ON apps (root_id);
-",
 ];
 
 /// The migration that adds email (ADR 0042), counted from zero.
@@ -648,7 +600,6 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
         Ok(s) if !spec_json.is_empty() => s,
         _ => AppSpec {
             name: r.get(0)?,
-            id: String::new(),
             image: r.get(2)?,
             domain: decode_domain(r.get(3)?),
             port: r.get::<_, i64>(4)? as u16,
@@ -676,8 +627,6 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
     };
     Ok(AppRow {
         spec,
-        id: r.get(11).unwrap_or_default(),
-        storage_key: r.get(13).unwrap_or_default(),
         kind: r.get(1)?,
         live_deploy: r.get(7)?,
         created_at: r.get(8)?,
@@ -685,199 +634,8 @@ fn app_from_row(r: &Row) -> rusqlite::Result<AppRow> {
     })
 }
 
-const APP_COLS: &str = "name, kind, image, domain, port, health, protected, live_deploy, created_at, spec_json, expires_at, id, root_id, storage_key";
-
-/// Rewrite a stored spec for a root app's new display name (ADR 0045): its name and group follow
-/// the new root name; its id, service, preview label, volumes, backups and routes stay.
-fn rewrite_spec_for_root(spec: &mut AppSpec, root_id: &str, new_root: &str) {
-    spec.id = root_id.to_owned();
-    let single = spec.group.is_empty() && spec.service.is_empty();
-    let base = if spec.preview.is_empty() {
-        new_root.to_owned()
-    } else {
-        preview_name(new_root, &spec.preview)
-    };
-    if single {
-        spec.name = base;
-    } else {
-        spec.group = base.clone();
-        spec.name = if spec.service.is_empty() {
-            base
-        } else {
-            service_app_name(&base, &spec.service)
-        };
-    }
-}
-
-/// Rename a root app in `tx`: `root_apps.name`, every app row that belongs to it (services and
-/// previews), their deploys (and the specs kept in them for rollback), its GitHub connection,
-/// preview bypass secret and open alerts. Env tables and backups are keyed by stable ids, so
-/// they need no change. Returns `(old display name, new display name)` for each app row.
-fn rename_root_in_tx(
-    tx: &Connection,
-    cipher: &crate::envcrypt::Cipher,
-    root_id: &str,
-    old_root: &str,
-    new_root: &str,
-) -> Result<Vec<(String, String)>> {
-    let rows: Vec<(String, String, String)> = {
-        let mut stmt = tx
-            .prepare("SELECT name, spec_json, domain FROM apps WHERE root_id = ?1 ORDER BY name")?;
-        let it = stmt.query_map([root_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        it.collect::<rusqlite::Result<_>>()?
-    };
-    let mut planned: Vec<(String, String, String, String)> = Vec::new(); // old, new, json, final domain
-    for (old_name, json, domain) in rows {
-        let Ok(mut spec) = serde_json::from_str::<AppSpec>(&json) else {
-            // A row with no usable spec (old tests): rename it only when it is the root itself.
-            let new_name = if old_name == old_root {
-                new_root.to_owned()
-            } else {
-                old_name.clone()
-            };
-            let final_domain = if domain.starts_with("internal:") {
-                format!("internal:{new_name}")
-            } else {
-                domain
-            };
-            planned.push((old_name, new_name, json, final_domain));
-            continue;
-        };
-        rewrite_spec_for_root(&mut spec, root_id, new_root);
-        let new_name = spec.name.clone();
-        let new_domain = if spec.domain.is_empty() {
-            format!("internal:{new_name}")
-        } else {
-            domain
-        };
-        let json = serde_json::to_string(&spec).map_err(|e| StoreError::Corrupt(e.to_string()))?;
-        planned.push((old_name, new_name, json, new_domain));
-    }
-    // No new name may already belong to another root's app (same-root names move together).
-    let own_old: Vec<&String> = planned.iter().map(|p| &p.0).collect();
-    for (_, new_name, _, _) in &planned {
-        if own_old.iter().any(|o| *o == new_name) {
-            continue;
-        }
-        let taken: Option<String> = tx
-            .query_row(
-                "SELECT root_id FROM apps WHERE name = ?1",
-                [new_name],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(other_root) = taken {
-            if other_root != root_id {
-                return Err(StoreError::NameTaken {
-                    name: new_name.clone(),
-                    app: new_name.clone(),
-                });
-            }
-        }
-    }
-    let tag = crate::util::random_hex(4);
-    // Deploys first: their FK points at apps(name), deferred until the transaction commits.
-    for (old_name, new_name, _, _) in &planned {
-        let deploys: Vec<(String, String)> = {
-            let mut stmt = tx.prepare("SELECT id, spec_json FROM deploys WHERE app = ?1")?;
-            let it = stmt.query_map([old_name], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?;
-            it.collect::<rusqlite::Result<_>>()?
-        };
-        for (deploy_id, json) in deploys {
-            let json = match serde_json::from_str::<AppSpec>(&json) {
-                Ok(mut sp) => {
-                    rewrite_spec_for_root(&mut sp, root_id, new_root);
-                    serde_json::to_string(&sp).map_err(|e| StoreError::Corrupt(e.to_string()))?
-                }
-                Err(_) => json,
-            };
-            tx.execute(
-                "UPDATE deploys SET app = ?1, spec_json = ?2 WHERE id = ?3",
-                params![new_name, json, deploy_id],
-            )?;
-        }
-    }
-    // Two passes on `apps`: free the old names/domains, then take the new ones.
-    for (i, (old_name, new_name, json, final_domain)) in planned.iter().enumerate() {
-        let temp = format!("__rename_{tag}_{i}");
-        let old_domain: String =
-            tx.query_row("SELECT domain FROM apps WHERE name = ?1", [old_name], |r| {
-                r.get(0)
-            })?;
-        let temp_domain = if old_domain.starts_with("internal:") || *new_name != *old_name {
-            if final_domain.starts_with("internal:") {
-                format!("internal:{temp}")
-            } else {
-                old_domain
-            }
-        } else {
-            old_domain
-        };
-        tx.execute(
-            "UPDATE apps SET name = ?1, domain = ?2 WHERE name = ?3",
-            params![temp, temp_domain, old_name],
-        )?;
-        tx.execute(
-            "UPDATE apps SET name = ?1, domain = ?2, spec_json = ?3 WHERE name = ?4",
-            params![new_name, final_domain, json, temp],
-        )?;
-    }
-    tx.execute(
-        "UPDATE root_apps SET name = ?1 WHERE id = ?2",
-        params![new_root, root_id],
-    )?;
-    tx.execute(
-        "UPDATE github_connections SET app = ?1 WHERE app = ?2",
-        params![new_root, old_root],
-    )?;
-    tx.execute(
-        "UPDATE github_pr_comments SET app = ?1 WHERE app = ?2",
-        params![new_root, old_root],
-    )?;
-    // The preview bypass secret is sealed with its key (which carries the display name).
-    let old_key = format!("preview_bypass:{old_root}");
-    let new_key = format!("preview_bypass:{new_root}");
-    if let Some(sealed) = tx
-        .query_row("SELECT value FROM meta WHERE key = ?1", [&old_key], |r| {
-            r.get::<_, String>(0)
-        })
-        .optional()?
-    {
-        let plain = match cipher.open_text(&old_key, &sealed) {
-            Ok(Some(p)) => p,
-            Ok(None) => sealed.clone(),
-            Err(e) => return Err(StoreError::Corrupt(format!("{old_key}: {e}"))),
-        };
-        tx.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            params![new_key, cipher.seal_text(&new_key, &plain)],
-        )?;
-        tx.execute("DELETE FROM meta WHERE key = ?1", [&old_key])?;
-    }
-    // Open alerts are keyed by the display name of the service.
-    for (old_name, new_name, _, _) in &planned {
-        for prefix in ["down:", "restarts:", "deploy:"] {
-            let from = format!("{prefix}{old_name}");
-            let to = format!("{prefix}{new_name}");
-            if from != to {
-                let _ = tx.execute(
-                    "UPDATE OR IGNORE alerts SET key = ?1 WHERE key = ?2",
-                    params![to, from],
-                );
-                let _ = tx.execute("DELETE FROM alerts WHERE key = ?1", [&from]);
-            }
-        }
-    }
-    Ok(planned.into_iter().map(|(o, n, _, _)| (o, n)).collect())
-}
+const APP_COLS: &str =
+    "name, kind, image, domain, port, health, protected, live_deploy, created_at, spec_json, expires_at";
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -943,9 +701,6 @@ impl Store {
             user_cols: USER_COLS,
         };
         store.migrate(upto)?;
-        if upto >= MIGRATIONS.len() {
-            store.adopt_legacy_identities()?;
-        }
         let v = store.schema_version();
         if v <= signin_off_step() {
             store.user_cols = USER_COLS_BEFORE_SIGNIN_OFF;
@@ -999,275 +754,14 @@ impl Store {
             .unwrap_or(0) as usize
     }
 
-    /// Fill in stable identities (ADR 0045) for rows made before identities existed: the root id
-    /// and row id start as the old names (so volumes, backups and env rows stay attached), and
-    /// every spec gets its `id` for env lookups. A fresh store has no rows and this does nothing.
-    fn adopt_legacy_identities(&self) -> Result<()> {
-        let mut conn = self.conn.lock().expect("store lock");
-        let pending: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM apps WHERE id IS NULL OR id = ''",
-            [],
-            |r| r.get(0),
-        )?;
-        if pending == 0 {
-            return Ok(());
-        }
-        let tx = conn.transaction()?;
-        tx.pragma_update(None, "defer_foreign_keys", true)?;
-        let rows: Vec<(String, String, String, String, i64, String, i64, i64)> = {
-            let mut stmt = tx.prepare(
-                "SELECT name, spec_json, image, domain, port, health, protected, created_at
-                 FROM apps WHERE id IS NULL OR id = '' ORDER BY created_at, name",
-            )?;
-            let it = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, i64>(7)?,
-                ))
-            })?;
-            it.collect::<rusqlite::Result<_>>()?
-        };
-        for (name, json, image, domain, port, health, protected, created_at) in rows {
-            let mut spec = match serde_json::from_str::<AppSpec>(&json) {
-                Ok(s) if !json.is_empty() => s,
-                _ => AppSpec {
-                    name: name.clone(),
-                    id: String::new(),
-                    image,
-                    domain: decode_domain(domain),
-                    port: port as u16,
-                    health,
-                    protected: protected != 0,
-                    command: None,
-                    entrypoint: None,
-                    user: None,
-                    health_timeout: None,
-                    volumes: Vec::new(),
-                    strategy: Default::default(),
-                    group: String::new(),
-                    service: String::new(),
-                    kind: "app".into(),
-                    files: Vec::new(),
-                    preview: String::new(),
-                    preview_ttl_secs: 0,
-                    backup: None,
-                    routes: vec![],
-                    ports: vec![],
-                    build: None,
-                    required_env: Vec::new(),
-                    wanted_host: String::new(),
-                },
-            };
-            let root = root_name(&spec);
-            if root.is_empty() {
-                continue;
-            }
-            tx.execute(
-                "INSERT OR IGNORE INTO root_apps (id, name, created_at) VALUES (?1, ?2, ?3)",
-                params![root, root, created_at],
-            )?;
-            spec.id = root.clone();
-            let row_id = app_row_id(&root, &spec.service, &spec.preview);
-            let json =
-                serde_json::to_string(&spec).map_err(|e| StoreError::Corrupt(e.to_string()))?;
-            tx.execute(
-                "UPDATE apps SET id = ?1, root_id = ?2, storage_key = ?3, service_key = ?4,
-                    preview_label = ?5, spec_json = ?6 WHERE name = ?7",
-                params![row_id, root, name, spec.service, spec.preview, json, name],
-            )?;
-        }
-        // Deploy specs carry the root id too, so env lookups and rollback work after an upgrade.
-        let deploys: Vec<(String, String, String)> = {
-            let mut stmt = tx.prepare("SELECT id, app, spec_json FROM deploys")?;
-            let it = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })?;
-            it.collect::<rusqlite::Result<_>>()?
-        };
-        for (id, app, json) in deploys {
-            let Ok(mut spec) = serde_json::from_str::<AppSpec>(&json) else {
-                continue;
-            };
-            if !spec.id.is_empty() {
-                continue;
-            }
-            let root: Option<String> = tx
-                .query_row("SELECT root_id FROM apps WHERE name = ?1", [&app], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            if let Some(root) = root {
-                spec.id = root;
-                if let Ok(json) = serde_json::to_string(&spec) {
-                    tx.execute(
-                        "UPDATE deploys SET spec_json = ?1 WHERE id = ?2",
-                        params![json, id],
-                    )?;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Create the app, or update its definition. A domain can belong to one app only. Kept for
-    /// callers that only need the app recorded; returns the stable identities the deploy uses.
+    /// Create the app, or update its definition. A domain can belong to one app only.
     pub fn upsert_app(&self, spec: &AppSpec) -> Result<()> {
-        let mut spec = spec.clone();
-        self.upsert_app_identified(&mut spec)?;
-        Ok(())
-    }
-
-    /// Resolve or create the root app and this service row by their stable ids, renaming the app
-    /// when `spec.id` names an existing root whose display name changed (ADR 0045). Sets
-    /// `spec.id` to the root id (a first deploy gets one). Everything that is not the display name
-    /// stays: volume and backup storage key, env rows (keyed by root id), GitHub connection,
-    /// preview bypass and history.
-    pub fn upsert_app_identified(&self, spec: &mut AppSpec) -> Result<Upserted> {
-        let mut conn = self.conn.lock().expect("store lock");
-        let tx = conn.transaction()?;
-        tx.pragma_update(None, "defer_foreign_keys", true)?;
-        let new_root = root_name(spec);
-        let mut renamed_from: Option<String> = None;
-        let root_id = if spec.id.is_empty() {
-            match tx
-                .query_row(
-                    "SELECT id FROM root_apps WHERE name = ?1",
-                    [&new_root],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?
-            {
-                Some(id) => id,
-                None => {
-                    // The id starts as the name it was created with, so it is readable in
-                    // volumes and networks; if that id is already taken (an app renamed away
-                    // from it), a short suffix keeps it unique.
-                    let mut id = new_root.clone();
-                    while tx
-                        .query_row("SELECT 1 FROM root_apps WHERE id = ?1", [&id], |_| Ok(()))
-                        .optional()?
-                        .is_some()
-                    {
-                        id = format!("{}-{}", new_root, crate::util::random_hex(2));
-                    }
-                    tx.execute(
-                        "INSERT INTO root_apps (id, name, created_at) VALUES (?1, ?2, ?3)",
-                        params![id, new_root, now_secs()],
-                    )?;
-                    id
-                }
-            }
-        } else {
-            let id = spec.id.clone();
-            match tx
-                .query_row("SELECT name FROM root_apps WHERE id = ?1", [&id], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional()?
-            {
-                Some(old_name) => {
-                    if old_name != new_root {
-                        if tx
-                            .query_row(
-                                "SELECT 1 FROM root_apps WHERE name = ?1 AND id != ?2",
-                                params![new_root, id],
-                                |_| Ok(()),
-                            )
-                            .optional()?
-                            .is_some()
-                        {
-                            return Err(StoreError::NameTaken {
-                                name: new_root.clone(),
-                                app: new_root,
-                            });
-                        }
-                        rename_root_in_tx(&tx, &self.cipher, &id, &old_name, &new_root)?;
-                        renamed_from = Some(old_name);
-                    }
-                }
-                None => {
-                    if tx
-                        .query_row(
-                            "SELECT 1 FROM root_apps WHERE name = ?1",
-                            [&new_root],
-                            |_| Ok(()),
-                        )
-                        .optional()?
-                        .is_some()
-                    {
-                        return Err(StoreError::NameTaken {
-                            name: new_root.clone(),
-                            app: new_root,
-                        });
-                    }
-                    tx.execute(
-                        "INSERT INTO root_apps (id, name, created_at) VALUES (?1, ?2, ?3)",
-                        params![id, new_root, now_secs()],
-                    )?;
-                }
-            }
-            id
-        };
-        spec.id = root_id.clone();
-        let row_id = app_row_id(&root_id, &spec.service, &spec.preview);
-        let mut old_claims = Vec::new();
-        let mut existing_storage: Option<String> = None;
-        let existing: Option<(String, String)> = tx
-            .query_row(
-                "SELECT name, spec_json FROM apps WHERE id = ?1",
-                [&row_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((_, json)) = &existing {
-            if let Ok(old) = serde_json::from_str::<AppSpec>(json) {
-                old_claims = old.claims();
-            }
-            existing_storage = tx
-                .query_row(
-                    "SELECT storage_key FROM apps WHERE id = ?1",
-                    [&row_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-        }
-        // A different app already using this display name is a conflict, never adopted.
-        if let Some(other) = tx
-            .query_row(
-                "SELECT id FROM apps WHERE name = ?1 AND id != ?2",
-                params![spec.name, row_id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            let _ = other;
-            let other_name: String = tx.query_row(
-                "SELECT name FROM apps WHERE name = ?1 AND id != ?2",
-                params![spec.name, row_id],
-                |r| r.get(0),
-            )?;
-            return Err(StoreError::NameTaken {
-                name: spec.name.clone(),
-                app: other_name,
-            });
-        }
-        // Domain uniqueness: the primary domain column and every route claim.
+        let conn = self.conn.lock().expect("store lock");
         let stored_domain = encode_domain(spec);
-        let other: Option<String> = tx
+        let other: Option<String> = conn
             .query_row(
-                "SELECT name FROM apps WHERE domain = ?1 AND id != ?2",
-                params![stored_domain, row_id],
+                "SELECT name FROM apps WHERE domain = ?1 AND name != ?2",
+                params![stored_domain, spec.name],
                 |r| r.get(0),
             )
             .optional()?;
@@ -1277,10 +771,12 @@ impl Store {
                 app,
             });
         }
+        // Services may share a host on different paths; the same host and path can belong to
+        // one service only.
         let mine = spec.claims();
         if !mine.is_empty() {
-            let mut stmt = tx.prepare("SELECT name, spec_json FROM apps WHERE id != ?1")?;
-            let others = stmt.query_map(params![row_id], |r| {
+            let mut stmt = conn.prepare("SELECT name, spec_json FROM apps WHERE name != ?1")?;
+            let others = stmt.query_map(params![spec.name], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })?;
             for row in others {
@@ -1300,82 +796,27 @@ impl Store {
                 }
             }
         }
-        let storage_key = match existing_storage {
-            Some(k) => k,
-            None => {
-                let mut k = spec.name.clone();
-                let mut n = 0u32;
-                while tx
-                    .query_row(
-                        "SELECT 1 FROM apps WHERE storage_key = ?1",
-                        [&k],
-                        |_| Ok(()),
-                    )
-                    .optional()?
-                    .is_some()
-                {
-                    n += 1;
-                    k = format!("{}-{}", spec.name, crate::util::random_hex(2));
-                    if n > 8 {
-                        k = format!("{}-{}", spec.name, crate::util::random_hex(4));
-                    }
-                }
-                k
-            }
-        };
         let spec_json =
             serde_json::to_string(spec).map_err(|e| StoreError::Corrupt(e.to_string()))?;
-        if existing.is_some() {
-            tx.execute(
-                "UPDATE apps SET name = ?1, kind = ?2, image = ?3, domain = ?4, port = ?5,
-                    health = ?6, protected = ?7, spec_json = ?8, root_id = ?9, service_key = ?10,
-                    preview_label = ?11 WHERE id = ?12",
-                params![
-                    spec.name,
-                    spec.kind,
-                    spec.image,
-                    stored_domain,
-                    spec.port as i64,
-                    spec.health,
-                    spec.protected as i64,
-                    spec_json,
-                    root_id,
-                    spec.service,
-                    spec.preview,
-                    row_id
-                ],
-            )?;
-        } else {
-            tx.execute(
-                "INSERT INTO apps (name, kind, image, domain, port, health, protected, created_at,
-                    spec_json, id, root_id, storage_key, service_key, preview_label)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-                params![
-                    spec.name,
-                    spec.kind,
-                    spec.image,
-                    stored_domain,
-                    spec.port as i64,
-                    spec.health,
-                    spec.protected as i64,
-                    now_secs(),
-                    spec_json,
-                    row_id,
-                    root_id,
-                    storage_key,
-                    spec.service,
-                    spec.preview
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(Upserted {
-            row_id,
-            root_id,
-            storage_key,
-            renamed_from,
-            old_claims,
-        })
+        conn.execute(
+            "INSERT INTO apps (name, kind, image, domain, port, health, protected, created_at, spec_json)
+             VALUES (?1, ?9, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(name) DO UPDATE SET kind=excluded.kind, image=excluded.image,
+               domain=excluded.domain, port=excluded.port, health=excluded.health,
+               protected=excluded.protected, spec_json=excluded.spec_json",
+            params![
+                spec.name,
+                spec.image,
+                stored_domain,
+                spec.port as i64,
+                spec.health,
+                spec.protected as i64,
+                now_secs(),
+                spec_json,
+                spec.kind
+            ],
+        )?;
+        Ok(())
     }
 
     /// Apps that belong to the multi-service app `group`.
@@ -1433,51 +874,10 @@ impl Store {
             .collect())
     }
 
-    /// Find an app row by its stable id (ADR 0045).
-    pub fn get_app_by_id(&self, id: &str) -> Result<Option<AppRow>> {
-        let conn = self.conn.lock().expect("store lock");
-        Ok(conn
-            .query_row(
-                &format!("SELECT {APP_COLS} FROM apps WHERE id = ?1"),
-                [id],
-                app_from_row,
-            )
-            .optional()?)
-    }
-
-    /// The current display name of the app that uses `storage_key` (for mapping old backups).
-    pub fn app_name_for_storage_key(&self, storage_key: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("store lock");
-        Ok(conn
-            .query_row(
-                "SELECT name FROM apps WHERE storage_key = ?1",
-                [storage_key],
-                |r| r.get(0),
-            )
-            .optional()?)
-    }
-
-    /// Deletes the app and (by cascade) all of its deploys. The root record goes when its last
-    /// service (including previews) is gone.
+    /// Deletes the app and (by cascade) all of its deploys.
     pub fn delete_app(&self, name: &str) -> Result<bool> {
         let conn = self.conn.lock().expect("store lock");
-        let root: Option<String> = conn
-            .query_row("SELECT root_id FROM apps WHERE name = ?1", [name], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let deleted = conn.execute("DELETE FROM apps WHERE name = ?1", [name])? > 0;
-        if let Some(root) = root {
-            let left: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM apps WHERE root_id = ?1",
-                [&root],
-                |r| r.get(0),
-            )?;
-            if left == 0 {
-                conn.execute("DELETE FROM root_apps WHERE id = ?1", [&root])?;
-            }
-        }
-        Ok(deleted)
+        Ok(conn.execute("DELETE FROM apps WHERE name = ?1", [name])? > 0)
     }
 
     pub fn create_deploy(
@@ -3488,7 +2888,6 @@ mod tests {
     fn spec(name: &str, domain: &str) -> AppSpec {
         AppSpec {
             name: name.into(),
-            id: String::new(),
             image: format!("ghcr.io/x/{name}"),
             domain: domain.into(),
             port: 3000,
@@ -4385,192 +3784,5 @@ mod tests {
             Some("google-sub"),
             "the same address in another case keeps its Google link"
         );
-    }
-    #[test]
-    fn renaming_an_app_keeps_its_id_storage_envs_history_and_bindings() {
-        let s = Store::open_memory().unwrap();
-        let mut sp = spec("shop", "shop.example.com");
-        sp.volumes = vec!["data:/data".into()];
-        sp.domain = "shop.example.com".into();
-        let first = s.upsert_app_identified(&mut sp).unwrap();
-        assert_eq!(
-            (
-                first.root_id.as_str(),
-                first.row_id.as_str(),
-                first.storage_key.as_str()
-            ),
-            ("shop", "shop", "shop")
-        );
-        assert!(first.renamed_from.is_none());
-        let env_key = crabploy_types::env_source_name(&sp);
-        assert_eq!(env_key, "shop");
-        s.env_change(
-            &env_key,
-            &[(
-                "SECRET".into(),
-                "one".into(),
-                crabploy_types::EnvScope::Runtime,
-                crabploy_types::EnvTarget::All,
-            )],
-            &[],
-            "me",
-            1,
-        )
-        .unwrap();
-        deploy(&s, "d1", &sp, &[("SECRET", "one")]);
-        s.git_connect(&GitConnectionRow {
-            app: "shop".into(),
-            repo: "o/r".into(),
-            branch: "main".into(),
-            path: ".".into(),
-            allow_forks: false,
-            installation_id: 1,
-            created_by: "me".into(),
-            created_at: 1,
-        })
-        .unwrap();
-        let key = "preview_bypass:shop";
-        let sealed = s.seal_secret(key, "cpb_secret");
-        s.meta_set(key, &sealed).unwrap();
-        s.alert_open("down:shop", "down", "s", "d", 1).unwrap();
-
-        let mut renamed = sp.clone();
-        renamed.name = "store".into();
-        renamed.domain = "store.example.com".into();
-        let second = s.upsert_app_identified(&mut renamed).unwrap();
-        assert_eq!(second.root_id, "shop");
-        assert_eq!(second.row_id, "shop");
-        assert_eq!(second.storage_key, "shop", "volumes keep their first name");
-        assert_eq!(second.renamed_from.as_deref(), Some("shop"));
-
-        let row = s.get_app("store").unwrap().unwrap();
-        assert!(s.get_app("shop").unwrap().is_none());
-        assert_eq!(
-            (row.id.as_str(), row.storage_key.as_str()),
-            ("shop", "shop")
-        );
-        assert_eq!(row.spec.id, "shop");
-        let deploys = s.list_deploys("store").unwrap();
-        assert_eq!(deploys.len(), 1);
-        assert_eq!(deploys[0].spec.name, "store");
-        assert_eq!(deploys[0].spec.id, "shop");
-        assert!(s.list_deploys("shop").unwrap().is_empty());
-        // envs stay under the same stable key, and still open
-        let rows = s.env_rows_of(&env_key, "SECRET").unwrap();
-        assert_eq!(rows[0].2, "one");
-        // GitHub connection follows the new display name
-        assert!(s.git_connection("shop").unwrap().is_none());
-        assert_eq!(s.git_connection("store").unwrap().unwrap().repo, "o/r");
-        // preview bypass is re-sealed under the new name and still opens
-        assert!(s.meta_get("preview_bypass:shop").unwrap().is_none());
-        let moved = s.meta_get("preview_bypass:store").unwrap().unwrap();
-        assert_eq!(
-            s.open_secret("preview_bypass:store", &moved).unwrap(),
-            "cpb_secret"
-        );
-        // open alerts follow the app
-        assert!(s.alert_close("down:store").unwrap().is_some());
-    }
-
-    #[test]
-    fn renaming_a_group_renames_its_services_and_previews_but_not_their_volumes() {
-        let s = Store::open_memory().unwrap();
-        let mut web = spec("shop-web", "shop.example.com");
-        web.id = "shop".into();
-        web.group = "shop".into();
-        web.service = "web".into();
-        web.volumes = vec!["uploads:/data".into()];
-        let mut db = spec("shop-db", "");
-        db.id = "shop".into();
-        db.group = "shop".into();
-        db.service = "db".into();
-        db.kind = "database".into();
-        db.protected = true;
-        let mut pv = spec("shop--pr-4-web", "pr-4.shop.example.com");
-        pv.id = "shop".into();
-        pv.group = "shop--pr-4".into();
-        pv.service = "web".into();
-        pv.preview = "pr-4".into();
-        s.upsert_app_identified(&mut web).unwrap();
-        s.upsert_app_identified(&mut db).unwrap();
-        s.upsert_app_identified(&mut pv).unwrap();
-        assert_eq!(crabploy_types::env_source_name(&web), "shop-web");
-        assert_eq!(crabploy_types::env_source_name(&pv), "shop-web");
-
-        let mut new_web = web.clone();
-        new_web.name = "store-web".into();
-        new_web.group = "store".into();
-        let out = s.upsert_app_identified(&mut new_web).unwrap();
-        assert_eq!(out.renamed_from.as_deref(), Some("shop"));
-
-        let names: Vec<String> = s
-            .list_apps()
-            .unwrap()
-            .into_iter()
-            .map(|r| r.spec.name)
-            .collect();
-        assert_eq!(names.len(), 3);
-        assert!(names.contains(&"store-web".to_string()));
-        assert!(names.contains(&"store-db".to_string()));
-        assert!(names.contains(&"store--pr-4-web".to_string()));
-        let moved = s.get_app("store-web").unwrap().unwrap();
-        assert_eq!(moved.storage_key, "shop-web");
-        let moved_db = s.get_app("store-db").unwrap().unwrap();
-        assert_eq!(
-            (moved_db.id.as_str(), moved_db.storage_key.as_str()),
-            ("shop-db", "shop-db")
-        );
-        let moved_pv = s.get_app("store--pr-4-web").unwrap().unwrap();
-        assert_eq!(moved_pv.spec.group, "store--pr-4");
-        assert_eq!(moved_pv.spec.preview, "pr-4");
-        assert_eq!(crabploy_types::env_source_name(&moved_pv.spec), "shop-web");
-        // the preview's host is unchanged by a rename (its explicit domain)
-        assert_eq!(moved_pv.spec.domain, "pr-4.shop.example.com");
-        // networks stay keyed by the stable root id
-        assert_eq!(
-            crabploy_types::app_network_name(&moved.spec),
-            "crabploy_shop"
-        );
-        assert_eq!(
-            crabploy_types::app_network_name(&moved_pv.spec),
-            "crabploy_shop--pr-4"
-        );
-    }
-
-    #[test]
-    fn a_rename_that_collides_with_another_app_changes_nothing() {
-        let s = Store::open_memory().unwrap();
-        let mut a = spec("alpha", "alpha.example.com");
-        let mut b = spec("beta", "beta.example.com");
-        s.upsert_app_identified(&mut a).unwrap();
-        s.upsert_app_identified(&mut b).unwrap();
-        let mut clash = a.clone();
-        clash.name = "beta".into();
-        match s.upsert_app_identified(&mut clash) {
-            Err(StoreError::NameTaken { name, .. }) => assert_eq!(name, "beta"),
-            other => panic!("unexpected: {other:?}"),
-        }
-        assert_eq!(s.get_app("alpha").unwrap().unwrap().id, "alpha");
-        assert!(s.get_app("beta").unwrap().unwrap().id == "beta");
-    }
-
-    #[test]
-    fn a_first_deploy_without_an_id_gets_one_named_after_the_app() {
-        let s = Store::open_memory().unwrap();
-        let mut sp = spec("myapp", "myapp.example.com");
-        sp.id = String::new();
-        let out = s.upsert_app_identified(&mut sp).unwrap();
-        assert_eq!(sp.id, "myapp");
-        assert_eq!(out.root_id, "myapp");
-        // renaming away from a name, then a new app with that name, gets a free id
-        let mut renamed = sp.clone();
-        renamed.name = "renamed".into();
-        renamed.domain = "renamed.example.com".into();
-        s.upsert_app_identified(&mut renamed).unwrap();
-        let mut again = spec("myapp", "again.example.com");
-        again.id = String::new();
-        let out2 = s.upsert_app_identified(&mut again).unwrap();
-        assert_ne!(out2.root_id, "myapp");
-        assert!(out2.root_id.starts_with("myapp-"));
     }
 }

@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use crabploy_proxy::health::probe_mode;
 use crabploy_types::{
-    app_network_name, code, parse_volume, volume_name, AppSpec, DeployOk, ErrorBody, Event,
-    PortSpec, Proto, RegistryAuth, RouteClaim, Strategy, StreamLine,
+    code, network_name, parse_volume, volume_name, AppSpec, DeployOk, ErrorBody, Event, PortSpec,
+    Proto, RegistryAuth, Strategy, StreamLine,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::docker::{
-    ContainerEvent, ContainerSpec, DockerError, LABEL_APP, LABEL_APP_ID, LABEL_DEPLOY, LABEL_GROUP,
-    LABEL_KIND, LABEL_SERVER,
+    ContainerEvent, ContainerSpec, DockerError, LABEL_APP, LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND,
+    LABEL_SERVER,
 };
 use crate::state::State;
 use crate::store::{AppRow, DeployRow, StoreError};
@@ -78,11 +78,6 @@ fn store_err(e: StoreError) -> ErrorBody {
             code::BAD_REQUEST,
             format!("domain {domain} is already used by app {app}"),
         ),
-        StoreError::NameTaken { name, app } => ErrorBody::new(
-            code::BAD_REQUEST,
-            format!("app name {name} is already used by {app}"),
-        )
-        .hint("Pick another name for the app, or remove the app that has it."),
         other => ErrorBody::new(code::INTERNAL, other.to_string()),
     }
 }
@@ -156,36 +151,6 @@ pub fn image_ref(image: &str, tag: &str) -> String {
         return format!("{image}@{digest}");
     }
     format!("{image}:{tag}")
-}
-
-/// Withdraw the routes an app used to claim that its new definition no longer does (for
-/// example an `auto` domain after a rename): only ones no other app claims, and only after the
-/// new version is live.
-fn drop_old_claims(state: &Arc<State>, spec: &AppSpec, old: &[RouteClaim]) {
-    let now = spec.claims();
-    let others = state.store.list_apps().unwrap_or_default();
-    for c in old {
-        if now
-            .iter()
-            .any(|n| n.host.eq_ignore_ascii_case(&c.host) && n.prefix == c.prefix)
-        {
-            continue;
-        }
-        let claimed = others.iter().any(|a| {
-            a.spec.name != spec.name
-                && a.spec
-                    .claims()
-                    .iter()
-                    .any(|t| t.host.eq_ignore_ascii_case(&c.host) && t.prefix == c.prefix)
-        });
-        if claimed {
-            continue;
-        }
-        state.router.unset_route(&c.host, &c.prefix);
-        if !state.router.is_known_host(&c.host) {
-            state.certs.remove(&c.host);
-        }
-    }
 }
 
 /// Run a deploy. On success the new version is live; on any error the old one still serves.
@@ -274,6 +239,11 @@ async fn run_deploy_inner(
         .hint("Wait for it to finish, then deploy again.")
     })?;
     state.docker.ping().await.map_err(docker_err)?;
+    state
+        .docker
+        .ensure_network(&network_name(&spec.group))
+        .await
+        .map_err(docker_err)?;
 
     // A database that has not changed is left alone: restarting it on every deploy of the app
     // next to it would be downtime for nothing.
@@ -290,16 +260,7 @@ async fn run_deploy_inner(
     // already holds a host port this service wants.
     check_host_ports(state, spec).await?;
 
-    let outcome = state
-        .store
-        .upsert_app_identified(&mut input.spec)
-        .map_err(store_err)?;
-    let spec = &input.spec;
-    state
-        .docker
-        .ensure_network(&app_network_name(spec))
-        .await
-        .map_err(docker_err)?;
+    state.store.upsert_app(spec).map_err(store_err)?;
     state
         .store
         .create_deploy_with(
@@ -316,10 +277,7 @@ async fn run_deploy_inner(
     let mut container: Option<String> = None;
     let mut parked: Option<String> = None;
     match attempt(state, &input, &id, tx, &mut container, &mut parked).await {
-        Ok(mut ok) => {
-            ok.app_id = input.spec.id.clone();
-            drop_old_claims(state, &input.spec, &outcome.old_claims);
-            crate::preview_gate::sync(state);
+        Ok(ok) => {
             if input.spec.build.is_some() {
                 crate::build::prune(state, &input.spec.name).await;
             }
@@ -442,26 +400,14 @@ async fn check_host_ports(state: &Arc<State>, spec: &AppSpec) -> Result<(), Erro
         }
     }
     // Anything else Docker is running (not this app's own older version).
-    let mut own_ids: Vec<String> = Vec::new();
-    let row_id = if spec.id.is_empty() {
-        spec.name.clone()
-    } else {
-        crabploy_types::app_row_id(&spec.id, &spec.service, &spec.preview)
-    };
-    if let Ok(Some(row)) = state.store.get_app_by_id(&row_id) {
-        for (label, value) in [
-            (LABEL_APP_ID, row.id.as_str()),
-            (LABEL_APP, row.storage_key.as_str()),
-        ] {
-            if let Ok(list) = state.docker.list_by_label(label, Some(value)).await {
-                for c in list {
-                    if !own_ids.contains(&c.id) {
-                        own_ids.push(c.id);
-                    }
-                }
-            }
-        }
-    }
+    let own_ids: Vec<String> = state
+        .docker
+        .list_by_label(LABEL_APP, Some(&spec.name))
+        .await
+        .map_err(docker_err)?
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
     for (id, name, theirs) in state.docker.published_ports().await.map_err(docker_err)? {
         if own_ids.contains(&id) {
             continue;
@@ -489,7 +435,7 @@ async fn unchanged_database(state: &Arc<State>, input: &DeployInput) -> Option<D
     let container = live.container.as_ref()?;
     let running = state
         .docker
-        .inspect(container, &app_network_name(spec))
+        .inspect(container, &network_name(&spec.group))
         .await
         .ok()
         .flatten()
@@ -498,7 +444,6 @@ async fn unchanged_database(state: &Arc<State>, input: &DeployInput) -> Option<D
         || DeployOk {
             ok: true,
             app: spec.name.clone(),
-            app_id: app.spec.id.clone(),
             deploy_id: live.id.clone(),
             image: live.image.clone(),
             url: None,
@@ -642,11 +587,6 @@ async fn attempt(
     }
 
     // 2. start the new version (next to the old one, unless the strategy is recreate)
-    let row = state
-        .store
-        .get_app(&spec.name)
-        .map_err(store_err)?
-        .ok_or_else(|| ErrorBody::new(code::NOT_FOUND, format!("no app named {}", spec.name)))?;
     let binds: Vec<String> = spec
         .volumes
         .iter()
@@ -654,7 +594,7 @@ async fn attempt(
         .map(|(name, path, ro)| {
             format!(
                 "{}:{}{}",
-                volume_name(&row.storage_key, &name),
+                volume_name(&spec.name, &name),
                 path,
                 if ro { ":ro" } else { "" }
             )
@@ -662,7 +602,6 @@ async fn attempt(
         .collect();
     let mut labels = BTreeMap::new();
     labels.insert(LABEL_APP.to_owned(), spec.name.clone());
-    labels.insert(LABEL_APP_ID.to_owned(), row.id.clone());
     labels.insert(LABEL_DEPLOY.to_owned(), id.to_owned());
     labels.insert(LABEL_KIND.to_owned(), "app".to_owned());
     if !state.cfg.server_id.is_empty() {
@@ -671,7 +610,7 @@ async fn attempt(
     if !spec.group.is_empty() {
         labels.insert(LABEL_GROUP.to_owned(), spec.group.clone());
     }
-    let network = app_network_name(spec);
+    let network = network_name(&spec.group);
     let mut aliases = vec![spec.name.clone()];
     if !spec.service.is_empty() && spec.service != spec.name {
         aliases.push(spec.service.clone());
@@ -863,7 +802,6 @@ async fn attempt(
     Ok(DeployOk {
         ok: true,
         app: spec.name.clone(),
-        app_id: spec.id.clone(),
         deploy_id: id.to_owned(),
         image: input.image_ref.clone(),
         url: spec.public_host().map(|h| state.url_for(&h)),
@@ -1135,7 +1073,7 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
         return;
     };
     let Some(name) = &d.container else { return };
-    let net = app_network_name(&app.spec);
+    let net = network_name(&app.spec.group);
     let mut info = match state.docker.inspect(name, &net).await {
         Ok(Some(i)) => i,
         Ok(None) => {
@@ -1272,7 +1210,7 @@ fn health_deadline(state: &State, spec: &AppSpec) -> u64 {
 fn confirm_up(state: &Arc<State>, app: &AppRow, container: &str, addr: SocketAddr) {
     let (state, app, container) = (state.clone(), app.clone(), container.to_owned());
     tokio::spawn(async move {
-        let net = app_network_name(&app.spec);
+        let net = network_name(&app.spec.group);
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(health_deadline(&state, &app.spec));
         loop {

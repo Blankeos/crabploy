@@ -141,31 +141,13 @@ fn server_lookup(
     file: &AppFile,
     target: EnvTarget,
 ) -> std::collections::BTreeMap<String, String> {
-    // Server envs are keyed by the stable app id plus the service (ADR 0045); without an id in
-    // the file the connected app's root id is the fallback (equal to its first name).
-    let root = if !file.id.is_empty() {
-        file.id.clone()
-    } else {
-        state
-            .store
-            .get_app(app)
-            .ok()
-            .flatten()
-            .map(|r| r.spec.id)
-            .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| app.to_owned())
-    };
-    let keys: Vec<String> = if file.services.is_empty() {
-        vec![crabploy_types::app_row_id(&root, "", "")]
-    } else {
-        file.services
-            .keys()
-            .map(|k| crabploy_types::app_row_id(&root, k, ""))
-            .collect()
-    };
+    let mut names = vec![app.to_owned()];
+    for key in file.services.keys() {
+        names.push(crabploy_types::service_app_name(app, key));
+    }
     let mut all = std::collections::BTreeMap::new();
-    for key in keys {
-        if let Ok(snap) = state.store.env_snapshot(&key, target) {
+    for n in names {
+        if let Ok(snap) = state.store.env_snapshot(&n, target) {
             all.extend(snap.build);
             all.extend(snap.runtime);
         }
@@ -200,27 +182,10 @@ fn plan_at(
         ));
     }
     let mut file = AppFile::load(&file_path).map_err(|m| format!("crabploy.toml: {m}"))?;
-    let connected_id = state
-        .store
-        .get_app(&row.app)
-        .ok()
-        .flatten()
-        .map(|r| r.spec.id)
-        .unwrap_or_default();
-    let same_id = !file.id.is_empty() && !connected_id.is_empty() && file.id == connected_id;
-    if !same_id && file.name != row.app {
+    if file.name != row.app {
         return Err(format!(
-            "the crabploy.toml in {} names the app {:?}, but {} is the app connected to it: write name = \"{}\", or connect {:?} instead{}",
-            row.repo,
-            file.name,
-            row.app,
-            row.app,
-            file.name,
-            if file.id.is_empty() {
-                String::new()
-            } else {
-                format!(" (its id is {:?})", file.id)
-            }
+            "the crabploy.toml in {} names the app {:?}, but {} is the app connected to it: write name = \"{}\", or connect {:?} instead",
+            row.repo, file.name, row.app, row.app, file.name
         ));
     }
     let env_target = match target {

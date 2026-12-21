@@ -149,10 +149,6 @@ pub struct RouteFile {
 #[serde(deny_unknown_fields)]
 pub struct AppFile {
     pub name: String,
-    /// The app's stable id (ADR 0045): written by the first deploy, then kept in the file. A
-    /// rename changes `name` but not this. Optional: a file that never deployed has none.
-    #[serde(default)]
-    pub id: String,
     /// The one-service shorthand: `image` (and the keys below) at the top level. A file has
     /// either this or `[services.*]` tables, not both.
     #[serde(default)]
@@ -719,7 +715,6 @@ impl AppFile {
                 };
             let svc = plan_service(
                 &self.name,
-                &self.id,
                 grouped,
                 key,
                 sf,
@@ -983,7 +978,6 @@ fn build_parts(
 #[allow(clippy::too_many_arguments)]
 fn plan_service(
     app: &str,
-    app_id: &str,
     grouped: bool,
     key: &str,
     sf: &ServiceFile,
@@ -1118,7 +1112,6 @@ fn plan_service(
     };
     let spec = AppSpec {
         name,
-        id: app_id.to_owned(),
         image,
         domain,
         port: sf.port,

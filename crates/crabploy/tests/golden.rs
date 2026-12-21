@@ -194,51 +194,6 @@ async fn deploy_success_passes_the_stream_through_and_exits_0() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_first_deploy_saves_the_app_id_in_the_file_and_later_deploys_send_it() {
-    let body = concat!(
-        "{\"ok\":true,\"app\":\"myapp\",\"app_id\":\"myapp\",\"deploy_id\":\"d_01HZ\",",
-        "\"image\":\"ghcr.io/x/myapp:latest\",\"url\":\"https://myapp.example.com\"}\n",
-    );
-    let (addr, seen) = mock(fixed(200, body)).await;
-    let dir = workdir("app-id");
-    let dir2 = dir.clone();
-    let r = tokio::task::spawn_blocking(move || {
-        crabploy(Some(addr), "cb_key", &dir2, &[], &["deploy"])
-    })
-    .await
-    .unwrap();
-    assert_eq!(r.code, 0, "{}", r.stderr);
-    assert!(r.stderr.contains("saved the app id"), "{}", r.stderr);
-    let file = std::fs::read_to_string(dir.join("crabploy.toml")).unwrap();
-    assert_eq!(
-        file,
-        "name = \"myapp\"\nid = \"myapp\"\nimage = \"ghcr.io/x/myapp\"\ndomain = \"myapp.example.com\"\n"
-    );
-    let first =
-        serde_json::from_str::<serde_json::Value>(&seen.requests.lock().unwrap()[0].3).unwrap();
-    assert!(
-        first["app"].get("id").is_none(),
-        "a file without an id sends none: {first}"
-    );
-    let dir3 = dir.clone();
-    let r = tokio::task::spawn_blocking(move || {
-        crabploy(Some(addr), "cb_key", &dir3, &[], &["deploy", "--json"])
-    })
-    .await
-    .unwrap();
-    assert_eq!(r.code, 0, "{}", r.stderr);
-    let second =
-        serde_json::from_str::<serde_json::Value>(&seen.requests.lock().unwrap()[1].3).unwrap();
-    assert_eq!(second["app"]["id"], "myapp");
-    let after = std::fs::read_to_string(dir.join("crabploy.toml")).unwrap();
-    assert_eq!(
-        after.matches("id = ").count(),
-        1,
-        "the id is not added twice"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn each_rejection_in_the_failure_table_has_its_exit_code_and_json() {
     let cases: [(&str, u16, &str, i32, &str); 5] = [
         ("deploy_pull_failed.jsonl", 200, "{\"event\":\"pull\",\"status\":\"started\"}\n{\"ok\":false,\"error\":{\"code\":\"pull_failed\",\"message\":\"could not pull ghcr.io/x/myapp:nope: not found\",\"hint\":\"Check the image name and tag. The previous version is still serving.\"}}\n", 4, "pull fails"),

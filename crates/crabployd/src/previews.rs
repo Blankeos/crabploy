@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crabploy_types::{app_network_name, parse_volume, volume_name, CleanupItem, CleanupResponse};
+use crabploy_types::{network_name, parse_volume, volume_name, CleanupItem, CleanupResponse};
 
 use crate::state::State;
 use crate::store::{due_previews, AppRow};
@@ -26,36 +26,26 @@ pub async fn destroy_app(state: &Arc<State>, row: &AppRow) -> Result<(), String>
             state.certs.remove(&c.host);
         }
     }
-    let mut containers: Vec<String> = Vec::new();
-    for (label, value) in [
-        (crate::docker::LABEL_APP_ID, row.id.as_str()),
-        (crate::docker::LABEL_APP, row.storage_key.as_str()),
-    ] {
-        if let Ok(list) = state.docker.list_by_label(label, Some(value)).await {
-            for c in list {
-                if !containers.contains(&c.id) {
-                    containers.push(c.id);
-                }
-            }
+    if let Ok(list) = state
+        .docker
+        .list_by_label(crate::docker::LABEL_APP, Some(app))
+        .await
+    {
+        for c in list {
+            let _ = state.docker.stop(&c.id, 5).await;
+            let _ = state.docker.remove(&c.id).await;
         }
     }
-    for c in containers {
-        let _ = state.docker.stop(&c, 5).await;
-        let _ = state.docker.remove(&c).await;
-    }
-    // an app's own server envs go with it (keyed by the root id); a preview only borrowed its parent's
+    // an app's own server envs go with it; a preview only borrowed its parent's
     if row.spec.preview.is_empty() {
-        let _ = state.store.env_delete_app(&row.spec.id);
+        let _ = state.store.env_delete_app(app);
     }
     // the images the server built for it, and the log of its last build
     crate::build::remove_all(state, app).await;
     // volumes go with the app: this and `cleanup` are the only places that remove them
     for v in &row.spec.volumes {
         if let Ok((name, _, _)) = parse_volume(v) {
-            let _ = state
-                .docker
-                .remove_volume(&volume_name(&row.storage_key, &name))
-                .await;
+            let _ = state.docker.remove_volume(&volume_name(app, &name)).await;
         }
     }
     let deleted = state.store.delete_app(app).map_err(|e| e.to_string());
@@ -70,7 +60,7 @@ pub async fn destroy_app(state: &Arc<State>, row: &AppRow) -> Result<(), String>
     {
         let _ = state
             .docker
-            .remove_network(&app_network_name(&row.spec))
+            .remove_network(&network_name(&row.spec.group))
             .await;
     }
     deleted.map(|_| ())

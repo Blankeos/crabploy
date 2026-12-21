@@ -23,7 +23,6 @@ mod ports;
 mod previews;
 mod previews_cli;
 mod profiles_e2e;
-mod rename;
 mod restart;
 mod templates_smoke;
 mod tls_pebble;

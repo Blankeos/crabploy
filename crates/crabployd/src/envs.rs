@@ -37,24 +37,6 @@ fn valid_app(app: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// The store key of an app's server envs: its root id (ADR 0045). Accepts the display name of a
-/// single app, of a group, or a preview; falls back to the name itself before the first deploy.
-pub fn env_source(state: &State, app: &str) -> String {
-    if let Ok(Some(row)) = state.store.get_app(app) {
-        if !row.spec.id.is_empty() {
-            return crabploy_types::env_source_name(&row.spec);
-        }
-    }
-    if let Ok(list) = state.store.list_group(app) {
-        if let Some(row) = list.first() {
-            if !row.spec.id.is_empty() {
-                return crabploy_types::env_source_name(&row.spec);
-            }
-        }
-    }
-    app.to_owned()
-}
-
 fn query_flag(query: Option<&str>, name: &str) -> bool {
     query
         .unwrap_or("")
@@ -97,9 +79,8 @@ fn needs_of_app(state: &State, app: &str) -> String {
 /// The preview deployments of `app` that are behind its server envs.
 fn previews_needing(state: &State, app: &str) -> Vec<PreviewNeeds> {
     let mut out = Vec::new();
-    let source = env_source(state, app);
     for row in state.store.list_previews().unwrap_or_default() {
-        if crabploy_types::env_source_name(&row.spec) != source {
+        if crabploy_types::env_source_name(&row.spec) != app {
             continue;
         }
         let Some(live) = row
@@ -165,8 +146,7 @@ fn missing_of(state: &State, app: &str) -> Vec<MissingEnv> {
             })
             .collect();
     }
-    let source = env_source(state, app);
-    let server = state.store.env_list(&source).unwrap_or_default();
+    let server = state.store.env_list(app).unwrap_or_default();
     let mut out: Vec<MissingEnv> = unset_required(state, app, EnvTarget::Production, &server)
         .into_iter()
         .map(|key| MissingEnv {
@@ -176,7 +156,7 @@ fn missing_of(state: &State, app: &str) -> Vec<MissingEnv> {
         })
         .collect();
     let mut previews = state.store.list_previews().unwrap_or_default();
-    previews.retain(|p| crabploy_types::env_source_name(&p.spec) == source);
+    previews.retain(|p| crabploy_types::env_source_name(&p.spec) == app);
     previews.sort_by(|a, b| a.spec.preview.cmp(&b.spec.preview));
     for p in previews {
         for key in unset_required(state, &p.spec.name, EnvTarget::Preview, &server) {
@@ -236,8 +216,7 @@ pub fn list(
     if reveal && !can(who.role, Action::EnvRead) {
         return refuse(state, who, ip, "env.read", app, Action::EnvRead);
     }
-    let source = env_source(state, app);
-    let rows = match state.store.env_list(&source) {
+    let rows = match state.store.env_list(app) {
         Ok(r) => r,
         Err(e) => return internal(e),
     };
@@ -245,7 +224,7 @@ pub fn list(
     let mut revealed: Vec<(String, EnvTarget, String)> = Vec::new();
     if reveal {
         for r in &rows {
-            match state.store.env_rows_of(&source, &r.key) {
+            match state.store.env_rows_of(app, &r.key) {
                 Ok(v) => revealed.extend(
                     v.into_iter()
                         .filter(|(t, ..)| *t == r.target)
@@ -317,8 +296,7 @@ pub fn get(
         .split('&')
         .find_map(|kv| kv.strip_prefix("target="))
         .and_then(EnvTarget::parse);
-    let source = env_source(state, app);
-    let rows = match state.store.env_rows_of(&source, key) {
+    let rows = match state.store.env_rows_of(app, key) {
         Ok(r) => r,
         Err(e) => return internal(e),
     };
@@ -384,8 +362,7 @@ pub async fn change(
     if body.set.is_empty() && body.remove.is_empty() {
         return bad("nothing to change");
     }
-    let source = env_source(&state, app);
-    let existing = match state.store.env_list(&source) {
+    let existing = match state.store.env_list(app) {
         Ok(r) => r,
         Err(e) => return internal(e),
     };
@@ -470,7 +447,7 @@ pub async fn change(
     }
     let changed = match state
         .store
-        .env_change(&source, &sets, &removes, &who.username, state.now())
+        .env_change(app, &sets, &removes, &who.username, state.now())
     {
         Ok(c) => c,
         Err(e) => return internal(e),
