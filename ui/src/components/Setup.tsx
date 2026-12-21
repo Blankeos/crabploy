@@ -103,22 +103,24 @@ function SetupRow({ item }: { item: SetupItem }) {
       <button type="button" className="row row-button setup-row" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         {head}
       </button>
-      {open && (
-        <div className="setup-more" id={id}>
-          <span className="setup-why">{item.why}</span>
-          {item.command && <Command where={item.command.where} text={item.command.text} />}
-          <span className="setup-links">
-            {item.link && (
-              <a className="link" href={item.link.url} target="_blank" rel="noreferrer noopener">
-                {item.link.label}
+      <div className="setup-more" id={id} data-open={open || undefined} inert={!open}>
+        <div className="setup-more-clip">
+          <div className="setup-more-body">
+            <span className="setup-why">{item.why}</span>
+            {item.command && <Command where={item.command.where} text={item.command.text} />}
+            <span className="setup-links">
+              {item.link && (
+                <a className="link" href={item.link.url} target="_blank" rel="noreferrer noopener">
+                  {item.link.label}
+                </a>
+              )}
+              <a className="link" href={item.docs} target="_blank" rel="noreferrer noopener">
+                Docs
               </a>
-            )}
-            <a className="link" href={item.docs} target="_blank" rel="noreferrer noopener">
-              Docs
-            </a>
-          </span>
+            </span>
+          </div>
         </div>
-      )}
+      </div>
     </>
   );
 }

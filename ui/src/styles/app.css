@@ -234,7 +234,6 @@ a.row:hover { background: var(--color-ground-2); }
 .row-url { font: 400 var(--text-sm) / var(--leading-tight) var(--font-mono); color: var(--color-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { font: 400 var(--text-xs) / var(--leading-tight) var(--font-sans); color: var(--color-ink-3); }
 .row-trail { align-self: center; flex: none; }
-<<<<<<< HEAD
 /* a provider's mark before its name (Your account): centred on the two lines; dimmed when it does
    not sign this person in (not linked yet, or turned off) */
 .row-logo { align-self: center; display: flex; flex: none; color: var(--color-ink); }
@@ -242,13 +241,11 @@ a.row:hover { background: var(--color-ground-2); }
 /* "Signs in with": each way with its small mark, wrapping whole at phone width */
 .signin-methods { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .signin-method { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
-=======
 /* a ghost button or an icon button at a row's end: its padding hangs past the edge, so its text or
    icon lines up with the page edge like every other row end (a label's note, a role, a time) */
 .row-trail > .btn[data-tone="ghost"]:last-child, .row-actions > .btn[data-tone="ghost"]:last-child { margin-right: calc(-1 * var(--space-2)); }
 .row-trail > .btn[data-tone="ghost"][data-size="sm"]:last-child, .row-actions > .btn[data-tone="ghost"][data-size="sm"]:last-child { margin-right: calc(-1 * var(--space-3)); }
 .row-actions > .iconbtn:last-child, .row-trail > .iconbtn:last-child { margin-right: calc(-1 * var(--space-3)); }
->>>>>>> 3ef2530 (Dashboard: one spacing system (sections, figures), CPU and memory as figures, a spacing check in the e2e)
 .empty { padding: var(--space-8) 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
 
 /* Deploy history */
@@ -576,6 +573,16 @@ a.row:hover { background: var(--color-ground-2); }
 .setup-state { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-ink-3); font: 400 var(--text-sm) / 1 var(--font-sans); white-space: nowrap; }
 .setup-row[data-done="true"] .setup-state { color: var(--color-ink-2); max-width: 55%; overflow: hidden; text-overflow: ellipsis; display: block; }
 .setup-more {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-base) var(--ease-in-out), visibility 0s linear var(--dur-base);
+  visibility: hidden;
+}
+.setup-more[data-open] {
+  grid-template-rows: 1fr; visibility: visible;
+  transition: grid-template-rows var(--dur-base) var(--ease-in-out), visibility 0s linear 0s;
+}
+.setup-more-clip { min-height: 0; overflow: hidden; }
+.setup-more-body {
   display: flex; flex-direction: column; gap: var(--space-3);
   padding: 0 var(--page-pad) var(--row-pad-y) calc(var(--page-pad) + var(--size-icon) + var(--space-3));
 }
@@ -595,8 +602,8 @@ a.row:hover { background: var(--color-ground-2); }
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 /* Setup on the Server screen: one closed row; tapping it opens the list in place, its height
-   eased (0 with reduced motion). The body bleeds to the page edge so a full-width row and its
-   focus ring are never clipped while it is open. */
+   eased (0 with reduced motion), and each item's details ease open the same way. The bodies bleed
+   to the page edge so a full-width row and its focus ring are never clipped while open. */
 .setup-acc-head {
   margin: 0 calc(-1 * var(--page-pad)); font: inherit;
   border-block: var(--size-hairline) solid var(--color-line);

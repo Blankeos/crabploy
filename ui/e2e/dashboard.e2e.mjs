@@ -709,8 +709,15 @@ async function runBrowser([browserType, opts, label, b]) {
     await head.filter({ hasText: "2 recommended" }).waitFor();
     expect((await head.getAttribute("aria-expanded")) === "false", "Setup starts open");
     expect(!(await list.isVisible()), "a closed Setup shows its rows");
+    await page.evaluate(() => {
+      window.__heightTransitions = [];
+      document.addEventListener("transitionrun", (e) => {
+        if (e.propertyName === "grid-template-rows") window.__heightTransitions.push(e.target.id);
+      }, true);
+    });
     await head.click();
     await list.waitFor();
+    await page.waitForFunction(() => window.__heightTransitions.includes("setup-panel"));
     // the tags: recommended, recommended with a condition, and none for the optional rows
     await item("Backups").getByText("Recommended", { exact: true }).waitFor();
     await item("Verified emails only").getByText("Recommended", { exact: true }).waitFor();
@@ -718,9 +725,13 @@ async function runBrowser([browserType, opts, label, b]) {
     expect((await item("HTTPS domain").getByText(/^Recommended/).count()) === 0, "an optional row is tagged recommended");
     // a row is one line: its title and a short state; the command is behind a tap
     await item("GitHub sign-in").getByText("Not set").waitFor();
-    expect((await item("GitHub sign-in").getByText("GITHUB_CLIENT_ID").count()) === 0, "a closed row shows its command");
-    await item("GitHub sign-in").getByRole("button", { expanded: false }).click();
-    await item("GitHub sign-in").getByText("sudo crabployd auth set GITHUB_CLIENT_ID=<client id>").waitFor();
+    expect(!(await item("GitHub sign-in").getByText("GITHUB_CLIENT_ID").first().isVisible()), "a closed row shows its command");
+    const githubRow = item("GitHub sign-in");
+    const githubButton = githubRow.getByRole("button", { expanded: false });
+    const moreId = await githubButton.getAttribute("aria-controls");
+    await githubButton.click();
+    await githubRow.getByText("sudo crabployd auth set GITHUB_CLIENT_ID=<client id>").waitFor();
+    await page.waitForFunction((id) => window.__heightTransitions.includes(id), moreId);
     await item("Backups").getByRole("button", { expanded: false }).click();
     await item("Backups").getByText("crabploy backup init").waitFor();
     await item("GitHub sign-in").getByRole("button", { name: /^Copy the command/ }).click();
@@ -747,6 +758,7 @@ async function runBrowser([browserType, opts, label, b]) {
     // closing it hides the rows again
     await head.click();
     await list.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => window.__heightTransitions.filter((id) => id === "setup-panel").length >= 2);
     // no reminder on the Apps list
     await page.goto(`${BASE}/`);
     await page.getByRole("heading", { name: "Apps", level: 1 }).waitFor();
@@ -902,6 +914,28 @@ if (!BROWSER || BROWSER === "chromium") await check("reduced motion: the sheet o
   await d.waitFor();
   const t = await d.evaluate((el) => getComputedStyle(el).transitionDuration);
   expect(t.split(",").every((x) => parseFloat(x) === 0), `transition ${t}`);
+  await s.browser.close();
+});
+
+// Reduced motion: the Setup accordions open with no height transition either.
+if (!BROWSER || BROWSER === "chromium") await check("reduced motion: setup accordions open without animation", async () => {
+  const s = await session(chromium, { ...desktop, reducedMotion: "reduce" }, "reduced-setup");
+  await signIn(s.page, OWNER);
+  await s.page.goto(BASE + "/server");
+  const head = s.page.getByRole("button", { name: /^Setup/ });
+  await head.waitFor();
+  await head.click();
+  const list = s.page.getByRole("list", { name: "Server setup" });
+  await list.waitFor();
+  const panelDur = await s.page.evaluate((id) => getComputedStyle(document.getElementById(id)).transitionDuration, await head.getAttribute("aria-controls"));
+  expect(panelDur.split(",").every((x) => parseFloat(x) === 0), `Setup transition ${panelDur}`);
+  const row = list.getByRole("listitem").filter({ has: s.page.getByText("GitHub sign-in", { exact: true }) });
+  const btn = row.getByRole("button", { expanded: false });
+  const moreId = await btn.getAttribute("aria-controls");
+  await btn.click();
+  await row.getByText(/GITHUB_CLIENT_ID/).waitFor();
+  const moreDur = await s.page.evaluate((id) => getComputedStyle(document.getElementById(id)).transitionDuration, moreId);
+  expect(moreDur.split(",").every((x) => parseFloat(x) === 0), `row transition ${moreDur}`);
   await s.browser.close();
 });
 
