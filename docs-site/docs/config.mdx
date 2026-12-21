@@ -70,6 +70,13 @@ Change `name` in `crabploy.toml` (keep the `id` line) and deploy. The next deplo
 and containers to the new name and keeps the app's volumes, backups, server envs, previews,
 GitHub connection and deploy history. There is no separate rename command, and no data moves.
 
+**Want a new `id` too?** A rename only changes the display `name`; the `id` stays the app's first
+name forever (volumes and backups are stored under it). There is no in-place id rewrite. If you
+really want a new id (and new volume/backup storage names), create a fresh app under the desired
+name (new id and storage key), restore the latest backup into it (`crabploy restore`), verify it,
+switch traffic and deploy hooks over, then destroy the old app. Old backups stay under the old
+app's prefix, subject to the usual retention.
+
 ## 🌱 Environment
 
 You list no names. What a deploy sends:

@@ -44,6 +44,10 @@ thing to want (a typo, a product name), and the name is the author's choice in `
   changed name is recreated (`recreate`) once, as on any definition change. After that, a rename is just another
   deploy.
 - ➖ The id is a second key in the file; if it is lost (a fresh init) the app is new.
+- ➖ A rename never changes the id or its volume/backup storage names. For a new id on purpose:
+  create a fresh app under the desired name, restore its data (`crabploy restore`), verify, switch
+  traffic and deploy hooks, then destroy the old app; old backups remain under the old prefix per
+  retention.
 
 ## Alternatives considered
 - `crabploy rename <old> <new>` command: a second path that mutates identities and data, while
