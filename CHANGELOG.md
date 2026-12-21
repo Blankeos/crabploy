@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1] - 2026-12-22
+
+### Features
+
+- **feat: rename an app by editing `name` in `crabploy.toml`.** Every app gets a stable `id` on first deploy, so renaming keeps its volumes, backups, envs, previews, GitHub bindings and deploy history. `crabploy deploy` applies the new name; no extra command.
+- **feat: Setup accordions animate their height.** Expanding and collapsing eases open and closed, and stays instant when reduced motion is on.
+- **fix: the dashboard sidebar stays viewport-high and scrolls on its own.** The main content and sidebar scroll independently, with no empty space below the sidebar.
+
+### Docs
+
+- Explain how to get a new app `id` (and volume/backup storage names) when a rename is not enough.
+
 ## [0.1.0]
 
 First release. Deploy to your own server, like a tiny Vercel you own.
