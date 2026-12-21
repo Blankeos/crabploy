@@ -462,6 +462,7 @@ pub fn unique(prefix: &str) -> String {
 pub fn spec(app: &str, domain: &str) -> AppSpec {
     AppSpec {
         name: app.into(),
+        id: String::new(),
         image: IMAGE.into(),
         domain: domain.into(),
         port: 3000,

@@ -1610,7 +1610,35 @@ fn env_flags(a: &DeployArgs) -> Result<Vec<(String, String)>, String> {
     Ok(v)
 }
 
+/// Insert `id = "<id>"` at the top level of a crabploy.toml, right after `name`, keeping the
+/// rest of the file as written (ADR 0045: the first deploy saves the app's stable id here).
+fn save_app_id(text: &str, id: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut inserted = false;
+    let mut in_table = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with('[') {
+            in_table = true;
+        }
+        if !in_table && !inserted && t.starts_with("name") {
+            let rest = t[4..].trim_start();
+            if rest.starts_with('=') {
+                out.push_str(line);
+                out.push('\n');
+                out.push_str(&format!("id = \"{id}\"\n"));
+                inserted = true;
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    inserted.then_some(out)
+}
+
 async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
+    let had_id = !file.id.is_empty();
     let warnings = if a.dry_run && out.json {
         file.deprecations()
     } else {
@@ -1763,6 +1791,7 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
 
     let total = plan.services.len();
     let mut results: Vec<DeployOk> = Vec::new();
+    let mut saved_id = had_id;
     for (i, (svc, route)) in plan.services.iter().zip(&routes).enumerate() {
         if plan.grouped {
             if out.json {
@@ -1861,6 +1890,36 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 );
             }
             return code;
+        }
+        if !saved_id {
+            if let Some(id) = ok.iter().map(|o| o.app_id.clone()).find(|s| !s.is_empty()) {
+                match std::fs::read_to_string(&a.file) {
+                    Ok(text) => match save_app_id(&text, &id) {
+                        Some(updated) => match std::fs::write(&a.file, updated) {
+                            Ok(()) => {
+                                saved_id = true;
+                                if !out.json {
+                                    eprintln!(
+                                        "note: saved the app id in {} (commit it: renaming the app later keeps its data)",
+                                        a.file.display()
+                                    );
+                                }
+                            }
+                            Err(e) => eprintln!(
+                                "note: could not save the app id {id} in {}: {e}",
+                                a.file.display()
+                            ),
+                        },
+                        None => eprintln!(
+                            "note: the server gave this app the id {id}; add `id = \"{id}\"` to crabploy.toml"
+                        ),
+                    },
+                    Err(e) => eprintln!(
+                        "note: could not read {} to save the app id {id}: {e}",
+                        a.file.display()
+                    ),
+                }
+            }
         }
         results.extend(ok);
     }

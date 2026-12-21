@@ -355,7 +355,7 @@ async fn check_apps(state: &Arc<State>, seen: &mut Seen) {
         if state.is_deploying(&name) {
             continue;
         }
-        let network = crabploy_types::network_name(&app.spec.group);
+        let network = crabploy_types::app_network_name(&app.spec);
         let Ok(info) = state.docker.inspect(container, &network).await else {
             // Docker itself is not answering: not this app's problem
             continue;
