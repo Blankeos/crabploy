@@ -762,7 +762,7 @@ fn rename_root_in_tx(
     // No new name may already belong to another root's app (same-root names move together).
     let own_old: Vec<&String> = planned.iter().map(|p| &p.0).collect();
     for (_, new_name, _, _) in &planned {
-        if own_old.iter().any(|o| *o == new_name) {
+        if own_old.contains(&new_name) {
             continue;
         }
         let taken: Option<String> = tx
@@ -1003,6 +1003,7 @@ impl Store {
     /// and row id start as the old names (so volumes, backups and env rows stay attached), and
     /// every spec gets its `id` for env lookups. A fresh store has no rows and this does nothing.
     fn adopt_legacy_identities(&self) -> Result<()> {
+        type LegacyRow = (String, String, String, String, i64, String, i64, i64);
         let mut conn = self.conn.lock().expect("store lock");
         let pending: i64 = conn.query_row(
             "SELECT COUNT(*) FROM apps WHERE id IS NULL OR id = ''",
@@ -1014,7 +1015,7 @@ impl Store {
         }
         let tx = conn.transaction()?;
         tx.pragma_update(None, "defer_foreign_keys", true)?;
-        let rows: Vec<(String, String, String, String, i64, String, i64, i64)> = {
+        let rows: Vec<LegacyRow> = {
             let mut stmt = tx.prepare(
                 "SELECT name, spec_json, image, domain, port, health, protected, created_at
                  FROM apps WHERE id IS NULL OR id = '' ORDER BY created_at, name",
