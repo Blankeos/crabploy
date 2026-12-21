@@ -134,6 +134,26 @@ pub fn validate_app_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A stable app id: what a rename keeps. Lowercase letters, digits and dashes, 1 to 64
+/// characters, not starting or ending with a dash. Chosen by the server (or adopted from an
+/// older server where it is the app's first name), kept in `crabploy.toml` as `id`.
+pub fn validate_app_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid app id {id:?}: use 1 to 64 lowercase letters, digits or dashes (not at the start or end)"
+        ))
+    }
+}
+
 /// A hostname, loosely: lowercase labels of letters, digits and dashes, joined by dots.
 pub fn validate_domain(domain: &str) -> Result<(), String> {
     let ok = !domain.is_empty()
@@ -175,6 +195,11 @@ pub enum Strategy {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSpec {
     pub name: String,
+    /// The app's stable id: the `id` of its `crabploy.toml`. A rename changes `name` but never
+    /// this, so volumes, backups, envs and history stay attached (ADR 0045). Empty from a client
+    /// that has never deployed the app; the server starts one and answers with it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     /// Image name without a tag, e.g. `ghcr.io/blankeos/myapp`.
     pub image: String,
     /// Public hostname. `auto` asks the server for a generated one (wildcard DNS, needs the
@@ -689,6 +714,57 @@ pub fn service_app_name(group: &str, service: &str) -> String {
     format!("{head}-{h:08x}")
 }
 
+/// The root app name a spec's config carries: its `name` for a single-service app, its `group`
+/// for a service in a multi-service app, with a preview's `--<label>` removed.
+pub fn root_name(spec: &AppSpec) -> String {
+    let base = if spec.group.is_empty() {
+        &spec.name
+    } else {
+        &spec.group
+    };
+    if spec.preview.is_empty() {
+        base.to_owned()
+    } else {
+        base.strip_suffix(&format!("--{}", spec.preview))
+            .unwrap_or(base)
+            .to_owned()
+    }
+}
+
+/// A service's stable row id, derived from the root id and its place in the app: the root id for
+/// a single-service app, `<root>-<service>` for a service, and the preview's names for a preview.
+/// Deterministic, so a deploy finds the row again after a rename, and independent of the display
+/// name.
+pub fn app_row_id(root_id: &str, service: &str, preview: &str) -> String {
+    let base = if preview.is_empty() {
+        root_id.to_owned()
+    } else {
+        preview_name(root_id, preview)
+    };
+    if service.is_empty() {
+        base
+    } else {
+        service_app_name(&base, service)
+    }
+}
+
+/// The Docker network for a spec: the common one for single-service apps; for a multi-service app
+/// its own, keyed by the root id (and preview label) rather than the display name, so a rename
+/// keeps the network. Falls back to the old group-based name for a spec with no id.
+pub fn app_network_name(spec: &AppSpec) -> String {
+    if spec.group.is_empty() {
+        return "crabploy".to_owned();
+    }
+    if spec.id.is_empty() {
+        return network_name(&spec.group);
+    }
+    if spec.preview.is_empty() {
+        format!("crabploy_{}", spec.id)
+    } else {
+        format!("crabploy_{}--{}", spec.id, spec.preview)
+    }
+}
+
 /// Minimal base64 (standard alphabet, padded). Only what shipping files needs.
 pub mod b64 {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -799,6 +875,9 @@ impl AppSpec {
 
     pub fn validate(&self) -> Result<(), String> {
         validate_app_name(&self.name)?;
+        if !self.id.is_empty() {
+            validate_app_id(&self.id)?;
+        }
         if self.required_env.len() > envs::MAX_ENV_KEYS {
             return Err(format!(
                 "required_env: at most {} names",
@@ -1064,6 +1143,9 @@ impl Event {
 pub struct DeployOk {
     pub ok: bool,
     pub app: String,
+    /// The app's stable id (root id), so a first deploy can write `id` into crabploy.toml.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app_id: String,
     pub deploy_id: String,
     pub image: String,
     /// Where the app is served. Absent for internal apps (no domain).

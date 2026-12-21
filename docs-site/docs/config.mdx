@@ -20,7 +20,8 @@ port   = 3000                     # the port inside the container (default 3000)
 
 | Key | Meaning |
 | --- | --- |
-| `name` | App name, unique on the server. |
+| `name` | App name, unique on the server. Change it and deploy to rename the app; its data, envs and history stay. |
+| `id` | The app's stable id. You do not write it: the first `crabploy deploy` saves it here (commit it). It is what makes renaming possible. |
 | `image` | An image to pull, with a tag if you want to pin one (`ghcr.io/you/myapp:1.4.2`). Next to `build`, it is where the image you build is **pushed** (see below). |
 | `build` | What to build: a folder with a `Dockerfile` (`"."`, `"web"`), or the path of a Dockerfile (`"Dockerfile.prod"`, `"docker/web.Dockerfile"`; the folder it is in is the build context). |
 | `domain` | Public hostname. Empty means internal: no route, no certificate, reachable by other apps as `<name>:<port>`. `auto` asks the server for a [generated name](/domains). |
@@ -62,6 +63,12 @@ context    = "web"
 dockerfile = "docker/Dockerfile.prod"
 args       = { NODE_VERSION = "22", NPM_TOKEN = "${NPM_TOKEN}" }
 ```
+
+### ✏️ Renaming an app
+
+Change `name` in `crabploy.toml` (keep the `id` line) and deploy. The next deploy moves the routes
+and containers to the new name and keeps the app's volumes, backups, server envs, previews,
+GitHub connection and deploy history. There is no separate rename command, and no data moves.
 
 ## 🌱 Environment
 

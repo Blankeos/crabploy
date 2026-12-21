@@ -261,7 +261,7 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                 env_from: if app.spec.preview.is_empty() {
                     String::new()
                 } else {
-                    crabploy_types::env_source_name(&app.spec)
+                    crabploy_types::env_display_name(&app.spec)
                 },
                 access: crate::preview_gate::access_label(state, &app.spec).to_owned(),
                 build: building
