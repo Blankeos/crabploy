@@ -107,7 +107,7 @@ export function AppPage({
               )}
               {app && t === "overview" && <Overview app={app} me={me} refresh={refresh} showLogs={() => select(1)} usage={usage} />}
               {app && t === "logs" && <Logs services={[app]} title={app.name} />}
-              {app && t === "env" && <Env app={app} me={me} refresh={refresh} />}
+              {app && t === "env" && <Env apps={[app]} me={me} refresh={refresh} />}
               {app && t === "previews" && <Previews name={app.name} services={[]} dnsApp={app.name} apps={apps ?? []} refresh={refresh} />}
             </TabsPanel>
           ))}
@@ -198,19 +198,20 @@ function runs(a: AppStatus): string {
   return a.image.startsWith("crabploy-build/") ? `built on the server · ${shortId(imageTag(a.image))}` : last;
 }
 
-/** A multi-service app's env: each service has its own server envs, so pick the service first. */
+/** A multi-service app's envs: all services in one list, or pick one service. Each service
+ *  has its own server envs, so edits and adds always target the service they belong to. */
 function StackEnv({ stack, me, refresh }: { stack: Stack; me: Me; refresh: () => void }) {
-  const first = stack.members.find((x) => x.kind !== "database") ?? stack.members[0];
-  const [pick, setPick] = useState(first.name);
-  const app = stack.members.find((x) => x.name === pick) ?? first;
+  const [pick, setPick] = useState("all");
+  const app = stack.members.find((x) => x.name === pick);
   return (
     <div className="page-flow">
       <div className="pills" role="group" aria-label="Which service">
+        <FilterPill on={pick === "all"} label="All" onClick={() => setPick("all")} />
         {stack.members.map((x) => (
-          <FilterPill key={x.name} on={x.name === app.name} label={serviceName(x)} onClick={() => setPick(x.name)} />
+          <FilterPill key={x.name} on={pick === x.name} label={serviceName(x)} onClick={() => setPick(x.name)} />
         ))}
       </div>
-      <Env key={app.name} app={app} me={me} refresh={refresh} />
+      <Env key={pick} apps={app ? [app] : stack.members} me={me} refresh={refresh} />
     </div>
   );
 }

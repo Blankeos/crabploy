@@ -383,6 +383,64 @@ async function runBrowser([browserType, opts, label, b]) {
     await signIn(page, OWNER);
   }, { always: true });
 
+  await check(`${label}: a multi-service app's env: All lists every service's variables and edits the right one`, async () => {
+    const blog = `blog-${b}`;
+    const owner = await login(OWNER);
+    const seedWeb = await apiAs(owner, "PUT", `apps/${blog}-web/envs`, {
+      set: [{ key: "WEB_ONLY", value: `web-${b}`, target: "production" }],
+    });
+    expect(seedWeb.status === 200, `seed web env: ${seedWeb.text}`);
+    const seedDb = await apiAs(owner, "PUT", `apps/${blog}-db/envs`, {
+      set: [{ key: "DB_ONLY", value: `db-${b}`, target: "production" }],
+    });
+    expect(seedDb.status === 200, `seed db env: ${seedDb.text}`);
+
+    await page.goto(`${BASE}/apps/${blog}/env`);
+    const pick = page.getByRole("group", { name: "Which service" });
+    await pick.getByRole("button", { name: "All" }).waitFor();
+    expect((await pick.getByRole("button", { name: "All" }).getAttribute("aria-pressed")) === "true", "All is not the default");
+    const list = page.getByRole("list", { name: "production variables" });
+    await list.getByText("WEB_ONLY", { exact: true }).waitFor();
+    await list.getByText("DB_ONLY", { exact: true }).waitFor();
+    // each row carries the service that owns the variable
+    expect((await list.getByText("web", { exact: true }).count()) >= 1, "web's service label missing");
+    expect((await list.getByText("db", { exact: true }).count()) >= 1, "db's service label missing");
+
+    await page.getByRole("button", { name: "Reveal WEB_ONLY for web" }).click();
+    await list.getByText(`web-${b}`, { exact: true }).waitFor();
+
+    await page.getByRole("button", { name: "Edit DB_ONLY for db" }).click();
+    const edit = page.getByRole("dialog");
+    await edit.getByLabel("New value").fill(`db-${b}-2`);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await edit.waitFor({ state: "detached" });
+    const gotDb = await apiAs(owner, "GET", `apps/${blog}-db/envs/DB_ONLY?target=production`);
+    expect(gotDb.json.value === `db-${b}-2`, `db value: ${gotDb.text}`);
+    const gotWeb = await apiAs(owner, "GET", `apps/${blog}-web/envs/WEB_ONLY?target=production`);
+    expect(gotWeb.json.value === `web-${b}`, `web value changed: ${gotWeb.text}`);
+
+    await axe(page, "multi-service env all");
+    await shot("stack-env-all");
+
+    // adding belongs to the picked service (All itself has no single target to add to)
+    expect((await page.getByRole("button", { name: "Add variable" }).count()) === 0, "Add variable offered in All");
+    await pick.getByRole("button", { name: "db", exact: true }).click();
+    await page.getByRole("list", { name: "production variables" }).getByText("DB_ONLY", { exact: true }).waitFor();
+    expect((await page.getByText("WEB_ONLY", { exact: true }).count()) === 0, "web's variable under db");
+    await page.getByRole("button", { name: "Add variable" }).click();
+    const add = page.getByRole("dialog");
+    await add.getByLabel("Name").fill("DB_ADDED");
+    await add.getByLabel("Value").fill(`added-${b}`);
+    await add.getByRole("button", { name: "Save" }).click();
+    await add.waitFor({ state: "detached" });
+    const addedDb = await apiAs(owner, "GET", `apps/${blog}-db/envs/DB_ADDED?target=production`);
+    expect(addedDb.json.value === `added-${b}`, `added value: ${addedDb.text}`);
+    const addedWeb = await apiAs(owner, "GET", `apps/${blog}-web/envs/DB_ADDED?target=production`);
+    expect(addedWeb.status === 404, `also added to web: ${addedWeb.status} ${addedWeb.text}`);
+    await page.goto(`${BASE}/`);
+    await row(shop).waitFor();
+  });
+
   await check(`${label}: the Owner rolls back from the history, with a confirm sheet`, async () => {
     await page.goto(`${BASE}/apps/${shop}`);
     await page.getByRole("heading", { name: "Deploy history" }).waitFor();

@@ -5,11 +5,12 @@
 //
 // "Missing X" comes only from declared data: a name the app's .env.schema marks as required (sent
 // with the deploy as a name) that has no value for the target. Never from reading logs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, HttpError, runAction, type AppStatus, type EnvInfo, type EnvList, type EnvScope, type EnvTarget, type Me, type MissingEnv } from "@/api";
 import { Banner, Button, Chip, FilterPill, IconButton, Section } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago } from "@/format";
+import { serviceName } from "@/stacks";
 
 type Tab = "production" | "preview";
 
@@ -57,49 +58,77 @@ export function MissingBanners({ missing, canAdd, onAdd }: { missing: MissingEnv
   );
 }
 
-export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () => void }) {
-  const [list, setList] = useState<EnvList | null>(null);
+/** Server envs for one service or every service of a multi-service app. Each row, reveal, edit,
+ *  add and restart is scoped to the service that owns it; an all-services view labels each row. */
+export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh: () => void }) {
+  const multiple = apps.length > 1;
+  const [lists, setLists] = useState<{ app: AppStatus; list: EnvList }[] | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>(app.preview ? "preview" : "production");
+  const [tab, setTab] = useState<Tab>("production");
   const [shown, setShown] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [editTarget, setEditTarget] = useState<{ app: AppStatus; value: Editing } | null>(null);
   const [applying, setApplying] = useState(false);
   const canRead = me.role !== "developer";
-  const envApp = envAppOf(app);
 
-  const load = useCallback(() => {
-    api
-      .envs(envApp)
-      .then((l) => {
-        setList(l);
+  const load = () =>
+    Promise.all(apps.map(async (app) => ({ app, list: await api.envs(envAppOf(app)) })))
+      .then((all) => {
+        setLists(all);
         setError("");
       })
       .catch((e) => setError(e instanceof HttpError ? e.body.message : "Could not load the variables."));
-  }, [envApp]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, []);
 
-  const rows = (list?.envs ?? []).filter((e) => e.target === tab || e.target === "all");
-  const count = (t: Tab) => (list?.envs ?? []).filter((e) => e.target === t || e.target === "all").length;
-  const rowId = (e: EnvInfo) => `${e.key}@${e.target}`;
+  const rows = (lists ?? []).flatMap(({ app, list }) =>
+    list.envs
+      .filter((e) => e.target === tab || e.target === "all")
+      .map((env) => ({ app, env, id: `${multiple ? `${app.name}:` : ""}${env.key}@${env.target}` }))
+  );
+  const count = (t: Tab) =>
+    (lists ?? []).reduce(
+      (n, { list }) => n + list.envs.filter((e) => e.target === t || e.target === "all").length,
+      0
+    );
 
-  const reveal = async (e: EnvInfo) => {
-    const id = rowId(e);
+  const reveal = async (app: AppStatus, e: EnvInfo) => {
+    const id = `${multiple ? `${app.name}:` : ""}${e.key}@${e.target}`;
     if (id in shown) {
       setShown(({ [id]: _, ...rest }) => rest);
       return;
     }
     try {
-      const v = await api.envValue(envApp, e.key, e.target);
+      const v = await api.envValue(envAppOf(app), e.key, e.target);
       setShown((s) => ({ ...s, [id]: v.value }));
     } catch (err) {
       setError(err instanceof HttpError ? err.body.message : "Could not read the value.");
     }
   };
 
-  // What the running deployments need to pick up a change.
-  const prodNeeds = list?.needs ?? "";
-  const previewsBehind = list?.previews ?? [];
-  const needs = tab === "production" ? prodNeeds : previewsBehind.some((p) => p.needs === "rebuild") ? "rebuild" : previewsBehind.length ? "restart" : "";
+  const restartApps = (lists ?? [])
+    .filter(({ list }) => list.needs === "restart")
+    .map(({ app }) => envAppOf(app));
+  const previewsBehind = (lists ?? []).flatMap(({ list }) => list.previews ?? []);
+  const prodNeeds = (lists ?? []).map(({ list }) => list.needs);
+  const needs =
+    tab === "production"
+      ? prodNeeds.includes("restart")
+        ? "restart"
+        : prodNeeds.includes("rebuild")
+          ? "rebuild"
+          : ""
+      : previewsBehind.some((p) => p.needs === "rebuild")
+        ? "rebuild"
+        : previewsBehind.length
+          ? "restart"
+          : "";
+  const applyTargets =
+    tab === "production"
+      ? multiple
+        ? restartApps
+        : [envAppOf(apps[0])]
+      : previewsBehind.filter((p) => p.needs === "restart").map((p) => p.name);
 
   return (
     <div className="page-flow">
@@ -110,15 +139,17 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
 
       {error && <Banner title="Something went wrong">{error}</Banner>}
 
-      <MissingBanners missing={missingFor(app, list, tab)} canAdd={canRead} onAdd={(m) => setEditing({ add: m.key, target: m.target })} />
+      {(lists ?? []).map(({ app, list }) => (
+        <MissingBanners
+          key={app.name}
+          missing={missingFor(app, list, tab)}
+          canAdd={canRead}
+          onAdd={(m) => setEditTarget({ app, value: { add: m.key, target: m.target } })}
+        />
+      ))}
 
       {needs === "restart" && (
-        <Banner
-          tone="warn"
-          title="Restart needed"
-          action="Apply"
-          onAction={() => setApplying(true)}
-        >
+        <Banner tone="warn" title="Restart needed" action="Apply" onAction={() => setApplying(true)}>
           {tab === "production"
             ? "A production value changed. Production keeps the old value until it restarts."
             : `A preview value changed. ${previewsBehind.map((p) => p.preview).join(", ")} keep the old value until they restart.`}
@@ -126,8 +157,8 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
       )}
       {needs === "rebuild" && (
         <Banner tone="warn" title="Rebuild needed">
-          A build value changed. Build values are baked into the image, so they take effect with the next{" "}
-          <span className="mono">crabploy deploy</span>.
+          A build value changed. Build values are baked into the image, so they take effect with
+          the next <span className="mono">crabploy deploy</span>.
         </Banner>
       )}
       {!canRead && (
@@ -136,35 +167,50 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
         </Banner>
       )}
 
-      <Section id="env-list" title={tab === "production" ? "Production" : "Preview"} note={list ? `${rows.length} variable${rows.length === 1 ? "" : "s"}` : undefined}>
-        {list === null && !error ? (
+      <Section
+        id="env-list"
+        title={tab === "production" ? "Production" : "Preview"}
+        note={lists ? `${rows.length} variable${rows.length === 1 ? "" : "s"}` : undefined}
+      >
+        {lists === null && !error ? (
           <div className="empty" aria-busy="true">Loading…</div>
         ) : rows.length === 0 ? (
           <div className="empty">No variables for {tab === "production" ? "production" : "previews"} yet.</div>
         ) : (
           <ul className="list" aria-label={`${tab} variables`}>
-            {rows.map((e) => {
-              const id = rowId(e);
+            {rows.map(({ app, env, id }) => {
               const value = shown[id];
+              const service = multiple ? serviceName(app) : undefined;
+              const suffix = service ? ` for ${service}` : "";
               return (
                 <li key={id}>
                   <div className="row">
                     <span className="row-main">
                       <span className="row-top">
-                        <span className="row-name mono">{e.key}</span>
-                        <Chip tone={e.scope === "build" ? "warn" : "neutral"}>{e.scope}</Chip>
+                        <span className="row-name mono">{env.key}</span>
+                        {service && <Chip>{service}</Chip>}
+                        <Chip tone={env.scope === "build" ? "warn" : "neutral"}>{env.scope}</Chip>
                       </span>
                       {canRead && (
                         <span className="env-value" aria-live="polite">
                           {value === undefined ? <span aria-label="hidden">••••••••••••</span> : value || "(empty)"}
                         </span>
                       )}
-                      <span className="row-meta">{`${TARGET_LABEL[e.target]} · ${e.updated_by || "unknown"} ${ago(e.updated_at)}`}</span>
+                      <span className="row-meta">{`${TARGET_LABEL[env.target]} · ${env.updated_by || "unknown"} ${ago(env.updated_at)}`}</span>
                     </span>
                     {canRead && (
                       <span className="row-trail row-actions">
-                        <IconButton icon={value === undefined ? "eye-off" : "eye"} label={`${value === undefined ? "Reveal" : "Hide"} ${e.key}`} pressed={value !== undefined} onClick={() => reveal(e)} />
-                        <IconButton icon="settings-2" label={`Edit ${e.key}`} onClick={() => setEditing(e)} />
+                        <IconButton
+                          icon={value === undefined ? "eye-off" : "eye"}
+                          label={`${value === undefined ? "Reveal" : "Hide"} ${env.key}${suffix}`}
+                          pressed={value !== undefined}
+                          onClick={() => void reveal(app, env)}
+                        />
+                        <IconButton
+                          icon="settings-2"
+                          label={`Edit ${env.key}${suffix}`}
+                          onClick={() => setEditTarget({ app, value: env })}
+                        />
                       </span>
                     )}
                   </div>
@@ -176,27 +222,25 @@ export function Env({ app, me, refresh }: { app: AppStatus; me: Me; refresh: () 
         <p className="note">Build values need a redeploy; runtime values, a restart.</p>
       </Section>
 
-      {canRead && (
-        <Button block tone="secondary" onClick={() => setEditing("new")}>
+      {canRead && !multiple && (
+        <Button block tone="secondary" onClick={() => setEditTarget({ app: apps[0], value: "new" })}>
           Add variable
         </Button>
       )}
 
       <EnvSheet
-        app={app}
+        app={editTarget?.app ?? apps[0]}
         tab={tab}
-        editing={editing}
-        close={() => setEditing(null)}
-        saved={(id) => {
-          if (id) setShown(({ [id]: _, ...rest }) => rest);
+        editing={editTarget?.value ?? null}
+        close={() => setEditTarget(null)}
+        saved={() => {
+          setShown({});
           load();
           refresh();
         }}
       />
       <ApplySheet
-        app={app}
-        tab={tab}
-        previews={previewsBehind.filter((p) => p.needs === "restart").map((p) => p.name)}
+        targets={applyTargets}
         open={applying}
         close={() => setApplying(false)}
         done={() => {
@@ -369,16 +413,12 @@ export function EnvSheet({
 
 /** Apply runtime changes: restart production, or each preview that is behind. */
 function ApplySheet({
-  app,
-  tab,
-  previews,
+  targets,
   open,
   close,
   done,
 }: {
-  app: AppStatus;
-  tab: Tab;
-  previews: string[];
+  targets: string[];
   open: boolean;
   close: () => void;
   done: () => void;
@@ -390,8 +430,6 @@ function ApplySheet({
     setWasOpen(open);
     if (open) setResult(null);
   }
-  const targets = tab === "production" ? [envAppOf(app)] : previews;
-
   const run = async () => {
     setBusy(true);
     setResult(null);
