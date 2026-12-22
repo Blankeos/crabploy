@@ -243,6 +243,8 @@ async function runBrowser([browserType, opts, label, b]) {
     expect((await pick.getByRole("button", { name: "All" }).getAttribute("aria-pressed")) === "true", "All is not the default");
     await page.getByText(`web-ready-${b}`).waitFor({ timeout: 20000 });
     await page.getByText(`db-ready-${b}`).waitFor({ timeout: 20000 });
+    const logDots = await pick.locator(".term-swatch").evaluateAll((els) => els.map((el) => el.getAttribute("data-svc")));
+    expect(logDots.join(",") === "0,1", `log service swatches: ${logDots.join(", ")}`);
     // with All, each line carries its service's name
     const log = page.getByLabel(/^Logs of /);
     await log.getByText("db", { exact: true }).first().waitFor();
@@ -405,6 +407,11 @@ async function runBrowser([browserType, opts, label, b]) {
     // each row carries the service that owns the variable
     expect((await list.getByText("web", { exact: true }).count()) >= 1, "web's service label missing");
     expect((await list.getByText("db", { exact: true }).count()) >= 1, "db's service label missing");
+    // and its Logs color circle (service order: web = 0, db = 1) on the rows and the service pills
+    const rowDots = await list.locator(".chip .svc-dot").evaluateAll((els) => els.map((el) => el.getAttribute("data-svc")));
+    expect(rowDots.includes("0") && rowDots.includes("1"), `row service dots: ${rowDots.join(", ")}`);
+    const pillDots = await pick.locator(".pill .svc-dot").evaluateAll((els) => els.map((el) => el.getAttribute("data-svc")));
+    expect(pillDots.join(",") === "0,1", `service pill dots: ${pillDots.join(", ")}`);
 
     await page.getByRole("button", { name: "Reveal WEB_ONLY for web" }).click();
     await list.getByText(`web-${b}`, { exact: true }).waitFor();

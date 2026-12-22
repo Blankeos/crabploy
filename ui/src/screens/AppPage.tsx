@@ -207,8 +207,8 @@ function StackEnv({ stack, me, refresh }: { stack: Stack; me: Me; refresh: () =>
     <div className="page-flow">
       <div className="pills" role="group" aria-label="Which service">
         <FilterPill on={pick === "all"} label="All" onClick={() => setPick("all")} />
-        {stack.members.map((x) => (
-          <FilterPill key={x.name} on={pick === x.name} label={serviceName(x)} onClick={() => setPick(x.name)} />
+        {stack.members.map((x, index) => (
+          <FilterPill key={x.name} on={pick === x.name} label={serviceName(x)} svc={index} onClick={() => setPick(x.name)} />
         ))}
       </div>
       <Env key={pick} apps={app ? [app] : stack.members} me={me} refresh={refresh} />

@@ -22,9 +22,25 @@ export function StatusDot({ tone }: { tone: Tone }) {
   return <span className="dot" data-tone={tone} aria-hidden="true" />;
 }
 
-export function Chip({ tone = "neutral", mono, children }: { tone?: Tone | "neutral"; mono?: boolean; children: ReactNode }) {
+/** The service's color circle, the same palette Logs uses (index in the app's service list). */
+export function ServiceDot({ index }: { index: number }) {
+  return <span className="svc-dot" data-svc={index % 4} aria-hidden="true" />;
+}
+
+export function Chip({
+  tone = "neutral",
+  mono,
+  svc,
+  children,
+}: {
+  tone?: Tone | "neutral";
+  mono?: boolean;
+  svc?: number;
+  children: ReactNode;
+}) {
   return (
     <span className="chip" data-tone={tone} data-mono={mono ? "true" : undefined}>
+      {svc !== undefined && <ServiceDot index={svc} />}
       {children}
     </span>
   );
@@ -142,9 +158,23 @@ export function SearchField({
   );
 }
 
-export function FilterPill({ on, label, count, onClick }: { on: boolean; label: string; count?: number; onClick: () => void }) {
+export function FilterPill({
+  on,
+  label,
+  count,
+  svc,
+  onClick,
+}: {
+  on: boolean;
+  label: string;
+  count?: number;
+  /** For a service pill: its index in the app's service list, for the Logs color circle. */
+  svc?: number;
+  onClick: () => void;
+}) {
   return (
     <button type="button" className="pill" aria-pressed={on} onClick={onClick}>
+      {svc !== undefined && <ServiceDot index={svc} />}
       {label}
       {count !== undefined && <span className="pill-count">{count}</span>}
     </button>

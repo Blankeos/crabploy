@@ -340,7 +340,7 @@ a.row:hover { background: var(--color-ground-2); }
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .term-chip[aria-pressed="true"] { background: var(--color-term-ink); color: var(--color-term); }
-.term-swatch { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); background: var(--svc); flex: none; }
+.term-swatch, .svc-dot { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); background: var(--svc); flex: none; }
 [data-svc="0"] { --svc: var(--color-part-1); }
 [data-svc="1"] { --svc: var(--color-part-2); }
 [data-svc="2"] { --svc: var(--color-part-3); }

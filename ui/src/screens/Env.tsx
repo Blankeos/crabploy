@@ -81,6 +81,8 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
     void load();
   }, []);
 
+  // Logs colors each service by its place in the app's service list; the Env rows and pills use the same index.
+  const tone = (app: AppStatus) => apps.findIndex((x) => x.name === app.name);
   const rows = (lists ?? []).flatMap(({ app, list }) =>
     list.envs
       .filter((e) => e.target === tab || e.target === "all")
@@ -188,7 +190,7 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
                     <span className="row-main">
                       <span className="row-top">
                         <span className="row-name mono">{env.key}</span>
-                        {service && <Chip>{service}</Chip>}
+                        {service && <Chip svc={tone(app)}>{service}</Chip>}
                         <Chip tone={env.scope === "build" ? "warn" : "neutral"}>{env.scope}</Chip>
                       </span>
                       {canRead && (
