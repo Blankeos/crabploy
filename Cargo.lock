@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "crabploy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "age",
  "bytes",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "crabploy-appfile"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crabploy-types",
  "flate2",
@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "crabploy-proxy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "crabploy-release"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "flate2",
@@ -724,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "crabploy-types"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "crabployd"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "age",
  "argon2",
