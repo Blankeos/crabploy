@@ -2,7 +2,6 @@
 //! version | upgrade | github-token` (ADR 0036). The server upgrade itself runs on the server
 //! (`crabployd upgrade`); these commands ask for it through the API and follow it.
 
-use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
 use crabploy_release::{Source, Version};
@@ -13,6 +12,9 @@ use crate::cfg::{self, Store};
 use crate::cli::{Cli, ServerAction, TokenAction, UpgradeArgs};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
+use crate::{input, wait};
+
+const GITHUB: &str = "Waiting for GitHub to say what the newest release is. Ctrl+C stops.";
 
 /// The token for release downloads while the repository is private.
 fn download_token() -> Option<String> {
@@ -53,7 +55,8 @@ fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32
 pub async fn self_upgrade(out: &Out, a: &UpgradeArgs) -> i32 {
     let this = Version::this_build();
     let src = Source::from_env(download_token());
-    let release = match crabploy_release::release(&src, a.version.as_deref()).await {
+    let lookup = crabploy_release::release(&src, a.version.as_deref());
+    let release = match wait::during(GITHUB, lookup).await {
         Ok(r) => r,
         Err(e) => {
             return out.fail(
@@ -121,7 +124,12 @@ pub async fn self_upgrade(out: &Out, a: &UpgradeArgs) -> i32 {
     }
     out.info(format!("-> downloading crabploy {to} for {target}"));
     let result = async {
-        let new = crabploy_release::fetch_binary(&src, &release, "crabploy", target, &work).await?;
+        let new = wait::during_after(
+            wait::QUIET,
+            || wait::say("   (still downloading. Ctrl+C stops; nothing has changed yet.)"),
+            crabploy_release::fetch_binary(&src, &release, "crabploy", target, &work),
+        )
+        .await?;
         let reported = std::process::Command::new(&new)
             .arg("--version")
             .output()
@@ -198,7 +206,8 @@ async fn server_version(api: &Api, refresh: bool) -> Result<ServerVersionRespons
 pub async fn version(cli: &Cli, out: &Out, store: &Store) -> i32 {
     let this = Version::this_build();
     let src = Source::from_env(download_token());
-    let latest = tokio::time::timeout(Duration::from_secs(10), crabploy_release::latest(&src))
+    let lookup = tokio::time::timeout(Duration::from_secs(10), crabploy_release::latest(&src));
+    let latest = wait::during(GITHUB, lookup)
         .await
         .unwrap_or_else(|_| Err("GitHub did not answer within 10 s".into()));
     let client_latest = latest.as_ref().ok().and_then(|r| r.version());
@@ -358,24 +367,32 @@ pub async fn server(cli: &Cli, out: &Out, store: &Store, action: &ServerAction) 
         }
         ServerAction::GithubToken { action } => match action {
             TokenAction::Set => {
-                let token = if std::io::stdin().is_terminal() {
-                    match rpassword::prompt_password("GitHub token (it will not be shown): ") {
+                let token = if input::at_terminal() {
+                    match input::hidden_line("GitHub token (it will not be shown): ") {
                         Ok(t) => t,
                         Err(e) => {
                             return out.fail("usage", format!("cannot read the token: {e}"), None)
                         }
                     }
                 } else {
-                    let mut s = String::new();
-                    if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
-                        return out.fail(
-                            "usage",
-                            format!("cannot read the token from standard input: {e}"),
-                            None,
-                        );
+                    match input::piped("the GitHub token") {
+                        Ok(t) => t,
+                        Err(e) => {
+                            return out.fail(
+                                "usage",
+                                format!("cannot read the token from standard input: {e}"),
+                                None,
+                            )
+                        }
                     }
-                    s
                 };
+                if token.trim().is_empty() {
+                    return out.fail(
+                        "usage",
+                        "the token is empty, nothing was changed",
+                        Some("`crabploy server github-token remove` removes the stored one."),
+                    );
+                }
                 let body = crabploy_types::GithubTokenRequest {
                     token: token.trim().to_owned(),
                 };
@@ -472,6 +489,7 @@ async fn follow(out: &Out, api: &Api, id: &str) -> i32 {
     let started = Instant::now();
     let mut shown = 0usize;
     let mut said_restarting = false;
+    let mut last_news = Instant::now();
     loop {
         if started.elapsed() > Duration::from_secs(15 * 60) {
             return out.fail(
@@ -491,6 +509,11 @@ async fn follow(out: &Out, api: &Api, id: &str) -> i32 {
                     } else {
                         println!("-> {step}");
                     }
+                }
+                if s.steps.len() > shown {
+                    last_news = Instant::now();
+                } else if last_news.elapsed() >= wait::QUIET {
+                    wait::say("   (still upgrading. Ctrl+C stops watching; the upgrade goes on. See it with: crabploy server upgrade --status)");
                 }
                 shown = s.steps.len();
                 if s.state == UpgradeStatus::REQUESTED

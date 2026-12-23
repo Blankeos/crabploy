@@ -3,7 +3,7 @@
 //! asked for it (`get`, `pull`, `ls --reveal`, or the file they are editing), and a masked diff is
 //! all `edit` and `push` show about what changed.
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crabploy_types::{
@@ -17,6 +17,7 @@ use crate::appfile::AppFile;
 use crate::cli::{api_failure, run_stream, Cli, EnvAction, EnvApp};
 use crate::http::Api;
 use crate::output::Out;
+use crate::{input, wait};
 
 // ---- which app ------------------------------------------------------------------------------
 
@@ -245,7 +246,7 @@ fn to_env_file(app: &str, rows: &[Row], header: bool) -> String {
 // ---- helpers ------------------------------------------------------------------------------------
 
 fn interactive() -> bool {
-    std::io::stdin().is_terminal()
+    input::at_terminal()
 }
 
 fn confirm(question: &str) -> bool {
@@ -354,6 +355,11 @@ async fn finish_change(out: &Out, api: &Api, app: &str, r: &EnvChangeResponse, a
             eprintln!("warning: {w}");
         }
     }
+    settle(out, api, app, r, apply).await
+}
+
+/// The restarts a change asks for (`--apply`), or a line for each one that is still needed.
+async fn settle(out: &Out, api: &Api, app: &str, r: &EnvChangeResponse, apply: bool) -> i32 {
     let mut code = exit::OK;
     if apply {
         if r.needs == "restart" {
@@ -583,11 +589,57 @@ async fn get(out: &Out, api: &Api, t: &EnvApp, key: &str) -> i32 {
                 out.json_value(&v);
             } else {
                 println!("{}", v.value);
+                if v.value.is_empty() {
+                    wait::say(&format!("note: {key} is set, to an empty value."));
+                }
             }
             exit::OK
         }
         Err(e) => api_failure(out, e),
     }
+}
+
+/// The value of `KEY -`: one hidden line from a person, everything from a pipe (so a value may
+/// have several lines). An empty one is refused: it is a slip far more often than a wish.
+fn value_from_stdin(out: &Out, key: &str) -> Result<String, i32> {
+    let fail = |m: String, hint: Option<&str>| Err(out.fail("usage", m, hint));
+    let value = if interactive() {
+        match input::hidden_line(&format!("Value for {key} (hidden), then Enter: ")) {
+            Ok(v) => v,
+            Err(e) => {
+                return fail(
+                    format!("no value read for {key}, nothing was changed: {e}"),
+                    Some(&format!(
+                        "For a value with several lines, use a file: `crabploy env set {key} - < FILE`."
+                    )),
+                )
+            }
+        }
+    } else {
+        match input::piped(&format!("the value of {key}")) {
+            Ok(v) => v,
+            Err(e) => {
+                return fail(
+                    format!("cannot read the value from standard input: {e}"),
+                    None,
+                )
+            }
+        }
+    };
+    // one trailing newline is the shell's, not part of the value
+    let value = match value.strip_suffix('\n') {
+        Some(v) => v.strip_suffix('\r').unwrap_or(v).to_owned(),
+        None => value,
+    };
+    if value.is_empty() {
+        return fail(
+            format!("the value for {key} is empty, nothing was changed"),
+            Some(&format!(
+                "`crabploy env set {key}=` sets an empty value; `crabploy env rm {key}` removes it."
+            )),
+        );
+    }
+    Ok(value)
 }
 
 /// `KEY=value` pairs, or `KEY -` for a value read from standard input.
@@ -608,19 +660,7 @@ fn parse_pairs(out: &Out, pairs: &[String]) -> Result<(Vec<(String, String)>, bo
             if validate_env_key(p).is_err() {
                 return Err(out.fail("usage", format!("{p:?} is not a variable name"), None));
             }
-            let mut v = String::new();
-            std::io::stdin().read_to_string(&mut v).map_err(|e| {
-                out.fail(
-                    "usage",
-                    format!("cannot read the value from standard input: {e}"),
-                    None,
-                )
-            })?;
-            // one trailing newline is the shell's, not part of the value
-            if let Some(t) = v.strip_suffix('\n') {
-                v = t.strip_suffix('\r').unwrap_or(t).to_owned();
-            }
-            sets.push((p.clone(), v));
+            sets.push((p.clone(), value_from_stdin(out, p)?));
             i += 2;
         } else if i == 0 && pairs.len() > 1 && pairs[1].contains('=') {
             // `crabploy env set myapp KEY=value`: the app is a flag (or comes from crabploy.toml)
@@ -725,7 +765,16 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
     match send_changes(out, api, &app, &changes).await {
         Ok(r) => {
             if r.removed.is_empty() && !out.json {
-                println!("None of those names is set on the server.");
+                // a name can be set for one target only: say which one was looked at
+                let place = target.map_or(String::new(), |t| match t {
+                    EnvTarget::All => " for `all` (one value for production and preview)".into(),
+                    t => format!(" for {}", t.as_str()),
+                });
+                println!(
+                    "Nothing removed: {app} has no {}{place}. `crabploy env ls` shows what is set, and for which target.",
+                    keys.join(", ")
+                );
+                return settle(out, api, &app, &r, apply).await;
             }
             finish_change(out, api, &app, &r, apply).await
         }
@@ -950,6 +999,9 @@ async fn edit(out: &Out, api: &Api, cli: &Cli, t: &EnvApp, apply: bool) -> i32 {
         .or_else(|| std::env::var("EDITOR").ok().filter(|v| !v.is_empty()))
         .unwrap_or_else(|| "vi".into());
     let file = scratch.file.clone();
+    wait::say(&format!(
+        "Opening the envs of {app} in {editor}. Save and close the file to continue."
+    ));
     let status = tokio::task::spawn_blocking(move || {
         std::process::Command::new("sh")
             .arg("-c")
@@ -1072,6 +1124,9 @@ async fn pull(out: &Out, api: &Api, t: &EnvApp, file: Option<&Path>, force: bool
         None => {
             // standard output: the person chose where it goes (`> .env`)
             print!("{text}");
+            if rows.is_empty() && !out.json {
+                eprintln!("note: {app} has no server envs here yet.");
+            }
             exit::OK
         }
         Some(path) => {
@@ -1150,11 +1205,12 @@ async fn push(
                     None,
                 );
             }
-            let mut s = String::new();
-            if let Err(e) = std::io::stdin().read_to_string(&mut s) {
-                return out.fail("usage", format!("cannot read standard input: {e}"), None);
+            match input::piped("a dotenv file") {
+                Ok(s) => s,
+                Err(e) => {
+                    return out.fail("usage", format!("cannot read standard input: {e}"), None)
+                }
             }
-            s
         }
     };
     let parsed = parse_env_file(&text);
