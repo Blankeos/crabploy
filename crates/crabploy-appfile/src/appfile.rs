@@ -239,6 +239,23 @@ pub fn interpolate(
     lookup: &dyn Fn(&str) -> Option<String>,
     missing: &mut Vec<String>,
 ) -> Result<String, String> {
+    interpolate_nested(input, lookup, missing, 0)
+}
+
+/// How deep `${A:-${B:-...}}` may go.
+const MAX_NESTED_DEFAULTS: usize = 32;
+
+fn interpolate_nested(
+    input: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    missing: &mut Vec<String>,
+    level: usize,
+) -> Result<String, String> {
+    if level > MAX_NESTED_DEFAULTS {
+        return Err(format!(
+            "variable defaults are nested more than {MAX_NESTED_DEFAULTS} deep"
+        ));
+    }
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -293,7 +310,9 @@ pub fn interpolate(
             let found = lookup(name).filter(|v| !(empty_counts_as_unset && v.is_empty()));
             match (found, default) {
                 (Some(v), _) => out.push_str(&v),
-                (None, Some(d)) => out.push_str(&interpolate(d, lookup, missing)?),
+                (None, Some(d)) => {
+                    out.push_str(&interpolate_nested(d, lookup, missing, level + 1)?)
+                }
                 (None, None) => {
                     if !missing.contains(&name.to_string()) {
                         missing.push(name.to_owned());
@@ -1793,6 +1812,16 @@ mod tests {
     }
 
     #[test]
+    fn defaults_nest_only_so_deep() {
+        let nested = |n: usize| format!("{}x{}", "${A:-".repeat(n), "}".repeat(n));
+        let none = |_: &str| None;
+        assert_eq!(interpolate(&nested(10), &none, &mut vec![]).unwrap(), "x");
+        assert!(interpolate(&nested(100), &none, &mut vec![])
+            .unwrap_err()
+            .contains("nested"));
+    }
+
+    #[test]
     fn a_full_app_file_with_a_table_env_volumes_and_command() {
         let lk = lookup_from(&[("DB_PASSWORD", "s3cret")]);
         let text = r#"
@@ -2002,6 +2031,15 @@ DB_PASSWORD = "password:24"
         let pv = p.into_preview("pr-7", 3600).unwrap();
         let api = pv.services.iter().find(|s| s.key == "api").unwrap();
         assert_eq!(api.spec.routes[0].host, "pr-7.shop.example.com");
+    }
+
+    #[test]
+    fn a_long_name_with_other_letters_is_refused_not_cut_apart() {
+        let text = format!(
+            "name = \"{}\"\n[services.web]\nimage = \"x\"\n",
+            "\u{e9}".repeat(60)
+        );
+        assert!(plan_of(&text, &|_| None).is_err());
     }
 
     #[test]

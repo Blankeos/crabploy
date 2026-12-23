@@ -29,6 +29,9 @@ struct Rule {
     negate: bool,
 }
 
+/// The longest `.dockerignore` pattern used; no real one comes near it.
+const MAX_PATTERN: usize = 1024;
+
 /// Read `.dockerignore` text: comments (`#`) and blank lines are skipped, a leading `/` or `./`
 /// is dropped, `!` negates. The default `.git` line comes first, so the file can undo it.
 fn parse_rules(text: &str) -> Vec<Rule> {
@@ -49,7 +52,7 @@ fn parse_rules(text: &str) -> Vec<Rule> {
             p = rest;
         }
         let p = p.trim_end_matches('/');
-        if p.is_empty() || p == "." {
+        if p.is_empty() || p == "." || p.len() > MAX_PATTERN {
             continue;
         }
         rules.push(Rule {
@@ -64,29 +67,40 @@ fn parse_rules(text: &str) -> Vec<Rule> {
 /// character except `/`, `**` anything including `/`, `**/` zero or more directories,
 /// `[a-z]` / `[^a-z]` a class, `\x` a literal.
 fn glob(pat: &[u8], txt: &[u8]) -> bool {
-    match pat.first() {
+    glob_from(pat, txt, &mut Failed::new())
+}
+
+/// The (pattern, text) lengths left at a `*` that are known not to match, so a pattern with many
+/// stars is not tried over and over.
+type Failed = std::collections::HashSet<(usize, usize)>;
+
+fn glob_from(pat: &[u8], txt: &[u8], failed: &mut Failed) -> bool {
+    if pat.first() == Some(&b'*') && failed.contains(&(pat.len(), txt.len())) {
+        return false;
+    }
+    let hit = match pat.first() {
         None => txt.is_empty(),
         Some(b'*') if pat.get(1) == Some(&b'*') => {
             if pat.get(2) == Some(&b'/') {
                 let rest = &pat[3..];
-                if glob(rest, txt) {
+                if glob_from(rest, txt, failed) {
                     return true;
                 }
                 // `(.*/)?`: any text that ends with a slash
                 txt.iter()
                     .enumerate()
                     .filter(|(_, c)| **c == b'/')
-                    .any(|(i, _)| glob(rest, &txt[i + 1..]))
+                    .any(|(i, _)| glob_from(rest, &txt[i + 1..], failed))
             } else {
                 let rest = &pat[2..];
-                (0..=txt.len()).any(|i| glob(rest, &txt[i..]))
+                (0..=txt.len()).any(|i| glob_from(rest, &txt[i..], failed))
             }
         }
         Some(b'*') => {
             let rest = &pat[1..];
             let mut i = 0;
             loop {
-                if glob(rest, &txt[i..]) {
+                if glob_from(rest, &txt[i..], failed) {
                     return true;
                 }
                 if i == txt.len() || txt[i] == b'/' {
@@ -95,18 +109,26 @@ fn glob(pat: &[u8], txt: &[u8]) -> bool {
                 i += 1;
             }
         }
-        Some(b'?') => matches!(txt.first(), Some(c) if *c != b'/') && glob(&pat[1..], &txt[1..]),
+        Some(b'?') => {
+            matches!(txt.first(), Some(c) if *c != b'/') && glob_from(&pat[1..], &txt[1..], failed)
+        }
         Some(b'[') => match (class_end(pat), txt.first()) {
             (Some(end), Some(c)) if *c != b'/' => {
-                class_matches(&pat[1..end], *c) && glob(&pat[end + 1..], &txt[1..])
+                class_matches(&pat[1..end], *c) && glob_from(&pat[end + 1..], &txt[1..], failed)
             }
             // no closing bracket: a literal `[`
-            (None, Some(b'[')) => glob(&pat[1..], &txt[1..]),
+            (None, Some(b'[')) => glob_from(&pat[1..], &txt[1..], failed),
             _ => false,
         },
-        Some(b'\\') if pat.len() > 1 => txt.first() == Some(&pat[1]) && glob(&pat[2..], &txt[1..]),
-        Some(c) => txt.first() == Some(c) && glob(&pat[1..], &txt[1..]),
+        Some(b'\\') if pat.len() > 1 => {
+            txt.first() == Some(&pat[1]) && glob_from(&pat[2..], &txt[1..], failed)
+        }
+        Some(c) => txt.first() == Some(c) && glob_from(&pat[1..], &txt[1..], failed),
+    };
+    if !hit && pat.first() == Some(&b'*') {
+        failed.insert((pat.len(), txt.len()));
     }
+    hit
 }
 
 /// Index of the `]` that closes the class starting at `pat[0] == '['`.
@@ -346,6 +368,14 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn a_pattern_with_many_stars_is_quick() {
+        let pat = format!("{}b", "**/*a".repeat(20));
+        let txt = "a/".repeat(60) + "c";
+        assert!(!glob(pat.as_bytes(), txt.as_bytes()));
+        assert!(glob("*a*a*b".as_bytes(), "xaxaxxb".as_bytes()));
     }
 
     fn names(p: &Packed) -> Vec<String> {

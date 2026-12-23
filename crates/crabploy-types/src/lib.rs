@@ -710,7 +710,11 @@ pub fn service_app_name(group: &str, service: &str) -> String {
         h ^= u32::from(b);
         h = h.wrapping_mul(0x0100_0193);
     }
-    let head = full[..31].trim_end_matches('-');
+    let mut cut = 31;
+    while !full.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let head = full[..cut].trim_end_matches('-');
     format!("{head}-{h:08x}")
 }
 
