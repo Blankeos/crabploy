@@ -62,7 +62,7 @@ async fn get(addr: SocketAddr, path: &str, cookie: Option<&str>) -> Raw {
     let mut req = Request::builder()
         .method(Method::GET)
         .uri(format!("http://{addr}{path}"));
-    if let Some(c) = cookie {
+    if let Some(c) = cookie.map(str::to_owned).or_else(|| cookie_for(path)) {
         req = req.header("cookie", c);
     }
     let resp = client

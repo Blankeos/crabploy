@@ -70,9 +70,13 @@ async fn get(api: std::net::SocketAddr, path: &str) -> (u16, Option<String>, Str
     let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
     let req = Request::builder()
         .method(Method::GET)
-        .uri(format!("http://{api}{path}"))
-        .body(Full::new(Bytes::new()))
-        .unwrap();
+        .uri(format!("http://{api}{path}"));
+    let req = match cookie_for(path) {
+        Some(c) => req.header("cookie", c),
+        None => req,
+    }
+    .body(Full::new(Bytes::new()))
+    .unwrap();
     let r = c.request(req).await.unwrap();
     let status = r.status().as_u16();
     let loc = r

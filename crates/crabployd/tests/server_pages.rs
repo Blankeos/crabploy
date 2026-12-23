@@ -186,19 +186,11 @@ async fn every_server_page_matches_its_copy_for_the_layout_check() {
         email_verified: true,
     };
     let back = idp.authorize(location.as_deref().unwrap(), person("dev@example.com"));
-    keep(
-        "signed-in",
-        &call(api, Method::GET, &back, None, None).await.body,
-        &mut changed,
-    );
+    keep("signed-in", &come_back(api, &back).await.1, &mut changed);
     let code = start().await;
     let (_, _, location) = continue_with_google(api, &code).await;
     let back = idp.authorize(location.as_deref().unwrap(), person("eve@example.com"));
-    keep(
-        "no-access",
-        &call(api, Method::GET, &back, None, None).await.body,
-        &mut changed,
-    );
+    keep("no-access", &come_back(api, &back).await.1, &mut changed);
     keep(
         "not-found",
         &call(api, Method::GET, "/auth/oidc/google/nope", None, None)

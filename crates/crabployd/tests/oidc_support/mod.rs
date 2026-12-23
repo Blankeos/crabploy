@@ -306,6 +306,17 @@ pub async fn post_start_for(
     cookie: Option<&str>,
     form: &str,
 ) -> (u16, Option<String>) {
+    post_start_from(api, provider, cookie, form, None).await
+}
+
+/// [`post_start_for`] as a browser sends it from a page of `origin`.
+pub async fn post_start_from(
+    api: SocketAddr,
+    provider: &str,
+    cookie: Option<&str>,
+    form: &str,
+    origin: Option<&str>,
+) -> (u16, Option<String>) {
     use hyper_util::client::legacy::{connect::HttpConnector, Client};
     use hyper_util::rt::TokioExecutor;
     let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
@@ -316,6 +327,9 @@ pub async fn post_start_for(
     if let Some(c) = cookie {
         req = req.header("cookie", c);
     }
+    if let Some(o) = origin {
+        req = req.header("origin", o);
+    }
     let r = c
         .request(req.body(Full::new(Bytes::from(form.to_owned()))).unwrap())
         .await
@@ -325,7 +339,54 @@ pub async fn post_start_for(
         .headers()
         .get("location")
         .map(|v| v.to_str().unwrap().to_owned());
+    // what the browser keeps for the way back: the cookie that ties the sign-in to it
+    let cookie = r
+        .headers()
+        .get("set-cookie")
+        .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned());
+    if let (Some(cookie), Some(state)) = (cookie, location.as_deref().and_then(state_of)) {
+        BROWSER_COOKIES.lock().unwrap().insert(state, cookie);
+    }
     (status, location)
+}
+
+/// The cookies of the browsers that pressed Continue, by the `state` of the sign-in each started.
+static BROWSER_COOKIES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn state_of(url: &str) -> Option<String> {
+    url.split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("state="))
+        .map(str::to_owned)
+}
+
+/// The cookie header the browser that started this sign-in sends when the provider sends it back
+/// to `callback` (a path with `state=`). `None` for any other browser.
+pub fn cookie_for(callback: &str) -> Option<String> {
+    BROWSER_COOKIES
+        .lock()
+        .unwrap()
+        .get(&state_of(callback)?)
+        .cloned()
+}
+
+/// The browser that started the sign-in follows the provider's redirect back: status and page.
+pub async fn come_back(api: SocketAddr, callback: &str) -> (u16, String) {
+    use hyper_util::client::legacy::{connect::HttpConnector, Client};
+    use hyper_util::rt::TokioExecutor;
+    let c: Client<HttpConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+    let mut req = Request::builder().uri(format!("http://{api}{callback}"));
+    if let Some(cookie) = cookie_for(callback) {
+        req = req.header("cookie", cookie);
+    }
+    let r = c
+        .request(req.body(Full::new(Bytes::new())).unwrap())
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let page =
+        String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).into_owned();
+    (status, page)
 }
 
 // ---------------------------------------------------------------------------------------------

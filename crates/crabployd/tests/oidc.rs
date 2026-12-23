@@ -134,9 +134,14 @@ async fn get(addr: SocketAddr, path: &str) -> Raw {
         Client::builder(TokioExecutor::new()).build_http();
     let req = Request::builder()
         .method(Method::GET)
-        .uri(format!("http://{addr}{path}"))
-        .body(Full::new(Bytes::new()))
-        .unwrap();
+        .uri(format!("http://{addr}{path}"));
+    // the browser that pressed Continue comes back with its cookie
+    let req = match cookie_for(path) {
+        Some(c) => req.header("cookie", c),
+        None => req,
+    }
+    .body(Full::new(Bytes::new()))
+    .unwrap();
     let resp = client.request(req).await.unwrap();
     let status = resp.status().as_u16();
     let location = resp
@@ -403,6 +408,68 @@ async fn only_the_approval_page_itself_can_send_you_on_to_google() {
     assert!(page.contains("127.0.0.1"), "{page}");
     assert_eq!(status, 302);
     assert!(location.unwrap().starts_with(&s.idp.issuer));
+}
+
+/// The provider's link, taken from a sign-in someone else started and opened in another browser,
+/// signs nobody in: only the browser that pressed Continue on the approval page can come back.
+#[tokio::test]
+async fn only_the_browser_that_pressed_continue_can_finish_the_sign_in() {
+    let s = setup().await;
+    invite(&s, "vic@example.com").await;
+    let d = start(&s).await;
+    let (_, status, location) = continue_with_google(s.addr, &d.user_code).await;
+    assert_eq!(status, 302);
+    let back = s.idp.authorize(
+        location.as_deref().unwrap(),
+        person("g-vic", "vic@example.com"),
+    );
+    // another browser follows the provider back: no cookie of the one that started
+    let client: Client<HttpConnector, Full<Bytes>> =
+        Client::builder(TokioExecutor::new()).build_http();
+    let other = client
+        .request(
+            Request::builder()
+                .uri(format!("http://{}{back}", s.addr))
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(other.status().as_u16(), 403);
+    // the terminal got nothing, and the link is spent
+    let waiting = poll(&s, &d).await;
+    assert!(
+        waiting.body.contains("pending") && !waiting.body.contains("cbs_"),
+        "{}",
+        waiting.body
+    );
+    assert_eq!(get(s.addr, &back).await.status, 400);
+    // the code still works from the approval page, in the browser of whoever ran the login
+    let done = browser(&s, &d, person("g-vic", "vic@example.com")).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(poll(&s, &d).await.status, 200);
+}
+
+/// The approval form sent by a page on another host (an app on a neighbouring subdomain that
+/// planted the form's cookie) goes nowhere.
+#[tokio::test]
+async fn the_approval_form_from_another_host_is_refused() {
+    let s = setup().await;
+    let d = start(&s).await;
+    let cookie = "crabploy_approval=0123456789abcdef0123456789abcdef";
+    let form = format!("code={}&t=0123456789abcdef0123456789abcdef", d.user_code);
+    let from =
+        |origin: &'static str| post_start_from(s.addr, "google", Some(cookie), &form, Some(origin));
+    assert_eq!(from("http://app.deploy.test").await.0, 403);
+    assert_eq!(from("null").await.0, 403);
+    // the same form from the server's own page goes on to the provider
+    let own = format!("http://{}", s.addr);
+    assert_eq!(
+        post_start_from(s.addr, "google", Some(cookie), &form, Some(&own))
+            .await
+            .0,
+        302
+    );
 }
 
 #[tokio::test]

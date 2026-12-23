@@ -407,12 +407,12 @@ struct Device {
 /// (ADR 0035), which gets its cookie session straight from the callback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SignInFor {
-    Device(String),
+    /// `binding` is also in a short-lived cookie set when the approval page's form was sent, so
+    /// only the browser that saw the code and pressed Continue can finish the sign-in.
+    Device { hash: String, binding: String },
     /// `binding` is also in a short-lived cookie set when the sign-in started, so a callback link
     /// made by someone else cannot sign this browser in to their account.
-    Dashboard {
-        binding: String,
-    },
+    Dashboard { binding: String },
 }
 
 #[derive(Debug, Clone)]
@@ -1113,6 +1113,14 @@ async fn approved_code(req: Request<Incoming>) -> Option<String> {
 
 async fn start_browser(state: &State, kind: Kind, req: Request<Incoming>) -> Response<ApiBody> {
     let now = state.now();
+    // the approval page's own form only: a page on another host cannot send it
+    if crate::ui::foreign_origin(state.cfg.tls, req.headers()) {
+        return page(
+            StatusCode::FORBIDDEN,
+            "Start again",
+            "<h1>Start from the approval page</h1><p>Open the link your terminal shows.</p>",
+        );
+    }
     let Some(code) = approved_code(req).await else {
         return page(
             StatusCode::FORBIDDEN,
@@ -1137,9 +1145,29 @@ async fn start_browser(state: &State, kind: Kind, req: Request<Incoming>) -> Res
             &format!("<h1>{} sign-in is not available here</h1><p>Go back to the approval page and use the button it shows.</p>", kind.label()),
         );
     }
-    redirect_to_provider(state, kind, SignInFor::Device(hash), now)
-        .await
-        .unwrap_or_else(|r| r)
+    let binding = random_hex(32);
+    match redirect_to_provider(
+        state,
+        kind,
+        SignInFor::Device {
+            hash,
+            binding: binding.clone(),
+        },
+        now,
+    )
+    .await
+    {
+        Ok(mut r) => {
+            r.headers_mut().append(
+                hyper::header::SET_COOKIE,
+                device_binding_cookie(&binding, PENDING_SECS, state.cfg.tls)
+                    .parse()
+                    .expect("cookie header"),
+            );
+            r
+        }
+        Err(page) => page,
+    }
 }
 
 /// Remember a pending sign-in and send the browser to the provider (code flow with PKCE and
@@ -1244,6 +1272,17 @@ pub const DASHBOARD_START_PATH: &str = "/auth/oidc/google/dashboard";
 fn binding_cookie(value: &str, max_age: i64, secure: bool) -> String {
     format!(
         "{BINDING_COOKIE}={value}; Path=/auth/oidc/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+/// The same for a terminal's sign-in (`crabploy login`): set when the approval page's form is
+/// sent, checked when the provider sends the browser back.
+const DEVICE_BINDING_COOKIE: &str = "crabploy_oidc_device";
+
+fn device_binding_cookie(value: &str, max_age: i64, secure: bool) -> String {
+    format!(
+        "{DEVICE_BINDING_COOKIE}={value}; Path=/auth/oidc/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
         if secure { "; Secure" } else { "" }
     )
 }
@@ -1398,7 +1437,20 @@ async fn callback(
         );
     };
     let device_hash = match &p.for_ {
-        SignInFor::Device(h) => h.clone(),
+        SignInFor::Device { hash, binding } => {
+            // The browser that comes back must be the one that pressed Continue on the approval
+            // page. The terminal keeps waiting: its code still works from that page.
+            let came_back_with = cookie_value(headers, DEVICE_BINDING_COOKIE).unwrap_or_default();
+            if !constant_eq(came_back_with.as_bytes(), binding.as_bytes()) {
+                fail("the sign-in came back to a different browser");
+                return page(
+                    StatusCode::FORBIDDEN,
+                    "Start again",
+                    "<h1>Not signed in</h1><p>This sign-in was started in another browser. If you ran <code>crabploy login</code> yourself, open the link your terminal shows in this browser. If you did not, close this page.</p>",
+                );
+            }
+            hash.clone()
+        }
         SignInFor::Dashboard { binding } => {
             let binding = binding.clone();
             return dashboard_callback(

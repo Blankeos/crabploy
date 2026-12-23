@@ -215,6 +215,18 @@ pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
         })
 }
 
+/// Did a browser send this from a page on another host? For forms that carry their own token and
+/// no session: a browser always names the origin of a form sent across origins, so a request
+/// without one (a script, a test) goes on, and one from another origin does not.
+pub fn foreign_origin(cfg_tls: bool, headers: &HeaderMap) -> bool {
+    let said_other_site = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v != "same-origin" && v != "none");
+    said_other_site
+        || (headers.contains_key(ORIGIN) && cross_site(cfg_tls, &Method::POST, headers).is_some())
+}
+
 /// A cookie-authenticated request that changes something must come from this host's own pages.
 /// `None` when it may go on; otherwise why not.
 pub fn cross_site(cfg_tls: bool, method: &Method, headers: &HeaderMap) -> Option<&'static str> {
