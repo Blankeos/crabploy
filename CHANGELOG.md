@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Features
 
 - **feat: use a template with one command.** `crabploy template use directus --set DOMAIN=cms.example.com` gets that one app, secrets included. No clone. Find one with `crabploy template ls`, see what it needs with `crabploy template info`.
+- **feat: add env vars from the dashboard, one or a whole `.env`.** **Add variable** is at the top of Env, also for apps with several services. Paste a `.env` and see what is new and what it replaces before you save.
+- **fix: `crabploy env push` and `env edit` read quoted values that span lines**, such as a private key. Before, only the first line was kept.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
 
 ## [0.1.2] - 2026-12-24

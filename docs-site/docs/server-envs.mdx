@@ -77,8 +77,18 @@ printf '%s' "$SECRET" | crabploy env set STRIPE_SECRET_KEY -     # no value in y
 
 - `env edit` writes the values to a file only you can read, in a folder only you can read, opens your editor, shows what changed with **the values masked**, asks you to confirm (`--yes` skips the question; without it a script is refused), applies it, and overwrites and deletes the file.
 - The file marks scopes with `# [runtime]` and `# [build]` lines. Names under a marker take its scope; a new name takes the default for its name.
+- `env edit` and `env push` read the usual `.env` lines: comments, `export`, single and double quotes, and a quoted value that spans lines (a private key). A name written twice counts once, the last one.
 - `env pull --out FILE` warns when `.gitignore` has no line for the file. `env push --prune` also deletes names that are not in the file, after asking.
 - Values on the command line (`env set KEY=value`) stay in your shell history. The command says so; use `KEY -` or `push`.
+
+## 🖥️ In the dashboard
+
+Open the app, then **Env**, and press **Add variable**. An app with several services asks which one.
+
+- **One:** fill in the name and the value.
+- **Many:** paste a whole `.env` into **Name**. You see every variable before it is saved: which ones are new, which replace a value the server has, and which lines were skipped. Switch one between runtime and build, or leave it out, then **Save**. It is read by the same rules as `crabploy env push`.
+
+Saving never restarts anything. **Restart needed** or **Redeploy needed** then says what is left to do, and **Restart** applies runtime values with no downtime. Adding and changing needs an Admin or the Owner.
 
 ## 🔖 Preview deployments
 
