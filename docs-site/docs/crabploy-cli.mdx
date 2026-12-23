@@ -418,19 +418,20 @@ crabploy env rm [OPTIONS] <KEYS>...
 
 ##### env mv
 
-Rename a server env. Its value, scope and target stay, and the value never leaves the server. Refused when the new name already exists for that target.
+Rename a server env, or move it to other deployments with --to (or both at once). Its value and scope stay, and the value never leaves the server. Refused when the name already exists for that target.
 
 ```sh
-crabploy env mv [OPTIONS] <OLD> <NEW>
+crabploy env mv [OPTIONS] <OLD> [NEW]
 ```
 
 **Arguments**
 
 - `<OLD>`.
-- `<NEW>`.
+- `[NEW]`: The new name. Leave it out with --to to keep the name.
 
 **Options**
 
+- `--to <TARGET>`: Which deployments it is for from now on: production, preview or all. (--target says which one to move when the name exists for several.)
 - `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
 - `--app <APP>`: The app, instead of reading crabploy.toml.
 - `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
