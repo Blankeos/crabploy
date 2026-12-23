@@ -24,7 +24,7 @@ test-linux *args:
 
 # Build the web dashboard (ui/) and copy it to crates/crabployd/ui-dist, which the daemon embeds. Commit the result.
 ui-build:
-    cd ui && bun install --frozen-lockfile && bun run lint:spacing && bun run build
+    cd ui && bun install --frozen-lockfile && bun run test && bun run lint:spacing && bun run build
 
 # The dashboard in Chromium and WebKit (iPhone) against a real daemon in the Linux test container,
 # then "Continue with Google" against a fake provider on this machine.
