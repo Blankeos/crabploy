@@ -284,6 +284,7 @@ function Overview({
         onAdd={(m) => setAdding({ add: m.key, target: m.target })}
       />
       <EnvSheet
+        services={[{ app, list: envs }]}
         app={app}
         tab={target}
         editing={adding}

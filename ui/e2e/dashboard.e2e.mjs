@@ -353,7 +353,7 @@ async function runBrowser([browserType, opts, label, b]) {
     await page.goto(`${BASE}/apps/${shop}/env`);
     await page.getByText("Names only").waitFor();
     await page.getByText("STRIPE_KEY").waitFor();
-    expect((await page.getByRole("button", { name: /^Reveal / }).count()) === 0, "a Reveal button for a Developer");
+    expect((await page.getByRole("button", { name: /^(Reveal |Add variable)/ }).count()) === 0, "a Reveal or Add button for a Developer");
     expect(!(await page.content()).includes("sk_test_"), "a secret on the page");
     await axe(page, "env (developer)");
     await shot("env-developer");
@@ -429,13 +429,32 @@ async function runBrowser([browserType, opts, label, b]) {
     await axe(page, "multi-service env all");
     await shot("stack-env-all");
 
-    // adding belongs to the picked service (All itself has no single target to add to)
-    expect((await page.getByRole("button", { name: "Add variable" }).count()) === 0, "Add variable offered in All");
+    // on All the sheet asks for the service: nothing is assumed, and nothing saves without it
+    await page.getByRole("button", { name: "Add variable" }).click();
+    const ask = page.getByRole("dialog");
+    await ask.getByLabel("Name", { exact: true }).fill("web_added");
+    await ask.getByLabel("Value").fill(`all-${b}`);
+    expect((await ask.getByLabel("Service").inputValue()) === "", "All assumes a service");
+    expect(await ask.getByRole("button", { name: "Save" }).isDisabled(), "saves without a service");
+    await axe(page, "add variable (all services)");
+    await shot("env-add-all");
+    await ask.getByLabel("Service").selectOption({ label: "web" });
+    await ask.getByRole("button", { name: "Save" }).click();
+    await ask.waitFor({ state: "detached" });
+    const onWeb = await apiAs(owner, "GET", `apps/${blog}-web/envs/WEB_ADDED?target=production`);
+    expect(onWeb.json.value === `all-${b}`, `added to web: ${onWeb.text}`);
+    const onDb = await apiAs(owner, "GET", `apps/${blog}-db/envs/WEB_ADDED?target=production`);
+    expect(onDb.status === 404, `also added to db: ${onDb.status}`);
+
+    // a picked service is the one it adds to
     await pick.getByRole("button", { name: "db", exact: true }).click();
     await page.getByRole("list", { name: "production variables" }).getByText("DB_ONLY", { exact: true }).waitFor();
     expect((await page.getByText("WEB_ONLY", { exact: true }).count()) === 0, "web's variable under db");
     await page.getByRole("button", { name: "Add variable" }).click();
     const add = page.getByRole("dialog");
+    await add.getByLabel("Value").waitFor();
+    expect((await add.getByLabel("Service").count()) === 0, "asks for the service that is picked already");
+    expect((await add.getByLabel("Name", { exact: true }).inputValue()) === "", "the last variable is still in the sheet");
     await add.getByLabel("Name").fill("DB_ADDED");
     await add.getByLabel("Value").fill(`added-${b}`);
     await add.getByRole("button", { name: "Save" }).click();
@@ -444,6 +463,75 @@ async function runBrowser([browserType, opts, label, b]) {
     expect(addedDb.json.value === `added-${b}`, `added value: ${addedDb.text}`);
     const addedWeb = await apiAs(owner, "GET", `apps/${blog}-web/envs/DB_ADDED?target=production`);
     expect(addedWeb.status === 404, `also added to web: ${addedWeb.status} ${addedWeb.text}`);
+    await page.goto(`${BASE}/`);
+    await row(shop).waitFor();
+  });
+
+  await check(`${label}: a pasted .env is looked over, saved to one service, and applied with a restart`, async () => {
+    const blog = `blog-${b}`;
+    const owner = await login(OWNER);
+    const seed = await apiAs(owner, "PUT", `apps/${blog}-web/envs`, {
+      set: [{ key: "APP_MODE", value: `old-secret-${b}`, target: "production" }],
+    });
+    expect(seed.status === 200, `seed: ${seed.text}`);
+    await page.goto(`${BASE}/apps/${blog}/env`);
+    await page.getByRole("button", { name: "Add variable" }).click();
+    const dialog = page.getByRole("dialog");
+    const name = dialog.getByLabel("Name", { exact: true });
+    // one NAME=value fills both fields, and a name read at build time goes to build
+    await name.fill(`VITE_TITLE="My app"`);
+    expect((await name.inputValue()) === "VITE_TITLE" && (await dialog.getByLabel("Value").inputValue()) === "My app", "NAME=value is not split");
+    expect((await dialog.getByLabel("When it's read").inputValue()) === "build", "VITE_ is not a build value");
+
+    await name.fill(`# my app\nexport APP_MODE=new-${b}\nVITE_API=https://api.example.com\nDROP_ME=1\nnot a variable\nTWICE=1\nTWICE=2 # note\nCERT="-----BEGIN-----\nab==\n-----END-----"\n`);
+    const list = dialog.getByRole("list", { name: "Pasted variables" });
+    await list.getByText("CERT", { exact: true }).waitFor();
+    await dialog.getByText("Skipped line 5: not NAME=value. TWICE is there twice: the last one counts.").waitFor();
+    expect(await dialog.getByRole("button", { name: "Save 5" }).isDisabled(), "saves a paste without a service");
+    // which ones replace a value is known once the service is; the value itself never shows
+    await dialog.getByLabel("Service").selectOption({ label: "db" });
+    expect((await list.getByText("replaces the current value").count()) === 0, "db has no APP_MODE to replace");
+    await dialog.getByLabel("Service").selectOption({ label: "web" });
+    await list.getByRole("listitem").filter({ hasText: "APP_MODE" }).getByText("replaces the current value").waitFor();
+    expect((await list.getByText("replaces the current value").count()) === 1, "a new name is said to replace a value");
+    expect(!(await page.content()).includes(`old-secret-${b}`), "the current value is on the page");
+    await list.getByRole("button", { name: /^build: when VITE_API/ }).click();
+    await list.getByRole("button", { name: /^runtime: when VITE_API/ }).waitFor();
+    await dialog.getByRole("button", { name: "Leave out DROP_ME" }).click();
+    await axe(page, "review a pasted .env");
+    await shot("env-paste-review");
+
+    // the server's refusal stays in the sheet, with everything still there
+    await page.route("**/v1/apps/*/envs", (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 400, json: { error: { code: "bad_request", message: "Too many variables." } } }) : r.continue()));
+    const logged = page.waitForEvent("console", (m) => m.text().includes("400"));
+    await dialog.getByRole("button", { name: "Save 4" }).click();
+    await dialog.getByText("Too many variables.").waitFor();
+    // the browser logs the refusal made above: the one error that is meant to be there
+    await logged;
+    s.problems.pop();
+    await page.unroute("**/v1/apps/*/envs");
+    await dialog.getByRole("button", { name: "Save 4" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const got = async (key, app = "web") => (await apiAs(owner, "GET", `apps/${blog}-${app}/envs/${key}?target=production`)).json;
+    expect((await got("APP_MODE")).value === `new-${b}`, "APP_MODE is not replaced");
+    expect((await got("TWICE")).value === "2", "the last TWICE did not win");
+    expect((await got("CERT")).value === "-----BEGIN-----\nab==\n-----END-----", "the value over several lines is not whole");
+    expect((await got("VITE_API")).scope === "runtime", "the changed scope is not saved");
+    expect((await got("DROP_ME")).value === undefined, "a variable that was left out is saved");
+    expect((await got("CERT", "db")).value === undefined, "also saved to db");
+
+    // what comes next is in view, and nothing restarted by itself
+    const next = page.getByRole("status").filter({ hasText: "Restart needed" });
+    await next.getByText(/^(web|web and db|db and web) keeps? the old values/).waitFor();
+    const box = await next.boundingBox();
+    expect(box && box.y >= 0 && box.y + box.height <= page.viewportSize().height, "Restart needed is out of view");
+    const kept = await page.evaluate(() => JSON.stringify([location.href, { ...localStorage }, { ...sessionStorage }]));
+    expect(!kept.includes(`new-${b}`), "a value is in the address or the browser's storage");
+    await next.getByRole("button", { name: "Restart" }).click();
+    await dialog.getByRole("button", { name: "Restart and apply" }).click();
+    await dialog.getByText("Done", { exact: true }).waitFor({ timeout: 60000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByText("Restart needed").waitFor({ state: "detached" });
     await page.goto(`${BASE}/`);
     await row(shop).waitFor();
   });
@@ -521,7 +609,7 @@ async function runBrowser([browserType, opts, label, b]) {
     await page.getByText("Restart needed").waitFor();
     await axe(page, "env (owner, restart needed)");
     await shot("env-restart-needed");
-    await page.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("status").filter({ hasText: "Restart needed" }).getByRole("button", { name: "Restart" }).click();
     await dialog.getByRole("button", { name: "Restart and apply" }).click();
     await dialog.getByText("Done", { exact: true }).waitFor({ timeout: 60000 });
     await dialog.getByRole("button", { name: "Close" }).click();
