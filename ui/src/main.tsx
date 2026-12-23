@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { LazyMotion, MotionConfig, domAnimation } from "motion/react";
+import { LazyMotion, MotionConfig, domMin } from "motion/react";
 import { setNonce } from "get-nonce";
 import { App } from "@/App";
 import { Router } from "@/router";
@@ -21,7 +21,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     {/* Every animation honours the visitor's reduced-motion setting. */}
     {/* LazyMotion with the DOM animation features only keeps motion small (ADR 0035 cost). */}
-    <LazyMotion features={domAnimation} strict>
+    <LazyMotion features={domMin} strict>
       <MotionConfig reducedMotion="user" nonce={cspNonce}>
         <Router>
           <App />
