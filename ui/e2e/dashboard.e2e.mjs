@@ -803,7 +803,10 @@ async function runBrowser([browserType, opts, label, b]) {
 
   await check(`${label}: the activity feed says what happened in plain words, and filters`, async () => {
     await page.goto(`${BASE}/activity`);
+    // earlier than the first page of everything, so on Deploys
+    await page.getByRole("button", { name: "Deploys" }).click();
     await page.getByText(new RegExp(`carlo@example\\.com rolled back ${shop}`)).first().waitFor();
+    await page.getByRole("button", { name: "Everything" }).click();
     await page.getByText(new RegExp(`carlo@example\\.com extended preview pr-7 of ${shop}`)).first().waitFor();
     await page.getByText(new RegExp(`carlo@example\\.com deleted preview pr-7 of ${shop}`)).first().waitFor();
     await page.getByRole("button", { name: "Access" }).click();
