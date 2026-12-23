@@ -34,6 +34,10 @@ You can be logged in to as many servers as you like. The first rule that matches
 
 If `crabploy.toml` names a server you are not logged in to, the command stops, sends nothing, and prints the `crabploy login <host>` to run. The list of saved logins holds no secrets: tokens are in the macOS keychain, or in a file only you can read.
 
+On a Mac, the keychain may ask for permission in a popup, for example after an upgrade. The CLI says when it is waiting for that, and gives up after 30 seconds (5 without a terminal) with exit code 1. Log in again, or use the file instead: `CRABPLOY_TOKEN_STORE=file crabploy login <host>`.
+
+When the server cannot confirm who you are, `crabploy whoami` prints the login saved on your computer, marked as not confirmed, and exits with an error. With `--json` it is under `saved`.
+
 On the server, `crabployd init` and `crabployd run` start the daemon (the installer does this for you), `crabployd reset-admin --email <email>` recovers a lost admin password, and `crabployd restore` rebuilds a fresh server's state from a backup.
 
 ## 🧪 Status of each command

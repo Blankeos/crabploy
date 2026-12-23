@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 - **feat: use a template with one command.** `crabploy template use directus --set DOMAIN=cms.example.com` gets that one app, secrets included. No clone. Find one with `crabploy template ls`, see what it needs with `crabploy template info`.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
+- **fix: the CLI no longer hangs on the macOS Keychain.** It says when it is waiting for a permission popup, and gives up after 30 seconds (5 without a terminal) with the command that gets you going again.
+- **fix: `crabploy whoami` always shows something.** Without an answer from the server it prints the login saved on your computer, marked as not confirmed, and why.
 
 ## [0.1.2] - 2026-12-24
 
