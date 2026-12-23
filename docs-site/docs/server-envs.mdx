@@ -58,7 +58,7 @@ Names starting `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` default to build. Override w
 
 ## 🔁 Restart needed, rebuild needed
 
-- A **runtime** change shows `restart needed` in `crabploy status` and `crabploy env ls`. `crabploy restart <app>` starts the same image with the new values through the health-checked swap. `--apply` on `env set`, `rm`, `edit` or `push` does the restart for you.
+- A **runtime** change shows `restart needed` in `crabploy status` and `crabploy env ls`. `crabploy restart <app>` starts the same image with the new values through the health-checked swap. `--apply` on `env set`, `rm`, `mv`, `edit` or `push` does the restart for you.
 - A **build** change shows `rebuild needed`. A restart cannot change what is in the image, so the marker stays until `crabploy deploy` rebuilds.
 - Setting a value to the text it already has changes nothing and asks for nothing.
 - A rollback brings back the values that version ran with, and the app shows `restart needed` if the server envs have changed since.
@@ -72,21 +72,25 @@ In a test, a restart took about 12 seconds (most of it the health check and the 
 crabploy env edit            # $EDITOR on a private temporary file
 crabploy env pull > .env     # or: crabploy env pull --out .env   (refuses to overwrite without --force)
 crabploy env push < .env     # or: crabploy env push --from .env --prune --yes
+crabploy env mv OLD NEW      # another name, the same value, scope and target
 printf '%s' "$SECRET" | crabploy env set STRIPE_SECRET_KEY -     # no value in your shell history
 ```
 
 - `env edit` writes the values to a file only you can read, in a folder only you can read, opens your editor, shows what changed with **the values masked**, asks you to confirm (`--yes` skips the question; without it a script is refused), applies it, and overwrites and deletes the file.
 - The file marks scopes with `# [runtime]` and `# [build]` lines. Names under a marker take its scope; a new name takes the default for its name.
 - `env edit` and `env push` read the usual `.env` lines: comments, `export`, single and double quotes, and a quoted value that spans lines (a private key). A name written twice counts once, the last one.
+- `env mv` renames on the server in one step: the value never leaves it, and a refused rename changes nothing. Your app must read the new name, so change the code (and `.env.schema`) with it.
 - `env pull --out FILE` warns when `.gitignore` has no line for the file. `env push --prune` also deletes names that are not in the file, after asking.
 - Values on the command line (`env set KEY=value`) stay in your shell history. The command says so; use `KEY -` or `push`.
 
 ## 🖥️ In the dashboard
 
-Open the app, then **Env**, and press **Add variable**. An app with several services asks which one.
+Open the app, then **Env**, and press **Add Env**, in the row with Production and Preview. With several services you choose which one it goes to.
 
 - **One:** fill in the name and the value.
 - **Many:** paste a whole `.env` into **Name**. You see every variable before it is saved: which ones are new, which replace a value the server has, and which lines were skipped. Switch one between runtime and build, or leave it out, then **Save**. It is read by the same rules as `crabploy env push`.
+
+- **Change or rename:** open one with the button at the end of its row. A new name keeps the value, the scope and the target, and nobody has to see the value. A name that is already set for that target is refused.
 
 Saving never restarts anything. **Restart needed** or **Redeploy needed** then says what is left to do, and **Restart** applies runtime values with no downtime. Adding and changing needs an Admin or the Owner.
 
@@ -111,9 +115,9 @@ Server envs and a secrets manager combine. `varlock run -- crabploy deploy` keep
 | list names and scope, see restart needed | ✅ | ✅ | ✅ |
 | `restart`, `deploy` | ✅ | ✅ | ✅ |
 | read values (`get`, `pull`, `ls --reveal`, `edit`) | ❌ | ✅ | ✅ |
-| set, remove, push | ❌ | ✅ | ✅ |
+| set, rename, remove, push | ❌ | ✅ | ✅ |
 
-A refused command says which role it needed. Every set, remove and read is in the audit log with **who, which app and which names, never a value**.
+A refused command says which role it needed. Every set, rename, remove and read is in the audit log with **who, which app and which names, never a value**.
 
 ## ⚠️ Know what it does not do
 

@@ -51,6 +51,7 @@ crabploy env ls                      # names and scope, never values
 crabploy env get KEY                 # one value (roles that may read values)
 crabploy env set KEY=value [--build] # add or change; several KEY=value pairs allowed
 crabploy env rm KEY
+crabploy env mv OLD NEW              # rename on the server: same value, scope and target
 crabploy env edit                    # opens $EDITOR on a temporary dotenv file; on save, shows what changed (values masked) and applies the diff
 crabploy env pull > .env             # bulk read (roles that may read values)
 crabploy env push < .env             # bulk write
