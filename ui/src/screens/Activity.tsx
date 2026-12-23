@@ -3,7 +3,7 @@
 // kind (everything, deploys, access), one app, one person. More loads as you scroll.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AppStatus, type AuditEntry, type AuditQuery } from "@/api";
-import { Banner, Button, Chip, FilterPill, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Chip, FilterPill, IconButton, SectionLabel, Select, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago, clock } from "@/format";
 
@@ -135,7 +135,7 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
         <div className="form">
           <div className="field">
             <label htmlFor="f-app">App</label>
-            <select id="f-app" value={app} onChange={(e) => setApp(e.target.value)}>
+            <Select id="f-app" value={app} onChange={(e) => setApp(e.target.value)}>
               <option value="">Any app</option>
               {(apps ?? [])
                 .filter((a) => !a.preview)
@@ -144,18 +144,18 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
                     {a.name}
                   </option>
                 ))}
-            </select>
+            </Select>
           </div>
           <div className="field">
             <label htmlFor="f-actor">Person</label>
-            <select id="f-actor" value={actor} onChange={(e) => setActor(e.target.value)}>
+            <Select id="f-actor" value={actor} onChange={(e) => setActor(e.target.value)}>
               <option value="">Anyone</option>
               {[...seen.current].sort().map((u) => (
                 <option key={u} value={u}>
                   {u}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
         <div className="sheet-actions">

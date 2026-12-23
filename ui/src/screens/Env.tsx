@@ -7,7 +7,7 @@
 // with the deploy as a name) that has no value for the target. Never from reading logs.
 import { useEffect, useRef, useState } from "react";
 import { api, HttpError, runAction, type AppStatus, type EnvChanges, type EnvInfo, type EnvList, type EnvScope, type EnvTarget, type Me, type MissingEnv } from "@/api";
-import { Banner, Button, Chip, FilterPill, Icon, IconButton, Section } from "@/components/ui-kit";
+import { Banner, Button, Chip, FilterPill, Icon, IconButton, Section, Select } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { defaultScope, lastWins, parseDotenv, type DotenvEntry } from "@/dotenv";
 import { ago } from "@/format";
@@ -441,7 +441,7 @@ export function EnvSheet({
           {asks && (
             <div className="field">
               <label htmlFor="env-service">Service</label>
-              <select id="env-service" ref={serviceField} value={picked} onChange={(ev) => setPicked(ev.target.value)}>
+              <Select id="env-service" ref={serviceField} value={picked} onChange={(ev) => setPicked(ev.target.value)}>
                 <option value="" disabled>
                   Choose a service
                 </option>
@@ -450,7 +450,7 @@ export function EnvSheet({
                     {serviceName(app)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
           {!pasted && (
@@ -506,19 +506,19 @@ export function EnvSheet({
           )}
           <div className="field">
             <label htmlFor="env-target">For</label>
-            <select id="env-target" value={target} disabled={!isNew} onChange={(ev) => setTarget(ev.target.value as EnvTarget)}>
+            <Select id="env-target" value={target} disabled={!isNew} onChange={(ev) => setTarget(ev.target.value as EnvTarget)}>
               <option value="production">Production</option>
               <option value="preview">Previews</option>
               <option value="all">Both</option>
-            </select>
+            </Select>
           </div>
           {!pasted && (
             <div className="field">
               <label htmlFor="env-scope">When it's read</label>
-              <select id="env-scope" value={oneScope} onChange={(ev) => setScope(ev.target.value as EnvScope)}>
+              <Select id="env-scope" value={oneScope} onChange={(ev) => setScope(ev.target.value as EnvScope)}>
                 <option value="runtime">Runtime: when the container starts</option>
                 <option value="build">Build: baked into the image</option>
-              </select>
+              </Select>
               <span className="hint">Never put secrets in build values.</span>
             </div>
           )}
