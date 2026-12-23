@@ -1,0 +1,267 @@
+[
+  {
+    "name": "plain lines, comments, blank lines and export",
+    "text": "# a comment\n\nA=1\nexport B=two\n  C = 3  \nEMPTY=\n",
+    "entries": [
+      [
+        "A",
+        "1",
+        null,
+        null
+      ],
+      [
+        "B",
+        "two",
+        null,
+        null
+      ],
+      [
+        "C",
+        "3",
+        null,
+        null
+      ],
+      [
+        "EMPTY",
+        "",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "Windows line endings",
+    "text": "A=1\r\nB=\"x\r\ny\"\r\n",
+    "entries": [
+      [
+        "A",
+        "1",
+        null,
+        null
+      ],
+      [
+        "B",
+        "x\ny",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "a trailing comment is not part of a value",
+    "text": "A=1 # note\nB=a#b\nC=\"q # kept\" # note\nD='s' # note\n",
+    "entries": [
+      [
+        "A",
+        "1",
+        null,
+        null
+      ],
+      [
+        "B",
+        "a#b",
+        null,
+        null
+      ],
+      [
+        "C",
+        "q # kept",
+        null,
+        null
+      ],
+      [
+        "D",
+        "s",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "values keep their = signs",
+    "text": "URL=postgres://app:pw@db:5432/app?a=1&b=2\nB64=YWJj==\n",
+    "entries": [
+      [
+        "URL",
+        "postgres://app:pw@db:5432/app?a=1&b=2",
+        null,
+        null
+      ],
+      [
+        "B64",
+        "YWJj==",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "escapes in double quotes only",
+    "text": "A=\"one\\ntwo \\\"q\\\" \\\\ \\t\"\nB='one\\ntwo'\nC='it'\\''s'\n",
+    "entries": [
+      [
+        "A",
+        "one\ntwo \"q\" \\ \\t",
+        null,
+        null
+      ],
+      [
+        "B",
+        "one\\ntwo",
+        null,
+        null
+      ],
+      [
+        "C",
+        "it's",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "a quoted value spans lines",
+    "text": "KEY=\"-----BEGIN KEY-----\n  ab+c==\nNOT_A_NAME=x\n-----END KEY-----\" # note\nNEXT='a\n\nb'\nLAST=1\n",
+    "entries": [
+      [
+        "KEY",
+        "-----BEGIN KEY-----\n  ab+c==\nNOT_A_NAME=x\n-----END KEY-----",
+        null,
+        null
+      ],
+      [
+        "NEXT",
+        "a\n\nb",
+        null,
+        null
+      ],
+      [
+        "LAST",
+        "1",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "a quote that is never closed takes its own line only",
+    "text": "A=\"oops\nB=\"x\"\nC='oops\nD=1\n",
+    "entries": [
+      [
+        "A",
+        "\"oops",
+        null,
+        null
+      ],
+      [
+        "B",
+        "x",
+        null,
+        null
+      ],
+      [
+        "C",
+        "oops",
+        null,
+        null
+      ],
+      [
+        "D",
+        "1",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "lines that are not a variable are skipped",
+    "text": "not a line\n=bad\n1BAD=x\nA-B=1\nOK=1\nLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL=1\n",
+    "entries": [
+      [
+        "OK",
+        "1",
+        null,
+        null
+      ]
+    ],
+    "skipped": [
+      1,
+      2,
+      3,
+      4,
+      6
+    ]
+  },
+  {
+    "name": "a name written twice: the last one wins",
+    "text": "A=1\nB=2\nA=3\n",
+    "entries": [
+      [
+        "B",
+        "2",
+        null,
+        null
+      ],
+      [
+        "A",
+        "3",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "markers set the scope and the target, and a target resets the scope",
+    "text": "A=1\n# [build]\nB=2\n# target: preview\nA=3\n# [runtime]\nD=4\n# target: both\nE=5\n",
+    "entries": [
+      [
+        "A",
+        "1",
+        null,
+        null
+      ],
+      [
+        "B",
+        "2",
+        "build",
+        null
+      ],
+      [
+        "A",
+        "3",
+        null,
+        "preview"
+      ],
+      [
+        "D",
+        "4",
+        "runtime",
+        "preview"
+      ],
+      [
+        "E",
+        "5",
+        null,
+        "all"
+      ]
+    ]
+  },
+  {
+    "name": "names keep their case",
+    "text": "lower_case=1\n_Under=2\n",
+    "entries": [
+      [
+        "lower_case",
+        "1",
+        null,
+        null
+      ],
+      [
+        "_Under",
+        "2",
+        null,
+        null
+      ]
+    ]
+  }
+]
