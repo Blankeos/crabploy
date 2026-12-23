@@ -105,13 +105,27 @@ pub fn merge_envs(
     spec: &AppSpec,
     sent: BTreeMap<String, String>,
 ) -> Result<MergedEnv, ErrorBody> {
-    let source = crabploy_types::env_source_name(spec);
+    let root = crabploy_types::root_name(spec);
+    let mut known = spec.clone();
+    if known.id.is_empty() {
+        known.id = state
+            .store
+            .root_id_of(&root)
+            .map_err(store_err)?
+            .unwrap_or_default();
+    }
+    let source = crabploy_types::env_source_name(&known);
     // production deploys see the production and all-target values, preview deployments the
     // preview and all-target ones; the target's own value wins over `all`
     let snap = state
         .store
-        .env_snapshot(&source, crabploy_types::EnvTarget::of_spec(spec))
-        .map_err(|e| ErrorBody::new(code::INTERNAL, format!("cannot read the server envs: {e}")))?;
+        .envs_for_deploy(
+            &known.id,
+            &root,
+            &source,
+            crabploy_types::EnvTarget::of_spec(spec),
+        )
+        .map_err(store_err)?;
     let mut env = snap.runtime;
     for (k, v) in &sent {
         env.insert(k.clone(), v.clone());

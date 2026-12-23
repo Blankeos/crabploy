@@ -54,7 +54,10 @@ const SETUP_SECS: i64 = 30 * 60;
 /// Largest delivery accepted. GitHub caps payloads at 25 MB; a push of a huge history is
 /// refused rather than read into memory.
 const MAX_DELIVERY: usize = 5 * 1024 * 1024;
-/// Deliveries accepted per minute, all senders together.
+/// Deliveries with a wrong or missing signature taken from one address in a window.
+const MAX_UNSIGNED: u32 = 20;
+const UNSIGNED_WINDOW: i64 = 15 * 60;
+/// Signed deliveries accepted per minute.
 const MAX_DELIVERIES_PER_MIN: u32 = 120;
 
 struct PendingSetup {
@@ -467,19 +470,21 @@ async fn webhook(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody>
             json!({"ok": false, "error": "GitHub is not set up on this server"}),
         );
     };
+    let too_many = || {
+        reply(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"ok": false, "error": "too many deliveries"}),
+        )
+    };
+    // an address that keeps sending deliveries GitHub did not sign is not read any more; the
+    // budget below is for real deliveries only
+    let peer = req.extensions().get::<PeerIp>().and_then(|p| p.0.clone());
+    let bad_key = format!("hook:{}", peer.as_deref().unwrap_or("?"));
+    if state
+        .accounts
+        .blocked(&bad_key, MAX_UNSIGNED, UNSIGNED_WINDOW, state.now())
     {
-        let minute = state.now() / 60;
-        let mut r = state.github.rate.lock().expect("lock");
-        if r.0 != minute {
-            *r = (minute, 0);
-        }
-        r.1 += 1;
-        if r.1 > MAX_DELIVERIES_PER_MIN {
-            return reply(
-                StatusCode::TOO_MANY_REQUESTS,
-                json!({"ok": false, "error": "too many deliveries"}),
-            );
-        }
+        return too_many();
     }
     let header = |n: &str| {
         req.headers()
@@ -505,6 +510,7 @@ async fn webhook(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody>
         }
     };
     if !sign::webhook_signature_ok(&app.webhook_secret, &body, signature.as_deref()) {
+        state.accounts.fail(&bad_key, UNSIGNED_WINDOW, state.now());
         crate::accounts::record(
             &state,
             None,
@@ -522,6 +528,17 @@ async fn webhook(state: Arc<State>, req: Request<Incoming>) -> Response<ApiBody>
             StatusCode::UNAUTHORIZED,
             json!({"ok": false, "error": "the signature does not match"}),
         );
+    }
+    {
+        let minute = state.now() / 60;
+        let mut r = state.github.rate.lock().expect("lock");
+        if r.0 != minute {
+            *r = (minute, 0);
+        }
+        r.1 += 1;
+        if r.1 > MAX_DELIVERIES_PER_MIN {
+            return too_many();
+        }
     }
     if delivery.is_empty()
         || delivery.len() > 100

@@ -1222,6 +1222,20 @@ impl Store {
         };
         spec.id = root_id.clone();
         let row_id = app_row_id(&root_id, &spec.service, &spec.preview);
+        // another app's place (`shop-admin` next to a service `admin` of `shop`) is never adopted
+        if let Some(app) = tx
+            .query_row(
+                "SELECT name FROM apps WHERE id = ?1 AND root_id IS NOT NULL AND root_id <> ?2",
+                params![row_id, root_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Err(StoreError::NameTaken {
+                name: spec.name.clone(),
+                app,
+            });
+        }
         let mut old_claims = Vec::new();
         let mut existing_storage: Option<String> = None;
         let existing: Option<(String, String)> = tx
@@ -1444,6 +1458,64 @@ impl Store {
                 app_from_row,
             )
             .optional()?)
+    }
+
+    /// The stable id of the root app that has this display name (ADR 0045).
+    pub fn root_id_of(&self, name: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row("SELECT id FROM root_apps WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// The display name of the root app with this stable id.
+    pub fn root_name_of(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("store lock");
+        Ok(conn
+            .query_row("SELECT name FROM root_apps WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// The server envs kept under `source` for a deploy of the root app `name` with the stable
+    /// id `id` (empty when it has none yet). Refused when that place is another app's: the app
+    /// `shop-admin` next to a service `admin` of `shop`.
+    pub fn envs_for_deploy(
+        &self,
+        id: &str,
+        name: &str,
+        source: &str,
+        target: crabploy_types::EnvTarget,
+    ) -> Result<EnvSnapshot> {
+        let known = match id {
+            "" => self.root_id_of(name)?,
+            id => Some(id.to_owned()),
+        };
+        // a new app whose name was once another app's gets an id of its own and starts empty
+        if known.is_none() && self.root_name_of(name)?.is_some() {
+            return Ok(EnvSnapshot::default());
+        }
+        let root = known.as_deref().unwrap_or(name);
+        let taken: Option<String> = self
+            .conn
+            .lock()
+            .expect("store lock")
+            .query_row(
+                "SELECT name FROM apps WHERE id = ?1 AND root_id IS NOT NULL AND root_id <> ?2",
+                params![source, root],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match taken {
+            Some(app) => Err(StoreError::NameTaken {
+                name: source.to_owned(),
+                app,
+            }),
+            None => self.env_snapshot(source, target),
+        }
     }
 
     /// The current display name of the app that uses `storage_key` (for mapping old backups).

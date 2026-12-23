@@ -309,6 +309,15 @@ impl Repo {
         (repo, sha)
     }
 
+    /// On a new `branch`, make `name` a link to `target`, commit, push. Returns the commit.
+    pub fn link(&self, branch: &str, name: &str, target: &str) -> String {
+        git(&self.work, &["checkout", "-q", "-b", branch, "main"]);
+        let p = self.work.join(name);
+        let _ = std::fs::remove_file(&p);
+        std::os::unix::fs::symlink(target, &p).unwrap();
+        self.commit(branch, &[], "Add a link")
+    }
+
     /// Write `files` on `branch` (made from main if new), commit, push. Returns the commit.
     pub fn commit(&self, branch: &str, files: &[(&str, &str)], message: &str) -> String {
         let exists = git_out(

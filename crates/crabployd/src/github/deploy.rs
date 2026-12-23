@@ -18,7 +18,7 @@ use super::{app_and_jwt, public_base};
 use crate::accounts::PeerIp;
 use crate::engine::{self, DeployInput, PullMode};
 use crate::state::State;
-use crate::store::GitConnectionRow;
+use crate::store::{GitConnectionRow, StoreError};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -140,7 +140,7 @@ fn server_lookup(
     app: &str,
     file: &AppFile,
     target: EnvTarget,
-) -> std::collections::BTreeMap<String, String> {
+) -> Result<std::collections::BTreeMap<String, String>, String> {
     // Server envs are keyed by the stable app id plus the service (ADR 0045); without an id in
     // the file the connected app's root id is the fallback (equal to its first name).
     let root = if !file.id.is_empty() {
@@ -148,11 +148,8 @@ fn server_lookup(
     } else {
         state
             .store
-            .get_app(app)
-            .ok()
-            .flatten()
-            .map(|r| r.spec.id)
-            .filter(|id| !id.is_empty())
+            .root_id_of(app)
+            .map_err(|e| e.to_string())?
             .unwrap_or_else(|| app.to_owned())
     };
     let keys: Vec<String> = if file.services.is_empty() {
@@ -165,12 +162,32 @@ fn server_lookup(
     };
     let mut all = std::collections::BTreeMap::new();
     for key in keys {
-        if let Ok(snap) = state.store.env_snapshot(&key, target) {
-            all.extend(snap.build);
-            all.extend(snap.runtime);
-        }
+        let snap = state
+            .store
+            .envs_for_deploy(&file.id, app, &key, target)
+            .map_err(|e| match e {
+                StoreError::NameTaken { name, app } => format!(
+                    "{name} is another app on this server ({app}): give the service another name"
+                ),
+                e => format!("cannot read the server envs: {e}"),
+            })?;
+        all.extend(snap.build);
+        all.extend(snap.runtime);
     }
-    all
+    Ok(all)
+}
+
+/// A file or folder of the checkout that the plan reads must be in the checkout, links followed:
+/// the repository says what to deploy, never which files of the server to read. A path that does
+/// not exist is left to whoever reads it.
+fn inside(root: &Path, path: &Path, shown: &str) -> Result<(), String> {
+    let outside = || format!("{shown} is outside the repository");
+    match path.canonicalize() {
+        Ok(p) if p.starts_with(root) => Ok(()),
+        Ok(_) => Err(outside()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(outside()),
+    }
 }
 
 /// Plan the deploy of the checked-out commit.
@@ -187,6 +204,13 @@ fn plan_at(
         dir.join(&row.path)
     };
     let short = &sha[..7.min(sha.len())];
+    let root = dir
+        .canonicalize()
+        .map_err(|e| format!("cannot read the checkout: {e}"))?;
+    inside(&root, &base, &row.path)?;
+    for name in ["crabploy.toml", "vars.toml", ".env.schema"] {
+        inside(&root, &base.join(name), name)?;
+    }
     let file_path = base.join("crabploy.toml");
     if !file_path.is_file() {
         return Err(format!(
@@ -200,14 +224,31 @@ fn plan_at(
         ));
     }
     let mut file = AppFile::load(&file_path).map_err(|m| format!("crabploy.toml: {m}"))?;
+    for rel in file.env_names_from.iter().chain(
+        file.services
+            .values()
+            .filter_map(|s| s.env_names_from.as_ref()),
+    ) {
+        inside(&root, &base.join(rel), &format!("env_names_from {rel:?}"))?;
+    }
     let connected_id = state
         .store
-        .get_app(&row.app)
-        .ok()
-        .flatten()
-        .map(|r| r.spec.id)
+        .root_id_of(&row.app)
+        .map_err(|e| e.to_string())?
         .unwrap_or_default();
-    let same_id = !file.id.is_empty() && !connected_id.is_empty() && file.id == connected_id;
+    let same_id = !file.id.is_empty() && file.id == connected_id;
+    if !file.id.is_empty() && !same_id {
+        let owner = state
+            .store
+            .root_name_of(&file.id)
+            .map_err(|e| e.to_string())?;
+        if owner.is_some() || !connected_id.is_empty() {
+            return Err(format!(
+                "the id {:?} in the crabploy.toml of {} is another app's, not {}'s: remove it, or write the id this server gave {}",
+                file.id, row.repo, row.app, row.app
+            ));
+        }
+    }
     if !same_id && file.name != row.app {
         return Err(format!(
             "the crabploy.toml in {} names the app {:?}, but {} is the app connected to it: write name = \"{}\", or connect {:?} instead{}",
@@ -223,11 +264,15 @@ fn plan_at(
             }
         ));
     }
+    // a preview is a copy: only a deploy of the app itself renames it
+    if same_id && target.label().is_some() {
+        file.name = row.app.clone();
+    }
     let env_target = match target {
         Target::Production => EnvTarget::Production,
         Target::Preview { .. } => EnvTarget::Preview,
     };
-    let values = server_lookup(state, &row.app, &file, env_target);
+    let values = server_lookup(state, &row.app, &file, env_target)?;
     let lookup = |n: &str| values.get(n).cloned();
     if let Some(label) = target.label() {
         file.name = crabploy_types::preview_name(&file.name, &label);
@@ -243,6 +288,11 @@ fn plan_at(
     let plan = file
         .plan_with(&base, &lookup, &shared)
         .map_err(|m| format!("crabploy.toml: {m}"))?;
+    for b in plan.services.iter().filter_map(|s| s.build.as_ref()) {
+        inside(&root, &b.context, "the build context")?;
+        inside(&root, &b.context.join(".dockerignore"), ".dockerignore")?;
+        inside(&root, &b.context.join(&b.dockerfile), &b.dockerfile)?;
+    }
     let plan = match target.label() {
         Some(label) => plan
             .into_preview(&label, 0)

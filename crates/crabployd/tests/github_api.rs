@@ -425,3 +425,232 @@ async fn the_setup_checklist_asks_github_where_the_app_is_installed() {
         "never a secret"
     );
 }
+
+/// A server with `shop` connected, and its state and data folder.
+struct Connected {
+    fake: FakeGithub,
+    api: std::net::SocketAddr,
+    state: std::sync::Arc<crabployd::state::State>,
+    shop: Repo,
+}
+
+async fn connected(name: &str) -> Connected {
+    let fake = FakeGithub::start().await;
+    let root = tmp(name);
+    let mut cfg = test_config(0);
+    cfg.github_api_url = fake.url();
+    cfg.github_url = format!("file://{}", root.display());
+    let state = test_state(cfg);
+    let api = start_api(state.clone()).await;
+    set_up(api).await;
+    let (shop, _) = Repo::create(&root, "acme/shop", APP_FILES);
+    fake.install(&shop);
+    let r = connect(api, "shop", r#"{"repo":"acme/shop"}"#).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    Connected {
+        fake,
+        api,
+        state,
+        shop,
+    }
+}
+
+impl Connected {
+    /// Open pull request `pr` at `sha` and wait for the reason its preview failed with.
+    async fn preview_failure(&self, pr: u64, sha: &str) -> String {
+        let r = deliver(
+            self.api,
+            "pull_request",
+            &pull_request("acme/shop", "opened", pr, sha, "acme/shop"),
+        )
+        .await;
+        assert_eq!(r.status, 202, "{}", r.body);
+        let wait = Deadline::new(
+            "the preview's failure comment",
+            std::time::Duration::from_secs(60),
+        );
+        loop {
+            let found = self
+                .fake
+                .comments()
+                .into_iter()
+                .map(|(_, b)| b)
+                .find(|b| b.contains("did not deploy") && b.contains(&format!("(pr-{pr})")));
+            if let Some(b) = found {
+                return b;
+            }
+            wait.tick().await;
+        }
+    }
+
+    /// How many build contexts wait in the data folder.
+    fn staged(&self) -> usize {
+        std::fs::read_dir(self.state.cfg.builds_dir())
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.path().extension().is_some_and(|x| x == "tgz"))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pushed_file_reads_only_its_own_repository() {
+    let c = connected("inside").await;
+    let data = c.state.cfg.data_dir.clone();
+    std::fs::write(data.join("private.txt"), "KEEP-THIS = PRIVATE\n").unwrap();
+    let toml = |rest: &str| format!("name = \"shop\"\nport = 3000\ndomain = \"shop.test\"\n{rest}");
+
+    let builds = [
+        "build = { context = \"../..\", dockerfile = \"git/shop/Dockerfile\" }\n".to_owned(),
+        format!(
+            "build = {{ context = \"{}\", dockerfile = \"git/shop/Dockerfile\" }}\n",
+            data.display()
+        ),
+        format!(
+            "build = \".\"\nenv_names_from = \"{}\"\n",
+            data.join("private.txt").display()
+        ),
+    ];
+    for (i, b) in builds.iter().enumerate() {
+        let sha = c.shop.commit(
+            &format!("outside-{i}"),
+            &[("crabploy.toml", &toml(b))],
+            "Change the build",
+        );
+        let why = c.preview_failure(10 + i as u64, &sha).await;
+        assert!(why.contains("outside the repository"), "{b}: {why}");
+        assert_eq!(c.staged(), 0, "{b}");
+    }
+
+    // the same through links in the repository
+    for (i, name) in ["crabploy.toml", ".env.schema", "vars.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let sha = c.shop.link(
+            &format!("link-{i}"),
+            name,
+            &data.join("private.txt").display().to_string(),
+        );
+        let why = c.preview_failure(20 + i as u64, &sha).await;
+        assert!(why.contains("outside the repository"), "{name}: {why}");
+        assert!(!why.contains("KEEP-THIS"), "{why}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pushed_file_cannot_speak_for_another_app() {
+    let c = connected("other").await;
+    for app in ["bank", "shop-admin"] {
+        c.state
+            .store
+            .upsert_app(&spec(app, &format!("{app}.test")))
+            .unwrap();
+        c.state
+            .store
+            .upsert_app(&spec("shop", "shop.test"))
+            .unwrap();
+        let r = call(
+            c.api,
+            Method::PUT,
+            &format!("/v1/apps/{app}/envs"),
+            Some(KEY),
+            Some(r#"{"set":[{"key":"ONLY_HERE","value":"PRIVATE-VALUE","target":"all"}]}"#),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    // another app's id, then a service whose place is another app's
+    let files = [
+        "id = \"bank\"\nname = \"shop\"\nbuild = \".\"\nport = 3000\nenv = { A = \"${ONLY_HERE}\" }\n",
+        "name = \"shop\"\n[services.admin]\nbuild = \".\"\nport = 3000\nenv = { A = \"${ONLY_HERE}\" }\n",
+    ];
+    for (i, f) in files.iter().enumerate() {
+        let sha = c.shop.commit(
+            &format!("other-{i}"),
+            &[("crabploy.toml", f)],
+            "Change the app",
+        );
+        let why = c.preview_failure(30 + i as u64, &sha).await;
+        assert!(why.contains("another app"), "{f}: {why}");
+        assert!(!why.contains("PRIVATE-VALUE"), "{why}");
+        assert_eq!(c.staged(), 0, "{f}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_does_not_rename_the_app() {
+    let c = connected("rename").await;
+    c.state
+        .store
+        .upsert_app(&spec("shop", "shop.test"))
+        .unwrap();
+    let id = c.state.store.get_app("shop").unwrap().unwrap().spec.id;
+    let long = "\u{e9}".repeat(60);
+    for (i, name) in ["renamed", long.as_str()].into_iter().enumerate() {
+        let sha = c.shop.commit(
+            &format!("rename-{i}"),
+            &[(
+                "crabploy.toml",
+                &format!("id = \"{id}\"\nname = \"{name}\"\n[services.web]\nbuild = \".\"\nport = 3000\n"),
+            )],
+            "Rename",
+        );
+        c.preview_failure(40 + i as u64, &sha).await;
+        assert!(c.state.store.get_app("shop").unwrap().is_some(), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsigned_deliveries_do_not_crowd_out_github() {
+    let c = connected("crowd").await;
+    let mut refused = 0;
+    for i in 0..200 {
+        let r = deliver_as(c.api, "push", &format!("junk-{i}"), "{}", Some("sha256=00")).await;
+        refused += (r.status == 429) as u32;
+    }
+    assert!(refused > 100, "{refused}");
+    let log = call(c.api, Method::GET, "/v1/audit?limit=200", Some(KEY), None).await;
+    assert!(log.body.matches("github-webhook").count() < 50);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apps_keep_their_envs_to_themselves() {
+    use crabployd::engine::merge_envs;
+    let state = test_state(test_config(0));
+    let api = start_api(state.clone()).await;
+    let store = &state.store;
+    let mut old = spec("shop-admin", "admin.test");
+    store.upsert_app(&old).unwrap();
+    old = store.get_app("shop-admin").unwrap().unwrap().spec;
+    let set = r#"{"set":[{"key":"ONLY_HERE","value":"x","target":"all"}]}"#;
+    let r = call(
+        api,
+        Method::PUT,
+        "/v1/apps/shop-admin/envs",
+        Some(KEY),
+        Some(set),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let envs = |s: &_| merge_envs(&state, s, Default::default()).map(|m| m.env.len());
+
+    // a service that would land in another app's place
+    let mut service = spec("shop-admin", "other.test");
+    service.group = "shop".into();
+    service.service = "admin".into();
+    assert!(envs(&service).is_err());
+    assert!(store.upsert_app(&service).is_err());
+
+    // a renamed app keeps its envs; a new app with the old name starts without any
+    old.name = "desk".into();
+    assert_eq!(envs(&old).unwrap(), 1);
+    store.upsert_app(&old).unwrap();
+    let new = spec("shop-admin", "new.test");
+    assert_eq!(envs(&new).unwrap(), 0);
+    store.upsert_app(&new).unwrap();
+    assert_eq!(envs(&new).unwrap(), 0);
+    assert_eq!(envs(&old).unwrap(), 1);
+}
