@@ -18,6 +18,7 @@ This release has security fixes. Everyone should upgrade: `crabploy server upgra
 - **Push to deploy reads only files inside the repository.** A build folder, Dockerfile or env file that points outside it is refused.
 - **An app deploys only as itself.** An `id` that belongs to another app is refused, and so is a service whose full name is another app's: a service `admin` in `shop`, next to an app called `shop-admin`. Give one of them another name.
 - **A pull request's preview no longer renames the app.** The new name applies when the change is deployed to production.
+- **`health_timeout` is at most a day** (86400 seconds).
 
 ### Features
 
