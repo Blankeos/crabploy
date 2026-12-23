@@ -723,7 +723,7 @@ pub enum EnvAction {
         /// The new name. Leave it out with --to to keep the name.
         #[arg(value_name = "NEW", required_unless_present = "to")]
         new: Option<String>,
-        /// Which deployments it is for from now on: production, preview or all. (--target says which one to move when the name exists for several.)
+        /// Which deployments it is for from now on: production, preview or all. When the name exists for several, --target says which one to move.
         #[arg(long, value_name = "TARGET")]
         to: Vec<String>,
         #[command(flatten)]
