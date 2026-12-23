@@ -9,6 +9,25 @@ All notable changes to this project will be documented in this file.
 - **feat: use a template with one command.** `crabploy template use directus --set DOMAIN=cms.example.com` gets that one app, secrets included. No clone. Find one with `crabploy template ls`, see what it needs with `crabploy template info`.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
 
+## [0.1.2] - 2026-12-23
+
+This release has security fixes. Everyone should upgrade: `crabploy server upgrade`, or `sudo crabployd upgrade` on the server.
+
+### Changed
+
+- **Push to deploy reads only files inside the repository.** A build folder, Dockerfile or env file that points outside it is refused.
+- **An app deploys only as itself.** An `id` that belongs to another app is refused, and so is a service whose full name is another app's: a service `admin` in `shop`, next to an app called `shop-admin`. Give one of them another name.
+- **A pull request's preview no longer renames the app.** The new name applies when the change is deployed to production.
+
+### Features
+
+- **feat: all of an app's env vars in one list.** Apps with several services open on All, with each service's color from Logs. Pick a service to see only its own.
+
+### Fixes
+
+- **fix: Env names the service that misses a value**, and offers a restart and a rebuild together when a change needs both.
+- **fix: a smaller dashboard download.**
+
 ## [0.1.1] - 2026-12-22
 
 ### Features
