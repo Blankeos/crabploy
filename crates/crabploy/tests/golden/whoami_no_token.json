@@ -1,0 +1,1 @@
+{"error":{"code":"unauthorized","message":"no token saved for \"gc\". Run `crabploy login gc.example.com --name gc`"},"ok":false,"saved":{"profile":"gc","role":"owner","server":"https://gc.example.com","user":"carlo@example.com"}}

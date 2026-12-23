@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 - **fix: changing only when a variable is read no longer empties its value** in the dashboard.
 - **fix: `crabploy env push` and `env edit` read quoted values that span lines**, such as a private key. Before, only the first line was kept.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
+- **fix: the CLI no longer hangs on the macOS Keychain.** It says when it is waiting for a permission popup, and gives up after 30 seconds (5 without a terminal) with the command that gets you going again.
+- **fix: `crabploy whoami` always shows something.** Without an answer from the server it prints the login saved on your computer, marked as not confirmed, and why.
 
 ## [0.1.2] - 2026-12-24
 
