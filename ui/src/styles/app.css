@@ -203,7 +203,6 @@ a { color: inherit; }
 .pills-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--inline-gap); }
 .pills-bar > .pills { min-width: 0; margin-right: 0; padding-right: var(--space-1); }
 .pills-bar > .btn { flex: none; gap: var(--space-1); }
-@media (max-width: 899px) { .wide-only { display: none; } }
 .pill {
   display: inline-flex; align-items: center; gap: var(--space-2); flex: none;
   height: var(--size-pill); padding: 0 var(--space-3);

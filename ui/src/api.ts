@@ -136,6 +136,8 @@ export interface MissingEnv {
 export interface EnvChanges {
   set?: { key: string; value: string; scope?: EnvScope; target?: EnvTarget }[];
   remove?: { key: string; target?: EnvTarget }[];
+  /** Another name (or only another scope) for a row; its value stays on the server. First of the three. */
+  rename?: { key: string; to: string; target: EnvTarget; scope?: EnvScope }[];
 }
 
 export interface UserInfo {

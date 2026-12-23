@@ -235,6 +235,9 @@ export function describe(e: AuditEntry): { title: string; meta: string } {
     case "env.rm":
       title = tried("removed", `env values from ${app}`);
       break;
+    case "env.rename":
+      title = tried("renamed", `env values on ${app}`);
+      break;
     case "env.read":
       title = tried("revealed", `env values of ${app}`);
       break;
@@ -310,6 +313,7 @@ const VERBS: Record<string, [string, string]> = {
   "cleaned up": ["cleaned up", "clean up"],
   changed: ["changed", "change"],
   removed: ["removed", "remove"],
+  renamed: ["renamed", "rename"],
   revealed: ["revealed", "reveal"],
   added: ["added", "add"],
   "changed the role of": ["changed the role of", "change the role of"],

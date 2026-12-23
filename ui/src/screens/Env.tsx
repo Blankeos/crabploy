@@ -64,9 +64,24 @@ export function MissingBanners({ missing, service, canAdd, onAdd }: { missing: M
 
 /** Server envs for one service or every service of a multi-service app. Each row, reveal, edit,
  *  add and restart is scoped to the service that owns it; an all-services view labels each row. */
-export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh: () => void }) {
+export function Env({
+  apps,
+  services = apps,
+  me,
+  refresh,
+  show,
+}: {
+  /** The services whose envs are listed. */
+  apps: AppStatus[];
+  /** Every service an env can be added to. */
+  services?: AppStatus[];
+  me: Me;
+  refresh: () => void;
+  /** List this service's envs: one was added to it from another service's list. */
+  show?: (name: string) => void;
+}) {
   const multiple = apps.length > 1;
-  const [lists, setLists] = useState<{ app: AppStatus; list: EnvList }[] | null>(null);
+  const [known, setLists] = useState<{ app: AppStatus; list: EnvList }[] | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>(apps[0].preview ? "preview" : "production");
   const [shown, setShown] = useState<Record<string, string>>({});
@@ -77,21 +92,23 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
   const [applying, setApplying] = useState(false);
   const canRead = me.role !== "developer";
 
+  const lists = known && known.filter(({ app }) => apps.some((x) => x.name === app.name));
+
   const load = () =>
-    Promise.all(apps.map(async (app) => ({ app, list: await api.envs(envAppOf(app)) })))
+    Promise.all(services.map(async (app) => ({ app, list: await api.envs(envAppOf(app)) })))
       .then((all) => {
         setLists(all);
         setError("");
       })
       .catch((e) => setError(e instanceof HttpError ? e.body.message : "Could not load the variables."));
-  const loadKey = apps.map(envAppOf).join(" ");
+  const loadKey = services.map(envAppOf).join(" ");
   useEffect(() => {
     void load();
   }, [loadKey]);
   useEffect(() => {
     if (showNext.current) next.current?.scrollIntoView({ block: "center" });
     showNext.current = false;
-  }, [lists]);
+  }, [known]);
 
   // Logs colors each service by its place in the app's service list; the Env rows and pills use the same index.
   const tone = (app: AppStatus) => apps.findIndex((x) => x.name === app.name);
@@ -139,13 +156,13 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
           <FilterPill on={tab === "preview"} label="Preview" count={count("preview")} onClick={() => setTab("preview")} />
         </div>
         {canRead && (
-          <Button size="sm" aria-label="Add variable" disabled={!lists} onClick={() => {
+          <Button size="sm" disabled={!lists} onClick={() => {
             // which names are set already, as of now
             void load();
             setEditTarget({ app: multiple ? undefined : apps[0], value: "new" });
           }}>
             <Icon name="plus" small />
-            Add <span className="wide-only">variable</span>
+            Add Env
           </Button>
         )}
       </div>
@@ -240,13 +257,14 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
       </Section>
 
       <EnvSheet
-        services={lists ?? []}
+        services={known ?? []}
         app={editTarget?.app}
         tab={tab}
         editing={editTarget?.value ?? null}
         close={() => setEditTarget(null)}
-        saved={(targets) => {
+        saved={(targets, to) => {
           setShown({});
+          if (!apps.some((x) => x.name === to.name)) show?.(to.name);
           // show what was saved, even when it was all for the other side
           if (targets.every((t) => t !== "all" && t !== tab)) setTab(targets[0] as Tab);
           showNext.current = true;
@@ -267,8 +285,9 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
   );
 }
 
-/** Add one variable, or several from a pasted .env, and change or delete one. One service at a
- *  time: `app`, or the one the person picks when there is none to assume. */
+/** Add one variable, or several from a pasted .env, and change, rename or delete one. One service
+ *  at a time. For a new one with several services the person picks it first: `app` is the one
+ *  picked already, and without it nothing is assumed. */
 export function EnvSheet({
   services,
   app: given,
@@ -282,13 +301,15 @@ export function EnvSheet({
   tab: Tab;
   editing: Editing | null;
   close: () => void;
-  saved: (targets: EnvTarget[]) => void;
+  saved: (targets: EnvTarget[], app: AppStatus) => void;
 }) {
   const [kept, setKept] = useState<Editing | null>(null);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState("");
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
+  // in an edit, a value nobody typed in stays as it is on the server
+  const [typed, setTyped] = useState(false);
   const [target, setTarget] = useState<EnvTarget>("production");
   // unset: the scope the name has already, else the default for its name (like the server)
   const [scope, setScope] = useState<EnvScope>();
@@ -311,6 +332,7 @@ export function EnvSheet({
       setScope(editing !== "new" && "scope" in editing ? editing.scope : undefined);
       setError("");
       setConfirmDelete(false);
+      setTyped(false);
       setValue("");
       setPasted(null);
     }
@@ -334,13 +356,18 @@ export function EnvSheet({
   // a row being edited; null for a new one
   const e: EnvInfo | null = held !== null && held !== "new" && !("add" in held) ? held : null;
   const isNew = held !== null && e === null;
-  const app = given ?? services.find((s) => s.app.name === picked)?.app;
+  const app = services.find((s) => s.app.name === picked)?.app;
+  const asks = held === "new" && services.length > 1;
   const existing = services.find((s) => s.app.name === app?.name)?.list?.envs ?? [];
   const inPlace = (k: string, t: EnvTarget) => existing.find((x) => x.key === k && x.target === t);
 
   const name = key.trim();
-  const replaces = isNew && inPlace(name, target);
+  const taken = name !== e?.key && inPlace(name, target);
   const oneScope = scope ?? inPlace(name, target)?.scope ?? defaultScope(name);
+
+  const renamed = e !== null && name !== e.key;
+  const rescoped = e !== null && oneScope !== e.scope;
+  const unchanged = e !== null && !renamed && !rescoped && !typed;
 
   const all = (pasted?.entries ?? []).map((x) => ({ ...x, target: x.target ?? target }));
   const rows = lastWins(all).map((x) => {
@@ -360,6 +387,7 @@ export function EnvSheet({
 
   // The name field takes a whole .env too: `NAME=value` fills both fields, more lines are reviewed.
   const typeName = (text: string) => {
+    if (e) return setKey(text.replace(/\s/g, ""));
     if (!/[=\n]/.test(text)) return setKey(text.toUpperCase());
     const found = parseDotenv(text);
     const [one, more] = found.entries;
@@ -379,7 +407,7 @@ export function EnvSheet({
     setError("");
     try {
       await api.changeEnvs(envAppOf(app), changes);
-      saved(targets);
+      saved(targets, app);
       close();
     } catch (err) {
       setError(err instanceof HttpError ? err.body.message : failed);
@@ -389,7 +417,9 @@ export function EnvSheet({
   };
   const save = () => {
     const set = pasted ? rows.map(({ key, value, scope, target }) => ({ key, value, scope, target })) : [{ key: name, value, scope: oneScope, target }];
-    void send({ set }, set.map((x) => x.target), "Could not save.");
+    // the server renames in one step, so the value is never read into the page for it
+    const rename = e && (renamed || rescoped) ? [{ key: e.key, to: name, target, scope: oneScope }] : [];
+    void send({ rename, set: e && !typed ? [] : set }, set.map((x) => x.target), "Could not save.");
   };
   const remove = () => e && void send({ remove: [{ key: e.key, target: e.target }] }, [e.target], "Could not delete.");
   const n = rows.length;
@@ -398,9 +428,9 @@ export function EnvSheet({
     <Sheet
       open={editing !== null}
       onOpenChange={(o) => !o && !busy && close()}
-      title={e ? `Edit ${e.key}` : prefilled ? `Add ${prefilled}` : pasted ? "Add variables" : "Add variable"}
+      title={e ? `Edit ${e.key}` : prefilled ? `Add ${prefilled}` : pasted ? "Add Envs" : "Add Env"}
       description={pasted ? undefined : "Stored encrypted. Runtime values apply on restart, build values on redeploy."}
-      initialFocus={!isNew || prefilled ? valueField : given ? keyField : serviceField}
+      initialFocus={!isNew || prefilled ? valueField : asks && !given ? serviceField : keyField}
     >
       {confirmDelete && e ? (
         <Banner title={`Delete ${e.key} for ${TARGET_LABEL[e.target]}?`}>
@@ -408,7 +438,7 @@ export function EnvSheet({
         </Banner>
       ) : (
         <div className="form" data-inline={pasted ? "true" : undefined}>
-          {!given && (
+          {asks && (
             <div className="field">
               <label htmlFor="env-service">Service</label>
               <select id="env-service" ref={serviceField} value={picked} onChange={(ev) => setPicked(ev.target.value)}>
@@ -435,16 +465,20 @@ export function EnvSheet({
                   autoCapitalize="characters"
                   autoComplete="off"
                   spellCheck={false}
-                  readOnly={!isNew}
+                  readOnly={!!prefilled}
                   aria-describedby="env-key-hint"
                   value={key}
                   onChange={(ev) => typeName(ev.target.value)}
                 />
-                {isNew && (
-                  <span className="hint" id="env-key-hint" aria-live="polite">
-                    {replaces ? "Already set. Saving replaces its value." : prefilled ? "" : "Or paste a whole .env here."}
-                  </span>
-                )}
+                <span className="hint" id="env-key-hint" aria-live="polite">
+                  {e
+                    ? taken
+                      ? `Already set for ${TARGET_LABEL[target]}. Pick another name.`
+                      : renamed && "Your app must read the new name."
+                    : taken
+                      ? "Already set. Saving replaces its value."
+                      : !prefilled && "Or paste a whole .env here."}
+                </span>
               </div>
               <div className="field">
                 <label htmlFor="env-value">{isNew ? "Value" : "New value"}</label>
@@ -455,9 +489,18 @@ export function EnvSheet({
                   rows={3}
                   autoComplete="off"
                   spellCheck={false}
+                  aria-describedby={e ? "env-value-hint" : undefined}
                   value={value}
-                  onChange={(ev) => setValue(ev.target.value)}
+                  onChange={(ev) => {
+                    setValue(ev.target.value);
+                    setTyped(true);
+                  }}
                 />
+                {e && (
+                  <span className="hint" id="env-value-hint">
+                    {!typed ? "Stays as it is unless you type a new one." : !value && "Saves an empty value."}
+                  </span>
+                )}
               </div>
             </>
           )}
@@ -538,7 +581,7 @@ export function EnvSheet({
           </>
         ) : (
           <>
-            <Button block disabled={busy || !app || (pasted ? n === 0 : !name)} onClick={save}>
+            <Button block disabled={busy || !app || (pasted ? n === 0 : !name) || unchanged || (e !== null && !!taken)} onClick={save}>
               {busy ? "Saving…" : pasted ? `Save ${n}` : "Save"}
             </Button>
             {!isNew && (

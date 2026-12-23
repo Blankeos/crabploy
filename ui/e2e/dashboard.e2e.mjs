@@ -353,7 +353,7 @@ async function runBrowser([browserType, opts, label, b]) {
     await page.goto(`${BASE}/apps/${shop}/env`);
     await page.getByText("Names only").waitFor();
     await page.getByText("STRIPE_KEY").waitFor();
-    expect((await page.getByRole("button", { name: /^(Reveal |Add variable)/ }).count()) === 0, "a Reveal or Add button for a Developer");
+    expect((await page.getByRole("button", { name: /^(Reveal |Add Env)/ }).count()) === 0, "a Reveal or Add button for a Developer");
     expect(!(await page.content()).includes("sk_test_"), "a secret on the page");
     await axe(page, "env (developer)");
     await shot("env-developer");
@@ -430,13 +430,13 @@ async function runBrowser([browserType, opts, label, b]) {
     await shot("stack-env-all");
 
     // on All the sheet asks for the service: nothing is assumed, and nothing saves without it
-    await page.getByRole("button", { name: "Add variable" }).click();
+    await page.getByRole("button", { name: "Add Env" }).click();
     const ask = page.getByRole("dialog");
     await ask.getByLabel("Name", { exact: true }).fill("web_added");
     await ask.getByLabel("Value").fill(`all-${b}`);
     expect((await ask.getByLabel("Service").inputValue()) === "", "All assumes a service");
     expect(await ask.getByRole("button", { name: "Save" }).isDisabled(), "saves without a service");
-    await axe(page, "add variable (all services)");
+    await axe(page, "add env (all services)");
     await shot("env-add-all");
     await ask.getByLabel("Service").selectOption({ label: "web" });
     await ask.getByRole("button", { name: "Save" }).click();
@@ -450,10 +450,10 @@ async function runBrowser([browserType, opts, label, b]) {
     await pick.getByRole("button", { name: "db", exact: true }).click();
     await page.getByRole("list", { name: "production variables" }).getByText("DB_ONLY", { exact: true }).waitFor();
     expect((await page.getByText("WEB_ONLY", { exact: true }).count()) === 0, "web's variable under db");
-    await page.getByRole("button", { name: "Add variable" }).click();
+    await page.getByRole("button", { name: "Add Env" }).click();
     const add = page.getByRole("dialog");
     await add.getByLabel("Value").waitFor();
-    expect((await add.getByLabel("Service").count()) === 0, "asks for the service that is picked already");
+    expect((await add.getByLabel("Service").evaluate((el) => el.selectedOptions[0].text)) === "db", "the service on screen is not the one chosen");
     expect((await add.getByLabel("Name", { exact: true }).inputValue()) === "", "the last variable is still in the sheet");
     await add.getByLabel("Name").fill("DB_ADDED");
     await add.getByLabel("Value").fill(`added-${b}`);
@@ -463,6 +463,14 @@ async function runBrowser([browserType, opts, label, b]) {
     expect(addedDb.json.value === `added-${b}`, `added value: ${addedDb.text}`);
     const addedWeb = await apiAs(owner, "GET", `apps/${blog}-web/envs/DB_ADDED?target=production`);
     expect(addedWeb.status === 404, `also added to web: ${addedWeb.status} ${addedWeb.text}`);
+    // choosing another service there shows that service's list after saving, with the new row
+    await page.getByRole("button", { name: "Add Env" }).click();
+    await add.getByLabel("Service").selectOption({ label: "web" });
+    await add.getByLabel("Name").fill("WEB_FROM_DB");
+    await add.getByLabel("Value").fill("x");
+    await add.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("list", { name: "production variables" }).getByText("WEB_FROM_DB", { exact: true }).waitFor();
+    expect((await pick.getByRole("button", { name: "web", exact: true }).getAttribute("aria-pressed")) === "true", "still on db's list");
     await page.goto(`${BASE}/`);
     await row(shop).waitFor();
   });
@@ -475,7 +483,7 @@ async function runBrowser([browserType, opts, label, b]) {
     });
     expect(seed.status === 200, `seed: ${seed.text}`);
     await page.goto(`${BASE}/apps/${blog}/env`);
-    await page.getByRole("button", { name: "Add variable" }).click();
+    await page.getByRole("button", { name: "Add Env" }).click();
     const dialog = page.getByRole("dialog");
     const name = dialog.getByLabel("Name", { exact: true });
     // one NAME=value fills both fields, and a name read at build time goes to build
@@ -618,6 +626,49 @@ async function runBrowser([browserType, opts, label, b]) {
     const owner = await login(OWNER);
     const v = await apiAs(owner, "GET", `apps/${shop}/envs/STRIPE_KEY?target=production`);
     expect(v.json.value === `sk_test_${b}_2`, `stored: ${v.text}`);
+  });
+
+  await check(`${label}: a rename keeps the value without reading it, and a name in use is refused`, async () => {
+    const owner = await login(OWNER);
+    const seed = await apiAs(owner, "PUT", `apps/${shop}/envs`, {
+      set: [{ key: "MAIL_KEY", value: `mail-secret-${b}`, target: "production" }, { key: "VITE_NAME", value: "Shop", scope: "build", target: "production" }],
+    });
+    expect(seed.status === 200, `seed: ${seed.text}`);
+    await page.goto(`${BASE}/apps/${shop}/env`);
+    const answers = [];
+    const keep = async (r) => r.url().includes("/envs") && answers.push(await r.text().catch(() => ""));
+    page.on("response", keep);
+    await page.getByRole("button", { name: "Edit MAIL_KEY" }).click();
+    const dialog = page.getByRole("dialog");
+    const name = dialog.getByLabel("Name", { exact: true });
+    expect(await dialog.getByRole("button", { name: "Save" }).isDisabled(), "saves an edit that changes nothing");
+    await name.fill("STRIPE_KEY");
+    await dialog.getByText("Already set for production. Pick another name.").waitFor();
+    expect(await dialog.getByRole("button", { name: "Save" }).isDisabled(), "saves over a name in use");
+    await name.fill("MAILER_TOKEN");
+    await dialog.getByText("Your app must read the new name.").waitFor();
+    await axe(page, "rename an env");
+    await shot("env-rename");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const list = page.getByRole("list", { name: "production variables" });
+    await list.getByText("MAILER_TOKEN", { exact: true }).waitFor();
+    expect((await list.getByText("MAIL_KEY", { exact: true }).count()) === 0, "the old name is still there");
+    await page.getByRole("status").filter({ hasText: "Restart needed" }).waitFor();
+    page.off("response", keep);
+    expect(answers.length > 0 && !answers.join().includes(`mail-secret-${b}`), "the value came to the browser");
+    const got = await apiAs(owner, "GET", `apps/${shop}/envs/MAILER_TOKEN?target=production`);
+    expect(got.json.value === `mail-secret-${b}` && got.json.scope === "runtime", `renamed: ${got.text}`);
+    // changing only when it is read keeps the value too
+    await page.getByRole("button", { name: "Edit VITE_NAME" }).click();
+    await dialog.getByLabel("When it's read").selectOption("runtime");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const scoped = await apiAs(owner, "GET", `apps/${shop}/envs/VITE_NAME?target=production`);
+    expect(scoped.json.value === "Shop" && scoped.json.scope === "runtime", `scope: ${scoped.text}`);
+    await page.goto(`${BASE}/activity`);
+    await page.getByText(`carlo@example.com renamed env values on ${shop}`).first().waitFor();
+    await apiAs(owner, "PUT", `apps/${shop}/envs`, { remove: [{ key: "MAILER_TOKEN" }, { key: "VITE_NAME" }] });
   });
 
   await check(`${label}: a preview is kept longer from the Previews tab`, async () => {
