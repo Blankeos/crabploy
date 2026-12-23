@@ -134,7 +134,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                       <Button tone="ghost" size="sm" aria-label={`Roll ${k.label}`} onClick={() => setOpen({ kind: "roll", key: k })}>
                         Roll
                       </Button>
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete ${k.label}`} onClick={() => setOpen({ kind: "delete-key", key: k })}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Delete ${k.label}`} onClick={() => setOpen({ kind: "delete-key", key: k })}>
                         Delete
                       </Button>
                     </span>
@@ -169,7 +169,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                     {s.current ? (
                       <span className="note">This one</span>
                     ) : (
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Sign out ${device(s)}${s.user !== me.user ? ` of ${s.user}` : ""}`} onClick={() => setOpen({ kind: "end-session", session: s })}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Sign out ${device(s)}${s.user !== me.user ? ` of ${s.user}` : ""}`} onClick={() => setOpen({ kind: "end-session", session: s })}>
                         Sign out
                       </Button>
                     )}
@@ -389,7 +389,7 @@ function PeopleSheet({ me, providers, emailOn, open, close, changed }: { me: Me;
               </Button>
             )}
             {o?.kind === "manage" && !removing && (
-              <Button block tone="ghost" className="text-danger" disabled={busy} onClick={() => setRemoving(true)}>
+              <Button block tone="ghost" danger disabled={busy} onClick={() => setRemoving(true)}>
                 Remove access
               </Button>
             )}

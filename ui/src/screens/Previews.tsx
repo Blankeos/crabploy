@@ -94,7 +94,7 @@ export function Previews({
                       <Button tone="ghost" size="sm" aria-label={`Extend preview ${p.preview}`} onClick={() => setExtending(p)}>
                         Extend
                       </Button>
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
                         Delete
                       </Button>
                     </span>

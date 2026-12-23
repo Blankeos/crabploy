@@ -394,7 +394,7 @@ function Overview({
               </p>
             </div>
             {!app.protected && (
-              <Button tone="ghost" onClick={() => setPending({ kind: "destroy" })}>
+              <Button tone="ghost" danger onClick={() => setPending({ kind: "destroy" })}>
                 Destroy
               </Button>
             )}

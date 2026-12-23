@@ -187,7 +187,7 @@ export function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                   </span>
                   <span className="row-trail">
                     {p.linked ? (
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Remove ${p.label}`} onClick={() => setOpen({ kind: "remove", p })}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Remove ${p.label}`} onClick={() => setOpen({ kind: "remove", p })}>
                         Remove
                       </Button>
                     ) : (

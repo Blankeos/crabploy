@@ -590,7 +590,7 @@ export function EnvSheet({
         {confirmDelete ? (
           <>
             <Button block tone="danger" disabled={busy} onClick={remove}>
-              {busy ? "Deleting…" : "Delete"}
+              {busy ? "Deleting…" : "Delete variable"}
             </Button>
             <Button block tone="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
               Keep it
@@ -602,7 +602,7 @@ export function EnvSheet({
               {busy ? "Saving…" : pasted ? `Save ${n}` : "Save"}
             </Button>
             {!isNew && (
-              <Button block tone="ghost" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              <Button block tone="ghost" danger disabled={busy} onClick={() => setConfirmDelete(true)}>
                 Delete variable
               </Button>
             )}

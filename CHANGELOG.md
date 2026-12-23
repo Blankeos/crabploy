@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - **feat: add env vars from the dashboard, one or a whole `.env`.** **Add Env** is at the top of Env, also for apps with several services. Paste a `.env` and see what is new and what it replaces before you save.
 - **feat: rename an env var, or change whether it is for production, previews or both**, in the dashboard or with `crabploy env mv`. The value stays on the server, and nobody has to see it.
 - **fix: dropdown arrows in the dashboard no longer stick to the edge.**
+- **fix: Delete variable is red**, like every other delete in the dashboard.
 - **fix: changing only when a variable is read no longer empties its value** in the dashboard.
 - **fix: `crabploy env push` and `env edit` read quoted values that span lines**, such as a private key. Before, only the first line was kept.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.

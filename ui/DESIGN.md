@@ -57,6 +57,8 @@ Fewer words. People scan a dashboard; they do not read it.
   period ("last 24 hours").
 - **Details behind a tap or in the docs.** A row shows its state; the why, the command and the
   link appear when it is opened.
+- **Red means it takes something away.** `<Button tone="ghost" danger>` opens it, `tone="danger"`
+  confirms it, and both name what goes ("Delete variable"). Never a color class on a button.
 
 ## Checking a change
 

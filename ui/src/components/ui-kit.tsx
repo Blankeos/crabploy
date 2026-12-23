@@ -50,9 +50,11 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   tone?: "primary" | "secondary" | "ghost" | "danger";
   size?: "md" | "sm";
   block?: boolean;
+  /** A quiet button that opens something destructive: red text. Its confirm button is `tone="danger"`. */
+  danger?: boolean;
 };
 
-export function Button({ tone = "primary", size = "md", block, className, ...rest }: BtnProps) {
+export function Button({ tone = "primary", size = "md", block, danger, className, ...rest }: BtnProps) {
   return (
     <button
       type="button"
@@ -60,6 +62,7 @@ export function Button({ tone = "primary", size = "md", block, className, ...res
       data-tone={tone === "primary" ? undefined : tone}
       data-size={size === "md" ? undefined : size}
       data-block={block ? "true" : undefined}
+      data-danger={danger || undefined}
       {...rest}
     />
   );
