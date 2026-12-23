@@ -114,7 +114,7 @@ The preview host is the label in front of your domain: `pr-12.myapp.example.com`
 
 ## 📦 Deploy a template
 
-[`examples/ci/template.yml`](https://github.com/Blankeos/crabploy/blob/main/examples/ci/template.yml) deploys a [template](/templates) folder from the Actions tab (`workflow_dispatch`). Secrets a template generates are made on the machine where `crabploy env init` ran, so store them as repository secrets and pass them with `env:`; a fresh runner would otherwise generate new ones every time.
+[`examples/ci/template.yml`](https://github.com/Blankeos/crabploy/blob/main/examples/ci/template.yml) deploys a [template](/templates) folder in your repository from the Actions tab (`workflow_dispatch`). Secrets a template generates are made on the machine where `crabploy template use` ran, so store them as repository secrets and pass them with `env:`; a fresh runner would otherwise generate new ones every time.
 
 ## 🧩 The action
 

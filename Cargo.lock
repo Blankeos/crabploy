@@ -666,6 +666,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "strsim",
  "tar",
  "tokio",
  "toml 1.2.3+spec-1.1.0",

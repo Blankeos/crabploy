@@ -177,6 +177,11 @@ pub enum Command {
         #[command(subcommand)]
         action: ServerAction,
     },
+    /// Ready-made apps: find one, and get its folder with its inputs and secrets filled in.
+    Template {
+        #[command(subcommand)]
+        action: TemplateAction,
+    },
     /// Prepare the environment a crabploy.toml needs (the `.env` next to it).
     Env {
         #[command(subcommand)]
@@ -633,6 +638,33 @@ pub enum ConfigAction {
 }
 
 #[derive(Subcommand)]
+pub enum TemplateAction {
+    /// List the templates, or only those that match all the words.
+    #[command(visible_alias = "search")]
+    Ls {
+        /// Words to look for in the name, description and category.
+        #[arg(value_name = "WORDS")]
+        words: Vec<String>,
+    },
+    /// Show one template: what it is, the inputs it needs and its files.
+    Info {
+        /// The template, like directus.
+        name: String,
+    },
+    /// Download one template (only its own files) and write its `.env`: your inputs, and secrets
+    /// generated for you. Deploy it with `crabploy deploy` in the new folder.
+    Use {
+        /// The template, like directus.
+        name: String,
+        /// The folder to create (default: the template's name).
+        dir: Option<PathBuf>,
+        /// An input, as NAME=value. Repeat for several (for example --set DOMAIN=cms.example.com).
+        #[arg(long = "set", value_name = "NAME=value")]
+        set: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum EnvAction {
     /// Write a local `.env` for a template from its `vars.toml`: your inputs as given, secrets generated once and kept. (The other `env` commands work on the server.)
     Init {
@@ -855,6 +887,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         Command::Env {
             action: action @ EnvAction::Init { .. },
         } => env_cmd(&out, action),
+        Command::Template { action } => crate::template::run(&out, action).await,
         Command::Config {
             action: ConfigAction::Check { file },
         } => config_check(&out, file),
@@ -948,6 +981,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Use { .. }
         | Command::Context { .. }
         | Command::Config { .. }
+        | Command::Template { .. }
         | Command::Upgrade(_)
         | Command::Version
         | Command::Server { .. }
@@ -2559,10 +2593,86 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
             )
         }
     };
-    let vars: toml::Value = match toml::from_str(&vars_text) {
-        Ok(v) => v,
-        Err(e) => return out.fail("usage", format!("{}: {e}", vars_path.display()), None),
+    let env_path = dir.join(".env");
+    let existing = std::fs::read_to_string(&env_path)
+        .map(|t| parse_dotenv(&t))
+        .unwrap_or_default();
+    let label = vars_path.display().to_string();
+    let app = std::fs::read_to_string(file).unwrap_or_default();
+    let command = "crabploy env init";
+    let env = match template_env(&vars_text, &label, &app, &existing, set, command) {
+        Ok(e) => e,
+        Err((m, hint)) => return out.fail("usage", m, hint.as_deref()),
     };
+    for w in &env.warnings {
+        eprintln!("warning: {w}");
+    }
+    if let Err(e) = write_private(&env_path, &env.text) {
+        return out.fail(
+            code::INTERNAL,
+            format!("cannot write {}: {e}", env_path.display()),
+            None,
+        );
+    }
+    if out.json {
+        out.json_value(&serde_json::json!({
+            "ok": true,
+            "file": env_path.display().to_string(),
+            "generated": env.generated,
+            "kept": env.kept,
+            "set": env.set,
+            "warnings": env.warnings,
+        }));
+    } else {
+        println!(
+            "Wrote {} ({} generated, {} kept, {} set).",
+            env_path.display(),
+            env.generated.len(),
+            env.kept.len(),
+            env.set.len()
+        );
+        println!("Keep it out of git; it holds your secrets.");
+    }
+    exit::OK
+}
+
+/// The `.env` a template needs, and where each value came from (names only).
+pub(crate) struct TemplateEnv {
+    pub text: String,
+    pub generated: Vec<String>,
+    pub kept: Vec<String>,
+    pub set: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// The settings of a crabploy.toml that hold `${name}`, other than `domain`. The server replaces
+/// `domain = "auto"` with a generated name, but in any other setting it would stay "auto".
+fn settings_with(app: &str, name: &str) -> Vec<String> {
+    let mut keys: Vec<String> = app
+        .lines()
+        .filter(|l| l.contains(&format!("${{{name}}}")) || l.contains(&format!("${{{name}:")))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, _)| k.trim().trim_matches('"').to_owned())
+        .filter(|k| k != "domain" && !k.starts_with('#'))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Work out a template's `.env` from its `vars.toml`, its crabploy.toml (`app`), the values
+/// already in `.env` and the `--set` flags. Writes nothing. `command` is what the hint for a missing input tells the
+/// person to run again. The error is a message and a hint.
+pub(crate) fn template_env(
+    vars_text: &str,
+    vars_label: &str,
+    app: &str,
+    existing: &std::collections::BTreeMap<String, String>,
+    set: &[String],
+    command: &str,
+) -> Result<TemplateEnv, (String, Option<String>)> {
+    let vars: toml::Value =
+        toml::from_str(vars_text).map_err(|e| (format!("{vars_label}: {e}"), None))?;
     let mut given = std::collections::BTreeMap::new();
     for kv in set {
         match kv.split_once('=') {
@@ -2570,18 +2680,10 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
                 given.insert(k.to_owned(), v.to_owned());
             }
             _ => {
-                return out.fail(
-                    "usage",
-                    format!("--set expects NAME=value, got {kv:?}"),
-                    None,
-                )
+                return Err((format!("--set expects NAME=value, got {kv:?}"), None));
             }
         }
     }
-    let env_path = dir.join(".env");
-    let existing = std::fs::read_to_string(&env_path)
-        .map(|t| parse_dotenv(&t))
-        .unwrap_or_default();
     let mut result = existing.clone();
     let (mut generated, mut kept, mut set_now) = (Vec::new(), Vec::new(), Vec::new());
     let mut missing = Vec::new();
@@ -2591,7 +2693,7 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
     if let Some(gen) = vars.get("generate").and_then(|g| g.as_table()) {
         for (name, spec) in gen {
             let Some(spec) = spec.as_str() else {
-                return out.fail("usage", format!("generate.{name} must be a string"), None);
+                return Err((format!("generate.{name} must be a string"), None));
             };
             if let Some(v) = given.get(name) {
                 result.insert(name.clone(), v.clone());
@@ -2606,7 +2708,7 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
                         result.insert(name.clone(), v);
                         generated.push(name.clone());
                     }
-                    Err(m) => return out.fail("usage", format!("generate.{name}: {m}"), None),
+                    Err(m) => return Err((format!("generate.{name}: {m}"), None)),
                 }
             }
         }
@@ -2624,20 +2726,19 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
             continue;
         }
         let Some(key) = result.get(secret).or_else(|| given.get(secret)) else {
-            return out.fail(
-                "usage",
+            return Err((
                 format!(
                     "generate.{name}: it is signed with {secret}, which vars.toml does not define"
                 ),
                 None,
-            );
+            ));
         };
         match sign_jwt(key, payload, now) {
             Ok(v) => {
                 result.insert(name.clone(), v);
                 generated.push(name);
             }
-            Err(m) => return out.fail("usage", format!("generate.{name}: {m}"), None),
+            Err(m) => return Err((format!("generate.{name}: {m}"), None)),
         }
     }
     if let Some(inputs) = vars.get("inputs").and_then(|g| g.as_table()) {
@@ -2665,20 +2766,23 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
         }
     }
     if !missing.is_empty() {
-        // the exact command to run; a domain can be `auto` (a generated address, no DNS)
+        // the exact command to run; a domain that is only a route can be `auto` (a generated
+        // address, no DNS)
         let sets: Vec<String> = missing_names
             .iter()
             .map(|n| {
-                let v = if n.contains("DOMAIN") { "auto" } else { "..." };
+                let auto = n.contains("DOMAIN") && settings_with(app, n).is_empty();
+                let v = if auto { "auto" } else { "..." };
                 format!("--set {n}={v}")
             })
             .collect();
-        let hint = format!("Run: crabploy env init {}", sets.join(" "));
-        return out.fail(
-            "usage",
+        // what was already given stays in the command, so it can be run as printed
+        let given = set.iter().map(|kv| format!("--set {}", shell_word(kv)));
+        let all: Vec<String> = given.chain(sets).collect();
+        return Err((
             format!("these inputs are required: {}", missing.join("; ")),
-            Some(&hint),
-        );
+            Some(format!("Run: {command} {}", all.join(" "))),
+        ));
     }
     for k in given.keys() {
         if !result.contains_key(k) {
@@ -2690,35 +2794,39 @@ fn env_cmd(out: &Out, action: &EnvAction) -> i32 {
     for (k, v) in &result {
         text.push_str(&format!("{k}={}\n", shell_quote(v)));
     }
-    if let Err(e) = write_private(&env_path, &text) {
-        return out.fail(
-            code::INTERNAL,
-            format!("cannot write {}: {e}", env_path.display()),
-            None,
-        );
-    }
-    if out.json {
-        out.json_value(&serde_json::json!({
-            "ok": true,
-            "file": env_path.display().to_string(),
-            "generated": generated,
-            "kept": kept,
-            "set": set_now,
-        }));
-    } else {
-        println!(
-            "Wrote {} ({} generated, {} kept, {} set).",
-            env_path.display(),
-            generated.len(),
-            kept.len(),
-            set_now.len()
-        );
-        println!("Keep it out of git; it holds your secrets.");
-    }
-    exit::OK
+    let warnings = result
+        .iter()
+        .filter(|(_, v)| *v == crabploy_types::AUTO_DOMAIN)
+        .filter_map(|(k, _)| {
+            let keys = settings_with(app, k);
+            (!keys.is_empty()).then(|| {
+                format!(
+                    "{k}=auto only works for the address: {} would say \"auto\". Set {k} to the real hostname instead.",
+                    keys.join(", ")
+                )
+            })
+        })
+        .collect();
+    Ok(TemplateEnv {
+        text,
+        generated,
+        kept,
+        set: set_now,
+        warnings,
+    })
 }
 
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+/// A word as a shell needs it typed: quoted only when it has to be.
+pub(crate) fn shell_word(v: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_=.,/:@%+".contains(c);
+    if !v.is_empty() && v.chars().all(plain) {
+        v.to_owned()
+    } else {
+        shell_quote(v)
+    }
+}
+
+pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::io::Write;

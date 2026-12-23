@@ -76,6 +76,7 @@ What we didn't pick, and why.
 | 0043 | The server setup checklist | ✅ |
 | 0044 | Templates generate their secrets | ✅ |
 | 0045 | Renaming an app: a stable id, the name is a label | ✅ |
+| 0046 | Use one template without cloning the repository | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 

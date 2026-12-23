@@ -65,12 +65,10 @@ Every page states what was run and what was not. The source of truth is `docs/sp
 
 ## Template data
 
-`docs/templates.tsx` and the landing page's template gallery read generated files in `docs/_data/` and `docs/[static]/templates/`. Regenerate them from the templates repository with:
+`docs/templates.tsx` and the landing page's template gallery read generated files in `docs/_data/` and `docs/[static]/templates/`. Regenerate them from the templates repository's published index (the one `crabploy template` reads) with:
 
 ```sh
-git clone --depth 1 --filter=blob:none --no-checkout https://github.com/Dokploy/templates <a fresh empty directory>/up
-cd <that directory>/up && git sparse-checkout init --no-cone && git sparse-checkout set '/blueprints/*/meta.json' && git checkout
-node docs-site/scripts/gen-templates.mjs --repo <crabploy-templates checkout> --upstream <that directory>/up --logos
+node docs-site/scripts/gen-templates.mjs --logos
 ```
 
 See `DESIGN.md` for what the script reads and writes.

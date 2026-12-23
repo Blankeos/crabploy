@@ -51,7 +51,7 @@ templates/<id>/
   meta.json        name, description, links, source
   REPORT.md        how it was converted, and what needs a human
 ```
-This is the layout `crabploy-templates` already emits. A template is a plain folder, so it works the same inside this repository, a separate templates repository, or a local directory.
+`crabploy template use <id>` downloads one such folder ([ADR 0046](../adr/0046-templates-without-a-clone.md)). This is the layout `crabploy-templates` already emits. A template is a plain folder, so it works the same inside this repository, a separate templates repository, or a local directory.
 
 ## Is a separate templates repository needed?
 Yes, for the converted Dokploy templates: hundreds of generated folders and a converter with its own release cycle do not belong next to the engine, and the conversion must track upstream `Dokploy/templates` (about 800 blueprints now). A handful of **hand-written examples** (like `examples/` here) stay in this repository. Creating the repository is the owner's decision; nothing here creates it.

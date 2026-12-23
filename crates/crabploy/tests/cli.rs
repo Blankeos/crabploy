@@ -3,6 +3,7 @@
 
 mod golden;
 mod self_upgrade;
+mod template;
 
 /// The test binaries of this crate (their root files in tests/).
 const ROOTS: &[&str] = &["cli"];

@@ -28,6 +28,11 @@ const GROUPS: &[(&str, &str, &[&str])] = &[
             "deploy", "status", "rollback", "logs", "restart", "destroy", "cleanup",
         ],
     ),
+    (
+        "Templates",
+        "Ready-made apps, one folder each.",
+        &["template"],
+    ),
     ("Environment variables", "Variables an app needs.", &["env"]),
     (
         "Accounts and keys",

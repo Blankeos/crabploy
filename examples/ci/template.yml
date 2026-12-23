@@ -4,9 +4,11 @@
 # The server is installed once, beforehand; this workflow installs only the `crabploy` client.
 # Repository secrets: CRABPLOY_SERVER and CRABPLOY_TOKEN (an API key from `crabploy key add`).
 #
-# Secrets a template generates (database passwords and so on) are created by `crabploy env init`
-# on the machine where it runs. A fresh runner would make new ones every time, which would change
-# a database password on the second run. So: run `env init` once on your own machine, store each
+# Get the folder with `crabploy template use <name>` and commit it without its `.env`.
+#
+# Secrets a template generates (database passwords and so on) are created on the machine where that
+# runs. A fresh runner would make new ones every time, which would change
+# a database password on the second run. So: run it once on your own machine, store each
 # generated value as a repository secret, and pass them in `env:` below. The names a template
 # needs are in its crabploy.toml `[env]` and in `vars.toml`.
 name: deploy-template

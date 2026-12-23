@@ -249,6 +249,67 @@ crabploy cleanup [OPTIONS]
 
 - `--dry-run`: Only list what would be removed.
 
+### Templates
+
+Ready-made apps, one folder each.
+
+- [`template`](#template): Ready-made apps: find one, and get its folder with its inputs and secrets filled in.
+
+#### template
+
+Ready-made apps: find one, and get its folder with its inputs and secrets filled in.
+
+```sh
+crabploy template [OPTIONS] <COMMAND>
+```
+
+**Subcommands:** [`ls`](#template-ls), [`info`](#template-info), [`use`](#template-use)
+
+##### template ls
+
+List the templates, or only those that match all the words.
+
+```sh
+crabploy template ls [OPTIONS] \
+  [WORDS]...
+```
+
+Also called `search`.
+
+**Arguments**
+
+- `[WORDS]`: Words to look for in the name, description and category.
+
+##### template info
+
+Show one template: what it is, the inputs it needs and its files.
+
+```sh
+crabploy template info [OPTIONS] <NAME>
+```
+
+**Arguments**
+
+- `<NAME>`: The template, like directus.
+
+##### template use
+
+Download one template (only its own files) and write its `.env`: your inputs, and secrets generated for you. Deploy it with `crabploy deploy` in the new folder.
+
+```sh
+crabploy template use [OPTIONS] <NAME> \
+  [DIR]
+```
+
+**Arguments**
+
+- `<NAME>`: The template, like directus.
+- `[DIR]`: The folder to create (default: the template's name).
+
+**Options**
+
+- `--set <NAME=value>`: An input, as NAME=value. Repeat for several (for example `--set` DOMAIN=cms.example.com).
+
 ### Environment variables
 
 Variables an app needs.

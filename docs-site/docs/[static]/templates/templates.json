@@ -1,6 +1,4 @@
 {
-"source": "Dokploy/templates, and hand-written",
-"commit": "5a4bc1c0923e724463bcdcd1cc17f851ccb5f725",
 "counts": {"total":805,"handWritten":1,"deployed":37,"validated":682,"review":86,"logos":74},
 "categories": ["AI","Analytics","Automation","Business","CMS","Database","Dev tools","Game servers","Media","Messaging","Monitoring","Networking","Productivity","Security","Storage","Other"],
 "templates": [
