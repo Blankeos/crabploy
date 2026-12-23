@@ -287,3 +287,50 @@ async fn the_bypass_secret_is_made_once_kept_sealed_and_rolled() {
     .await;
     assert_eq!(r.status, 404);
 }
+
+#[tokio::test]
+async fn an_odd_preview_address_always_gets_an_answer() {
+    for protect in [false, true] {
+        let s = server(protect).await;
+        let cookie = format!("crabploy_session={}", s.session);
+        for to in [
+            "https%3A%2F%2Fpr-4.shop.test%2Fa%0Ab",
+            "https%3A%2F%2Fpr-4.shop.test%2Fcaf%C3%A9",
+            "https%3A%2F%2Fpr-4.shop.test%0A%2F",
+            "https%3A%2F%2F%C2%A0pr-4.shop.test%2F",
+        ] {
+            for headers in [vec![], vec![("cookie", cookie.as_str())]] {
+                let r = send(
+                    s.addr,
+                    Method::GET,
+                    &format!("/preview-access?to={to}"),
+                    &headers,
+                )
+                .await;
+                assert!(
+                    matches!(r.status, 200 | 303 | 404),
+                    "{protect} {to}: {}",
+                    r.status
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_preview_that_still_serves_an_older_address_keeps_it_behind_sign_in() {
+    let s = server(true).await;
+    let store = &s.state.store;
+    let app = preview_name("shop", "pr-4");
+    let mut pv = store.get_app(&app).unwrap().unwrap().spec;
+    store
+        .create_deploy("d1", &pv, "x:1", &Default::default())
+        .unwrap();
+    store.mark_live("d1").unwrap();
+    pv.domain = "pr-4.other.test".into();
+    store.upsert_app(&pv).unwrap();
+    crabployd::preview_gate::sync(&s.state);
+    let gate = s.state.router.gate().unwrap();
+    assert!(gate.is_preview_host("pr-4.other.test"));
+    assert!(gate.is_preview_host("pr-4.shop.test"));
+}

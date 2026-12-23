@@ -915,3 +915,39 @@ async fn the_sampler_sees_the_machine_and_each_apps_cpu_and_memory() {
     assert!(mem > 0 && mem < total, "{a}");
     assert!(a["cpu_now"].as_u64().unwrap() <= 1000, "{a}");
 }
+
+/// The first line of the answer to a raw request, or "" when the connection just closed.
+async fn raw_status(addr: std::net::SocketAddr, target: &[u8]) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut req = b"GET ".to_vec();
+    req.extend_from_slice(target);
+    req.extend_from_slice(b" HTTP/1.1\r\nhost: deploy.test\r\nconnection: close\r\n\r\n");
+    s.write_all(&req).await.unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[tokio::test]
+async fn old_dashboard_links_stay_on_this_host_and_always_get_an_answer() {
+    let (addr, _) = server(true).await;
+    for target in [
+        "/dashboard//other.example",
+        "/dashboard///other.example/x",
+        "/dashboard/dashboard//other.example",
+        "/dashboard/\\other.example",
+        "/dashboard/caf\u{e9}",
+    ] {
+        let answer = raw_status(addr, target.as_bytes()).await;
+        assert!(answer.starts_with("HTTP/1.1 "), "{target}: {answer:?}");
+        let to = answer
+            .lines()
+            .find_map(|l| l.strip_prefix("location: "))
+            .unwrap_or("/");
+        assert!(
+            to.starts_with('/') && !to.starts_with("//") && !to.starts_with("/\\"),
+            "{target}: {to}"
+        );
+    }
+}

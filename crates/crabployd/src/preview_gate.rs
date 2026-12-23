@@ -90,8 +90,16 @@ pub fn sync(state: &State) {
             continue;
         }
         let parent = parent_app(&row.spec);
-        for c in row.spec.claims() {
-            hosts.insert(c.host.clone(), parent.clone());
+        // and the hosts of the version that is serving, which a deploy in progress (or one that
+        // failed) may no longer name
+        let live = row
+            .live_deploy
+            .as_ref()
+            .and_then(|id| state.store.get_deploy(id).ok().flatten())
+            .map(|d| d.spec.claims())
+            .unwrap_or_default();
+        for c in row.spec.claims().into_iter().chain(live) {
+            hosts.insert(c.host, parent.clone());
         }
     }
     gate.set_hosts(hosts);
@@ -137,7 +145,21 @@ fn now() -> i64 {
     crate::util::now_secs()
 }
 
+/// `url` with everything a header cannot hold percent-encoded.
+fn header_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for b in url.bytes() {
+        if b.is_ascii_graphic() {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn redirect(location: &str) -> Response<ApiBody> {
+    let location = header_url(location);
     Response::builder()
         .status(StatusCode::SEE_OTHER)
         .header(LOCATION, location)
@@ -197,7 +219,10 @@ fn split_url(url: &str) -> Option<(&str, String, &str, &str)> {
     }
     let cut = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, pq) = rest.split_at(cut);
-    if authority.is_empty() || authority.contains('@') {
+    let plain = authority
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'));
+    if authority.is_empty() || !plain {
         return None;
     }
     let pq = pq.split('#').next().unwrap_or("");
@@ -272,6 +297,9 @@ mod tests {
             "ftp://x/",
             "https://user@x/",
             "https:///x",
+            "https://x.example\n/",
+            "https://\u{a0}x.example/",
+            "https://x.example\\y/",
         ] {
             assert!(split_url(bad).is_none(), "{bad}");
         }

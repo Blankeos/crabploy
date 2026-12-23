@@ -17,8 +17,8 @@ use crabploy_types::{code, ErrorBody, LoginRequest, LoginResponse};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{
-    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN,
-    SET_COOKIE, VARY,
+    HeaderValue, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST,
+    LOCATION, ORIGIN, SET_COOKIE, VARY,
 };
 use hyper::{HeaderMap, Method, Request, Response, StatusCode};
 use serde::Serialize;
@@ -131,8 +131,12 @@ pub fn serve(
     // The dashboard lives at `/`. Older links and docs said `/dashboard/`: send them there,
     // keeping the screen they named (`/dashboard/people` -> `/people`).
     if path == "/dashboard" || path.starts_with("/dashboard/") {
-        let rest = path.trim_start_matches("/dashboard").trim_end_matches('/');
-        let to = if rest.is_empty() { "/" } else { rest };
+        // always one leading slash: `//name` would be another host
+        let rest = path
+            .trim_start_matches("/dashboard")
+            .trim_matches(['/', '\\']);
+        let to = HeaderValue::from_str(&format!("/{rest}"))
+            .unwrap_or_else(|_| HeaderValue::from_static("/"));
         return Some(
             Response::builder()
                 .status(StatusCode::MOVED_PERMANENTLY)
