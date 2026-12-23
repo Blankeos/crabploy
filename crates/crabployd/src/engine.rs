@@ -1273,10 +1273,13 @@ fn mark_app(state: &State, app: &AppRow, ip: std::net::IpAddr, down: bool) -> us
 /// How long a service may take to become healthy: the server's default, or the service's own
 /// `health_timeout` when that is longer.
 fn health_deadline(state: &State, spec: &AppSpec) -> u64 {
+    // never past the ceiling, whatever an older store or a restored backup holds: the deadline
+    // is added to a clock
     spec.health_timeout
         .map_or(state.cfg.health_deadline_secs, |t| {
             t.max(state.cfg.health_deadline_secs)
         })
+        .min(crabploy_types::MAX_HEALTH_TIMEOUT_SECS.max(state.cfg.health_deadline_secs))
 }
 
 /// In the background: wait until the container answers its health check at `addr`, make sure

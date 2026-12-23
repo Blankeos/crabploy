@@ -592,6 +592,9 @@ fn is_zero(n: &u64) -> bool {
 /// `crabploy preview extend` ever moves an expiry earlier; `destroy` removes one now.
 pub const PREVIEW_DEFAULT_TTL_SECS: u64 = 7 * 24 * 3600;
 /// The longest a preview may live after one deploy.
+/// The longest a service may ask for to become healthy: a day.
+pub const MAX_HEALTH_TIMEOUT_SECS: u64 = 24 * 3600;
+
 pub const PREVIEW_MAX_TTL_SECS: u64 = 30 * 24 * 3600;
 /// The shortest, so a typo cannot create something that vanishes before it can be looked at.
 pub const PREVIEW_MIN_TTL_SECS: u64 = 5;
@@ -881,6 +884,14 @@ impl AppSpec {
         validate_app_name(&self.name)?;
         if !self.id.is_empty() {
             validate_app_id(&self.id)?;
+        }
+        if self
+            .health_timeout
+            .is_some_and(|t| t > MAX_HEALTH_TIMEOUT_SECS)
+        {
+            return Err(format!(
+                "health_timeout: at most {MAX_HEALTH_TIMEOUT_SECS} seconds"
+            ));
         }
         if self.required_env.len() > envs::MAX_ENV_KEYS {
             return Err(format!(
@@ -1874,6 +1885,18 @@ mod tests {
         let mut bad = s.clone();
         bad.health = "up".into();
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn health_timeout_has_a_ceiling() {
+        let mut s: AppSpec =
+            serde_json::from_str(r#"{"name":"web","image":"x","domain":"a.example.com"}"#).unwrap();
+        s.health_timeout = Some(MAX_HEALTH_TIMEOUT_SECS);
+        assert!(s.validate().is_ok());
+        for too_long in [MAX_HEALTH_TIMEOUT_SECS + 1, u64::MAX] {
+            s.health_timeout = Some(too_long);
+            assert!(s.validate().unwrap_err().contains("health_timeout"));
+        }
     }
 
     #[test]
