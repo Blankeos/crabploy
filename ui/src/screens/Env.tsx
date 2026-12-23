@@ -32,7 +32,7 @@ function andList(xs: string[]): string {
 }
 
 /** One notice per required name with no value. Admins and Owners get an Add action. */
-export function MissingBanners({ missing, canAdd, onAdd }: { missing: MissingEnv[]; canAdd: boolean; onAdd: (m: MissingEnv) => void }) {
+export function MissingBanners({ missing, service, canAdd, onAdd }: { missing: MissingEnv[]; service?: string; canAdd: boolean; onAdd: (m: MissingEnv) => void }) {
   return (
     <>
       {missing.map((m) => {
@@ -41,9 +41,9 @@ export function MissingBanners({ missing, canAdd, onAdd }: { missing: MissingEnv
           <Banner
             key={`${m.key}@${m.target}`}
             tone="warn"
-            title={`Missing ${m.key}`}
+            title={service ? `Missing ${m.key} for ${service}` : `Missing ${m.key}`}
             action={canAdd ? "Add" : undefined}
-            actionLabel={canAdd ? `Add ${m.key}` : undefined}
+            actionLabel={canAdd ? `Add ${m.key}${service ? ` for ${service}` : ""}` : undefined}
             onAction={() => onAdd(m)}
           >
             Required by <span className="mono">.env.schema</span>.{" "}
@@ -64,7 +64,7 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
   const multiple = apps.length > 1;
   const [lists, setLists] = useState<{ app: AppStatus; list: EnvList }[] | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>("production");
+  const [tab, setTab] = useState<Tab>(apps[0].preview ? "preview" : "production");
   const [shown, setShown] = useState<Record<string, string>>({});
   const [editTarget, setEditTarget] = useState<{ app: AppStatus; value: Editing } | null>(null);
   const [applying, setApplying] = useState(false);
@@ -77,9 +77,10 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
         setError("");
       })
       .catch((e) => setError(e instanceof HttpError ? e.body.message : "Could not load the variables."));
+  const loadKey = apps.map(envAppOf).join(" ");
   useEffect(() => {
     void load();
-  }, []);
+  }, [loadKey]);
 
   // Logs colors each service by its place in the app's service list; the Env rows and pills use the same index.
   const tone = (app: AppStatus) => apps.findIndex((x) => x.name === app.name);
@@ -94,8 +95,7 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
       0
     );
 
-  const reveal = async (app: AppStatus, e: EnvInfo) => {
-    const id = `${multiple ? `${app.name}:` : ""}${e.key}@${e.target}`;
+  const reveal = async (app: AppStatus, e: EnvInfo, id: string) => {
     if (id in shown) {
       setShown(({ [id]: _, ...rest }) => rest);
       return;
@@ -108,29 +108,18 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
     }
   };
 
+  // Services can need different things at once, so a restart and a rebuild are told apart.
   const restartApps = (lists ?? [])
     .filter(({ list }) => list.needs === "restart")
     .map(({ app }) => envAppOf(app));
   const previewsBehind = (lists ?? []).flatMap(({ list }) => list.previews ?? []);
-  const prodNeeds = (lists ?? []).map(({ list }) => list.needs);
-  const needs =
+  const previewRestarts = previewsBehind.filter((p) => p.needs === "restart");
+  const applyTargets = tab === "production" ? restartApps : previewRestarts.map((p) => p.name);
+  const needsRestart = applyTargets.length > 0;
+  const needsRebuild =
     tab === "production"
-      ? prodNeeds.includes("restart")
-        ? "restart"
-        : prodNeeds.includes("rebuild")
-          ? "rebuild"
-          : ""
-      : previewsBehind.some((p) => p.needs === "rebuild")
-        ? "rebuild"
-        : previewsBehind.length
-          ? "restart"
-          : "";
-  const applyTargets =
-    tab === "production"
-      ? multiple
-        ? restartApps
-        : [envAppOf(apps[0])]
-      : previewsBehind.filter((p) => p.needs === "restart").map((p) => p.name);
+      ? (lists ?? []).some(({ list }) => list.needs === "rebuild")
+      : previewsBehind.some((p) => p.needs === "rebuild");
 
   return (
     <div className="page-flow">
@@ -144,20 +133,21 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
       {(lists ?? []).map(({ app, list }) => (
         <MissingBanners
           key={app.name}
+          service={multiple ? serviceName(app) : undefined}
           missing={missingFor(app, list, tab)}
           canAdd={canRead}
           onAdd={(m) => setEditTarget({ app, value: { add: m.key, target: m.target } })}
         />
       ))}
 
-      {needs === "restart" && (
+      {needsRestart && (
         <Banner tone="warn" title="Restart needed" action="Apply" onAction={() => setApplying(true)}>
           {tab === "production"
             ? "A production value changed. Production keeps the old value until it restarts."
-            : `A preview value changed. ${previewsBehind.map((p) => p.preview).join(", ")} keep the old value until they restart.`}
+            : `A preview value changed. ${[...new Set(previewRestarts.map((p) => p.preview))].join(", ")} keep the old value until they restart.`}
         </Banner>
       )}
-      {needs === "rebuild" && (
+      {needsRebuild && (
         <Banner tone="warn" title="Rebuild needed">
           A build value changed. Build values are baked into the image, so they take effect with
           the next <span className="mono">crabploy deploy</span>.
@@ -206,7 +196,7 @@ export function Env({ apps, me, refresh }: { apps: AppStatus[]; me: Me; refresh:
                           icon={value === undefined ? "eye-off" : "eye"}
                           label={`${value === undefined ? "Reveal" : "Hide"} ${env.key}${suffix}`}
                           pressed={value !== undefined}
-                          onClick={() => void reveal(app, env)}
+                          onClick={() => void reveal(app, env, id)}
                         />
                         <IconButton
                           icon="settings-2"

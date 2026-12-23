@@ -580,6 +580,11 @@ async function runBrowser([browserType, opts, label, b]) {
     await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
     await axe(page, "env preview (missing required name)");
     await shot("missing-env-preview");
+    // a preview's own page opens on its Preview side
+    await page.goto(`${BASE}/apps/${shop}--pr-7/env`);
+    const side = page.getByRole("group", { name: "Environment" }).getByRole("button", { name: /^Preview/ });
+    await side.waitFor();
+    expect((await side.getAttribute("aria-pressed")) === "true", "a preview's Env does not open on Preview");
   });
 
   await check(`${label}: a preview is deleted from the Previews tab`, async () => {
