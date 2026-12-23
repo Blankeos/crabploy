@@ -591,10 +591,10 @@ fn is_zero(n: &u64) -> bool {
 /// A preview lives 7 days after its last deploy unless asked otherwise. Neither a deploy nor
 /// `crabploy preview extend` ever moves an expiry earlier; `destroy` removes one now.
 pub const PREVIEW_DEFAULT_TTL_SECS: u64 = 7 * 24 * 3600;
-/// The longest a preview may live after one deploy.
 /// The longest a service may ask for to become healthy: a day.
 pub const MAX_HEALTH_TIMEOUT_SECS: u64 = 24 * 3600;
 
+/// The longest a preview may live after one deploy.
 pub const PREVIEW_MAX_TTL_SECS: u64 = 30 * 24 * 3600;
 /// The shortest, so a typo cannot create something that vanishes before it can be looked at.
 pub const PREVIEW_MIN_TTL_SECS: u64 = 5;
