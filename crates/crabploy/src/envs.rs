@@ -353,18 +353,18 @@ fn missing_lines(missing: &[crabploy_types::MissingEnv]) -> Vec<String> {
 }
 
 /// The `--target` words as one target, or `None` when none were given.
-fn parse_targets(out: &Out, t: &EnvApp) -> Result<Option<EnvTarget>, i32> {
-    if t.targets.is_empty() {
+fn parse_targets(out: &Out, targets: &[String]) -> Result<Option<EnvTarget>, i32> {
+    if targets.is_empty() {
         return Ok(None);
     }
     let mut v = Vec::new();
-    for w in &t.targets {
+    for w in targets {
         match EnvTarget::parse(w) {
             Some(x) => v.push(x),
             None => {
                 return Err(out.fail(
                     "usage",
-                    format!("--target is production, preview or all, not {w:?}"),
+                    format!("a target is production, preview or all, not {w:?}"),
                     Some(
                         "Repeat it to name both: `--target production --target preview` is `all`.",
                     ),
@@ -381,7 +381,7 @@ async fn finish_change(out: &Out, api: &Api, app: &str, r: &EnvChangeResponse, a
     if out.json {
         out.json_value(r);
     } else {
-        if r.set.is_empty() && r.removed.is_empty() && r.renamed.is_empty() {
+        if r.set.is_empty() && r.removed.is_empty() && r.renamed.is_empty() && r.moved.is_empty() {
             println!("Nothing changed: those values are already set.");
         }
         if !r.set.is_empty() {
@@ -389,6 +389,9 @@ async fn finish_change(out: &Out, api: &Api, app: &str, r: &EnvChangeResponse, a
         }
         if !r.renamed.is_empty() {
             println!("Renamed {}.", r.renamed.join(", "));
+        }
+        if !r.moved.is_empty() {
+            println!("Moved {}.", r.moved.join(", "));
         }
         if !r.removed.is_empty() {
             println!("Removed {}.", r.removed.join(", "));
@@ -500,9 +503,13 @@ pub async fn run(out: &Out, api: &Api, cli: &Cli, action: &EnvAction) -> i32 {
         EnvAction::Mv {
             old,
             new,
+            to,
             target,
             apply,
-        } => mv(out, api, target, old, new, *apply).await,
+        } => {
+            let new = new.as_deref().unwrap_or(old);
+            mv(out, api, target, old, new, to, *apply).await
+        }
         EnvAction::Edit { target, apply } => edit(out, api, cli, target, *apply).await,
         EnvAction::Pull {
             target,
@@ -537,7 +544,7 @@ async fn ls(out: &Out, api: &Api, t: &EnvApp, reveal: bool) -> i32 {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let filter = match parse_targets(out, t) {
+    let filter = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -612,7 +619,7 @@ async fn get(out: &Out, api: &Api, t: &EnvApp, key: &str) -> i32 {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
+    let target = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -702,7 +709,7 @@ async fn set(
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
+    let target = match parse_targets(out, &t.targets) {
         Ok(f) => f.unwrap_or_default(),
         Err(c) => return c,
     };
@@ -758,7 +765,7 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
+    let target = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -784,20 +791,29 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
     }
 }
 
-async fn mv(out: &Out, api: &Api, t: &EnvApp, old: &str, new: &str, apply: bool) -> i32 {
+async fn mv(
+    out: &Out,
+    api: &Api,
+    t: &EnvApp,
+    old: &str,
+    new: &str,
+    to: &[String],
+    apply: bool,
+) -> i32 {
     let app = match resolve_app(out, t) {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
-        Ok(f) => f,
-        Err(c) => return c,
+    let (target, to_target) = match (parse_targets(out, &t.targets), parse_targets(out, to)) {
+        (Ok(from), Ok(to)) => (from, to),
+        (Err(c), _) | (_, Err(c)) => return c,
     };
     let changes = EnvChanges {
         rename: vec![EnvRename {
             key: old.to_owned(),
             to: new.to_owned(),
             target,
+            to_target,
             scope: None,
         }],
         ..EnvChanges::default()
@@ -993,7 +1009,7 @@ async fn edit(out: &Out, api: &Api, cli: &Cli, t: &EnvApp, apply: bool) -> i32 {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let only = match parse_targets(out, t) {
+    let only = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -1129,7 +1145,7 @@ async fn pull(out: &Out, api: &Api, t: &EnvApp, file: Option<&Path>, force: bool
         Ok(a) => a,
         Err(c) => return c,
     };
-    let only = match parse_targets(out, t) {
+    let only = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -1213,7 +1229,7 @@ async fn push(
         Ok(a) => a,
         Err(c) => return c,
     };
-    let only = match parse_targets(out, t) {
+    let only = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };

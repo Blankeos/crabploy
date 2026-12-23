@@ -715,12 +715,16 @@ pub enum EnvAction {
         #[arg(long)]
         apply: bool,
     },
-    /// Rename a server env. Its value, scope and target stay, and the value never leaves the server. Refused when the new name already exists for that target.
+    /// Rename a server env, or move it to other deployments with --to (or both at once). Its value and scope stay, and the value never leaves the server. Refused when the name already exists for that target.
     Mv {
         #[arg(value_name = "OLD")]
         old: String,
-        #[arg(value_name = "NEW")]
-        new: String,
+        /// The new name. Leave it out with --to to keep the name.
+        #[arg(value_name = "NEW", required_unless_present = "to")]
+        new: Option<String>,
+        /// Which deployments it is for from now on: production, preview or all. (--target says which one to move when the name exists for several.)
+        #[arg(long, value_name = "TARGET")]
+        to: Vec<String>,
         #[command(flatten)]
         target: EnvApp,
         /// Restart the app at once so it picks up a runtime change.

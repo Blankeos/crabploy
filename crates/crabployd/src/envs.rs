@@ -425,6 +425,7 @@ pub async fn change(
             key: r.key.clone(),
             to: r.to.clone(),
             target: row.target,
+            to_target: r.to_target.unwrap_or(row.target),
             scope: r.scope,
         });
     }
@@ -529,7 +530,7 @@ pub async fn change(
                         t.in_words()
                     ),
                 )
-                .hint("Pick another name, or remove that one first."),
+                .hint("Pick another name or target, or remove that one first."),
             )
         }
         None => {}
@@ -544,21 +545,29 @@ pub async fn change(
             .map(EnvScope::as_str)
             .unwrap_or("")
     };
-    if !changed.renamed.is_empty() {
-        let names: Vec<String> = changed
-            .renamed
+    // one entry each for the rows with a new name and those that only changed target
+    for (action, renamed) in [("env.rename", true), ("env.move", false)] {
+        let rows: Vec<String> = changed
+            .moved
             .iter()
-            .map(|(old, new, s, t)| format!("{old} -> {new} ({}, {})", s.as_str(), t.as_str()))
+            .filter(|m| (m.key != m.to) == renamed)
+            .map(|m| {
+                let name = if renamed {
+                    format!("{} -> {}", m.key, m.to)
+                } else {
+                    m.key.clone()
+                };
+                let target = if m.target == m.to_target {
+                    m.target.as_str().to_owned()
+                } else {
+                    format!("{} -> {}", m.target.as_str(), m.to_target.as_str())
+                };
+                format!("{name} ({}, {target})", m.scope.as_str())
+            })
             .collect();
-        record(
-            &state,
-            Some(who),
-            ip,
-            "env.rename",
-            app,
-            "ok",
-            &names.join(", "),
-        );
+        if !rows.is_empty() {
+            record(&state, Some(who), ip, action, app, "ok", &rows.join(", "));
+        }
     }
     if !changed.set.is_empty() {
         let names: Vec<String> = changed
@@ -596,9 +605,23 @@ pub async fn change(
             set: changed.set.iter().map(|(k, t)| label(k, *t)).collect(),
             removed: changed.removed.iter().map(|(k, t)| label(k, *t)).collect(),
             renamed: changed
-                .renamed
+                .moved
                 .iter()
-                .map(|(old, new, _, t)| format!("{old} to {}", label(new, *t)))
+                .filter(|m| m.key != m.to)
+                .map(|m| format!("{} to {}", m.key, label(&m.to, m.to_target)))
+                .collect(),
+            moved: changed
+                .moved
+                .iter()
+                .filter(|m| m.target != m.to_target)
+                .map(|m| {
+                    format!(
+                        "{} from {} to {}",
+                        m.to,
+                        m.target.as_str(),
+                        m.to_target.as_str()
+                    )
+                })
                 .collect(),
             needs: needs_of_app(&state, app),
             previews: previews_needing(&state, app),

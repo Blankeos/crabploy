@@ -223,9 +223,9 @@ pub struct EnvRemove {
     pub target: Option<EnvTarget>,
 }
 
-/// One variable to rename. Its value, target and (unless `scope` is given) scope stay as they are,
-/// and the value never leaves the server. Refused when `to` already exists for the same target.
-/// `to` may be the same name, to change only the scope.
+/// One variable to rename or to move to another target. Its value stays as it is and never leaves
+/// the server; so do its scope and target unless `scope` or `to_target` is given. Refused when `to`
+/// already exists for the target it ends up on. `to` may be the same name, to change only the rest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EnvRename {
     pub key: String,
@@ -233,6 +233,10 @@ pub struct EnvRename {
     /// The row to rename; absent means "the only row of that name", like [`EnvRemove`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<EnvTarget>,
+    /// The target it is for from now on. A value for `all` may stand next to one for `production`
+    /// or `preview` (which wins there), so only the very same target is a clash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_target: Option<EnvTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<EnvScope>,
 }
@@ -315,6 +319,9 @@ pub struct EnvChangeResponse {
     /// `OLD to NEW`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub renamed: Vec<String>,
+    /// `KEY from production to all`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub needs: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
