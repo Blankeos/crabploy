@@ -2034,3 +2034,43 @@ async fn env_set_with_the_app_name_first_points_at_the_app_flag() {
     assert_eq!(r.code, 2, "{}", r.stderr);
     assert!(r.stderr.contains("use --app myapp"), "{}", r.stderr);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_mv_asks_the_server_to_rename_and_never_reads_the_value() {
+    let (addr, seen) = mock(fixed(
+        200,
+        r#"{"ok":true,"app":"myapp","set":[],"removed":[],"renamed":["OLD to NEW (production)"],"needs":"restart"}"#,
+    ))
+    .await;
+    let dir = workdir("env-mv");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "tok",
+            &dir,
+            &[],
+            &["env", "mv", "OLD", "NEW", "--target", "production"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.contains("Renamed OLD to NEW (production).")
+            && r.stdout.contains("must read NEW")
+            && r.stdout.contains("restart needed"),
+        "{}",
+        r.stdout
+    );
+    let seen = seen.requests.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one request");
+    assert_eq!(
+        (seen[0].0.as_str(), seen[0].1.as_str()),
+        ("PUT", "/v1/apps/myapp/envs")
+    );
+    let sent: serde_json::Value = serde_json::from_str(&seen[0].3).unwrap();
+    assert_eq!(
+        sent["rename"],
+        serde_json::json!([{"key": "OLD", "to": "NEW", "target": "production"}])
+    );
+}

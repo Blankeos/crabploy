@@ -324,7 +324,7 @@ Prepare the environment a crabploy.toml needs (the `.env` next to it).
 crabploy env [OPTIONS] <COMMAND>
 ```
 
-**Subcommands:** [`init`](#env-init), [`ls`](#env-ls), [`get`](#env-get), [`set`](#env-set), [`rm`](#env-rm), [`edit`](#env-edit), [`pull`](#env-pull), [`push`](#env-push)
+**Subcommands:** [`init`](#env-init), [`ls`](#env-ls), [`get`](#env-get), [`set`](#env-set), [`rm`](#env-rm), [`mv`](#env-mv), [`edit`](#env-edit), [`pull`](#env-pull), [`push`](#env-push)
 
 ##### env init
 
@@ -415,6 +415,27 @@ crabploy env rm [OPTIONS] <KEYS>...
 - `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
 - `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
 - `--apply`.
+
+##### env mv
+
+Rename a server env. Its value, scope and target stay, and the value never leaves the server. Refused when the new name already exists for that target.
+
+```sh
+crabploy env mv [OPTIONS] <OLD> <NEW>
+```
+
+**Arguments**
+
+- `<OLD>`.
+- `<NEW>`.
+
+**Options**
+
+- `-f, --file <FILE>`: The app definition file (for the app name). Default: `crabploy.toml`.
+- `--app <APP>`: The app, instead of reading crabploy.toml.
+- `-s, --service <SERVICE>`: A service of a multi-service app (its envs are kept per service).
+- `--target <TARGET>`: Which deployments: production, preview or all (the default for new values). Repeat it to name both: `--target production --target preview` is `all`. A name can exist once per target; for a deploy the value for its own target wins over the one for `all`.
+- `--apply`: Restart the app at once so it picks up a runtime change.
 
 ##### env edit
 

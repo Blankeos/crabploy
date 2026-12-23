@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crabploy_types::{
     build_secret_warning, default_scope, exit, looks_secret, masked, service_app_name,
-    validate_env_key, EnvChangeResponse, EnvChanges, EnvListResponse, EnvRemove, EnvScope, EnvSet,
-    EnvTarget, EnvValue,
+    validate_env_key, EnvChangeResponse, EnvChanges, EnvListResponse, EnvRemove, EnvRename,
+    EnvScope, EnvSet, EnvTarget, EnvValue,
 };
 use hyper::Method;
 
@@ -381,11 +381,14 @@ async fn finish_change(out: &Out, api: &Api, app: &str, r: &EnvChangeResponse, a
     if out.json {
         out.json_value(r);
     } else {
-        if r.set.is_empty() && r.removed.is_empty() {
+        if r.set.is_empty() && r.removed.is_empty() && r.renamed.is_empty() {
             println!("Nothing changed: those values are already set.");
         }
         if !r.set.is_empty() {
             println!("Set {}.", r.set.join(", "));
+        }
+        if !r.renamed.is_empty() {
+            println!("Renamed {}.", r.renamed.join(", "));
         }
         if !r.removed.is_empty() {
             println!("Removed {}.", r.removed.join(", "));
@@ -494,6 +497,12 @@ pub async fn run(out: &Out, api: &Api, cli: &Cli, action: &EnvAction) -> i32 {
             target,
             apply,
         } => rm(out, api, target, keys, *apply).await,
+        EnvAction::Mv {
+            old,
+            new,
+            target,
+            apply,
+        } => mv(out, api, target, old, new, *apply).await,
         EnvAction::Edit { target, apply } => edit(out, api, cli, target, *apply).await,
         EnvAction::Pull {
             target,
@@ -730,6 +739,7 @@ async fn set(
             })
             .collect(),
         remove: vec![],
+        ..EnvChanges::default()
     };
     match send_changes(out, api, &app, &changes).await {
         // the server repeats the warning in its answer; stderr already has it from above
@@ -753,6 +763,7 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
         Err(c) => return c,
     };
     let changes = EnvChanges {
+        rename: vec![],
         set: vec![],
         remove: keys
             .iter()
@@ -766,6 +777,35 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
         Ok(r) => {
             if r.removed.is_empty() && !out.json {
                 println!("None of those names is set on the server.");
+            }
+            finish_change(out, api, &app, &r, apply).await
+        }
+        Err(c) => c,
+    }
+}
+
+async fn mv(out: &Out, api: &Api, t: &EnvApp, old: &str, new: &str, apply: bool) -> i32 {
+    let app = match resolve_app(out, t) {
+        Ok(a) => a,
+        Err(c) => return c,
+    };
+    let target = match parse_targets(out, t) {
+        Ok(f) => f,
+        Err(c) => return c,
+    };
+    let changes = EnvChanges {
+        rename: vec![EnvRename {
+            key: old.to_owned(),
+            to: new.to_owned(),
+            target,
+            scope: None,
+        }],
+        ..EnvChanges::default()
+    };
+    match send_changes(out, api, &app, &changes).await {
+        Ok(r) => {
+            if !r.renamed.is_empty() && !out.json {
+                println!("Your app must read {new} from now on.");
             }
             finish_change(out, api, &app, &r, apply).await
         }

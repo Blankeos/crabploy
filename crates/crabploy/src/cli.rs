@@ -715,6 +715,18 @@ pub enum EnvAction {
         #[arg(long)]
         apply: bool,
     },
+    /// Rename a server env. Its value, scope and target stay, and the value never leaves the server. Refused when the new name already exists for that target.
+    Mv {
+        #[arg(value_name = "OLD")]
+        old: String,
+        #[arg(value_name = "NEW")]
+        new: String,
+        #[command(flatten)]
+        target: EnvApp,
+        /// Restart the app at once so it picks up a runtime change.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Edit the server envs in $EDITOR on a private temporary file, then show what changed (values masked) and apply it.
     Edit {
         #[command(flatten)]
