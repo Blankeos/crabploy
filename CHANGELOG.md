@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
 - **fix: the CLI no longer hangs on the macOS Keychain.** It says when it is waiting for a permission popup, and gives up after 30 seconds (5 without a terminal) with the command that gets you going again.
 - **fix: `crabploy whoami` always shows something.** Without an answer from the server it prints the login saved on your computer, marked as not confirmed, and why.
+- **fix: `crabploy env set KEY -` asks for the value.** In a terminal it prompts, hides what you type and takes one line, no Ctrl+D. Piping works as before. An empty value is refused: write `KEY=` for one on purpose.
+- **fix: no more silent waits in the CLI.** Any wait over 1.5 seconds says what it is waiting for, and a server or download that stops answering is given up with an error. Only in a terminal: scripts and `--json` print what they did before.
+- **fix: an empty result says so**, in `env rm`, `env pull`, `logs`, `backup`, `restore` and `key revoke`.
 
 ## [0.1.2] - 2026-12-24
 

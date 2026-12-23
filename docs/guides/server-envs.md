@@ -55,6 +55,7 @@ In a test, a restart took about 12 seconds (most of it the health check and the 
 crabploy env edit            # $EDITOR on a private temporary file
 crabploy env pull > .env     # or: crabploy env pull --out .env   (refuses to overwrite without --force)
 crabploy env push < .env     # or: crabploy env push --from .env --prune --yes
+crabploy env set STRIPE_SECRET_KEY -                             # asks for the value, hidden
 printf '%s' "$SECRET" | crabploy env set STRIPE_SECRET_KEY -     # no value in your shell history
 ```
 
@@ -62,6 +63,7 @@ printf '%s' "$SECRET" | crabploy env set STRIPE_SECRET_KEY -     # no value in y
 - The file marks scopes with `# [runtime]` and `# [build]` lines. Names under a marker take its scope; a new name takes the default for its name.
 - `env pull --out FILE` warns when `.gitignore` has no line for the file. `env push --prune` also deletes names that are not in the file, after asking.
 - Values on the command line (`env set KEY=value`) stay in your shell history. The command says so; use `KEY -` or `push`.
+- `env set KEY -` asks for one line in a terminal and never shows it. For a value with several lines, use a file: `crabploy env set KEY - < key.pem`. An empty value is refused; `KEY=` sets one on purpose.
 
 ## 🔖 Preview deployments
 
