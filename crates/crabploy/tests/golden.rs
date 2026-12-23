@@ -2034,3 +2034,92 @@ async fn env_set_with_the_app_name_first_points_at_the_app_flag() {
     assert_eq!(r.code, 2, "{}", r.stderr);
     assert!(r.stderr.contains("use --app myapp"), "{}", r.stderr);
 }
+
+/// `whoami` in a fresh folder with this config.toml (and no tokens file).
+fn whoami_with(name: &str, config: &str, args: &[&str]) -> Run {
+    let dir = workdir(name);
+    std::fs::create_dir_all(dir.join("cfg")).unwrap();
+    std::fs::write(dir.join("cfg/config.toml"), config).unwrap();
+    run_with(&dir, &[], "", args)
+}
+
+fn one_login(server: &str) -> String {
+    format!("current = \"gc\"\n[profiles.gc]\nserver = \"{server}\"\nusername = \"carlo@example.com\"\nrole = \"owner\"\n")
+}
+
+#[test]
+fn whoami_without_a_token_shows_the_saved_login_and_the_command_to_log_in() {
+    let cfg = one_login("https://gc.example.com");
+    let r = whoami_with("whoami-no-token", &cfg, &["whoami"]);
+    assert_eq!(r.code, 3);
+    assert_eq!(
+        r.stdout,
+        "carlo@example.com (owner) on https://gc.example.com, profile \"gc\", as saved at login. Not confirmed by the server.\n"
+    );
+    assert!(
+        r.stderr
+            .contains("`crabploy login gc.example.com --name gc`"),
+        "{}",
+        r.stderr
+    );
+    let r = whoami_with("whoami-no-token-json", &cfg, &["whoami", "--json"]);
+    assert_eq!(r.code, 3);
+    golden("whoami_no_token.json", &r.stdout);
+}
+
+#[test]
+fn whoami_without_a_profile_says_how_to_log_in() {
+    let r = whoami_with("whoami-no-profile", "", &["whoami"]);
+    assert_eq!((r.code, r.stdout.as_str()), (3, ""));
+    assert!(r.stderr.contains("crabploy login <host>"), "{}", r.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoami_shows_the_saved_login_when_the_server_does_not_confirm_it() {
+    let (refuses, _) = mock(Arc::new(|_, _| {
+        (
+            401,
+            r#"{"ok":false,"error":{"code":"unauthorized","message":"expired"}}"#.into(),
+        )
+    }))
+    .await;
+    // nothing listens on port 1
+    for (server, code, error) in [
+        ("http://127.0.0.1:1".to_owned(), 5, "unreachable"),
+        (format!("http://{refuses}"), 3, "unauthorized"),
+    ] {
+        let r = tokio::task::spawn_blocking(move || {
+            let dir = workdir("whoami-unconfirmed");
+            std::fs::create_dir_all(dir.join("cfg")).unwrap();
+            std::fs::write(dir.join("cfg/config.toml"), one_login(&server)).unwrap();
+            std::fs::write(dir.join("cfg/tokens.toml"), "[tokens]\ngc = \"tk\"\n").unwrap();
+            run_with(&dir, &[], "", &["whoami", "--json"])
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.code, code, "{}", r.stdout);
+        let v: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+        assert_eq!(
+            (&v["ok"], &v["error"]["code"]),
+            (&false.into(), &error.into())
+        );
+        assert_eq!(
+            (&v["saved"]["user"], &v["saved"]["role"]),
+            (&"carlo@example.com".into(), &"owner".into())
+        );
+    }
+}
+
+/// CRABPLOY_TOKEN can belong to anyone, so the saved name is not shown next to it.
+#[test]
+fn whoami_with_an_unconfirmed_crabploy_token_names_no_saved_user() {
+    let dir = workdir("whoami-env-token");
+    std::fs::create_dir_all(dir.join("cfg")).unwrap();
+    std::fs::write(dir.join("cfg/config.toml"), one_login("http://127.0.0.1:1")).unwrap();
+    let r = crabploy(None, "cbk_ci", &dir, &[], &["whoami"]);
+    assert_eq!(r.code, 5);
+    assert_eq!(
+        r.stdout,
+        "CRABPLOY_TOKEN on http://127.0.0.1:1. Not confirmed by the server.\n"
+    );
+}

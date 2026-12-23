@@ -61,7 +61,8 @@ pub enum Command {
         /// The saved login to remove (default: the one a command would use now).
         profile: Option<String>,
     },
-    /// Show who you are logged in as and what you may do.
+    /// Show who you are logged in as and what you may do. When the server cannot confirm it, shows
+    /// the login saved here and exits with an error.
     Whoami,
     /// Manage accounts (admin only, except changing your own password).
     User {

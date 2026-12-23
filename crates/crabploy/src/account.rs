@@ -8,17 +8,17 @@ use std::io::{BufRead, IsTerminal, Write};
 
 use crabploy_types::{
     code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart, DeviceStarted,
-    Done, EmailSet, ErrorBody, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse,
-    NewUser, PasswordChanged, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse,
-    SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved,
-    UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
+    Done, EmailSet, ErrorBody, ErrorResponse, KeysResponse, LoginRequest, LoginResponse, NewKey,
+    NewKeyResponse, NewUser, PasswordChanged, RevokeKeys, RevokedResponse, Role, RollKey,
+    RollKeyResponse, SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner, UserCreated,
+    UserRemoved, UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
 
 use crate::cfg::{self, Config, Profile, Store};
 use crate::cli::{Cli, KeyAction, LoginArgs, SessionAction, UserAction};
 use crate::http::{Api, ApiError};
-use crate::output::{exit_code_for, Out};
+use crate::output::{exit_code_for, unresolved_body, Out};
 
 fn api_error(e: ApiError) -> ErrorBody {
     match e {
@@ -598,12 +598,14 @@ pub async fn logout(cli: &Cli, out: &Out, store: &Store, profile: Option<&str>) 
 }
 
 pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
-    let (t, api) = match target(cli, out, store) {
-        Ok(x) => x,
-        Err(c) => return c,
+    let sel = cli.selection(None);
+    let t = match cfg::resolve(store, &sel) {
+        Ok(t) => t,
+        Err(e) => return unconfirmed(out, store, &sel, unresolved_body(&e)),
     };
-    match api
-        .json::<WhoAmI>(Method::GET, "/v1/whoami", None::<&()>)
+    let limit = std::time::Duration::from_secs(15);
+    match Api::new(&t.server, &t.token)
+        .json_within::<WhoAmI>(limit, Method::GET, "/v1/whoami", None::<&()>)
         .await
     {
         Ok(w) => {
@@ -628,8 +630,43 @@ pub async fn whoami(cli: &Cli, out: &Out, store: &Store) -> i32 {
             }
             exit::OK
         }
-        Err(e) => api_failure(out, e),
+        Err(e) => unconfirmed(out, store, &sel, api_error(e)),
     }
+}
+
+/// `whoami` without an answer from the server: what is saved here, marked as such, and why.
+fn unconfirmed(out: &Out, store: &Store, sel: &cfg::Selection, why: ErrorBody) -> i32 {
+    let saved = cfg::saved_login(store, sel);
+    let code = exit_code_for(&why.code);
+    if out.json {
+        let mut v = serde_json::to_value(ErrorResponse::new(why)).expect("serializable");
+        v["saved"] = serde_json::json!(saved);
+        out.json_value(&v);
+    } else {
+        if let Some(s) = &saved {
+            println!("{}", saved_line(s, sel.env_token.is_some()));
+        }
+        out.error(&why);
+    }
+    code
+}
+
+fn saved_line(s: &cfg::SavedLogin, env_token: bool) -> String {
+    let who = match (&s.user, &s.role) {
+        _ if env_token => "CRABPLOY_TOKEN".to_owned(),
+        (Some(u), Some(r)) => format!("{u} ({r})"),
+        (Some(u), None) => u.clone(),
+        _ => "unknown account".to_owned(),
+    };
+    let profile = if env_token {
+        String::new()
+    } else {
+        format!(", profile {:?}, as saved at login", s.profile)
+    };
+    format!(
+        "{who} on {}{profile}. Not confirmed by the server.",
+        s.server
+    )
 }
 
 pub async fn user(cli: &Cli, out: &Out, store: &Store, action: &UserAction) -> i32 {
