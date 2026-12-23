@@ -16,7 +16,7 @@ use hyper::{Request, Response, StatusCode};
 use crate::accounts::{record, Identity, PeerIp};
 use crate::api::{error, error_for, json, read_json, refuse, ApiBody};
 use crate::state::State;
-use crate::store::{DeployRow, EnvRow};
+use crate::store::{DeployRow, EnvRenameRow, EnvRow, RenameRefused};
 use crate::util::rfc3339;
 
 fn bad(msg: impl Into<String>) -> Response<ApiBody> {
@@ -205,6 +205,20 @@ pub fn label(key: &str, target: EnvTarget) -> String {
     }
 }
 
+/// The answer for a name that is not there (for the target that was named).
+fn no_variable(app: &str, key: &str, target: Option<EnvTarget>) -> Response<ApiBody> {
+    error(
+        StatusCode::NOT_FOUND,
+        ErrorBody::new(
+            code::NOT_FOUND,
+            match target {
+                Some(t) => format!("{app} has no variable {key} for {}", t.as_str()),
+                None => format!("{app} has no variable {key}"),
+            },
+        ),
+    )
+}
+
 /// The refusal for a name that exists for several targets when one was not named.
 fn ambiguous(key: &str, targets: &[EnvTarget]) -> Response<ApiBody> {
     let list: Vec<&str> = targets.iter().map(|t| t.as_str()).collect();
@@ -353,20 +367,12 @@ pub fn get(
                 },
             )
         }
-        None => error(
-            StatusCode::NOT_FOUND,
-            ErrorBody::new(
-                code::NOT_FOUND,
-                match wanted {
-                    Some(t) => format!("{app} has no variable {key} for {}", t.as_str()),
-                    None => format!("{app} has no variable {key}"),
-                },
-            ),
-        ),
+        None => no_variable(app, key, wanted),
     }
 }
 
-/// `PUT /v1/apps/{app}/envs` (a role that may edit envs): add, change and remove in one step.
+/// `PUT /v1/apps/{app}/envs` (a role that may edit envs): add, change, rename and remove in one
+/// step.
 pub async fn change(
     state: Arc<State>,
     who: &Identity,
@@ -381,7 +387,7 @@ pub async fn change(
         Ok(b) => b,
         Err(r) => return r,
     };
-    if body.set.is_empty() && body.remove.is_empty() {
+    if body.set.is_empty() && body.remove.is_empty() && body.rename.is_empty() {
         return bad("nothing to change");
     }
     let source = env_source(&state, app);
@@ -389,8 +395,40 @@ pub async fn change(
         Ok(r) => r,
         Err(e) => return internal(e),
     };
-    let mut sets: Vec<(String, String, EnvScope, EnvTarget)> = Vec::new();
     let mut warnings = Vec::new();
+    let mut renames: Vec<EnvRenameRow> = Vec::new();
+    for r in &body.rename {
+        if let Err(m) = validate_env_key(&r.key).and_then(|()| validate_env_key(&r.to)) {
+            return bad(m);
+        }
+        let rows: Vec<&EnvRow> = existing
+            .iter()
+            .filter(|e| e.key == r.key && r.target.is_none_or(|t| t == e.target))
+            .collect();
+        let row = match rows.as_slice() {
+            [] => return no_variable(app, &r.key, r.target),
+            [one] => one,
+            many => {
+                let targets: Vec<EnvTarget> = many.iter().map(|e| e.target).collect();
+                return ambiguous(&r.key, &targets);
+            }
+        };
+        if r.scope.unwrap_or(row.scope) == EnvScope::Build {
+            if let Err(m) = validate_build_arg_name(&r.to) {
+                return bad(m);
+            }
+            if looks_secret(&r.to) {
+                warnings.push(build_secret_warning(&r.to));
+            }
+        }
+        renames.push(EnvRenameRow {
+            key: r.key.clone(),
+            to: r.to.clone(),
+            target: row.target,
+            scope: r.scope,
+        });
+    }
+    let mut sets: Vec<(String, String, EnvScope, EnvTarget)> = Vec::new();
     for s in &body.set {
         if let Err(m) = validate_env_key(&s.key) {
             return bad(m);
@@ -416,8 +454,9 @@ pub async fn change(
             if let Err(m) = validate_build_arg_name(&s.key) {
                 return bad(m);
             }
-            if looks_secret(&s.key) {
-                warnings.push(build_secret_warning(&s.key));
+            let warning = build_secret_warning(&s.key);
+            if looks_secret(&s.key) && !warnings.contains(&warning) {
+                warnings.push(warning);
             }
         }
         if sets.iter().any(|(k, .., t)| *k == s.key && *t == s.target) {
@@ -468,20 +507,59 @@ pub async fn change(
             MAX_ENV_TOTAL_BYTES / 1024
         ));
     }
-    let changed = match state
-        .store
-        .env_change(&source, &sets, &removes, &who.username, state.now())
-    {
+    let changed = match state.store.env_change_renaming(
+        &source,
+        &renames,
+        &sets,
+        &removes,
+        &who.username,
+        state.now(),
+    ) {
         Ok(c) => c,
         Err(e) => return internal(e),
     };
+    match &changed.refused {
+        Some(RenameRefused::Missing(key, t)) => return no_variable(app, key, Some(*t)),
+        Some(RenameRefused::Taken(key, t)) => {
+            return error_for(
+                ErrorBody::new(
+                    code::BAD_REQUEST,
+                    format!(
+                        "{key} already exists for {}. Nothing was changed.",
+                        t.in_words()
+                    ),
+                )
+                .hint("Pick another name, or remove that one first."),
+            )
+        }
+        None => {}
+    }
     // the audit log says who changed which NAMES, never a value
     let scope_of = |k: &str, t: EnvTarget| {
         sets.iter()
             .find(|(n, _, _, tt)| n == k && *tt == t)
-            .map(|(_, _, s, _)| s.as_str())
+            .map(|(_, _, s, _)| *s)
+            // only its scope changed
+            .or_else(|| renames.iter().find(|r| r.to == k && r.target == t)?.scope)
+            .map(EnvScope::as_str)
             .unwrap_or("")
     };
+    if !changed.renamed.is_empty() {
+        let names: Vec<String> = changed
+            .renamed
+            .iter()
+            .map(|(old, new, s, t)| format!("{old} -> {new} ({}, {})", s.as_str(), t.as_str()))
+            .collect();
+        record(
+            &state,
+            Some(who),
+            ip,
+            "env.rename",
+            app,
+            "ok",
+            &names.join(", "),
+        );
+    }
     if !changed.set.is_empty() {
         let names: Vec<String> = changed
             .set
@@ -517,6 +595,11 @@ pub async fn change(
             app: app.to_owned(),
             set: changed.set.iter().map(|(k, t)| label(k, *t)).collect(),
             removed: changed.removed.iter().map(|(k, t)| label(k, *t)).collect(),
+            renamed: changed
+                .renamed
+                .iter()
+                .map(|(old, new, _, t)| format!("{old} to {}", label(new, *t)))
+                .collect(),
             needs: needs_of_app(&state, app),
             previews: previews_needing(&state, app),
             warnings,
