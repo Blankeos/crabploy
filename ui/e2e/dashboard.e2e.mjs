@@ -124,10 +124,24 @@ async function layout(page, screen) {
       // report the outermost offenders only
       .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)))
       .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} "${(el.textContent || "").trim().slice(0, 40)}" ${Math.round(el.getBoundingClientRect().right)}px`);
-    return { small, out };
+    // every dropdown has the app's chevron: its drawing (the middle half of its box) ends as far
+    // from the edge as the text starts, and the text stops before it
+    const selects = [...document.querySelectorAll("select")]
+      .filter((el) => el.getClientRects().length > 0)
+      .filter((el) => {
+        const cs = getComputedStyle(el);
+        const icon = el.parentElement.querySelector("svg")?.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        if (!icon || cs.appearance !== "none") return true;
+        const inset = box.right - icon.right + icon.width / 4;
+        return Math.abs(inset - parseFloat(cs.paddingLeft)) > 1 || parseFloat(cs.paddingRight) < box.right - icon.left;
+      })
+      .map((el) => el.id);
+    return { small, out, selects };
   });
   expect(r.small.length === 0, `${screen}: form controls under 16px, iOS zooms into them: ${JSON.stringify(r.small)}`);
   expect(r.out.length === 0, `${screen}: past the screen's edge: ${r.out.slice(0, 5).join("; ")}`);
+  expect(r.selects.length === 0, `${screen}: a dropdown's arrow is off: ${r.selects.join(", ")}`);
   const rings = await focusRingProblems(page, screen);
   expect(rings.length === 0, rings.slice(0, 5).join("; "));
   const gaps = await spacingProblems(page, screen);
@@ -655,7 +669,6 @@ async function runBrowser([browserType, opts, label, b]) {
     await list.getByText("MAILER_TOKEN", { exact: true }).waitFor();
     expect((await list.getByText("MAIL_KEY", { exact: true }).count()) === 0, "the old name is still there");
     await page.getByRole("status").filter({ hasText: "Restart needed" }).waitFor();
-    page.off("response", keep);
     expect(answers.length > 0 && !answers.join().includes(`mail-secret-${b}`), "the value came to the browser");
     const got = await apiAs(owner, "GET", `apps/${shop}/envs/MAILER_TOKEN?target=production`);
     expect(got.json.value === `mail-secret-${b}` && got.json.scope === "runtime", `renamed: ${got.text}`);
@@ -666,9 +679,37 @@ async function runBrowser([browserType, opts, label, b]) {
     await dialog.waitFor({ state: "detached" });
     const scoped = await apiAs(owner, "GET", `apps/${shop}/envs/VITE_NAME?target=production`);
     expect(scoped.json.value === "Shop" && scoped.json.scope === "runtime", `scope: ${scoped.text}`);
+    // production to both, then to previews only: the sheet says who goes without, the value stays
+    await page.getByRole("button", { name: "Edit MAILER_TOKEN" }).click();
+    const target = dialog.getByLabel("For");
+    await target.selectOption("preview");
+    await dialog.getByText("Production will have no MAILER_TOKEN.").waitFor();
+    await target.selectOption("all");
+    await dialog.getByText("Production will have no MAILER_TOKEN.").waitFor({ state: "detached" });
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    page.off("response", keep);
+    expect(!answers.join().includes(`mail-secret-${b}`), "the value came to the browser");
+    const both = await apiAs(owner, "GET", `apps/${shop}/envs/MAILER_TOKEN?target=all`);
+    expect(both.json.value === `mail-secret-${b}`, `moved: ${both.text}`);
+    // STRIPE_KEY has a production value: one for both next to it, renamed and moved in one save, is refused
+    await apiAs(owner, "PUT", `apps/${shop}/envs`, { set: [{ key: "STRIPE_KEY", value: "for-both", target: "all" }] });
+    await page.reload();
+    await page.getByRole("button", { name: "Edit VITE_NAME" }).click();
+    await target.selectOption("all");
+    await name.fill("STRIPE_KEY");
+    await dialog.getByText("STRIPE_KEY is already set for both. Pick another.").waitFor();
+    expect(await dialog.getByRole("button", { name: "Save" }).isDisabled(), "saves over a name in use");
+    await axe(page, "move an env");
+    await shot("env-move");
+    await name.fill("SHOP_NAME");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const once = await apiAs(owner, "GET", `apps/${shop}/envs/SHOP_NAME?target=all`);
+    expect(once.json.value === "Shop", `renamed and moved: ${once.text}`);
     await page.goto(`${BASE}/activity`);
     await page.getByText(`carlo@example.com renamed env values on ${shop}`).first().waitFor();
-    await apiAs(owner, "PUT", `apps/${shop}/envs`, { remove: [{ key: "MAILER_TOKEN" }, { key: "VITE_NAME" }] });
+    await apiAs(owner, "PUT", `apps/${shop}/envs`, { remove: [{ key: "MAILER_TOKEN" }, { key: "SHOP_NAME" }, { key: "STRIPE_KEY", target: "all" }] });
   });
 
   await check(`${label}: a preview is kept longer from the Previews tab`, async () => {

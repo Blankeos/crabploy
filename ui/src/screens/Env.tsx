@@ -14,6 +14,8 @@ import { ago } from "@/format";
 import { serviceName } from "@/stacks";
 
 type Tab = "production" | "preview";
+const SIDES: Tab[] = ["production", "preview"];
+const SIDE_LABEL = { production: "Production", preview: "Previews" };
 
 const TARGET_LABEL: Record<EnvTarget, string> = { production: "production", preview: "preview", all: "both" };
 
@@ -362,12 +364,18 @@ export function EnvSheet({
   const inPlace = (k: string, t: EnvTarget) => existing.find((x) => x.key === k && x.target === t);
 
   const name = key.trim();
-  const taken = name !== e?.key && inPlace(name, target);
+  const taken = (name !== e?.key || target !== e.target) && inPlace(name, target);
   const oneScope = scope ?? inPlace(name, target)?.scope ?? defaultScope(name);
 
   const renamed = e !== null && name !== e.key;
+  const moved = e !== null && target !== e.target;
   const rescoped = e !== null && oneScope !== e.scope;
-  const unchanged = e !== null && !renamed && !rescoped && !typed;
+  // what a move means for production and for previews: one goes without, or keeps a value of its own
+  const others = existing.filter((x) => x.key === e?.key && x.target !== e.target).map((x) => x.target);
+  const covers = (t: EnvTarget | undefined, side: Tab) => t === side || t === "all";
+  const loses = SIDES.filter((t) => covers(e?.target, t) && !covers(target, t) && !others.some((x) => covers(x, t)));
+  const keeps = SIDES.filter((t) => target === "all" && others.includes(t));
+  const unchanged = !(renamed || moved || rescoped || typed) && e !== null;
 
   const all = (pasted?.entries ?? []).map((x) => ({ ...x, target: x.target ?? target }));
   const rows = lastWins(all).map((x) => {
@@ -418,8 +426,8 @@ export function EnvSheet({
   const save = () => {
     const set = pasted ? rows.map(({ key, value, scope, target }) => ({ key, value, scope, target })) : [{ key: name, value, scope: oneScope, target }];
     // the server renames in one step, so the value is never read into the page for it
-    const rename = e && (renamed || rescoped) ? [{ key: e.key, to: name, target, scope: oneScope }] : [];
-    void send({ rename, set: e && !typed ? [] : set }, set.map((x) => x.target), "Could not save.");
+    const rename = e && (renamed || moved || rescoped) ? [{ key: e.key, to: name, target: e.target, to_target: target, scope: oneScope }] : [];
+    void send({ rename, set: e && !typed ? [] : set }, [...set.map((x) => x.target), ...(e ? [e.target] : [])], "Could not save.");
   };
   const remove = () => e && void send({ remove: [{ key: e.key, target: e.target }] }, [e.target], "Could not delete.");
   const n = rows.length;
@@ -472,7 +480,7 @@ export function EnvSheet({
                 />
                 <span className="hint" id="env-key-hint" aria-live="polite">
                   {e
-                    ? taken
+                    ? taken && !moved
                       ? `Already set for ${TARGET_LABEL[target]}. Pick another name.`
                       : renamed && "Your app must read the new name."
                     : taken
@@ -506,11 +514,20 @@ export function EnvSheet({
           )}
           <div className="field">
             <label htmlFor="env-target">For</label>
-            <Select id="env-target" value={target} disabled={!isNew} onChange={(ev) => setTarget(ev.target.value as EnvTarget)}>
+            <Select id="env-target" value={target} aria-describedby="env-target-hint" onChange={(ev) => setTarget(ev.target.value as EnvTarget)}>
               <option value="production">Production</option>
               <option value="preview">Previews</option>
               <option value="all">Both</option>
             </Select>
+            {moved && (
+              <span className="hint" id="env-target-hint" role="status">
+                {taken
+                  ? `${name} is already set for ${TARGET_LABEL[target]}. Pick another.`
+                  : loses.length
+                    ? `${SIDE_LABEL[loses[0]]} will have no ${e.key}.`
+                    : keeps.length > 0 && `${SIDE_LABEL[keeps[0]]} ${keeps[0] === "preview" ? "keep their" : "keeps its"} own value.`}
+              </span>
+            )}
           </div>
           {!pasted && (
             <div className="field">
