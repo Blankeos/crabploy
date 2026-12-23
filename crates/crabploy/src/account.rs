@@ -8,10 +8,10 @@ use std::io::{BufRead, IsTerminal, Write};
 
 use crabploy_types::{
     code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart, DeviceStarted,
-    Done, EmailSet, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse, NewUser,
-    PasswordChanged, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse, SessionsResponse,
-    SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved, UsersResponse, WhoAmI,
-    MAX_ROLL_GRACE_SECS,
+    Done, EmailSet, ErrorBody, KeysResponse, LoginRequest, LoginResponse, NewKey, NewKeyResponse,
+    NewUser, PasswordChanged, RevokeKeys, RevokedResponse, Role, RollKey, RollKeyResponse,
+    SessionsResponse, SetEmail, SetPassword, SetRole, TransferOwner, UserCreated, UserRemoved,
+    UsersResponse, WhoAmI, MAX_ROLL_GRACE_SECS,
 };
 use hyper::Method;
 
@@ -20,19 +20,21 @@ use crate::cli::{Cli, KeyAction, LoginArgs, SessionAction, UserAction};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
 
-fn api_failure(out: &Out, e: ApiError) -> i32 {
+fn api_error(e: ApiError) -> ErrorBody {
     match e {
-        ApiError::Unreachable(m) => out.fail(
-            "unreachable",
-            format!("cannot reach the server: {m}"),
-            Some("Check the server URL (`crabploy profiles`) and your network."),
-        ),
-        ApiError::Server { error, .. } => {
-            out.error(&error);
-            exit_code_for(&error.code)
+        ApiError::Unreachable(m) => {
+            ErrorBody::new("unreachable", format!("cannot reach the server: {m}"))
+                .hint("Check the server URL (`crabploy profiles`) and your network.")
         }
-        ApiError::Other(m) => out.fail(code::INTERNAL, m, None),
+        ApiError::Server { error, .. } => error,
+        ApiError::Other(m) => ErrorBody::new(code::INTERNAL, m),
     }
+}
+
+fn api_failure(out: &Out, e: ApiError) -> i32 {
+    let e = api_error(e);
+    out.error(&e);
+    exit_code_for(&e.code)
 }
 
 fn interactive() -> bool {
@@ -144,9 +146,14 @@ fn save_login(
         Ok(w) => w,
         Err(m) => return out.fail(code::INTERNAL, m, None),
     };
-    let stored_key = match stored {
+    let stored_key = match &stored {
         cfg::TokenWhere::Keychain => "keychain",
-        cfg::TokenWhere::File => "file",
+        cfg::TokenWhere::File(why) => {
+            if let Some(e) = why {
+                eprintln!("note: {e}, so the token was saved in a private file instead.");
+            }
+            "file"
+        }
     };
     if out.json {
         out.json_value(&serde_json::json!({
@@ -494,8 +501,7 @@ fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32
             let api = Api::new(&t.server, &t.token);
             Ok((t, api))
         }
-        Err(cfg::ResolveError::Other(m)) => Err(out.fail("usage", m, None)),
-        Err(e) => Err(out.fail(code::UNAUTHORIZED, e.to_string(), None)),
+        Err(e) => Err(out.unresolved(&e)),
     }
 }
 
@@ -512,8 +518,7 @@ pub async fn logout(cli: &Cli, out: &Out, store: &Store, profile: Option<&str>) 
     };
     let t = match cfg::resolve(store, &sel) {
         Ok(t) => t,
-        Err(cfg::ResolveError::Other(m)) => return out.fail("usage", m, None),
-        Err(e) => return out.fail(code::UNAUTHORIZED, e.to_string(), None),
+        Err(e) => return out.unresolved(&e),
     };
     let api = Api::new(&t.server, &t.token);
     // best effort: if the server is unreachable we still forget the login locally
@@ -521,12 +526,18 @@ pub async fn logout(cli: &Cli, out: &Out, store: &Store, profile: Option<&str>) 
         .json::<Done>(Method::POST, "/v1/logout", None::<&()>)
         .await
         .is_ok();
+    let mut left_in_keychain = None;
     let (had, new_current) = if t.name == "env" {
         (false, None)
     } else {
         let had = match store.clear_token(&t.name) {
             Ok(h) => h,
-            Err(m) => return out.fail(code::INTERNAL, m, None),
+            // the profile still goes: with its session ended it is of no use
+            Err(cfg::TokenError::Keychain(e)) => {
+                left_in_keychain = Some(e);
+                false
+            }
+            Err(cfg::TokenError::File(m)) => return out.fail(code::INTERNAL, m, None),
         };
         let mut config = match store.load() {
             Ok(c) => c,
@@ -545,6 +556,25 @@ pub async fn logout(cli: &Cli, out: &Out, store: &Store, profile: Option<&str>) 
         }
         (had, config.current.clone())
     };
+    if let Some(e) = left_in_keychain {
+        return out.fail(
+            "keychain_unavailable",
+            format!(
+                "removed the profile {:?}, but not its saved token: {e}. {}",
+                t.name,
+                if server_side {
+                    "The server ended the session, so that token no longer works"
+                } else {
+                    "The server could not be told either, so that token may still work"
+                }
+            ),
+            Some(&format!(
+                "Remove it: `security delete-generic-password -s {} -a {}`",
+                crate::keychain::SERVICE,
+                t.name
+            )),
+        );
+    }
     if out.json {
         out.json_value(&serde_json::json!({
             "ok": true, "profile": t.name, "revoked_on_server": server_side,
@@ -1455,5 +1485,54 @@ mod tests {
         assert_eq!(parse_since("2w"), Ok(1_209_600));
         assert!(parse_since("1y").is_err());
         assert!(parse_since("").is_err());
+    }
+
+    use crate::keychain::fake::{bounded, Fake, Mood};
+    use clap::Parser;
+
+    /// A saved login `gc` on a server nobody can reach, and this keychain.
+    fn saved(name: &str, k: &std::sync::Arc<Fake>) -> Store {
+        let dir = std::env::temp_dir().join(format!(
+            "crabploy-account-{name}-{}-{:?}",
+            std::process::id(),
+            std::time::Instant::now()
+        ));
+        let store = Store::with_keychain(dir, bounded(k));
+        let mut config = Config::default();
+        config.profiles.insert(
+            "gc".into(),
+            Profile {
+                server: "http://127.0.0.1:1".into(),
+                username: Some("carlo@example.com".into()),
+                role: Some("owner".into()),
+            },
+        );
+        config.current = Some("gc".into());
+        store.save(&config).unwrap();
+        store
+    }
+
+    #[tokio::test]
+    async fn whoami_ends_with_an_error_when_the_keychain_does_not_hand_over_the_token() {
+        for mood in [Mood::Hangs, Mood::Refuses] {
+            let store = saved("whoami", &Fake::new(mood, &[("gc", "tk")]));
+            let cli = Cli::parse_from(["crabploy", "whoami", "--profile", "gc"]);
+            // not 3 ("not logged in"), and not 5: the server was never asked
+            assert_eq!(
+                whoami(&cli, &Out { json: false }, &store).await,
+                exit::UNEXPECTED
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn logout_removes_the_profile_but_fails_when_the_keychain_keeps_the_token() {
+        let k = Fake::new(Mood::Refuses, &[("gc", "old")]);
+        let store = saved("logout", &k);
+        store.set_token("gc", "new").unwrap();
+        let cli = Cli::parse_from(["crabploy", "logout", "gc"]);
+        let code = logout(&cli, &Out { json: false }, &store, Some("gc")).await;
+        assert_eq!(code, exit::UNEXPECTED);
+        assert!(store.load().unwrap().profiles.is_empty());
     }
 }

@@ -11,7 +11,7 @@ use crabploy_types::{exit, AppStatus, Health, StatusResponse};
 use hyper::Method;
 use serde_json::{json, Value};
 
-use crate::cfg::Store;
+use crate::cfg::{Store, TokenError};
 use crate::cli::{api_failure, Cli, LsArgs};
 use crate::http::Api;
 use crate::output::{color_off, Out};
@@ -883,7 +883,16 @@ pub async fn all_servers(cli: &Cli, out: &Out, store: &Store, a: &LsArgs) -> i32
     let mut tasks = Vec::new();
     for (name, p) in &config.profiles {
         let (name, server) = (name.clone(), p.server.clone());
-        let token = store.token(&name);
+        let token = store.token(&name).map_err(|e| match e {
+            TokenError::Keychain(e) => {
+                eprintln!(
+                    "{name}: {e}. Log in again: `{}`",
+                    crate::cfg::login_command(&server, &name)
+                );
+                "cannot read the login from the macOS Keychain".to_owned()
+            }
+            TokenError::File(m) => m,
+        });
         tasks.push(tokio::spawn(async move {
             let token = match token {
                 Ok(Some(t)) => t,

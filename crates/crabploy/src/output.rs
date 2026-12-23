@@ -4,6 +4,8 @@
 
 use crabploy_types::{code, exit, ErrorBody, ErrorResponse, Event};
 
+use crate::cfg::ResolveError;
+
 #[derive(Clone, Copy)]
 pub struct Out {
     pub json: bool,
@@ -22,8 +24,22 @@ pub fn exit_code_for(code_str: &str) -> i32 {
         | code::STATE_CONFLICT
         | code::TOO_LARGE
         | "usage" => exit::USAGE,
+        "unreachable" => exit::UNREACHABLE,
         _ => exit::UNEXPECTED,
     }
+}
+
+pub fn unresolved_body(e: &ResolveError) -> ErrorBody {
+    let mut body = ErrorBody::new(
+        match e {
+            ResolveError::Other(_) => "usage",
+            ResolveError::Keychain { .. } => "keychain_unavailable",
+            _ => code::UNAUTHORIZED,
+        },
+        e.to_string(),
+    );
+    body.hint = e.hint();
+    body
 }
 
 impl Out {
@@ -51,10 +67,14 @@ impl Out {
             e = e.hint(h);
         }
         self.error(&e);
-        match code_str {
-            "unreachable" => exit::UNREACHABLE,
-            c => exit_code_for(c),
-        }
+        exit_code_for(code_str)
+    }
+
+    /// No server to talk to, or no token for it.
+    pub fn unresolved(&self, e: &ResolveError) -> i32 {
+        let e = unresolved_body(e);
+        self.error(&e);
+        exit_code_for(&e.code)
     }
 
     pub fn json_value(&self, v: &impl serde::Serialize) {
