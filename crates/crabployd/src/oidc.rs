@@ -633,7 +633,7 @@ pub fn public_base(state: &State) -> String {
     state.url_for(&state.cfg.host)
 }
 
-fn redirect_uri(state: &State, kind: Kind) -> String {
+pub(crate) fn redirect_uri(state: &State, kind: Kind) -> String {
     format!("{}{}", public_base(state), kind.callback_path())
 }
 

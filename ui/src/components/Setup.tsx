@@ -107,7 +107,14 @@ function SetupRow({ item }: { item: SetupItem }) {
         <div className="setup-more-clip">
           <div className="setup-more-body">
             <span className="setup-why">{item.why}</span>
-            {item.command && <Command where={item.command.where} text={item.command.text} />}
+            {item.value && <CopyBox label={item.value.label} what="address" text={item.value.text} />}
+            {item.command && (
+              <CopyBox
+                label={item.command.where === "server" ? "On the server" : "On your computer"}
+                what={`command for ${item.command.where === "server" ? "the server" : "your computer"}`}
+                text={item.command.text}
+              />
+            )}
             <span className="setup-links">
               {item.link && (
                 <a className="link" href={item.link.url} target="_blank" rel="noreferrer noopener">
@@ -125,8 +132,9 @@ function SetupRow({ item }: { item: SetupItem }) {
   );
 }
 
-/** A command to run, with a Copy button. Without a clipboard (plain HTTP), Copy selects the text instead. */
-function Command({ where, text }: { where: "server" | "computer"; text: string }) {
+/** A command to run or an address to paste, with a Copy button (`what` names it for a screen
+ *  reader). Without a clipboard (plain HTTP), Copy selects the text instead. */
+function CopyBox({ label, what, text }: { label: string; what: string; text: string }) {
   const [copied, setCopied] = useState(false);
   const pre = useRef<HTMLPreElement>(null);
   const select = () => {
@@ -149,7 +157,7 @@ function Command({ where, text }: { where: "server" | "computer"; text: string }
   };
   return (
     <div className="setup-cmd">
-      <span className="setup-where">{where === "server" ? "On the server" : "On your computer"}</span>
+      <span className="setup-where">{label}</span>
       <div className="setup-cmd-box">
         <pre ref={pre} className="setup-cmd-text">
           {text}
@@ -157,7 +165,7 @@ function Command({ where, text }: { where: "server" | "computer"; text: string }
         <Button
           tone="ghost"
           size="sm"
-          aria-label={`${copied ? "Copied" : "Copy"} the command for ${where === "server" ? "the server" : "your computer"}`}
+          aria-label={`${copied ? "Copied" : "Copy"} the ${what}`}
           onClick={copy}
         >
           <Icon name={copied ? "check" : "copy"} small />

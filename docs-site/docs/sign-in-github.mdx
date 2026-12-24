@@ -15,6 +15,7 @@ This is only about signing in. [Push to deploy from GitHub](/github) is separate
 
 1. On GitHub: **Settings**, **Developer settings**, **OAuth Apps**, **New OAuth App** (or the same under an organization's settings).
 2. **Homepage URL:** `https://deploy.example.com`. **Authorization callback URL:** `https://deploy.example.com/auth/oidc/github/callback` (your server's address).
+   The dashboard shows yours ready to copy: **Server**, **Setup**, **GitHub sign-in**. For a second server, add its address to the same app: GitHub allows up to 10.
 3. Register it, then **Generate a new client secret**.
 4. On the server:
 

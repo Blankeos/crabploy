@@ -2,8 +2,9 @@
 //! where its setting really lives (server.toml, server.env, the store, the certificate store);
 //! nothing here is stored. Adding a row is one function in `items`.
 
-use crabploy_types::{ServerSetup, SetupCommand, SetupItem, SetupLink, DOCS_URL};
+use crabploy_types::{ServerSetup, SetupCommand, SetupItem, SetupLink, SetupValue, DOCS_URL};
 
+use crate::oidc::Kind;
 use crate::state::State;
 
 const RECOMMENDED: &str = "Recommended";
@@ -28,31 +29,15 @@ fn on_computer(text: &str) -> Option<SetupCommand> {
 
 /// The checklist, in the order it is shown.
 pub async fn items(state: &State) -> ServerSetup {
-    let signin = crate::oidc::configured(state);
     let domain = domain(state);
     let own_domain = domain.done;
     let items = vec![
         domain,
         verified(state),
         email(state),
-        sign_in(
-            "google",
-            "Google sign-in",
-            "Sign in with a Google account.",
-            signin.contains(&crate::oidc::Kind::Google),
-            own_domain,
-            "GOOGLE_CLIENT_ID",
-            "/sign-in-google",
-        ),
-        sign_in(
-            "github",
-            "GitHub sign-in",
-            "Sign in with a GitHub account.",
-            signin.contains(&crate::oidc::Kind::Github),
-            true,
-            "GITHUB_CLIENT_ID",
-            "/sign-in-github",
-        ),
+        sign_in(state, Kind::Google, own_domain),
+        // GitHub accepts any address, a generated one too
+        sign_in(state, Kind::Github, true),
         backups(state),
         push(state).await,
     ];
@@ -159,30 +144,52 @@ fn email(state: &State) -> SetupItem {
     item
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sign_in(
-    id: &str,
-    title: &str,
-    why: &str,
-    on: bool,
-    possible: bool,
-    key: &str,
-    page: &str,
-) -> SetupItem {
+/// Google or GitHub sign-in. Not set up yet, the row carries all of it: the page where the client
+/// is made, the callback URL to paste there under the name that page uses, and the command.
+fn sign_in(state: &State, kind: Kind, possible: bool) -> SetupItem {
+    let (title, why, page, key, field, link, url) = match kind {
+        Kind::Google => (
+            "Google sign-in",
+            "Sign in with a Google account. Add this address to your OAuth client.",
+            "/sign-in-google",
+            "GOOGLE_CLIENT_ID",
+            "Authorized redirect URI",
+            "Open Google Cloud",
+            "https://console.cloud.google.com/apis/credentials",
+        ),
+        Kind::Github => (
+            "GitHub sign-in",
+            "Sign in with a GitHub account. Add this address to your OAuth app.",
+            "/sign-in-github",
+            "GITHUB_CLIENT_ID",
+            "Authorization callback URL",
+            "Open GitHub",
+            "https://github.com/settings/developers",
+        ),
+    };
     let mut item = SetupItem {
-        id: id.into(),
+        id: kind.name().into(),
         title: title.into(),
         why: why.into(),
-        done: on,
+        done: crate::oidc::configured(state).contains(&kind),
         docs: docs(page),
         ..Default::default()
     };
-    if on {
+    if item.done {
         item.status = "On".into();
     } else if !possible {
         item.status = "Needs HTTPS domain".into();
+        item.why = "Google only sends people back to a real domain with HTTPS.".into();
     } else {
         item.status = "Not set".into();
+        item.link = Some(SetupLink {
+            label: link.into(),
+            url: url.into(),
+        });
+        item.value = Some(SetupValue {
+            label: field.into(),
+            text: crate::oidc::redirect_uri(state, kind),
+        });
         // `auth set` asks for the secret itself, hidden: it never goes on a command line
         item.command = on_server(&format!("sudo crabployd auth set {key}=<client id>"));
     }

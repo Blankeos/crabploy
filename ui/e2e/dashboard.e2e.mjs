@@ -1014,6 +1014,9 @@ async function runBrowser([browserType, opts, label, b]) {
     const moreId = await githubButton.getAttribute("aria-controls");
     await githubButton.click();
     await githubRow.getByText("sudo crabployd auth set GITHUB_CLIENT_ID=<client id>").waitFor();
+    // what GitHub's form asks for is there to copy: this server's own callback URL
+    await githubRow.getByText(/\/auth\/oidc\/github\/callback$/).waitFor();
+    await githubRow.getByRole("button", { name: "Copy the address" }).waitFor();
     await page.waitForFunction((id) => window.__heightTransitions.includes(id), moreId);
     await item("Backups").getByRole("button", { expanded: false }).click();
     await item("Backups").getByText("crabploy backup init").waitFor();

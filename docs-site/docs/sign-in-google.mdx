@@ -13,6 +13,7 @@ People you invite by email sign in with their Google account. They never set a p
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** of type **Web application**.
 2. Under **Authorized redirect URIs**, add `https://deploy.example.com/auth/oidc/google/callback` (your server's address).
+   The dashboard shows yours ready to copy: **Server**, **Setup**, **Google sign-in**. For a second server, add its address to the same client: Google allows several.
 3. On the **OAuth consent screen** (Google Auth Platform), choose External or Internal. Sign-in only asks for `openid email profile`, which needs no Google review, so you can leave it in Testing or publish it.
 4. On the server:
 

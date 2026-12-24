@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
 - **feat: Google and GitHub logos on the approval page.** The buttons `crabploy login` leads to now look like the dashboard's.
 
+### Dashboard
+
+- **feat: Setup shows the callback address that Google and GitHub sign-in ask for**, ready to copy, with a link to the page to paste it on.
+
 ## [0.1.4] - 2026-12-25
 
 ### Fixes
