@@ -369,7 +369,10 @@ async fn logs_follow_reads_every_service_at_once() {
         match path {
         "/v1/status" => (200, status.clone()),
         "/v1/apps/shop-api/logs?lines=100&follow=true" => {
-            let both = wait_for_web.lock().unwrap().recv_timeout(HANG).is_ok();
+            // hands this worker's other tasks on first: the request it waits for may be one
+            let both = tokio::task::block_in_place(|| {
+                wait_for_web.lock().unwrap().recv_timeout(HANG).is_ok()
+            });
             (200, format!("both at once: {both}\n"))
         }
         "/v1/apps/shop-web/logs?lines=100&follow=true" => {
