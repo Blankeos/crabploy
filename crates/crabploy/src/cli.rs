@@ -123,7 +123,8 @@ pub enum Command {
     },
     /// Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
     Restart {
-        app: String,
+        /// The app to restart (default: the one in crabploy.toml here).
+        app: Option<String>,
         /// Only this service of a multi-service app.
         #[arg(long, short = 's')]
         service: Option<String>,
@@ -133,16 +134,16 @@ pub enum Command {
     },
     /// Go back to the previous (or a chosen) version through the same health-checked swap.
     Rollback {
-        /// The app to roll back.
-        app: String,
+        /// The app to roll back (default: the one in crabploy.toml here).
+        app: Option<String>,
         /// A deploy id to go back to.
         #[arg(long)]
         to: Option<String>,
     },
     /// Show an app's logs. A multi-service app shows every service, prefixed with its name.
     Logs {
-        /// The app whose logs to show.
-        app: String,
+        /// The app whose logs to show (default: the one in crabploy.toml here).
+        app: Option<String>,
         /// Only this service of a multi-service app.
         #[arg(long, short = 's')]
         service: Option<String>,
@@ -934,6 +935,23 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             Err(m) => return out.fail("usage", m, None),
         }
     }
+    // A command that names no app means the one in crabploy.toml here, on the server that file
+    // names (when it does): never the same name on whichever server is current.
+    let mut here = String::new();
+    if let Some(command) = cli.command.app_from_file() {
+        match AppFile::load(std::path::Path::new("crabploy.toml")) {
+            Ok(f) => {
+                app_server = f.server;
+                here = f.name;
+            }
+            Err(m) => {
+                let hint = format!(
+                    "Name the app: `crabploy {command} <app>`. Or run this next to its crabploy.toml."
+                );
+                return out.fail("usage", m, Some(&hint));
+            }
+        }
+    }
     // `deploy --dry-run` only reads files and the environment: no server needed.
     if let (Command::Deploy(a), Some(file)) = (&cli.command, app_file.clone()) {
         if a.dry_run {
@@ -955,17 +973,25 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             app,
             service,
             preview,
-        } => crate::envs::restart(out, &api, app, service.as_deref(), preview.as_deref()).await,
+        } => {
+            let app = app.as_deref().unwrap_or(&here);
+            crate::envs::restart(out, &api, app, service.as_deref(), preview.as_deref()).await
+        }
         Command::Env { action } => crate::envs::run(out, &api, cli, action).await,
         Command::Git { action } => crate::git::run(out, &api, action).await,
-        Command::Rollback { app, to } => rollback(out, &api, app, to.clone()).await,
+        Command::Rollback { app, to } => {
+            rollback(out, &api, app.as_deref().unwrap_or(&here), to.clone()).await
+        }
         Command::Logs {
             app,
             service,
             follow,
             lines,
             build,
-        } => logs(out, &api, app, service.as_deref(), *follow, *lines, *build).await,
+        } => {
+            let app = app.as_deref().unwrap_or(&here);
+            logs(out, &api, app, service.as_deref(), *follow, *lines, *build).await
+        }
         Command::Destroy {
             app,
             force_protected,
@@ -1091,6 +1117,18 @@ fn use_profile(out: &Out, store: &Store, name: &str) -> i32 {
         println!("Now using {name}.");
     }
     exit::OK
+}
+
+impl Command {
+    /// The name of a command that takes its app from crabploy.toml, when it was given none.
+    fn app_from_file(&self) -> Option<&'static str> {
+        match self {
+            Command::Logs { app: None, .. } => Some("logs"),
+            Command::Rollback { app: None, .. } => Some("rollback"),
+            Command::Restart { app: None, .. } => Some("restart"),
+            _ => None,
+        }
+    }
 }
 
 impl Cli {
