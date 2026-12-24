@@ -2,15 +2,20 @@
 // a fake provider that plays both (e2e/fake-oidc.mjs): run through scripts/dashboard-google-e2e.sh.
 // An invited email signs in and lands on the apps; an account nobody invited is sent back to the
 // sign-in screen with a fixed message. The sign-in screen with both buttons passes the
-// accessibility scan. No fixed sleeps.
+// accessibility scan. Then `crabploy login --google` and `--github` with the real CLI, pressing the
+// button on the approval page: only a real browser fills in the headers the server checks there.
+// No fixed sleeps.
+import { spawn } from "node:child_process";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, webkit } from "playwright";
 import { focusRingProblems } from "./rings.mjs";
 
 const BASE = process.env.CRABPLOY_E2E_BASE;
 const ISSUER = process.env.CRABPLOY_E2E_ISSUER;
+const CLI = process.env.CRABPLOY_E2E_CLI;
+const CLI_CONFIG = process.env.CRABPLOY_E2E_CLI_CONFIG;
 const SHOTS = process.env.CRABPLOY_E2E_SHOTS || "/tmp/crabploy-dash-shots";
-if (!BASE || !ISSUER) throw new Error("run me through scripts/dashboard-google-e2e.sh");
+if (!BASE || !ISSUER || !CLI || !CLI_CONFIG) throw new Error("run me through scripts/dashboard-google-e2e.sh");
 
 let failures = 0;
 async function check(name, fn) {
@@ -54,13 +59,35 @@ const api = async (method, path, token, body) => {
 };
 const as = (p) => fetch(`${ISSUER}/_as`, { method: "POST", body: JSON.stringify(p) });
 const asGithub = (p) => fetch(`${ISSUER}/_as_github`, { method: "POST", body: JSON.stringify(p) });
-const turnedAway = async (page, text) =>
+const turnedTo = async (page, text) =>
   page
     .getByText(text)
     .waitFor({ timeout: 10000 })
     .catch(async (e) => {
       throw new Error(`${e.message.split("\n")[0]}; at ${page.url()} the page says: ${(await page.locator("main").innerText()).slice(0, 300)}`);
     });
+
+// `crabploy login` as a person runs it: `url` is the link it prints, `done` how it ended.
+function cliLogin(flag, configDir) {
+  const child = spawn(CLI, ["login", BASE, flag, "--no-browser", "--json"], {
+    env: { PATH: process.env.PATH, CRABPLOY_CONFIG_DIR: configDir, HOSTNAME: "e2e-laptop" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (d) => (out += d));
+  const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, out, err })));
+  const url = new Promise((resolve, reject) => {
+    child.stderr.on("data", (d) => {
+      err += d;
+      const m = err.match(/(http\S+\/login\/device\?code=\S+)\s/);
+      if (m) resolve(m[1]);
+    });
+    child.on("error", reject);
+    child.on("close", () => reject(new Error(`the CLI ended without a link: ${out}${err}`)));
+  });
+  return { url, done, stop: () => child.kill() };
+}
 
 for (const [type, opts, label] of [
   [webkit, devices["iPhone 15"], "webkit-iphone"],
@@ -116,7 +143,7 @@ for (const [type, opts, label] of [
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     await asGithub({ id: 99, email: "stranger@example.com" });
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
-    await turnedAway(page, "That GitHub account has no access to this server");
+    await turnedTo(page, "That GitHub account has no access to this server");
     if ((await page.evaluate(() => fetch("/v1/me").then((r) => r.status))) !== 401) throw new Error("signed in anyway");
   });
   await check(`${label}: a password sign-in and sign-out work through the proxy on a non-default port`, async () => {
@@ -203,6 +230,29 @@ for (const [type, opts, label] of [
     await page.getByRole("dialog").getByRole("button", { name: "OK" }).click();
     await signOut(page);
   });
+  for (const [flag, name, email] of [
+    ["--google", "Google", "mia@example.com"],
+    ["--github", "GitHub", "gus@example.com"],
+  ]) {
+    await check(`${label}: crabploy login ${flag} finishes from the approval page`, async () => {
+      await as({ sub: "g-mia", email: "mia@example.com" });
+      await asGithub({ id: 5, email: "gus@example.com" });
+      const login = cliLogin(flag, `${CLI_CONFIG}/${label}${flag}`);
+      // a browser that has never been here, like the one the CLI opens
+      const fresh = await browser.newContext(opts);
+      try {
+        const tab = await fresh.newPage();
+        await tab.goto(await login.url);
+        await tab.getByRole("button", { name: `Continue with ${name}` }).click();
+        await turnedTo(tab, "You're signed in");
+        const r = await login.done;
+        if (r.code !== 0 || !r.out.includes(`"user":"${email}"`)) throw new Error(`the CLI ended with ${r.code}: ${r.out}${r.err}`);
+      } finally {
+        login.stop();
+        await fresh.close();
+      }
+    });
+  }
   await browser.close();
 }
 console.log(failures ? `\n${failures} failed` : "\nall passed");
