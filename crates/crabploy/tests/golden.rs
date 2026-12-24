@@ -17,17 +17,17 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
 /// method, path, authorization header, body.
-type Request4 = (String, String, String, String);
+pub(super) type Request4 = (String, String, String, String);
 
 /// What the mock daemon saw.
 #[derive(Default, Clone)]
-struct Seen {
-    requests: Arc<Mutex<Vec<Request4>>>,
+pub(super) struct Seen {
+    pub(super) requests: Arc<Mutex<Vec<Request4>>>,
 }
 
-type Handler = Arc<dyn Fn(&str, &str) -> (u16, String) + Send + Sync>;
+pub(super) type Handler = Arc<dyn Fn(&str, &str) -> (u16, String) + Send + Sync>;
 
-async fn mock(handler: Handler) -> (SocketAddr, Seen) {
+pub(super) async fn mock(handler: Handler) -> (SocketAddr, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = Seen::default();
@@ -79,10 +79,10 @@ async fn mock(handler: Handler) -> (SocketAddr, Seen) {
     (addr, seen)
 }
 
-struct Run {
-    code: i32,
-    stdout: String,
-    stderr: String,
+pub(super) struct Run {
+    pub(super) code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
 }
 
 fn crabploy(
@@ -114,7 +114,7 @@ fn crabploy(
     }
 }
 
-fn workdir(name: &str) -> PathBuf {
+pub(super) fn workdir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
         "crabploy-golden-{name}-{}-{}",
         std::process::id(),
@@ -149,7 +149,7 @@ fn golden(name: &str, actual: &str) {
     assert_eq!(actual, expected, "golden file {name} differs");
 }
 
-fn fixed(status: u16, body: &str) -> Handler {
+pub(super) fn fixed(status: u16, body: &str) -> Handler {
     let body = body.to_owned();
     Arc::new(move |_, _| (status, body.clone()))
 }
@@ -1249,7 +1249,12 @@ const WHOAMI: &str = "{\"ok\":true,\"user\":\"carlo@example.com\",\"email\":\"ca
 const LOGIN_OK: &str = "{\"ok\":true,\"token\":\"cbs_secret_session_token\",\"user\":\"carlo@example.com\",\"role\":\"admin\",\"expires_at\":\"2027-01-16T03:48:19Z\",\"first_admin\":false}";
 
 /// Run the CLI with the given environment and (optionally) lines on stdin.
-fn run_with(dir: &std::path::Path, envs: &[(&str, &str)], stdin: &str, args: &[&str]) -> Run {
+pub(super) fn run_with(
+    dir: &std::path::Path,
+    envs: &[(&str, &str)],
+    stdin: &str,
+    args: &[&str],
+) -> Run {
     use std::io::Write;
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_crabploy"));
     cmd.current_dir(dir)

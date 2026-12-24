@@ -3,6 +3,7 @@
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 use crabploy_types::{
@@ -14,8 +15,9 @@ use serde::Serialize;
 
 use crate::appfile::{parse_dotenv, AppFile, Plan};
 use crate::cfg::{self, Store};
-use crate::http::{Api, ApiError};
+use crate::http::{Api, ApiError, Quiet};
 use crate::output::{exit_code_for, Out};
+use crate::wait;
 
 #[derive(Parser)]
 #[command(
@@ -690,7 +692,7 @@ pub enum EnvAction {
         #[command(flatten)]
         target: EnvApp,
     },
-    /// Set server envs: `KEY=value` (several allowed), or `KEY -` to read the value from standard input so it stays out of your shell history.
+    /// Set server envs: `KEY=value` (several allowed), or `KEY -` to be asked for the value (hidden), or to pipe it in, so it stays out of your shell history.
     Set {
         /// `KEY=value` pairs, or one `KEY` followed by `-`.
         #[arg(required = true)]
@@ -865,6 +867,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         }
     };
     let out = Out { json: cli.json };
+    wait::set_up(cli.json);
     let store = match Store::from_env() {
         Ok(s) => s,
         Err(m) => return out.fail("usage", m, None),
@@ -1097,6 +1100,11 @@ impl Cli {
     }
 }
 
+const STREAM_QUIET: Quiet = Quiet {
+    after: wait::QUIET,
+    text: "   (still waiting for the server: nothing new for 15 seconds. Ctrl+C stops waiting.)",
+};
+
 /// Run a streaming job (deploy or rollback). Prints as it goes and returns the exit code and,
 /// on success, the daemon's final line.
 pub(crate) async fn run_stream(
@@ -1107,7 +1115,7 @@ pub(crate) async fn run_stream(
 ) -> (i32, Option<DeployOk>) {
     let mut result: Option<StreamLine> = None;
     let r = api
-        .stream_lines(Method::POST, path, Some(body), |line| {
+        .stream_lines(Method::POST, path, Some(body), &STREAM_QUIET, |line| {
             if line.trim().is_empty() {
                 return;
             }
@@ -1502,7 +1510,7 @@ async fn satisfy_from_server(api: &Api, plan: &mut Plan) {
             }
         }
         let source = crabploy_types::env_source_name(&svc.spec);
-        if let Ok(r) = api
+        match api
             .json::<crabploy_types::EnvListResponse>(
                 Method::GET,
                 &format!("/v1/apps/{source}/envs"),
@@ -1510,8 +1518,13 @@ async fn satisfy_from_server(api: &Api, plan: &mut Plan) {
             )
             .await
         {
-            let have: Vec<String> = r.envs.into_iter().map(|e| e.key).collect();
-            svc.env_names_unset.retain(|n| !have.contains(n));
+            Ok(r) => {
+                let have: Vec<String> = r.envs.into_iter().map(|e| e.key).collect();
+                svc.env_names_unset.retain(|n| !have.contains(n));
+            }
+            // do not wait again for each of the other services
+            Err(ApiError::Unreachable(_)) => break,
+            Err(_) => {}
         }
     }
     let still: Vec<String> = plan
@@ -1546,6 +1559,7 @@ pub(crate) async fn send_upload(
         )
     })?;
     let mut offset = 0u64;
+    let mut last_news = Instant::now();
     loop {
         let mut buf = vec![0u8; crabploy_types::CONTEXT_PART_MAX / 2];
         let mut filled = 0;
@@ -1576,6 +1590,10 @@ pub(crate) async fn send_upload(
         if last {
             return Ok(());
         }
+        if last_news.elapsed() >= wait::QUIET {
+            wait::say(&format!("   uploaded {}%", offset * 100 / total.max(1)));
+            last_news = Instant::now();
+        }
     }
 }
 
@@ -1586,7 +1604,12 @@ async fn upload_context(
     plan: &crate::appfile::BuildPlan,
 ) -> Result<String, i32> {
     let (dir, dockerfile) = (plan.context.clone(), plan.dockerfile.clone());
-    let packed = tokio::task::spawn_blocking(move || crate::context::pack(&dir, &dockerfile))
+    let packing = tokio::task::spawn_blocking(move || crate::context::pack(&dir, &dockerfile));
+    let text = format!(
+        "Packing {} for the server. A .dockerignore keeps large folders out. Ctrl+C stops.",
+        plan.context.display()
+    );
+    let packed = wait::during(&text, packing)
         .await
         .map_err(|e| out.fail("unexpected", e.to_string(), None))?
         .map_err(|m| {
@@ -2082,6 +2105,8 @@ async fn rollback(out: &Out, api: &Api, app: &str, to: Option<String>) -> i32 {
     // a multi-service app: go back with every service that is not a database
     let members = match fetch_status(api).await {
         Ok(st) => group_members(&st, app),
+        // the next call would only wait for the same server again
+        Err(e @ ApiError::Unreachable(_)) => return api_failure(out, e),
         Err(_) => Vec::new(),
     };
     if members.is_empty() {
@@ -2227,8 +2252,11 @@ async fn logs(
     lines: usize,
     build: bool,
 ) -> i32 {
-    let st = fetch_status(api).await.ok();
-    let members = st.map(|s| group_members(&s, app)).unwrap_or_default();
+    let members = match fetch_status(api).await {
+        Ok(st) => group_members(&st, app),
+        Err(e @ ApiError::Unreachable(_)) => return api_failure(out, e),
+        Err(_) => Vec::new(),
+    };
     let targets: Vec<(String, String)> = if members.is_empty() {
         if service.is_some() {
             return out.fail("usage", format!("{app} is not a multi-service app"), None);
@@ -2257,7 +2285,19 @@ async fn logs(
             None,
         );
     }
+    let quiet = if follow {
+        Quiet {
+            after: wait::NOTICE,
+            text: "(waiting for new log lines. Ctrl+C stops.)",
+        }
+    } else {
+        Quiet {
+            after: wait::NOTICE,
+            text: "Waiting for the logs. Ctrl+C stops.",
+        }
+    };
     for (name, label) in &targets {
+        let mut any = false;
         let path = if build {
             format!("/v1/apps/{name}/logs?build=1")
         } else {
@@ -2267,7 +2307,8 @@ async fn logs(
             )
         };
         let r = api
-            .stream_lines(Method::GET, &path, None::<&()>, |l| {
+            .stream_lines(Method::GET, &path, None::<&()>, &quiet, |l| {
+                any = true;
                 if label.is_empty() {
                     println!("{l}");
                 } else {
@@ -2277,6 +2318,10 @@ async fn logs(
             .await;
         if let Err(e) = r {
             return api_failure(out, e);
+        }
+        if !any && !out.json {
+            let what = if build { "build log" } else { "log lines" };
+            eprintln!("{name} has no {what} yet.");
         }
     }
     exit::OK
@@ -2394,6 +2439,11 @@ async fn cleanup(out: &Out, api: &Api, dry_run: bool) -> i32 {
 async fn destroy(cli: &Cli, out: &Out, api: &Api, app: &str, force_protected: bool) -> i32 {
     let members = match fetch_status(api).await {
         Ok(st) => group_members(&st, app),
+        // without an answer there is nothing to ask about; a script without --yes is still
+        // refused below
+        Err(e @ ApiError::Unreachable(_)) if cli.yes || std::io::stdin().is_terminal() => {
+            return api_failure(out, e)
+        }
         Err(_) => Vec::new(),
     };
     if !members.is_empty() && !force_protected {

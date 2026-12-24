@@ -4,7 +4,7 @@
 //! stdout stays clean for `--json`. Everything has a non-interactive form for agents and CI:
 //! flags, `--password-stdin`, or environment variables.
 
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 use crabploy_types::{
     code, exit, valid_password, AuditResponse, AuthMethods, DevicePoll, DeviceStart, DeviceStarted,
@@ -19,6 +19,7 @@ use crate::cfg::{self, Config, Profile, Store};
 use crate::cli::{Cli, KeyAction, LoginArgs, SessionAction, UserAction};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, unresolved_body, Out};
+use crate::{input, wait};
 
 fn api_error(e: ApiError) -> ErrorBody {
     match e {
@@ -38,7 +39,7 @@ fn api_failure(out: &Out, e: ApiError) -> i32 {
 }
 
 fn interactive() -> bool {
-    std::io::stdin().is_terminal()
+    input::at_terminal()
 }
 
 /// Ask for a line on stderr; empty answer when stdin is closed.
@@ -52,12 +53,21 @@ fn prompt_line(label: &str) -> String {
 
 /// A secret from, in order: stdin (when asked), an environment variable, a hidden prompt.
 fn secret(prompt: &str, env_name: &str, from_stdin: bool, why_not: &str) -> Result<String, String> {
+    if from_stdin && interactive() {
+        // nothing is piped in: ask, instead of waiting for a line without a word
+        let s = input::hidden_line(prompt)?;
+        if s.is_empty() {
+            return Err("--password-stdin read an empty line".into());
+        }
+        return Ok(s);
+    }
     if from_stdin {
         let mut s = String::new();
-        std::io::stdin()
-            .lock()
-            .read_line(&mut s)
-            .map_err(|e| e.to_string())?;
+        wait::blocking(
+            "Waiting for the password on standard input. Ctrl+C stops.",
+            || std::io::stdin().lock().read_line(&mut s),
+        )
+        .map_err(|e| e.to_string())?;
         let s = s.trim_end_matches(['\r', '\n']).to_owned();
         if s.is_empty() {
             return Err("--password-stdin read an empty line".into());
@@ -432,9 +442,14 @@ async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> 
     if interactive() && !a.google && !a.github {
         eprintln!("Waiting... (type p and Enter to use a password instead)");
         std::thread::spawn(move || {
-            let mut s = String::new();
-            if std::io::stdin().lock().read_line(&mut s).is_ok() {
-                let _ = tx.send(s.trim().to_lowercase());
+            // any other line (a stray Enter) is not an answer: keep listening. After `p` this
+            // must stop, or it would take the password that is typed next.
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let line = line.trim().to_lowercase();
+                let password = line == "p" || line == "password";
+                if tx.send(line).is_err() || password {
+                    break;
+                }
             }
         });
     } else {
@@ -457,6 +472,7 @@ async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> 
                 if line == "p" || line == "password" {
                     return GoogleOutcome::UsePassword;
                 }
+                continue;
             }
             _ = tokio::time::sleep(every) => {}
         }
@@ -488,7 +504,11 @@ async fn google_login(out: &Out, store: &Store, a: &LoginArgs, server: &str) -> 
                 ));
             }
             Ok(_) => continue,
-            Err(ApiError::Unreachable(_)) => continue,
+            Err(ApiError::Unreachable(m)) => {
+                wait::say(&format!(
+                    "Cannot reach {server} right now ({m}). Still trying."
+                ));
+            }
             Err(e) => return GoogleOutcome::Done(api_failure(out, e)),
         }
     }
@@ -1255,6 +1275,8 @@ pub async fn key(cli: &Cli, out: &Out, store: &Store, action: &KeyAction) -> i32
                     Ok(r) => {
                         if out.json {
                             out.json_value(&r);
+                        } else if r.revoked == 0 {
+                            println!("Nothing revoked: there is no live key like that. `crabploy key ls` lists them.");
                         } else {
                             println!("Revoked {} key(s): {}", r.revoked, r.ids.join(", "));
                         }

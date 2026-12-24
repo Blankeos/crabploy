@@ -5,7 +5,7 @@
 //! send it to the server for the length of one job only.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use age::secrecy::ExposeSecret;
 use crabploy_types::{
@@ -18,6 +18,7 @@ use crate::cfg::{self, Store};
 use crate::cli::{BackupAction, BackupInitArgs, Cli, RestoreArgs};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
+use crate::wait;
 
 fn api_failure(out: &Out, e: ApiError) -> i32 {
     match e {
@@ -79,9 +80,20 @@ fn human_size(n: u64) -> String {
     }
 }
 
+/// A job that ended without a result and without an error: say so instead of ending in silence.
+fn no_result(out: &Out, what: &str) -> i32 {
+    // with --json the job's status, printed before, says it
+    if !out.json {
+        eprintln!("error: the server ended the {what} without a result");
+        eprintln!("hint: its log may say why: `journalctl -u crabployd` on the server.");
+    }
+    exit::UNEXPECTED
+}
+
 /// Poll a job until it ends, printing its progress lines as they appear.
 async fn wait_job(out: &Out, api: &Api, id: &str) -> Result<JobStatus, ApiError> {
     let mut seen = 0usize;
+    let mut last_news = Instant::now();
     loop {
         let st: JobStatus = api
             .json::<JobStatus>(Method::GET, &format!("/v1/jobs/{id}"), None::<&()>)
@@ -90,6 +102,11 @@ async fn wait_job(out: &Out, api: &Api, id: &str) -> Result<JobStatus, ApiError>
             if !out.json {
                 eprintln!("-> {l}");
             }
+        }
+        if st.progress.len() > seen {
+            last_news = Instant::now();
+        } else if last_news.elapsed() >= wait::QUIET {
+            wait::say("   (still running on the server. Ctrl+C stops watching; the job goes on.)");
         }
         seen = st.progress.len();
         if !st.running {
@@ -276,6 +293,10 @@ pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) 
                     println!("next run: {}", fmt_time(n));
                 }
                 println!();
+                if l.objects.is_empty() {
+                    println!("No backups in the bucket yet. `crabploy backup now` makes one.");
+                    return exit::OK;
+                }
                 println!(
                     "{:<20} {:<7} {:<24} {:>10}  OBJECT",
                     "WHEN", "KIND", "WHAT", "SIZE"
@@ -364,7 +385,12 @@ pub async fn backup(cli: &Cli, out: &Out, store: &Store, action: &BackupAction) 
                     if st.ok == Some(true) {
                         out.info("All the newest backups decrypt and have the right shape.");
                         exit::OK
+                    } else if st.verify.is_none() {
+                        no_result(out, "check")
                     } else {
+                        if !out.json {
+                            eprintln!("error: not every backup passed the check");
+                        }
                         exit::UNEXPECTED
                     }
                 }
@@ -382,7 +408,7 @@ fn report_run(out: &Out, st: &JobStatus) -> i32 {
         return out.fail("internal", e.clone(), None);
     }
     let Some(r) = &st.backup else {
-        return exit::UNEXPECTED;
+        return no_result(out, "backup");
     };
     if !out.json {
         for o in &r.made {
@@ -405,6 +431,9 @@ fn report_run(out: &Out, st: &JobStatus) -> i32 {
         }
         for f in &r.failures {
             eprintln!("problem: {f}");
+        }
+        if r.made.is_empty() && r.failures.is_empty() {
+            println!("Nothing was backed up: there is nothing here to back up yet.");
         }
     }
     if r.ok {
@@ -600,7 +629,7 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
                 return out.fail("internal", e.clone(), None);
             }
             let Some(r) = &st.restore else {
-                return exit::UNEXPECTED;
+                return no_result(out, "restore");
             };
             if !out.json {
                 for i in &r.items {
@@ -609,6 +638,11 @@ pub async fn restore(cli: &Cli, out: &Out, store: &Store, a: &RestoreArgs) -> i3
                         if i.ok { "ok    " } else { "FAILED" },
                         i.app,
                         i.detail
+                    );
+                }
+                if r.items.is_empty() {
+                    println!(
+                        "Nothing was restored: no backup matched. `crabploy backup ls` lists them."
                     );
                 }
             }

@@ -117,7 +117,7 @@ impl Bounded {
             .map_err(|e| KeychainError::Refused(e.to_string()))?;
         let answer = rx.recv_timeout(notice).or_else(|e| match e {
             RecvTimeoutError::Timeout => {
-                eprintln!("Waiting for the macOS Keychain. Check this Mac's screen for a permission popup (it may be behind other windows).");
+                crate::wait::say("Waiting for the macOS Keychain. Check this Mac's screen for a permission popup (it may be behind other windows).");
                 rx.recv_timeout(total.saturating_sub(notice))
             }
             e => Err(e),
