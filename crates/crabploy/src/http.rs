@@ -10,6 +10,8 @@ use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
 
+use crate::wait;
+
 #[derive(Debug)]
 pub enum ApiError {
     /// Could not connect, or the connection broke: exit code 5.
@@ -38,6 +40,11 @@ pub(crate) fn client() -> HttpClient {
     http.enforce_http(false);
     http.set_connect_timeout(Some(Duration::from_secs(10)));
     http.set_nodelay(true);
+    // A stream (deploy, logs) may be quiet for as long as it likes, but a peer that is gone is
+    // noticed after about a minute and a half instead of never.
+    http.set_keepalive(Some(Duration::from_secs(30)));
+    http.set_keepalive_interval(Some(Duration::from_secs(10)));
+    http.set_keepalive_retries(Some(6));
     // ring's default provider is flagged "no post-quantum"; we accept that to stay small.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
@@ -48,6 +55,16 @@ pub(crate) fn client() -> HttpClient {
         .enable_http1()
         .wrap_connector(http);
     Client::builder(TokioExecutor::new()).build(https)
+}
+
+/// How long the server may take to start answering a request for a stream. The proxy in front of
+/// the daemon gives a request about a minute, so past this nothing is coming.
+const STREAM_START: Duration = Duration::from_secs(120);
+
+/// What to tell the person watching when a stream has had nothing new for a while.
+pub struct Quiet {
+    pub after: Duration,
+    pub text: &'static str,
 }
 
 pub struct Api {
@@ -63,6 +80,12 @@ impl Api {
             token: token.to_owned(),
             client: client(),
         }
+    }
+
+    /// What to say while this server has not answered yet.
+    fn waiting(&self) -> String {
+        let host = self.base.split("://").last().unwrap_or(&self.base);
+        format!("Waiting for {host} to answer. Ctrl+C stops.")
     }
 
     async fn send(
@@ -156,12 +179,9 @@ impl Api {
             serde_json::from_slice(&bytes)
                 .map_err(|e| ApiError::Other(format!("unreadable answer from the server: {e}")))
         };
-        tokio::time::timeout(limit, fut).await.map_err(|_| {
-            ApiError::Unreachable(format!(
-                "the server did not answer within {} seconds",
-                limit.as_secs()
-            ))
-        })?
+        wait::during(&self.waiting(), tokio::time::timeout(limit, fut))
+            .await
+            .map_err(|_| too_slow(limit))?
     }
 
     /// Send raw bytes (one piece of a build context) and wait for the server to accept them.
@@ -190,7 +210,9 @@ impl Api {
             }
             Ok(())
         };
-        tokio::time::timeout(Duration::from_secs(120), fut)
+        let host = self.base.split("://").last().unwrap_or(&self.base);
+        let text = format!("Uploading to {host}. Ctrl+C stops.");
+        wait::during(&text, tokio::time::timeout(Duration::from_secs(120), fut))
             .await
             .map_err(|_| {
                 ApiError::Unreachable("the upload stalled: no answer within 2 minutes".into())
@@ -204,16 +226,40 @@ impl Api {
         method: Method,
         path: &str,
         body: Option<&impl serde::Serialize>,
+        quiet: &Quiet,
+        on_line: impl FnMut(&str),
+    ) -> Result<(), ApiError> {
+        self.stream_lines_within(STREAM_START, method, path, body, quiet, on_line)
+            .await
+    }
+
+    /// [`Api::stream_lines`] with another limit for the server to start answering. The stream
+    /// itself has none: a build takes as long as it takes, and `logs --follow` has no end.
+    pub async fn stream_lines_within(
+        &self,
+        start: Duration,
+        method: Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+        quiet: &Quiet,
         mut on_line: impl FnMut(&str),
     ) -> Result<(), ApiError> {
         let body = body.map(|b| serde_json::to_vec(b).expect("serializable"));
-        let resp = self.send(method, path, body).await?;
-        if !resp.status().is_success() {
-            return Err(Self::error_from(resp).await);
-        }
+        let started = async {
+            let resp = self.send(method, path, body).await?;
+            if !resp.status().is_success() {
+                return Err(Self::error_from(resp).await);
+            }
+            Ok(resp)
+        };
+        let resp = wait::during(&self.waiting(), tokio::time::timeout(start, started))
+            .await
+            .map_err(|_| too_slow(start))??;
         let mut stream = resp.into_body();
         let mut buf = BytesMut::new();
-        while let Some(frame) = stream.frame().await {
+        while let Some(frame) =
+            wait::during_after(quiet.after, || wait::say(quiet.text), stream.frame()).await
+        {
             let frame = frame.map_err(|e| ApiError::Unreachable(error_chain(&e)))?;
             if let Some(data) = frame.data_ref() {
                 buf.extend_from_slice(data);
@@ -228,6 +274,13 @@ impl Api {
         }
         Ok(())
     }
+}
+
+fn too_slow(limit: Duration) -> ApiError {
+    ApiError::Unreachable(format!(
+        "the server did not answer within {} seconds",
+        limit.as_secs()
+    ))
 }
 
 pub(crate) fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {

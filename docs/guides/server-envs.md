@@ -57,6 +57,7 @@ crabploy env pull > .env     # or: crabploy env pull --out .env   (refuses to ov
 crabploy env push < .env     # or: crabploy env push --from .env --prune --yes
 crabploy env mv OLD NEW      # another name, the same value, scope and target
 crabploy env mv KEY --target production --to all      # the same value, now for previews too
+crabploy env set STRIPE_SECRET_KEY -                             # asks for the value, hidden
 printf '%s' "$SECRET" | crabploy env set STRIPE_SECRET_KEY -     # no value in your shell history
 ```
 
@@ -67,6 +68,7 @@ printf '%s' "$SECRET" | crabploy env set STRIPE_SECRET_KEY -     # no value in y
 - `env mv --to` changes which deployments a value is for, in the same one step. It is refused when the name already has a value for exactly that target. A value for `all` can stand next to one for `production` or `preview`, which keeps winning there.
 - `env pull --out FILE` warns when `.gitignore` has no line for the file. `env push --prune` also deletes names that are not in the file, after asking.
 - Values on the command line (`env set KEY=value`) stay in your shell history. The command says so; use `KEY -` or `push`.
+- `env set KEY -` asks for one line in a terminal and never shows it. For a value with several lines, use a file: `crabploy env set KEY - < key.pem`. An empty value is refused; `KEY=` sets one on purpose.
 
 ## 🖥️ In the dashboard
 

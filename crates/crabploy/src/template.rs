@@ -498,7 +498,8 @@ impl Source {
             }
             Ok(Some(plain))
         };
-        tokio::time::timeout(Duration::from_secs(30), answer)
+        let text = format!("Waiting for {host} to answer. Ctrl+C stops.");
+        crate::wait::during(&text, tokio::time::timeout(Duration::from_secs(30), answer))
             .await
             .unwrap_or_else(|_| Err(offline("no answer within 30 seconds".into())))
     }
