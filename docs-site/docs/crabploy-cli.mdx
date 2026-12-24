@@ -199,7 +199,7 @@ crabploy logs [OPTIONS] <APP>
 **Options**
 
 - `-s, --service <SERVICE>`: Only this service of a multi-service app.
-- `-f, --follow`: Keep streaming new lines as they arrive.
+- `-f, --follow`: Keep streaming new lines as they arrive, from every service unless `--service` picks one.
 - `--lines <LINES>`: How many recent lines to show first. Default: `100`.
 - `--build`: Show the log of the app's last build on the server instead of its running logs.
 

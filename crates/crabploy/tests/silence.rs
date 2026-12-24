@@ -347,6 +347,59 @@ async fn a_stream_the_server_never_starts_is_given_up() {
     assert!(matches!(r, Err(ApiError::Unreachable(_))), "{r:?}");
 }
 
+/// Both services are read at the same time: the first one asked for is held back until the other
+/// one's line is on the screen, so following them one after the other never gets there. A service
+/// with nothing running says so and does not stop the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_follow_reads_every_service_at_once() {
+    let app = |service: &str| {
+        format!(
+            r#"{{"name":"shop-{service}","kind":"app","protected":false,"domain":"","deploy_id":"d_1","image":"x:1","health":"healthy","since":"2026-12-17T10:00:00Z","group":"shop","service":"{service}"}}"#
+        )
+    };
+    let status = format!(
+        "{{\"apps\":[{},{},{}]}}",
+        app("api"),
+        app("web"),
+        app("worker")
+    );
+    let (web_asked, wait_for_web) = mpsc::channel();
+    let wait_for_web = Mutex::new(wait_for_web);
+    let handler: Handler = Arc::new(move |_, path| {
+        match path {
+        "/v1/status" => (200, status.clone()),
+        "/v1/apps/shop-api/logs?lines=100&follow=true" => {
+            let both = wait_for_web.lock().unwrap().recv_timeout(HANG).is_ok();
+            (200, format!("both at once: {both}\n"))
+        }
+        "/v1/apps/shop-web/logs?lines=100&follow=true" => {
+            web_asked.send(()).unwrap();
+            (200, "GET / 200\n".into())
+        }
+        _ => (
+            404,
+            r#"{"ok":false,"error":{"code":"not_found","message":"shop-worker has no running version"}}"#.into(),
+        ),
+    }
+    });
+    let s = Stage::new("followall", handler).await;
+    let r = s.piped("", &["logs", "shop", "-f"]);
+    let mut lines: Vec<&str> = r.stdout.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        ["api | both at once: true", "web | GET / 200"],
+        "{}",
+        r.stderr
+    );
+    assert!(
+        r.stderr.contains("shop-worker has no running version"),
+        "{}",
+        r.stderr
+    );
+    assert_eq!(r.code, 1, "{}", r.stderr);
+}
+
 // ---- empty results ------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]

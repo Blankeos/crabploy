@@ -67,6 +67,7 @@ pub struct Quiet {
     pub text: &'static str,
 }
 
+#[derive(Clone)]
 pub struct Api {
     base: String,
     token: String,
