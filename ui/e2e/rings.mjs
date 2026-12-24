@@ -6,8 +6,8 @@
 // Returns the problems as text; leaves focus where it was.
 
 /** Runs in the page. "active": the focused element's problem, or null. "fields": focus every
- *  visible field (in the sheet when one is open) and return their problems; the fields are
- *  found in one step, so a page that re-renders meanwhile cannot lose them. */
+ *  visible field (in the sheet when one is open) and return their problems; found, focused and
+ *  measured in one step, so a page that re-renders meanwhile cannot lose them. */
 function inPage(mode) {
   const cutOf = (el) => {
     if (!el || el === document.body || el === document.documentElement) return null;
@@ -57,25 +57,13 @@ function inPage(mode) {
   };
   if (mode === "active") return cutOf(document.activeElement);
   const root = document.querySelector('[role="dialog"]') || document;
-  const fields = [...root.querySelectorAll("input, select, textarea")].filter(
-    (el) => el.getClientRects().length > 0 && el.tabIndex >= 0 && !el.disabled && !el.classList.contains("sr-only") && !["hidden", "checkbox", "radio"].includes(el.type)
-  );
-  // WebKit scrolls a focused field into view a moment later, so a cut counts only if it is still
-  // there two frames on. A field the page replaced meanwhile is judged by what it showed at once.
-  const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-  return (async () => {
-    const problems = [];
-    for (const el of fields) {
+  return [...root.querySelectorAll("input, select, textarea")]
+    .filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0 && !el.disabled && !el.classList.contains("sr-only") && !["hidden", "checkbox", "radio"].includes(el.type))
+    .map((el) => {
       el.focus();
-      let cut = cutOf(el);
-      if (cut) {
-        await frame();
-        if (document.activeElement === el) cut = cutOf(el);
-      }
-      if (cut) problems.push(cut);
-    }
-    return problems;
-  })();
+      return cutOf(el);
+    })
+    .filter(Boolean);
 }
 
 export async function focusRingProblems(page, screen) {
