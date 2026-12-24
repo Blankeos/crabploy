@@ -410,10 +410,11 @@ a.row:hover { background: var(--color-ground-2); }
 .sheet-handle { width: var(--space-12); height: var(--space-1); border-radius: var(--radius-full); background: var(--color-line-2); margin: 0 auto var(--space-4); flex: none; }
 /* The body scrolls, and a scroller clips what is drawn outside its children: a field's 2px focus
    ring, a button's 2px outline 2px away. So it pads every side by that much, and the same
-   negative margin keeps the content where it was; a field scrolled into view keeps its ring too. */
+   negative margin keeps the content where it was; a field scrolled into view keeps its ring too (with
+   room to spare: browsers scroll to whole pixels, which cut a sliver off a ring that just fits). */
 .sheet-body {
   overflow: auto; display: flex; flex-direction: column; gap: var(--space-4); overscroll-behavior: contain;
-  margin: calc(-1 * var(--space-1)); padding: var(--space-1); scroll-padding: var(--space-1);
+  margin: calc(-1 * var(--space-1)); padding: var(--space-1); scroll-padding: var(--space-2);
 }
 .sheet-title { margin: 0; font: 650 var(--text-xl) / var(--leading-tight) var(--font-sans); }
 .sheet-desc { margin: 0; color: var(--color-ink-2); font-size: var(--text-sm); }
