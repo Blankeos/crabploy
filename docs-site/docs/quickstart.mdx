@@ -35,7 +35,13 @@ crabploy whoami
   </Step>
   <Step title="Describe your app">
 
-A four-line `crabploy.toml` next to your code (or start from a [template](/templates)):
+In the folder with your Dockerfile:
+
+```bash
+crabploy init --domain myapp.example.com
+```
+
+It writes a small `crabploy.toml`, which you can also write by hand (or start from a [template](/templates)):
 
 ```toml
 name   = "myapp"

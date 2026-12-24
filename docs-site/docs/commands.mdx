@@ -15,6 +15,7 @@ description: Every command of the crabploy CLI.
 Every command and option is in the **[crabploy CLI reference](/crabploy-cli)**. It is generated from the CLI itself, so it always matches the version you install. The ones you will use most:
 
 - **`login <host>`**: log in and save the server as a profile. **Logging in saves the server**: `crabploy profiles` lists them, `crabploy use <name>` switches.
+- **`init`**: write a `crabploy.toml` for the app in this folder: its name, the Dockerfile here, and the port it exposes.
 - **`deploy`**: ship the app in `crabploy.toml`. Add `--preview <label>` for a [preview deployment](/previews).
 - **`ls`**: see what you have deployed, one line per app (`--previews`, `--state failed`, `--json`). `ls --all-servers` lists every server you are logged in to, asking them all at once. **`status`**, **`logs <app>`**: what runs in more detail, and its logs. `logs --build` shows the last build on the server.
 - **`rollback <app>`**: back to the previous version through the same health-checked swap.

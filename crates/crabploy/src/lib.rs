@@ -12,6 +12,7 @@ pub use crabploy_appfile::context;
 pub mod envs;
 pub mod git;
 pub mod http;
+pub mod init;
 pub mod input;
 pub mod keychain;
 pub mod localbuild;

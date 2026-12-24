@@ -110,6 +110,9 @@ pub enum Command {
         #[command(subcommand)]
         action: ContextAction,
     },
+    /// Write a crabploy.toml for the app in this folder. Asks nothing, needs no server, and never
+    /// replaces a file.
+    Init(InitArgs),
     /// Ship the app described by crabploy.toml: pull, health check, zero-downtime swap.
     Deploy(DeployArgs),
     /// List your apps, one line each: state, URL, last deploy, who deployed. Use --all-servers for
@@ -785,6 +788,22 @@ pub struct EnvApp {
 }
 
 #[derive(Args, Clone)]
+pub struct InitArgs {
+    /// The app's name (default: this folder's name).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Run this image instead of building the Dockerfile here, like ghcr.io/you/myapp.
+    #[arg(long)]
+    pub image: Option<String>,
+    /// The public address, like myapp.example.com (default: `auto`, a generated one).
+    #[arg(long)]
+    pub domain: Option<String>,
+    /// The port the app listens on (default: the Dockerfile's EXPOSE, or 3000).
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+    pub port: Option<u16>,
+}
+
+#[derive(Args, Clone)]
 pub struct LsArgs {
     /// Only apps whose name starts with this.
     pub name: Option<String>,
@@ -908,6 +927,7 @@ pub async fn run(args: Vec<String>) -> i32 {
             action: action @ EnvAction::Init { .. },
         } => env_cmd(&out, action),
         Command::Template { action } => crate::template::run(&out, action).await,
+        Command::Init(a) => crate::init::run(&out, a),
         Command::Config {
             action: ConfigAction::Check { file },
         } => config_check(&out, file),
@@ -1001,6 +1021,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
         | Command::Context { .. }
         | Command::Config { .. }
         | Command::Template { .. }
+        | Command::Init(_)
         | Command::Upgrade(_)
         | Command::Version
         | Command::Server { .. }

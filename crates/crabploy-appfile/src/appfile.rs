@@ -584,7 +584,7 @@ impl AppFile {
         let text = std::fs::read_to_string(path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 format!(
-                    "{} not found. Create it with at least: name, image (and domain for a public app).",
+                    "{} not found. `crabploy init` writes one. By hand it needs at least: name, image or build (and domain for a public app).",
                     path.display()
                 )
             } else {

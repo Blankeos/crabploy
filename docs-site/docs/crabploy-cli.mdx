@@ -123,6 +123,27 @@ crabploy use [OPTIONS] <NAME>
 
 - `<NAME>`: A profile name from `crabploy profiles`.
 
+### Start an app
+
+Write the file that describes it.
+
+- [`init`](#init): Write a crabploy.toml for the app in this folder.
+
+#### init
+
+Write a crabploy.toml for the app in this folder. Asks nothing, needs no server, and never replaces a file.
+
+```sh
+crabploy init [OPTIONS]
+```
+
+**Options**
+
+- `--name <NAME>`: The app's name (default: this folder's name).
+- `--image <IMAGE>`: Run this image instead of building the Dockerfile here, like ghcr.io/you/myapp.
+- `--domain <DOMAIN>`: The public address, like myapp.example.com (default: `auto`, a generated one).
+- `--port <PORT>`: The port the app listens on (default: the Dockerfile's EXPOSE, or 3000).
+
 ### Deploy and run apps
 
 Ship an app, look at it, roll it back, and remove it.
