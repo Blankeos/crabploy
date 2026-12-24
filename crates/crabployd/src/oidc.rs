@@ -1036,8 +1036,9 @@ fn approval_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
                 "<form method=\"post\" action=\"{}\">\
                  <input type=\"hidden\" name=\"code\" value=\"{code}\">\
                  <input type=\"hidden\" name=\"t\" value=\"{token}\">\
-                 <button type=\"submit\">Continue with {}</button></form>",
+                 <button type=\"submit\" class=\"provider\">{}Continue with {}</button></form>",
                 k.start_path(),
+                crate::pages::provider_mark(*k),
                 k.label()
             )
         })
