@@ -243,7 +243,10 @@ for (const [type, opts, label] of [
       try {
         const tab = await fresh.newPage();
         await tab.goto(await login.url);
-        await tab.getByRole("button", { name: `Continue with ${name}` }).click();
+        const button = tab.getByRole("button", { name: `Continue with ${name}`, exact: true });
+        const logo = await button.locator("svg").boundingBox();
+        if (logo?.width !== 20 || logo.height !== 20) throw new Error(`the ${name} logo is not on the button: ${JSON.stringify(logo)}`);
+        await button.click();
         await turnedTo(tab, "You're signed in");
         const r = await login.done;
         if (r.code !== 0 || !r.out.includes(`"user":"${email}"`)) throw new Error(`the CLI ended with ${r.code}: ${r.out}${r.err}`);
