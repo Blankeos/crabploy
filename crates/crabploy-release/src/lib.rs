@@ -270,13 +270,16 @@ async fn get(
     Err(format!("too many redirects from {url}"))
 }
 
+/// How long a transfer may stand still. A slow one is fine; a dead one would wait forever.
+const STALLED: Duration = Duration::from_secs(60);
+
 async fn body_text(resp: Response<Incoming>) -> String {
-    match resp.into_body().collect().await {
-        Ok(b) => String::from_utf8_lossy(&b.to_bytes())
+    match tokio::time::timeout(STALLED, resp.into_body().collect()).await {
+        Ok(Ok(b)) => String::from_utf8_lossy(&b.to_bytes())
             .chars()
             .take(300)
             .collect(),
-        Err(_) => String::new(),
+        _ => String::new(),
     }
 }
 
@@ -296,10 +299,9 @@ pub async fn release(src: &Source, tag: Option<&str>) -> Result<Release, String>
     let status = resp.status().as_u16();
     match status {
         200 => {
-            let text = resp
-                .into_body()
-                .collect()
+            let text = tokio::time::timeout(STALLED, resp.into_body().collect())
                 .await
+                .map_err(|_| "GitHub stopped answering for 60 s".to_owned())?
                 .map_err(|e| format!("reading the release from GitHub: {e}"))?
                 .to_bytes();
             serde_json::from_slice(&text).map_err(|e| format!("unreadable release from GitHub: {e}"))
@@ -352,7 +354,15 @@ pub async fn download(src: &Source, asset: &Asset, dest: &Path) -> Result<u64, S
         .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
     let mut body = resp.into_body();
     let mut total = 0u64;
-    while let Some(frame) = body.frame().await {
+    while let Some(frame) = tokio::time::timeout(STALLED, body.frame())
+        .await
+        .map_err(|_| {
+            format!(
+                "downloading {} stopped: nothing arrived for 60 s",
+                asset.name
+            )
+        })?
+    {
         let frame = frame.map_err(|e| format!("downloading {}: {e}", asset.name))?;
         if let Some(chunk) = frame.data_ref() {
             total += chunk.len() as u64;

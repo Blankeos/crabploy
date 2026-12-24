@@ -6,6 +6,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 
 use crabploy_types::{code, local_image_ref, BuildRequest, PlatformResponse, UploadedImage};
 use hyper::Method;
@@ -14,6 +15,7 @@ use crate::appfile::BuildPlan;
 use crate::cli::{api_failure, send_upload};
 use crate::http::Api;
 use crate::output::Out;
+use crate::wait;
 
 /// The `docker` arguments of the build: for the server's platform, loaded into the local image
 /// store under `tag`, with build arguments passed by NAME only (their values travel in the
@@ -160,13 +162,18 @@ async fn build_here(
     uses: &str,
 ) -> Result<(), i32> {
     // 1. Docker with buildx on this machine
-    let has_buildx = Command::new("docker")
-        .args(["buildx", "version"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let has_buildx = wait::blocking(
+        "Waiting for Docker on this machine to answer. Is it running? Ctrl+C stops.",
+        || {
+            Command::new("docker")
+                .args(["buildx", "version"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        },
+    )
+    .map(|s| s.success())
+    .unwrap_or(false);
     if !has_buildx {
         return Err(out.fail(
             "usage",
@@ -253,8 +260,17 @@ async fn run_streaming(
         }
         drop(tx);
         let mut tail: std::collections::VecDeque<String> = Default::default();
-        for raw in rx {
-            let mut line = raw;
+        loop {
+            let next = rx.recv_timeout(wait::QUIET).or_else(|e| match e {
+                RecvTimeoutError::Timeout => {
+                    wait::say(
+                        "   (Docker is still working: nothing new for 15 seconds. Ctrl+C stops.)",
+                    );
+                    rx.recv().map_err(RecvTimeoutError::from)
+                }
+                e => Err(e),
+            });
+            let Ok(mut line) = next else { break };
             for s in &secrets {
                 line = line.replace(s.as_str(), "***");
             }
@@ -402,6 +418,7 @@ pub async fn build_and_upload(
     })?;
     let _tmp = TempDir(dir.clone());
     let t = tag.clone();
+    wait::say(&format!("-> packing the image for {app}"));
     let (path, raw, packed, sha256) = tokio::task::spawn_blocking(move || save(&t, &dir))
         .await
         .map_err(|e| out.fail("unexpected", e.to_string(), None))?
