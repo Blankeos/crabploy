@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 use crabploy_types::{
-    b64, code, exit, AppStatus, DeployOk, DeployRequest, DeploysResponse, ErrorBody, ErrorResponse,
-    RegistryAuth, RollbackRequest, StatusResponse, StreamLine,
+    b64, code, exit, AppStatus, DeployOk, DeployRequest, ErrorBody, ErrorResponse, RegistryAuth,
+    RollbackRequest, StatusResponse, StreamLine,
 };
 use hyper::Method;
 use serde::Serialize;
@@ -130,6 +130,17 @@ pub enum Command {
         /// Restart this preview deployment (for example pr-4) instead of production.
         #[arg(long, value_name = "LABEL")]
         preview: Option<String>,
+    },
+    /// Show an app's deploys, newest first: their ids, who made them, and why a failed one failed.
+    History {
+        /// The app whose deploys to show.
+        app: String,
+        /// Only this service of a multi-service app.
+        #[arg(long, short = 's')]
+        service: Option<String>,
+        /// How many deploys to show.
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
+        limit: u32,
     },
     /// Go back to the previous (or a chosen) version through the same health-checked swap.
     Rollback {
@@ -957,6 +968,11 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
             preview,
         } => crate::envs::restart(out, &api, app, service.as_deref(), preview.as_deref()).await,
         Command::Env { action } => crate::envs::run(out, &api, cli, action).await,
+        Command::History {
+            app,
+            service,
+            limit,
+        } => crate::history::run(out, &api, app, service.as_deref(), *limit).await,
         Command::Git { action } => crate::git::run(out, &api, action).await,
         Command::Rollback { app, to } => rollback(out, &api, app, to.clone()).await,
         Command::Logs {
@@ -2084,13 +2100,13 @@ fn config_check(out: &Out, path: &std::path::Path) -> i32 {
     exit::OK
 }
 
-async fn fetch_status(api: &Api) -> Result<StatusResponse, ApiError> {
+pub(crate) async fn fetch_status(api: &Api) -> Result<StatusResponse, ApiError> {
     api.json(Method::GET, "/v1/status", None::<&()>).await
 }
 
 /// The services of the multi-service app `name`, if there is one: `(service key, app name,
 /// kind, protected)`, in the order destroy wants them (apps before databases).
-fn group_members(st: &StatusResponse, name: &str) -> Vec<AppStatus> {
+pub(crate) fn group_members(st: &StatusResponse, name: &str) -> Vec<AppStatus> {
     let mut m: Vec<AppStatus> = st
         .apps
         .iter()
@@ -2117,7 +2133,7 @@ async fn rollback(out: &Out, api: &Api, app: &str, to: Option<String>) -> i32 {
         return out.fail(
             "usage",
             format!("{app} has several services, so --to cannot name one deploy"),
-            Some("Roll back one service with its app name (see `crabploy status`), for example `crabploy rollback <service-app> --to <deploy-id>`."),
+            Some("Roll back one service with its app name (see `crabploy status`), for example `crabploy rollback <service-app> --to <deploy-id>`. `crabploy history` lists the ids."),
         );
     }
     let mut done = 0;
@@ -2910,10 +2926,6 @@ pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Resu
         std::fs::write(path, text)
     }
 }
-
-// Keep the history type referenced so the shared crate stays the single source of truth.
-#[allow(dead_code)]
-type _History = DeploysResponse;
 
 #[cfg(test)]
 mod secret_tests {

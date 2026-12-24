@@ -11,6 +11,7 @@ pub mod cli;
 pub use crabploy_appfile::context;
 pub mod envs;
 pub mod git;
+pub mod history;
 pub mod http;
 pub mod input;
 pub mod keychain;
