@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 - **feat: use a template with one command.** `crabploy template use directus --set DOMAIN=cms.example.com` gets that one app, secrets included. No clone. Find one with `crabploy template ls`, see what it needs with `crabploy template info`.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
 
+### Fixes
+
+- **fix: `crabploy login` with Google or GitHub works again.** Since 0.1.2 the button on the approval page led to "Start from the approval page" and the terminal kept waiting. Update the server to get the fix.
+
 ## [0.1.3] - 2026-12-24
 
 ### Features
