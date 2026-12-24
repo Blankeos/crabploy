@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **fix: `crabploy login` with Google or GitHub works again.** Since 0.1.2 the button on the approval page led to "Start from the approval page" and the terminal kept waiting. Update the server to get the fix.
 - **fix: `crabploy env set KEY -` asks for the value.** In a terminal it prompts, hides what you type and takes one line, no Ctrl+D. Piping works as before. An empty value is refused: write `KEY=` for one on purpose.
 - **fix: no more silent waits in the CLI.** Any wait over 1.5 seconds says what it is waiting for, and a server or download that stops answering is given up with an error. Only in a terminal: scripts and `--json` print what they did before.
 - **fix: an empty result says so**, in `env rm`, `env pull`, `logs`, `backup`, `restore` and `key revoke`.

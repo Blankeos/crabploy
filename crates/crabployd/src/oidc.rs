@@ -1058,6 +1058,12 @@ fn approval_page(state: &State, query: Option<&str>) -> Response<ApiBody> {
         hyper::header::SET_COOKIE,
         hyper::header::HeaderValue::from_str(&cookie).expect("ascii cookie"),
     );
+    // `start_browser` wants the form's real origin, and a browser that may not send a referrer
+    // sends `Origin: null` with a form, even to the same host.
+    resp.headers_mut().insert(
+        hyper::header::REFERRER_POLICY,
+        hyper::header::HeaderValue::from_static("same-origin"),
+    );
     resp
 }
 
@@ -1111,22 +1117,23 @@ async fn approved_code(req: Request<Incoming>) -> Option<String> {
         .flatten()
 }
 
+/// What to do when "Continue with ..." was not sent by the approval page.
+fn start_again(kind: Kind) -> String {
+    format!(
+        "<h1>Start from the approval page</h1><p>Open the link your terminal shows, check the code, then press Continue with {}. If that does not help, start again in your terminal:</p>{}",
+        kind.label(),
+        crate::pages::command("crabploy login")
+    )
+}
+
 async fn start_browser(state: &State, kind: Kind, req: Request<Incoming>) -> Response<ApiBody> {
     let now = state.now();
     // the approval page's own form only: a page on another host cannot send it
     if crate::ui::foreign_origin(state.cfg.tls, req.headers()) {
-        return page(
-            StatusCode::FORBIDDEN,
-            "Start again",
-            "<h1>Start from the approval page</h1><p>Open the link your terminal shows.</p>",
-        );
+        return page(StatusCode::FORBIDDEN, "Start again", &start_again(kind));
     }
     let Some(code) = approved_code(req).await else {
-        return page(
-            StatusCode::FORBIDDEN,
-            "Start again",
-            &format!("<h1>Start from the approval page</h1><p>Open the link your terminal shows, check the code, then press Continue with {}.</p>", kind.label()),
-        );
+        return page(StatusCode::FORBIDDEN, "Start again", &start_again(kind));
     };
     let Some((hash, d)) = find_pending(state, &code, now) else {
         return page(

@@ -252,7 +252,18 @@ pub async fn continue_with_google(
     continue_with(api, user_code, "google").await
 }
 
+/// The `Origin` a browser sends with a form from a page with these headers to the page's own host:
+/// `null` when the page's referrer policy is `no-referrer` (the Fetch standard, "append a request
+/// `Origin` header").
+fn form_origin(api: SocketAddr, page: &hyper::HeaderMap) -> String {
+    match page.get("referrer-policy").map(|v| v.to_str().unwrap()) {
+        Some("no-referrer") => "null".to_owned(),
+        _ => format!("http://{api}"),
+    }
+}
+
 /// [`continue_with_google`] for any provider the page offers: press "Continue with <provider>".
+/// The form carries the `Origin` a browser would send from that page.
 pub async fn continue_with(
     api: SocketAddr,
     user_code: &str,
@@ -272,6 +283,7 @@ pub async fn continue_with(
         .get("set-cookie")
         .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned())
         .expect("the approval page sets its cookie");
+    let origin = form_origin(api, r.headers());
     let page =
         String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).into_owned();
     let token = page
@@ -280,11 +292,12 @@ pub async fn continue_with(
         .and_then(|rest| rest.split('"').next())
         .expect("the form's token")
         .to_owned();
-    let (status, location) = post_start_for(
+    let (status, location) = post_start_from(
         api,
         provider,
         Some(&cookie),
         &format!("code={user_code}&t={token}"),
+        Some(&origin),
     )
     .await;
     (page, status, location)

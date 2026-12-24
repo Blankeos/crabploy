@@ -1,13 +1,14 @@
 #!/bin/sh
-# "Continue with Google" and "Continue with GitHub" on the dashboard (ADR 0035, 0039), in
-# Chromium and WebKit, against the real daemon built in this worktree and a fake provider that
+# "Continue with Google" and "Continue with GitHub" on the dashboard (ADR 0035, 0039) and from
+# `crabploy login`, in Chromium and WebKit, against the real daemon and CLI built in this worktree and a fake provider that
 # plays both (ui/e2e/fake-oidc.mjs). Runs on this machine: sign-in needs no containers, so no
 # Docker lock.
 #   scripts/dashboard-google-e2e.sh
 set -eu
 cd "$(dirname "$0")/.."
-cargo build -q -p crabployd
+cargo build -q --locked -p crabployd -p crabploy
 BIN="$PWD/target/debug/crabployd"
+CLI="$PWD/target/debug/crabploy"
 D=$(mktemp -d "${TMPDIR:-/tmp}/crabploy-google-e2e.XXXXXX")
 PIDS=""
 cleanup() {
@@ -61,4 +62,5 @@ curl -s -o /dev/null "$BASE/v1/users" -H "authorization: Bearer $TOKEN" -H 'cont
   -d '{"email":"gus@example.com","role":"developer"}'
 
 cd ui
-CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_ISSUER="$ISSUER" node e2e/google.e2e.mjs
+CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_ISSUER="$ISSUER" \
+  CRABPLOY_E2E_CLI="$CLI" CRABPLOY_E2E_CLI_CONFIG="$D/cli" node e2e/google.e2e.mjs
