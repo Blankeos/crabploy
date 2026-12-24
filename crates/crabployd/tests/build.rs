@@ -668,7 +668,10 @@ async fn building_on_the_server_works_end_to_end() {
         "the build was cancelled and the build slot is free again"
     );
     assert_eq!(
-        sh("ps ax | grep '[d]ocker build' | grep -c crabploy-build"),
+        // only this test's apps: other tests build at the same time
+        sh(&format!(
+            "ps ax | grep '[d]ocker build' | grep -c 'crabploy-build/{app}'"
+        )),
         "0",
         "no docker build of ours is left running"
     );
@@ -713,7 +716,10 @@ async fn building_on_the_server_works_end_to_end() {
         "the old version kept serving"
     );
     assert_eq!(
-        sh("ps ax | grep '[d]ocker build' | grep -c crabploy-build"),
+        // only this test's apps: other tests build at the same time
+        sh(&format!(
+            "ps ax | grep '[d]ocker build' | grep -c 'crabploy-build/{app}'"
+        )),
         "0"
     );
     std::fs::write(work.join("Dockerfile"), dockerfile("")).unwrap();
