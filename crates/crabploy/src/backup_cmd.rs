@@ -40,8 +40,7 @@ fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32
             let api = Api::new(&t.server, &t.token);
             Ok((t, api))
         }
-        Err(cfg::ResolveError::Other(m)) => Err(out.fail("usage", m, None)),
-        Err(e) => Err(out.fail(crabploy_types::code::UNAUTHORIZED, e.to_string(), None)),
+        Err(e) => Err(out.unresolved(&e)),
     }
 }
 

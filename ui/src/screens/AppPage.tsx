@@ -211,7 +211,7 @@ function StackEnv({ stack, me, refresh }: { stack: Stack; me: Me; refresh: () =>
           <FilterPill key={x.name} on={pick === x.name} label={serviceName(x)} svc={index} onClick={() => setPick(x.name)} />
         ))}
       </div>
-      <Env key={pick} apps={app ? [app] : stack.members} me={me} refresh={refresh} />
+      <Env key={pick} apps={app ? [app] : stack.members} services={stack.members} show={setPick} me={me} refresh={refresh} />
     </div>
   );
 }
@@ -284,6 +284,7 @@ function Overview({
         onAdd={(m) => setAdding({ add: m.key, target: m.target })}
       />
       <EnvSheet
+        services={[{ app, list: envs }]}
         app={app}
         tab={target}
         editing={adding}
@@ -393,7 +394,7 @@ function Overview({
               </p>
             </div>
             {!app.protected && (
-              <Button tone="ghost" onClick={() => setPending({ kind: "destroy" })}>
+              <Button tone="ghost" danger onClick={() => setPending({ kind: "destroy" })}>
                 Destroy
               </Button>
             )}

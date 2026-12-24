@@ -4,7 +4,7 @@
 // ends only their own sessions. The daemon checks all of it again.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type KeyInfo, type Me, type NewSecret, type Role, type SessionInfo, type UserInfo } from "@/api";
-import { Banner, Button, IconButton, Section, TopBar } from "@/components/ui-kit";
+import { Banner, Button, IconButton, Section, Select, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago } from "@/format";
 
@@ -134,7 +134,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                       <Button tone="ghost" size="sm" aria-label={`Roll ${k.label}`} onClick={() => setOpen({ kind: "roll", key: k })}>
                         Roll
                       </Button>
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete ${k.label}`} onClick={() => setOpen({ kind: "delete-key", key: k })}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Delete ${k.label}`} onClick={() => setOpen({ kind: "delete-key", key: k })}>
                         Delete
                       </Button>
                     </span>
@@ -169,7 +169,7 @@ export function People({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                     {s.current ? (
                       <span className="note">This one</span>
                     ) : (
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Sign out ${device(s)}${s.user !== me.user ? ` of ${s.user}` : ""}`} onClick={() => setOpen({ kind: "end-session", session: s })}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Sign out ${device(s)}${s.user !== me.user ? ` of ${s.user}` : ""}`} onClick={() => setOpen({ kind: "end-session", session: s })}>
                         Sign out
                       </Button>
                     )}
@@ -272,10 +272,10 @@ function PeopleSheet({ me, providers, emailOn, open, close, changed }: { me: Me;
         </div>
         <div className="field">
           <label htmlFor="inv-role">Role</label>
-          <select id="inv-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          <Select id="inv-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
             <option value="developer">Developer</option>
             {me.role === "owner" && <option value="admin">Admin</option>}
-          </select>
+          </Select>
           <span className="hint">Developers deploy, roll back and read logs. They never see env values.</span>
         </div>
         {!googleOnly && (
@@ -313,10 +313,10 @@ function PeopleSheet({ me, providers, emailOn, open, close, changed }: { me: Me;
       <div className="form">
         <div className="field">
           <label htmlFor="mg-role">Role</label>
-          <select id="mg-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          <Select id="mg-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
             <option value="developer">Developer</option>
             <option value="admin">Admin</option>
-          </select>
+          </Select>
           <span className="hint">The change applies to their next request, and lowers their API keys with them.</span>
         </div>
       </div>
@@ -337,10 +337,10 @@ function PeopleSheet({ me, providers, emailOn, open, close, changed }: { me: Me;
         </div>
         <div className="field">
           <label htmlFor="key-role">Role</label>
-          <select id="key-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          <Select id="key-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
             <option value="developer">Developer</option>
             <option value="admin">Admin</option>
-          </select>
+          </Select>
           <span className="hint">A key never has more power than you.</span>
         </div>
       </div>
@@ -389,7 +389,7 @@ function PeopleSheet({ me, providers, emailOn, open, close, changed }: { me: Me;
               </Button>
             )}
             {o?.kind === "manage" && !removing && (
-              <Button block tone="ghost" className="text-danger" disabled={busy} onClick={() => setRemoving(true)}>
+              <Button block tone="ghost" danger disabled={busy} onClick={() => setRemoving(true)}>
                 Remove access
               </Button>
             )}

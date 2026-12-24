@@ -10,6 +10,7 @@ on:
       - "ui/**"
       - "crates/crabployd/ui-dist/**"
       - "crates/crabployd/tests/server-pages/**"
+      - "crates/crabploy/testdata/dotenv-cases.json"
       - ".github/workflows/ui.yml"
   pull_request:
     paths: *ui
@@ -35,6 +36,8 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - name: A pasted .env is read the way the CLI reads it
+        run: bun run test
       - name: Spacing uses the token scale (ADR 0035)
         run: bun run lint:spacing
       - name: The committed dashboard build is up to date and within budget

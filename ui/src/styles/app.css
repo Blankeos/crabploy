@@ -135,6 +135,7 @@ a { color: inherit; }
 .btn[data-tone="secondary"] { background: transparent; color: var(--color-ink); box-shadow: inset 0 0 0 var(--size-hairline) var(--color-line-2); }
 .btn[data-tone="ghost"] { background: transparent; color: var(--color-ink); padding: 0 var(--space-2); }
 .btn[data-tone="danger"] { background: var(--color-bad); color: var(--color-on-bad); }
+.btn[data-danger] { color: var(--color-bad); }
 .btn[data-size="sm"] { height: var(--size-control-sm); padding: 0 var(--space-3); font-size: var(--text-sm); }
 .btn[data-block="true"] { width: 100%; }
 .btnrow { display: flex; gap: var(--inline-gap); }
@@ -199,6 +200,10 @@ a { color: inherit; }
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--page-pad)); padding: var(--space-1) var(--page-pad);
 }
 .pills::-webkit-scrollbar { display: none; }
+/* pills with the screen's own action at the end of their line */
+.pills-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--inline-gap); }
+.pills-bar > .pills { min-width: 0; margin-right: 0; padding-right: var(--space-1); }
+.pills-bar > .btn { flex: none; gap: var(--space-1); }
 .pill {
   display: inline-flex; align-items: center; gap: var(--space-2); flex: none;
   height: var(--size-pill); padding: 0 var(--space-3);
@@ -285,7 +290,6 @@ a.row:hover { background: var(--color-ground-2); }
 .danger-zone { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) 0; border-top: var(--size-hairline) solid var(--color-line); }
 .danger-zone h3 { margin: 0; font: 600 var(--text-base) / var(--leading-tight) var(--font-sans); }
 .danger-zone p { margin: var(--label-gap) 0 0; color: var(--color-ink-3); font-size: var(--text-sm); }
-.danger-zone .btn { color: var(--color-bad); }
 .danger-zone > .btn[data-tone="ghost"]:last-child { margin-right: calc(-1 * var(--space-2)); }
 .danger-zone > .btn[data-tone="ghost"][data-size="sm"]:last-child { margin-right: calc(-1 * var(--space-3)); }
 .note { margin: 0; color: var(--color-ink-3); font: 400 var(--text-xs) / var(--leading-normal) var(--font-sans); }
@@ -406,14 +410,25 @@ a.row:hover { background: var(--color-ground-2); }
 .sheet-handle { width: var(--space-12); height: var(--space-1); border-radius: var(--radius-full); background: var(--color-line-2); margin: 0 auto var(--space-4); flex: none; }
 /* The body scrolls, and a scroller clips what is drawn outside its children: a field's 2px focus
    ring, a button's 2px outline 2px away. So it pads every side by that much, and the same
-   negative margin keeps the content where it was; a field scrolled into view keeps its ring too. */
+   negative margin keeps the content where it was; a field scrolled into view keeps its ring too (with
+   room to spare: browsers scroll to whole pixels, which cut a sliver off a ring that just fits). */
 .sheet-body {
   overflow: auto; display: flex; flex-direction: column; gap: var(--space-4); overscroll-behavior: contain;
-  margin: calc(-1 * var(--space-1)); padding: var(--space-1); scroll-padding: var(--space-1);
+  margin: calc(-1 * var(--space-1)); padding: var(--space-1); scroll-padding: var(--space-2);
 }
 .sheet-title { margin: 0; font: 650 var(--text-xl) / var(--leading-tight) var(--font-sans); }
 .sheet-desc { margin: 0; color: var(--color-ink-2); font-size: var(--text-sm); }
+/* a long list in a sheet: its lines keep to the sheet's column, its buttons stay in reach */
+.sheet .list { margin: 0; }
+.sheet .list > li > .row { padding-left: 0; padding-right: 0; }
+.sheet .row-actions > .iconbtn:last-child { margin-right: 0; }
+.form[data-inline] { flex-direction: row; }
+.form[data-inline] > .field { flex: 1; min-width: 0; }
 .sheet-actions { display: flex; flex-direction: column; gap: var(--inline-gap); padding-top: var(--space-2); }
+.sheet-actions[data-sticky] {
+  position: sticky; bottom: calc(-1 * var(--space-1)); flex-direction: row;
+  padding: var(--space-3) 0 var(--space-1); background: var(--color-ground); box-shadow: 0 calc(-1 * var(--size-hairline)) 0 var(--color-line);
+}
 
 /* Reduced motion: the sheet opens and closes at once, with no drag physics animation. */
 .sheet[data-reduce="true"], .sheet-overlay[data-reduce="true"] { transition: none !important; animation-duration: 0s !important; }
@@ -429,12 +444,21 @@ a.row:hover { background: var(--color-ground-2); }
   background: var(--color-ground-2); color: var(--color-ink); font: 400 var(--text-control) / var(--leading-normal) var(--font-sans);
   box-shadow: inset 0 0 0 var(--size-hairline) var(--color-line);
 }
-.field select { height: var(--size-control); padding: 0 var(--space-3); }
+/* the chevron replaces the browser's arrow, which sticks to the edge. Its drawing leaves a quarter of
+   its box empty, so it sits that much further out for the visible arrow to match the text's inset. */
+.select { display: grid; position: relative; }
+.select > select {
+  appearance: none; min-width: 0; height: var(--size-control); text-overflow: ellipsis;
+  padding: 0 calc(var(--space-3) + var(--size-icon-sm) + var(--space-1)) 0 var(--space-3);
+}
+.select > .icon-sm { position: absolute; right: var(--space-2); top: calc(50% - var(--size-icon-sm) / 2); color: var(--color-ink-2); pointer-events: none; }
+.select > :disabled + .icon-sm { color: var(--color-ink-3); }
 .field textarea { resize: vertical; min-height: var(--size-control); }
 .field textarea.mono, .field input.mono { font-family: var(--font-mono); }
 .field textarea:focus, .field select:focus { outline: 0; box-shadow: 0 0 0 2px var(--color-focus); }
 .field input[readonly], .field select:disabled { color: var(--color-ink-2); }
 .hint { font-size: var(--text-xs); color: var(--color-ink-3); }
+.hint:empty { display: none; }
 
 /* a row with several actions at its end (Reveal and Edit; Roll and Delete) */
 .row-actions { display: flex; align-items: center; gap: var(--space-1); }
@@ -448,8 +472,11 @@ a.row:hover { background: var(--color-ground-2); }
 .row-button:hover { background: var(--color-ground-2); }
 .row-button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .text-danger { color: var(--color-bad); }
-.btn.text-danger { color: var(--color-bad); }
 
+.notices { display: flex; flex-direction: column; gap: var(--stack-gap); }
+.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.field textarea.one-line { resize: none; }
+.replaces { font-weight: 600; color: var(--color-warn); }
 .env-value { font: 400 var(--text-sm) / var(--leading-tight) var(--font-mono); color: var(--color-ink-2); overflow-wrap: anywhere; }
 .list-end { padding: var(--space-4) 0; text-align: center; color: var(--color-ink-3); font-size: var(--text-sm); }
 

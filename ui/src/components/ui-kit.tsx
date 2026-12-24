@@ -1,6 +1,6 @@
 // The dashboard's components, after the doop canvas (StatusDot, Chip, Button, Banner, TopBar,
 // IconButton, SearchField, FilterPill, SectionLabel, Brand). Styles live in styles/app.css.
-import { Fragment, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Fragment, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from "react";
 import { ICONS, type IconName } from "@/icon-paths";
 
 export type Tone = "ok" | "warn" | "off" | "bad";
@@ -50,9 +50,11 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   tone?: "primary" | "secondary" | "ghost" | "danger";
   size?: "md" | "sm";
   block?: boolean;
+  /** A quiet button that opens something destructive: red text. Its confirm button is `tone="danger"`. */
+  danger?: boolean;
 };
 
-export function Button({ tone = "primary", size = "md", block, className, ...rest }: BtnProps) {
+export function Button({ tone = "primary", size = "md", block, danger, className, ...rest }: BtnProps) {
   return (
     <button
       type="button"
@@ -60,6 +62,7 @@ export function Button({ tone = "primary", size = "md", block, className, ...res
       data-tone={tone === "primary" ? undefined : tone}
       data-size={size === "md" ? undefined : size}
       data-block={block ? "true" : undefined}
+      data-danger={danger || undefined}
       {...rest}
     />
   );
@@ -77,6 +80,16 @@ export function IconButton({ icon, label, onClick, href, pressed }: { icon: Icon
     <button type="button" className="iconbtn" aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>
       <Icon name={icon} />
     </button>
+  );
+}
+
+/** Every dropdown: the native select with the app's own chevron, as far from the edge as its text. */
+export function Select(props: ComponentProps<"select">) {
+  return (
+    <span className="select">
+      <select {...props} />
+      <Icon name="chevron-down" small />
+    </span>
   );
 }
 

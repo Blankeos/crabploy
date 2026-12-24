@@ -2034,3 +2034,170 @@ async fn env_set_with_the_app_name_first_points_at_the_app_flag() {
     assert_eq!(r.code, 2, "{}", r.stderr);
     assert!(r.stderr.contains("use --app myapp"), "{}", r.stderr);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_mv_asks_the_server_to_rename_and_never_reads_the_value() {
+    let (addr, seen) = mock(fixed(
+        200,
+        r#"{"ok":true,"app":"myapp","set":[],"removed":[],"renamed":["OLD to NEW (production)"],"needs":"restart"}"#,
+    ))
+    .await;
+    let dir = workdir("env-mv");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "tok",
+            &dir,
+            &[],
+            &["env", "mv", "OLD", "NEW", "--target", "production"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.contains("Renamed OLD to NEW (production).")
+            && r.stdout.contains("must read NEW")
+            && r.stdout.contains("restart needed"),
+        "{}",
+        r.stdout
+    );
+    let seen = seen.requests.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one request");
+    assert_eq!(
+        (seen[0].0.as_str(), seen[0].1.as_str()),
+        ("PUT", "/v1/apps/myapp/envs")
+    );
+    let sent: serde_json::Value = serde_json::from_str(&seen[0].3).unwrap();
+    assert_eq!(
+        sent["rename"],
+        serde_json::json!([{"key": "OLD", "to": "NEW", "target": "production"}])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_mv_with_only_a_target_keeps_the_name() {
+    let (addr, seen) = mock(fixed(
+        200,
+        r#"{"ok":true,"app":"myapp","set":[],"removed":[],"moved":["KEY from production to all"],"needs":"restart"}"#,
+    ))
+    .await;
+    let dir = workdir("env-mv-to");
+    let r = tokio::task::spawn_blocking(move || {
+        crabploy(
+            Some(addr),
+            "tok",
+            &dir,
+            &[],
+            &["env", "mv", "KEY", "--target", "production", "--to", "all"],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stdout.contains("Moved KEY from production to all.") && !r.stdout.contains("must read"),
+        "{}",
+        r.stdout
+    );
+    let seen = seen.requests.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one request");
+    assert_eq!(
+        (seen[0].0.as_str(), seen[0].1.as_str()),
+        ("PUT", "/v1/apps/myapp/envs")
+    );
+    let sent: serde_json::Value = serde_json::from_str(&seen[0].3).unwrap();
+    assert_eq!(
+        sent["rename"],
+        serde_json::json!([{"key": "KEY", "to": "KEY", "target": "production", "to_target": "all"}])
+    );
+}
+
+/// `whoami` in a fresh folder with this config.toml (and no tokens file).
+fn whoami_with(name: &str, config: &str, args: &[&str]) -> Run {
+    let dir = workdir(name);
+    std::fs::create_dir_all(dir.join("cfg")).unwrap();
+    std::fs::write(dir.join("cfg/config.toml"), config).unwrap();
+    run_with(&dir, &[], "", args)
+}
+
+fn one_login(server: &str) -> String {
+    format!("current = \"gc\"\n[profiles.gc]\nserver = \"{server}\"\nusername = \"carlo@example.com\"\nrole = \"owner\"\n")
+}
+
+#[test]
+fn whoami_without_a_token_shows_the_saved_login_and_the_command_to_log_in() {
+    let cfg = one_login("https://gc.example.com");
+    let r = whoami_with("whoami-no-token", &cfg, &["whoami"]);
+    assert_eq!(r.code, 3);
+    assert_eq!(
+        r.stdout,
+        "carlo@example.com (owner) on https://gc.example.com, profile \"gc\", as saved at login. Not confirmed by the server.\n"
+    );
+    assert!(
+        r.stderr
+            .contains("`crabploy login gc.example.com --name gc`"),
+        "{}",
+        r.stderr
+    );
+    let r = whoami_with("whoami-no-token-json", &cfg, &["whoami", "--json"]);
+    assert_eq!(r.code, 3);
+    golden("whoami_no_token.json", &r.stdout);
+}
+
+#[test]
+fn whoami_without_a_profile_says_how_to_log_in() {
+    let r = whoami_with("whoami-no-profile", "", &["whoami"]);
+    assert_eq!((r.code, r.stdout.as_str()), (3, ""));
+    assert!(r.stderr.contains("crabploy login <host>"), "{}", r.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoami_shows_the_saved_login_when_the_server_does_not_confirm_it() {
+    let (refuses, _) = mock(Arc::new(|_, _| {
+        (
+            401,
+            r#"{"ok":false,"error":{"code":"unauthorized","message":"expired"}}"#.into(),
+        )
+    }))
+    .await;
+    // nothing listens on port 1
+    for (server, code, error) in [
+        ("http://127.0.0.1:1".to_owned(), 5, "unreachable"),
+        (format!("http://{refuses}"), 3, "unauthorized"),
+    ] {
+        let r = tokio::task::spawn_blocking(move || {
+            let dir = workdir("whoami-unconfirmed");
+            std::fs::create_dir_all(dir.join("cfg")).unwrap();
+            std::fs::write(dir.join("cfg/config.toml"), one_login(&server)).unwrap();
+            std::fs::write(dir.join("cfg/tokens.toml"), "[tokens]\ngc = \"tk\"\n").unwrap();
+            run_with(&dir, &[], "", &["whoami", "--json"])
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.code, code, "{}", r.stdout);
+        let v: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+        assert_eq!(
+            (&v["ok"], &v["error"]["code"]),
+            (&false.into(), &error.into())
+        );
+        assert_eq!(
+            (&v["saved"]["user"], &v["saved"]["role"]),
+            (&"carlo@example.com".into(), &"owner".into())
+        );
+    }
+}
+
+/// CRABPLOY_TOKEN can belong to anyone, so the saved name is not shown next to it.
+#[test]
+fn whoami_with_an_unconfirmed_crabploy_token_names_no_saved_user() {
+    let dir = workdir("whoami-env-token");
+    std::fs::create_dir_all(dir.join("cfg")).unwrap();
+    std::fs::write(dir.join("cfg/config.toml"), one_login("http://127.0.0.1:1")).unwrap();
+    let r = crabploy(None, "cbk_ci", &dir, &[], &["whoami"]);
+    assert_eq!(r.code, 5);
+    assert_eq!(
+        r.stdout,
+        "CRABPLOY_TOKEN on http://127.0.0.1:1. Not confirmed by the server.\n"
+    );
+}

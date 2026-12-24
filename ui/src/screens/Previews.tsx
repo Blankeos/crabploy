@@ -3,7 +3,7 @@
 // from the activity feed (what the daemon recorded), not from guesses.
 import { useCallback, useEffect, useState } from "react";
 import { api, HttpError, type AppStatus, type PreviewDns } from "@/api";
-import { Banner, Button, Icon, Section } from "@/components/ui-kit";
+import { Banner, Button, Icon, Section, Select } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago, imageTag, until } from "@/format";
 import { previewsOf, serviceName, stackAddress, stackDomain, type Stack } from "@/stacks";
@@ -94,7 +94,7 @@ export function Previews({
                       <Button tone="ghost" size="sm" aria-label={`Extend preview ${p.preview}`} onClick={() => setExtending(p)}>
                         Extend
                       </Button>
-                      <Button tone="ghost" size="sm" className="text-danger" aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
+                      <Button tone="ghost" size="sm" danger aria-label={`Delete preview ${p.preview}`} onClick={() => setDeleting(p)}>
                         Delete
                       </Button>
                     </span>
@@ -239,13 +239,13 @@ function ExtendPreview({ preview, close, done }: { preview: Stack | null; close:
       <div className="form">
         <div className="field">
           <label htmlFor="pv-keep">Keep it for</label>
-          <select id="pv-keep" value={secs} onChange={(e) => setSecs(Number(e.target.value))}>
+          <Select id="pv-keep" value={secs} onChange={(e) => setSecs(Number(e.target.value))}>
             {KEEP.map(([label, s]) => (
               <option key={s} value={s}>
                 {label} from now
               </option>
             ))}
-          </select>
+          </Select>
           <span className="hint" aria-live="polite">
             {longer ? `Until ${day(target)}` : "It already lives longer than that."}
           </span>

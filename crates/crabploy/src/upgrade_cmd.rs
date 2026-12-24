@@ -42,8 +42,7 @@ fn target(cli: &Cli, out: &Out, store: &Store) -> Result<(cfg::Target, Api), i32
             let api = Api::new(&t.server, &t.token);
             Ok((t, api))
         }
-        Err(cfg::ResolveError::Other(m)) => Err(out.fail("usage", m, None)),
-        Err(e) => Err(out.fail(code::UNAUTHORIZED, e.to_string(), None)),
+        Err(e) => Err(out.unresolved(&e)),
     }
 }
 
@@ -208,6 +207,12 @@ pub async fn version(cli: &Cli, out: &Out, store: &Store) -> i32 {
             let api = Api::new(&t.server, &t.token);
             Some((t.name, t.server, server_version(&api, false).await))
         }
+        // logged in, but the token cannot be read: say so instead of "not logged in"
+        Err(cfg::ResolveError::Keychain {
+            profile,
+            server,
+            error,
+        }) => Some((profile, server, Err(ApiError::Other(error.to_string())))),
         Err(_) => None,
     };
     let server_v = server

@@ -174,12 +174,46 @@ pub struct EnvRow {
     pub updated_at: i64,
 }
 
+/// A row to rename or move to another target: its value stays, sealed again for its new place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvRenameRow {
+    pub key: String,
+    pub to: String,
+    pub target: crabploy_types::EnvTarget,
+    pub to_target: crabploy_types::EnvTarget,
+    /// `None` keeps the scope.
+    pub scope: Option<crabploy_types::EnvScope>,
+}
+
+/// A row that was renamed or moved: what it was, and what it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvMoved {
+    pub key: String,
+    pub target: crabploy_types::EnvTarget,
+    pub to: String,
+    pub to_target: crabploy_types::EnvTarget,
+    pub scope: crabploy_types::EnvScope,
+}
+
+/// Why a rename was not made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameRefused {
+    /// There is no row of that name for the target.
+    Missing(String, crabploy_types::EnvTarget),
+    /// The new name already exists for the target.
+    Taken(String, crabploy_types::EnvTarget),
+}
+
 /// What a change to an app's server envs did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvChanged {
     /// The rows that were added or given a new value or scope, as `(name, target)`.
     pub set: Vec<(String, crabploy_types::EnvTarget)>,
     pub removed: Vec<(String, crabploy_types::EnvTarget)>,
+    /// The rows that got another name, another target or both.
+    pub moved: Vec<EnvMoved>,
+    /// A rename that could not be made: nothing at all was changed.
+    pub refused: Option<RenameRefused>,
     /// Whether the environment a deploy of each target sees changed, per scope:
     /// `(target, runtime_changed, build_changed)` for production and preview.
     pub effective: Vec<(crabploy_types::EnvTarget, bool, bool)>,
@@ -3181,7 +3215,26 @@ impl Store {
         by: &str,
         now: i64,
     ) -> Result<EnvChanged> {
-        use crabploy_types::EnvTarget;
+        self.env_change_renaming(app, &[], sets, removes, by, now)
+    }
+
+    /// [`Self::env_change`] with renames first, all in one transaction: a row is never gone, never
+    /// there under both names, and a refused rename leaves everything as it was.
+    pub fn env_change_renaming(
+        &self,
+        app: &str,
+        renames: &[EnvRenameRow],
+        sets: &[(
+            String,
+            String,
+            crabploy_types::EnvScope,
+            crabploy_types::EnvTarget,
+        )],
+        removes: &[(String, crabploy_types::EnvTarget)],
+        by: &str,
+        now: i64,
+    ) -> Result<EnvChanged> {
+        use crabploy_types::{EnvScope, EnvTarget};
         let mut conn = self.conn.lock().expect("store lock");
         let tx = conn.transaction()?;
         let before: Vec<_> = EnvTarget::EACH
@@ -3189,6 +3242,66 @@ impl Store {
             .map(|t| self.effective_in(&tx, app, *t))
             .collect::<Result<_>>()?;
         let mut out = EnvChanged::default();
+        for r in renames {
+            let row = |key: &str, target: EnvTarget| -> Result<Option<(String, String)>> {
+                Ok(tx
+                    .query_row(
+                        "SELECT scope, value_enc FROM server_envs WHERE app = ?1 AND key = ?2 AND target = ?3",
+                        params![app, key, target.as_str()],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?)
+            };
+            // returning without a commit rolls back what was done so far
+            let refuse = |why| EnvChanged {
+                refused: Some(why),
+                ..EnvChanged::default()
+            };
+            let Some((old_scope, enc)) = row(&r.key, r.target)? else {
+                return Ok(refuse(RenameRefused::Missing(r.key.clone(), r.target)));
+            };
+            let stays = r.to == r.key && r.to_target == r.target;
+            if !stays && row(&r.to, r.to_target)?.is_some() {
+                return Ok(refuse(RenameRefused::Taken(r.to.clone(), r.to_target)));
+            }
+            let scope = r.scope.unwrap_or(if old_scope == EnvScope::Build.as_str() {
+                EnvScope::Build
+            } else {
+                EnvScope::Runtime
+            });
+            if stays && scope.as_str() == old_scope {
+                continue;
+            }
+            // the seal is bound to the name and the target, so the value is sealed again for them
+            let value = self.open_env_value(app, &r.key, r.target, &enc)?;
+            tx.execute(
+                "UPDATE server_envs SET key = ?4, scope = ?5, value_enc = ?6, updated_by = ?7, updated_at = ?8, target = ?9
+                 WHERE app = ?1 AND key = ?2 AND target = ?3",
+                params![
+                    app,
+                    r.key,
+                    r.target.as_str(),
+                    r.to,
+                    scope.as_str(),
+                    self.cipher
+                        .seal_text(&Self::env_aad(app, &r.to, r.to_target), &value),
+                    by,
+                    now,
+                    r.to_target.as_str()
+                ],
+            )?;
+            if stays {
+                out.set.push((r.key.clone(), r.target));
+            } else {
+                out.moved.push(EnvMoved {
+                    key: r.key.clone(),
+                    target: r.target,
+                    to: r.to.clone(),
+                    to_target: r.to_target,
+                    scope,
+                });
+            }
+        }
         for (key, value, scope, target) in sets {
             let old: Option<(String, String)> = tx
                 .query_row(
@@ -3226,7 +3339,9 @@ impl Store {
                     now
                 ],
             )?;
-            out.set.push((key.clone(), *target));
+            if !out.set.contains(&(key.clone(), *target)) {
+                out.set.push((key.clone(), *target));
+            }
         }
         for (key, target) in removes {
             let n = tx.execute(
@@ -3737,6 +3852,39 @@ mod tests {
             1,
             "exactly one Owner after the hand-over"
         );
+    }
+
+    #[test]
+    fn moving_a_variable_moves_the_revisions_of_the_targets_it_changes_and_no_other() {
+        use crabploy_types::EnvScope::Runtime;
+        use crabploy_types::EnvTarget::{self, All, Preview, Production};
+        let s = Store::open_memory().unwrap();
+        let row = |k: &str, v: &str, t| (k.to_owned(), v.to_owned(), Runtime, t);
+        s.env_change("shop", &[row("K", "v", Production)], &[], "ada", 1)
+            .unwrap();
+        let mv = |from: EnvTarget, to: EnvTarget| {
+            let rename = EnvRenameRow {
+                key: "K".into(),
+                to: "K".into(),
+                target: from,
+                to_target: to,
+                scope: None,
+            };
+            let c = s
+                .env_change_renaming("shop", &[rename], &[], &[], "ada", 2)
+                .unwrap();
+            assert_eq!(c.refused, None);
+            (c.runtime_changed(Production), c.runtime_changed(Preview))
+        };
+        // previews gain it, and production notices nothing
+        assert_eq!(mv(Production, All), (false, true));
+        // production loses it
+        assert_eq!(mv(All, Preview), (true, false));
+        assert_eq!(mv(Preview, Production), (true, true));
+        // previews have a value of their own: a value for both changes nothing for them
+        s.env_change("shop", &[row("K", "own", Preview)], &[], "ada", 3)
+            .unwrap();
+        assert_eq!(mv(Production, All), (false, false));
     }
 
     #[test]

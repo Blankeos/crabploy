@@ -13,7 +13,7 @@ use hyper::Method;
 use serde::Serialize;
 
 use crate::appfile::{parse_dotenv, AppFile, Plan};
-use crate::cfg::{self, ResolveError, Store};
+use crate::cfg::{self, Store};
 use crate::http::{Api, ApiError};
 use crate::output::{exit_code_for, Out};
 
@@ -61,7 +61,8 @@ pub enum Command {
         /// The saved login to remove (default: the one a command would use now).
         profile: Option<String>,
     },
-    /// Show who you are logged in as and what you may do.
+    /// Show who you are logged in as and what you may do. When the server cannot confirm it, shows
+    /// the login saved here and exits with an error.
     Whoami,
     /// Manage accounts (admin only, except changing your own password).
     User {
@@ -715,6 +716,22 @@ pub enum EnvAction {
         #[arg(long)]
         apply: bool,
     },
+    /// Rename a server env, or move it to other deployments with --to (or both at once). Its value and scope stay, and the value never leaves the server. Refused when the name already exists for that target.
+    Mv {
+        #[arg(value_name = "OLD")]
+        old: String,
+        /// The new name. Leave it out with --to to keep the name.
+        #[arg(value_name = "NEW", required_unless_present = "to")]
+        new: Option<String>,
+        /// Which deployments it is for from now on: production, preview or all. When the name exists for several, --target says which one to move.
+        #[arg(long, value_name = "TARGET")]
+        to: Vec<String>,
+        #[command(flatten)]
+        target: EnvApp,
+        /// Restart the app at once so it picks up a runtime change.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Edit the server envs in $EDITOR on a private temporary file, then show what changed (values masked) and apply it.
     Edit {
         #[command(flatten)]
@@ -923,8 +940,7 @@ async fn with_api(cli: &Cli, out: &Out, store: &Store) -> i32 {
     }
     let target = match cfg::resolve(store, &cli.selection(app_server)) {
         Ok(t) => t,
-        Err(ResolveError::Other(m)) => return out.fail("usage", m, None),
-        Err(e) => return out.fail(code::UNAUTHORIZED, e.to_string(), None),
+        Err(e) => return out.unresolved(&e),
     };
     let api = Api::new(&target.server, &target.token);
 

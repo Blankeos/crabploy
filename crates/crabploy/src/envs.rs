@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crabploy_types::{
     build_secret_warning, default_scope, exit, looks_secret, masked, service_app_name,
-    validate_env_key, EnvChangeResponse, EnvChanges, EnvListResponse, EnvRemove, EnvScope, EnvSet,
-    EnvTarget, EnvValue,
+    validate_env_key, EnvChangeResponse, EnvChanges, EnvListResponse, EnvRemove, EnvRename,
+    EnvScope, EnvSet, EnvTarget, EnvValue,
 };
 use hyper::Method;
 
@@ -93,56 +93,82 @@ fn dotenv_value(v: &str) -> String {
     out
 }
 
+/// The text of a quoted value up to its closing quote, and what follows that quote. `None` when
+/// `v` does not start with a quote, or the quote is never closed.
+///
+/// Single quotes: everything is literal (`'\''` is a quote inside). Double quotes: `\\`, `\"`,
+/// `\n` and `\r` are escapes.
+fn read_quoted(v: &str) -> Option<(String, &str)> {
+    let quote = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let mut rest = &v[1..];
+    let mut out = String::new();
+    while let Some(c) = rest.chars().next() {
+        if quote == '\'' && rest.starts_with("'\\''") {
+            out.push('\'');
+            rest = &rest[4..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        if c == quote {
+            return Some((out, rest));
+        }
+        if c != '\\' || quote == '\'' {
+            out.push(c);
+            continue;
+        }
+        let Some(escaped) = rest.chars().next() else {
+            out.push('\\');
+            break;
+        };
+        rest = &rest[escaped.len_utf8()..];
+        match escaped {
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            '"' | '\\' => out.push(escaped),
+            other => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    None
+}
+
+/// A value that sits on one line. Text after a closing quote (a comment) is ignored.
 fn read_dotenv_value(raw: &str) -> String {
     let v = raw.trim();
-    // single quotes: everything up to the closing quote is literal (`'\''` is a quote inside)
+    if let Some((value, _)) = read_quoted(v) {
+        return value;
+    }
     if let Some(rest) = v.strip_prefix('\'') {
-        let mut out = String::new();
-        let mut i = 0;
-        let b = rest.as_bytes();
-        while i < b.len() {
-            if rest[i..].starts_with("'\\''") {
-                out.push('\'');
-                i += 4;
-            } else if b[i] == b'\'' {
-                return out;
-            } else {
-                let c = rest[i..].chars().next().unwrap_or(' ');
-                out.push(c);
-                i += c.len_utf8();
-            }
-        }
         return rest.to_owned(); // never closed: take it as written
     }
-    // double quotes: `\\`, `\"`, `\n` and `\r` are escapes; text after the closing quote (a
-    // comment) is ignored
-    if let Some(rest) = v.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                '"' => return out,
-                '\\' => match chars.next() {
-                    Some('n') => out.push('\n'),
-                    Some('r') => out.push('\r'),
-                    Some('"') => out.push('"'),
-                    Some('\\') => out.push('\\'),
-                    Some(o) => {
-                        out.push('\\');
-                        out.push(o);
-                    }
-                    None => out.push('\\'),
-                },
-                c => out.push(c),
-            }
-        }
-        return format!("\"{rest}"); // never closed: take it as written
+    if v.starts_with('"') {
+        return v.to_owned(); // never closed: take it as written
     }
     // unquoted: a trailing ` # comment` is not part of the value
     v.split_once(" #")
         .map(|(a, _)| a.trim_end())
         .unwrap_or(v)
         .to_owned()
+}
+
+/// A quoted value that closes on a later line (a private key): the value, and how many of
+/// `following` it takes. Only a comment may come after its closing quote, so a forgotten quote
+/// does not swallow the variables below it.
+fn read_multiline_value(first: &str, following: &[&str]) -> Option<(String, usize)> {
+    let first = first.trim_start();
+    if !first.starts_with(['"', '\'']) || read_quoted(first).is_some() {
+        return None;
+    }
+    let text = format!("{first}\n{}", following.join("\n"));
+    let (value, rest) = read_quoted(&text)?;
+    let after = rest.lines().next().unwrap_or("").trim();
+    if !after.is_empty() && !after.starts_with('#') {
+        return None;
+    }
+    let taken = text[..text.len() - rest.len()].matches('\n').count();
+    Some((value, taken))
 }
 
 /// One line of a section marker: `# [runtime]` / `# [build]` (scope) or `# target: preview`.
@@ -169,11 +195,17 @@ pub type FileEntry = (String, String, Option<EnvScope>, Option<EnvTarget>);
 /// Read dotenv text. Comments and blank lines are skipped, `export ` is allowed, and the marker
 /// lines that `pull` and `edit` write set the scope (`# [runtime]`, `# [build]`) and the target
 /// (`# target: production|preview|all`) of the names below them. A new `# target:` line resets the
-/// scope. A name written twice for one target: the last one wins.
+/// scope. A quoted value may span lines. A name written twice for one target: the last one wins.
+///
+/// The dashboard reads a pasted `.env` by the same rules (`ui/src/dotenv.ts`); both are held to
+/// `testdata/dotenv-cases.json`.
 pub fn parse_env_file(text: &str) -> Vec<FileEntry> {
     let mut out: Vec<FileEntry> = Vec::new();
     let (mut scope, mut target) = (None, None);
-    for raw in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut next = 0;
+    while let Some(raw) = lines.get(next) {
+        next += 1;
         let line = raw.trim();
         match marker(line) {
             Some(Marker::Scope(s)) => {
@@ -201,8 +233,16 @@ pub fn parse_env_file(text: &str) -> Vec<FileEntry> {
         if validate_env_key(name).is_err() {
             continue;
         }
+        let untrimmed = raw.split_once('=').map_or(value, |(_, v)| v);
+        let value = match read_multiline_value(untrimmed, &lines[next..]) {
+            Some((value, taken)) => {
+                next += taken;
+                value
+            }
+            None => read_dotenv_value(value),
+        };
         out.retain(|(n, _, _, t)| !(n == name && *t == target));
-        out.push((name.to_owned(), read_dotenv_value(value), scope, target));
+        out.push((name.to_owned(), value, scope, target));
     }
     out
 }
@@ -313,18 +353,18 @@ fn missing_lines(missing: &[crabploy_types::MissingEnv]) -> Vec<String> {
 }
 
 /// The `--target` words as one target, or `None` when none were given.
-fn parse_targets(out: &Out, t: &EnvApp) -> Result<Option<EnvTarget>, i32> {
-    if t.targets.is_empty() {
+fn parse_targets(out: &Out, targets: &[String]) -> Result<Option<EnvTarget>, i32> {
+    if targets.is_empty() {
         return Ok(None);
     }
     let mut v = Vec::new();
-    for w in &t.targets {
+    for w in targets {
         match EnvTarget::parse(w) {
             Some(x) => v.push(x),
             None => {
                 return Err(out.fail(
                     "usage",
-                    format!("--target is production, preview or all, not {w:?}"),
+                    format!("a target is production, preview or all, not {w:?}"),
                     Some(
                         "Repeat it to name both: `--target production --target preview` is `all`.",
                     ),
@@ -341,11 +381,17 @@ async fn finish_change(out: &Out, api: &Api, app: &str, r: &EnvChangeResponse, a
     if out.json {
         out.json_value(r);
     } else {
-        if r.set.is_empty() && r.removed.is_empty() {
+        if r.set.is_empty() && r.removed.is_empty() && r.renamed.is_empty() && r.moved.is_empty() {
             println!("Nothing changed: those values are already set.");
         }
         if !r.set.is_empty() {
             println!("Set {}.", r.set.join(", "));
+        }
+        if !r.renamed.is_empty() {
+            println!("Renamed {}.", r.renamed.join(", "));
+        }
+        if !r.moved.is_empty() {
+            println!("Moved {}.", r.moved.join(", "));
         }
         if !r.removed.is_empty() {
             println!("Removed {}.", r.removed.join(", "));
@@ -454,6 +500,16 @@ pub async fn run(out: &Out, api: &Api, cli: &Cli, action: &EnvAction) -> i32 {
             target,
             apply,
         } => rm(out, api, target, keys, *apply).await,
+        EnvAction::Mv {
+            old,
+            new,
+            to,
+            target,
+            apply,
+        } => {
+            let new = new.as_deref().unwrap_or(old);
+            mv(out, api, target, old, new, to, *apply).await
+        }
         EnvAction::Edit { target, apply } => edit(out, api, cli, target, *apply).await,
         EnvAction::Pull {
             target,
@@ -488,7 +544,7 @@ async fn ls(out: &Out, api: &Api, t: &EnvApp, reveal: bool) -> i32 {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let filter = match parse_targets(out, t) {
+    let filter = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -563,7 +619,7 @@ async fn get(out: &Out, api: &Api, t: &EnvApp, key: &str) -> i32 {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
+    let target = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -653,7 +709,7 @@ async fn set(
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
+    let target = match parse_targets(out, &t.targets) {
         Ok(f) => f.unwrap_or_default(),
         Err(c) => return c,
     };
@@ -690,6 +746,7 @@ async fn set(
             })
             .collect(),
         remove: vec![],
+        ..EnvChanges::default()
     };
     match send_changes(out, api, &app, &changes).await {
         // the server repeats the warning in its answer; stderr already has it from above
@@ -708,11 +765,12 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
         Ok(a) => a,
         Err(c) => return c,
     };
-    let target = match parse_targets(out, t) {
+    let target = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
     let changes = EnvChanges {
+        rename: vec![],
         set: vec![],
         remove: keys
             .iter()
@@ -726,6 +784,44 @@ async fn rm(out: &Out, api: &Api, t: &EnvApp, keys: &[String], apply: bool) -> i
         Ok(r) => {
             if r.removed.is_empty() && !out.json {
                 println!("None of those names is set on the server.");
+            }
+            finish_change(out, api, &app, &r, apply).await
+        }
+        Err(c) => c,
+    }
+}
+
+async fn mv(
+    out: &Out,
+    api: &Api,
+    t: &EnvApp,
+    old: &str,
+    new: &str,
+    to: &[String],
+    apply: bool,
+) -> i32 {
+    let app = match resolve_app(out, t) {
+        Ok(a) => a,
+        Err(c) => return c,
+    };
+    let (target, to_target) = match (parse_targets(out, &t.targets), parse_targets(out, to)) {
+        (Ok(from), Ok(to)) => (from, to),
+        (Err(c), _) | (_, Err(c)) => return c,
+    };
+    let changes = EnvChanges {
+        rename: vec![EnvRename {
+            key: old.to_owned(),
+            to: new.to_owned(),
+            target,
+            to_target,
+            scope: None,
+        }],
+        ..EnvChanges::default()
+    };
+    match send_changes(out, api, &app, &changes).await {
+        Ok(r) => {
+            if !r.renamed.is_empty() && !out.json {
+                println!("Your app must read {new} from now on.");
             }
             finish_change(out, api, &app, &r, apply).await
         }
@@ -913,7 +1009,7 @@ async fn edit(out: &Out, api: &Api, cli: &Cli, t: &EnvApp, apply: bool) -> i32 {
         Ok(a) => a,
         Err(c) => return c,
     };
-    let only = match parse_targets(out, t) {
+    let only = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -1049,7 +1145,7 @@ async fn pull(out: &Out, api: &Api, t: &EnvApp, file: Option<&Path>, force: bool
         Ok(a) => a,
         Err(c) => return c,
     };
-    let only = match parse_targets(out, t) {
+    let only = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -1133,7 +1229,7 @@ async fn push(
         Ok(a) => a,
         Err(c) => return c,
     };
-    let only = match parse_targets(out, t) {
+    let only = match parse_targets(out, &t.targets) {
         Ok(f) => f,
         Err(c) => return c,
     };
@@ -1243,6 +1339,22 @@ mod tests {
                 vec![("K".to_owned(), v.to_owned(), None, None)],
                 "{v:?} via {text:?}"
             );
+        }
+    }
+
+    /// The cases the dashboard's reader is held to as well (`ui/tests/dotenv.test.ts`).
+    #[test]
+    fn dotenv_text_is_read_as_the_shared_cases_say() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            text: String,
+            entries: Vec<(String, String, Option<EnvScope>, Option<EnvTarget>)>,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../testdata/dotenv-cases.json")).unwrap();
+        for c in cases {
+            assert_eq!(parse_env_file(&c.text), c.entries, "{}", c.name);
         }
     }
 

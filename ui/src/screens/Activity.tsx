@@ -3,7 +3,7 @@
 // kind (everything, deploys, access), one app, one person. More loads as you scroll.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AppStatus, type AuditEntry, type AuditQuery } from "@/api";
-import { Banner, Button, Chip, FilterPill, IconButton, SectionLabel, TopBar } from "@/components/ui-kit";
+import { Banner, Button, Chip, FilterPill, IconButton, SectionLabel, Select, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago, clock } from "@/format";
 
@@ -135,7 +135,7 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
         <div className="form">
           <div className="field">
             <label htmlFor="f-app">App</label>
-            <select id="f-app" value={app} onChange={(e) => setApp(e.target.value)}>
+            <Select id="f-app" value={app} onChange={(e) => setApp(e.target.value)}>
               <option value="">Any app</option>
               {(apps ?? [])
                 .filter((a) => !a.preview)
@@ -144,18 +144,18 @@ export function Activity({ apps }: { apps: AppStatus[] | null }) {
                     {a.name}
                   </option>
                 ))}
-            </select>
+            </Select>
           </div>
           <div className="field">
             <label htmlFor="f-actor">Person</label>
-            <select id="f-actor" value={actor} onChange={(e) => setActor(e.target.value)}>
+            <Select id="f-actor" value={actor} onChange={(e) => setActor(e.target.value)}>
               <option value="">Anyone</option>
               {[...seen.current].sort().map((u) => (
                 <option key={u} value={u}>
                   {u}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
         <div className="sheet-actions">
@@ -235,6 +235,12 @@ export function describe(e: AuditEntry): { title: string; meta: string } {
     case "env.rm":
       title = tried("removed", `env values from ${app}`);
       break;
+    case "env.rename":
+      title = tried("renamed", `env values on ${app}`);
+      break;
+    case "env.move":
+      title = tried("moved", `env values on ${app}`);
+      break;
     case "env.read":
       title = tried("revealed", `env values of ${app}`);
       break;
@@ -310,6 +316,8 @@ const VERBS: Record<string, [string, string]> = {
   "cleaned up": ["cleaned up", "clean up"],
   changed: ["changed", "change"],
   removed: ["removed", "remove"],
+  renamed: ["renamed", "rename"],
+  moved: ["moved", "move"],
   revealed: ["revealed", "reveal"],
   added: ["added", "add"],
   "changed the role of": ["changed the role of", "change the role of"],

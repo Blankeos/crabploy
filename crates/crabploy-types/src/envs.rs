@@ -68,6 +68,15 @@ impl EnvTarget {
         }
     }
 
+    /// For a sentence: `production`, `previews` or `production and previews`.
+    pub fn in_words(self) -> &'static str {
+        match self {
+            EnvTarget::Production => "production",
+            EnvTarget::Preview => "previews",
+            EnvTarget::All => "production and previews",
+        }
+    }
+
     /// `production` (or `prod`), `preview`, `all` (or `both`).
     pub fn parse(s: &str) -> Option<EnvTarget> {
         match s {
@@ -214,9 +223,30 @@ pub struct EnvRemove {
     pub target: Option<EnvTarget>,
 }
 
-/// `PUT /v1/apps/{app}/envs`: change several variables in one step.
+/// One variable to rename or to move to another target. Its value stays as it is and never leaves
+/// the server; so do its scope and target unless `scope` or `to_target` is given. Refused when `to`
+/// already exists for the target it ends up on. `to` may be the same name, to change only the rest.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EnvRename {
+    pub key: String,
+    pub to: String,
+    /// The row to rename; absent means "the only row of that name", like [`EnvRemove`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<EnvTarget>,
+    /// The target it is for from now on. A value for `all` may stand next to one for `production`
+    /// or `preview` (which wins there), so only the very same target is a clash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_target: Option<EnvTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<EnvScope>,
+}
+
+/// `PUT /v1/apps/{app}/envs`: change several variables in one step, all or nothing. Renames come
+/// first, so a `set` in the same request can give the new name a new value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EnvChanges {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rename: Vec<EnvRename>,
     #[serde(default)]
     pub set: Vec<EnvSet>,
     #[serde(default)]
@@ -286,6 +316,12 @@ pub struct EnvChangeResponse {
     pub app: String,
     pub set: Vec<String>,
     pub removed: Vec<String>,
+    /// `OLD to NEW`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<String>,
+    /// `KEY from production to all`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub needs: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

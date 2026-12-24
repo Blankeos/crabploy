@@ -1091,3 +1091,283 @@ async fn a_required_name_is_missing_until_a_deploy_sends_it_or_a_server_env_hold
         [("MAILER_KEY".into(), EnvTarget::Production, vec![])]
     );
 }
+
+async fn change(rig: &Rig, token: &str, app: &str, body: serde_json::Value) -> Reply {
+    let path = format!("/v1/apps/{app}/envs");
+    call_as(rig.addr, Method::PUT, &path, token, Some(body)).await
+}
+
+/// The rows of `shop` with their values: `KEY scope target value`.
+async fn rows(rig: &Rig) -> Vec<String> {
+    list(rig, &rig.admin, "shop", true)
+        .await
+        .envs
+        .iter()
+        .map(|e| {
+            format!(
+                "{} {} {} {}",
+                e.key,
+                e.scope.as_str(),
+                e.target.as_str(),
+                e.value.as_deref().unwrap_or("?")
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_rename_keeps_the_value_scope_and_target_and_only_that_row_moves() {
+    let r = rig().await;
+    set_for(
+        &r,
+        &r.admin,
+        "shop",
+        "OLD",
+        SECRET,
+        Some("build"),
+        "production",
+    )
+    .await;
+    set_for(&r, &r.admin, "shop", "OLD", "for-previews", None, "preview").await;
+    // two rows of that name: say which
+    let which = change(
+        &r,
+        &r.admin,
+        "shop",
+        serde_json::json!({"rename": [{"key": "OLD", "to": "NEW"}]}),
+    )
+    .await;
+    assert_eq!(which.status, 400, "{}", which.body);
+    assert!(message_of(&which).contains("--target"), "{}", which.body);
+
+    let done = change(
+        &r,
+        &r.admin,
+        "shop",
+        serde_json::json!({"rename": [{"key": "OLD", "to": "NEW", "target": "production"}]}),
+    )
+    .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert!(
+        !done.body.contains(SECRET),
+        "a rename never answers with the value"
+    );
+    let answer: EnvChangeResponse = serde_json::from_str(&done.body).unwrap();
+    assert_eq!(answer.renamed, ["OLD to NEW (production)"]);
+    assert_eq!(
+        rows(&r).await,
+        [
+            format!("NEW build production {SECRET}"),
+            "OLD runtime preview for-previews".to_owned()
+        ]
+    );
+    // the new name with a new value, and a scope on its own, are one step too
+    let both = change(
+        &r,
+        &r.admin,
+        "shop",
+        serde_json::json!({
+            "rename": [
+                {"key": "OLD", "to": "RENAMED", "scope": "build"},
+                {"key": "NEW", "to": "NEW", "scope": "runtime"},
+            ],
+            "set": [{"key": "RENAMED", "value": "changed", "scope": "build", "target": "preview"}],
+        }),
+    )
+    .await;
+    assert_eq!(both.status, 200, "{}", both.body);
+    assert_eq!(
+        rows(&r).await,
+        [
+            format!("NEW runtime production {SECRET}"),
+            "RENAMED build preview changed".to_owned()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_rename_changes_nothing() {
+    let r = rig().await;
+    set_for(&r, &r.admin, "shop", "A", "a-value", None, "production").await;
+    set_for(&r, &r.admin, "shop", "B", "b-value", None, "production").await;
+    set_for(&r, &r.admin, "shop", "C", "c-value", None, "preview").await;
+    let before = rows(&r).await;
+    // the first rename and the set are fine; the clash after them takes them back
+    let clash = change(
+        &r,
+        &r.admin,
+        "shop",
+        serde_json::json!({
+            "rename": [{"key": "C", "to": "D"}, {"key": "A", "to": "B"}],
+            "set": [{"key": "E", "value": "e"}],
+        }),
+    )
+    .await;
+    assert_eq!(clash.status, 400, "{}", clash.body);
+    assert_eq!(
+        message_of(&clash),
+        "B already exists for production. Nothing was changed."
+    );
+    assert!(!clash.body.contains("-value"), "{}", clash.body);
+    for (key, to, status) in [("NOPE", "X", 404), ("A", "1BAD", 400), ("A", "", 400)] {
+        let no = change(
+            &r,
+            &r.admin,
+            "shop",
+            serde_json::json!({"rename": [{"key": key, "to": to}]}),
+        )
+        .await;
+        assert_eq!(no.status, status, "{key} to {to:?}: {}", no.body);
+    }
+    // a Developer may not rename, as they may not edit
+    let dev = change(
+        &r,
+        &r.dev,
+        "shop",
+        serde_json::json!({"rename": [{"key": "A", "to": "X"}]}),
+    )
+    .await;
+    assert_eq!(dev.status, 403, "{}", dev.body);
+    assert_eq!(rows(&r).await, before);
+    // the same name for another target is another variable, not a clash
+    let ok = change(
+        &r,
+        &r.admin,
+        "shop",
+        serde_json::json!({"rename": [{"key": "C", "to": "A"}]}),
+    )
+    .await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+}
+
+#[tokio::test]
+async fn the_audit_log_names_both_sides_of_a_rename_and_never_the_value() {
+    let r = rig().await;
+    set(&r, &r.admin, "shop", &[("OLD", SECRET, None)]).await;
+    change(
+        &r,
+        &r.admin,
+        "shop",
+        serde_json::json!({"rename": [{"key": "OLD", "to": "NEW"}]}),
+    )
+    .await;
+    let log = call_as(r.addr, Method::GET, "/v1/audit?limit=500", &r.owner, None).await;
+    assert!(!log.body.contains(SECRET), "{}", log.body);
+    let a: AuditResponse = serde_json::from_str(&log.body).unwrap();
+    let e = a
+        .entries
+        .iter()
+        .find(|e| e.action == "env.rename")
+        .expect("an entry");
+    assert_eq!(
+        (e.actor.as_str(), e.target.as_str(), e.detail.as_str()),
+        ("ada@example.com", "shop", "OLD -> NEW (runtime, all)")
+    );
+    // it is not logged as someone reading the value
+    assert!(!a.entries.iter().any(|e| e.action == "env.read"));
+}
+
+/// Which deployments then need a restart is proven in the store's tests.
+#[tokio::test]
+async fn a_variable_moves_between_all_three_targets_and_keeps_its_value() {
+    let r = rig().await;
+    set_for(
+        &r,
+        &r.admin,
+        "shop",
+        "K",
+        SECRET,
+        Some("build"),
+        "production",
+    )
+    .await;
+    for (from, to) in [
+        ("production", "preview"),
+        ("preview", "all"),
+        ("all", "production"),
+        ("production", "all"),
+        ("all", "preview"),
+        ("preview", "production"),
+    ] {
+        let done = change(
+            &r,
+            &r.admin,
+            "shop",
+            serde_json::json!({"rename": [{"key": "K", "to": "K", "target": from, "to_target": to}]}),
+        )
+        .await;
+        assert_eq!(done.status, 200, "{from} to {to}: {}", done.body);
+        assert!(!done.body.contains(SECRET), "{}", done.body);
+        let answer: EnvChangeResponse = serde_json::from_str(&done.body).unwrap();
+        assert_eq!(answer.moved, [format!("K from {from} to {to}")]);
+        assert!(answer.renamed.is_empty());
+        assert_eq!(rows(&r).await, [format!("K build {to} {SECRET}")]);
+    }
+}
+
+#[tokio::test]
+async fn a_move_is_refused_only_when_that_very_target_has_the_name() {
+    let r = rig().await;
+    set_for(&r, &r.admin, "shop", "K", "both", None, "all").await;
+    set_for(&r, &r.admin, "shop", "K", "prod", None, "production").await;
+    let before = rows(&r).await;
+    let mv = |from: &'static str, to: &'static str, name: &'static str| serde_json::json!({"rename": [{"key": "K", "to": name, "target": from, "to_target": to}]});
+    // either way round, one value would be lost
+    for (from, to, says) in [
+        (
+            "all",
+            "production",
+            "K already exists for production. Nothing was changed.",
+        ),
+        (
+            "production",
+            "all",
+            "K already exists for production and previews. Nothing was changed.",
+        ),
+    ] {
+        let no = change(&r, &r.admin, "shop", mv(from, to, "K")).await;
+        assert_eq!(no.status, 400, "{}", no.body);
+        assert_eq!(message_of(&no), says);
+    }
+    let dev = change(&r, &r.dev, "shop", mv("all", "preview", "K")).await;
+    assert_eq!(dev.status, 403, "{}", dev.body);
+    assert_eq!(rows(&r).await, before);
+    // next to the production value there is room for one for previews
+    let ok = change(&r, &r.admin, "shop", mv("all", "preview", "K")).await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    // a value for both may come back next to the one for previews, which keeps winning there,
+    // and it takes a new name and a new value in the same step
+    let mut all = mv("production", "all", "NEW");
+    all["set"] = serde_json::json!([{"key": "NEW", "value": "changed", "target": "all"}]);
+    let ok = change(&r, &r.admin, "shop", all).await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    assert_eq!(
+        rows(&r).await,
+        ["K runtime preview both", "NEW runtime all changed"]
+    );
+}
+
+#[tokio::test]
+async fn the_audit_log_says_where_a_variable_moved_and_never_its_value() {
+    let r = rig().await;
+    set_for(&r, &r.admin, "shop", "K", SECRET, None, "production").await;
+    for body in [
+        serde_json::json!({"rename": [{"key": "K", "to": "K", "to_target": "all"}]}),
+        serde_json::json!({"rename": [{"key": "K", "to": "NEW", "to_target": "preview"}]}),
+    ] {
+        let done = change(&r, &r.admin, "shop", body).await;
+        assert_eq!(done.status, 200, "{}", done.body);
+    }
+    let log = call_as(r.addr, Method::GET, "/v1/audit?limit=500", &r.owner, None).await;
+    assert!(!log.body.contains(SECRET), "{}", log.body);
+    let a: AuditResponse = serde_json::from_str(&log.body).unwrap();
+    let detail = |action: &str| {
+        a.entries
+            .iter()
+            .filter(|e| e.action == action)
+            .map(|e| e.detail.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(detail("env.move"), ["K (runtime, production -> all)"]);
+    assert_eq!(detail("env.rename"), ["K -> NEW (runtime, all -> preview)"]);
+}

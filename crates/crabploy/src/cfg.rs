@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::keychain::{Bounded, KeychainError};
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,22 +99,43 @@ pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
 
 pub struct Store {
     dir: PathBuf,
-    /// May this store use the OS keychain? Only the real, default config directory may.
-    allow_keychain: bool,
+    /// The OS keychain, when tokens go there.
+    keychain: Option<Bounded>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
         Self {
             dir,
-            allow_keychain: false,
+            keychain: None,
         }
     }
 
+    /// The store commands use. Tokens go to the OS keychain only on macOS, and not when the
+    /// config directory was overridden (tests, CI and containers want an isolated, file-only
+    /// setup) or with `CRABPLOY_TOKEN_STORE=file`.
     pub fn from_env() -> Result<Self, String> {
+        #[allow(unused_mut)]
         let mut s = Self::new(config_dir()?);
-        s.allow_keychain = std::env::var_os("CRABPLOY_CONFIG_DIR").is_none();
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("CRABPLOY_CONFIG_DIR").is_none()
+            && std::env::var_os("CRABPLOY_TOKEN_STORE").is_none_or(|v| v != "file")
+        {
+            use crate::keychain::{Limits, MacKeychain};
+            s.keychain = Some(Bounded::new(
+                std::sync::Arc::new(MacKeychain),
+                Limits::for_this_session(),
+            ));
+        }
         Ok(s)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_keychain(dir: PathBuf, keychain: Bounded) -> Self {
+        Self {
+            dir,
+            keychain: Some(keychain),
+        }
     }
 
     fn config_path(&self) -> PathBuf {
@@ -148,34 +171,34 @@ impl Store {
         )
     }
 
-    /// Should tokens go to the OS keychain? Only on macOS, and not when the config directory was
-    /// overridden (tests, CI and containers want an isolated, file-only setup).
-    /// `CRABPLOY_TOKEN_STORE=file|keychain` forces the choice.
-    fn keychain_wanted(&self) -> bool {
-        match std::env::var("CRABPLOY_TOKEN_STORE").ok().as_deref() {
-            Some("file") => false,
-            Some("keychain") => cfg!(target_os = "macos") && self.allow_keychain,
-            _ => cfg!(target_os = "macos") && self.allow_keychain,
+    /// The saved token. One in the file is always the newest: a token saved in the keychain
+    /// removes it, so it is only there when the last login went to the file. The keychain may
+    /// still hold an older one then, or be the thing that does not answer.
+    pub fn token(&self, profile: &str) -> Result<Option<String>, TokenError> {
+        let mut t: Tokens = read_toml(&self.tokens_path()).map_err(TokenError::File)?;
+        if let Some(t) = t.tokens.remove(profile) {
+            return Ok(Some(t));
         }
-    }
-
-    pub fn token(&self, profile: &str) -> Result<Option<String>, String> {
-        if self.keychain_wanted() {
-            if let Some(t) = keychain::get(profile)? {
-                return Ok(Some(t));
-            }
+        match &self.keychain {
+            Some(k) => k.get(profile).map_err(TokenError::Keychain),
+            None => Ok(None),
         }
-        let t: Tokens = read_toml(&self.tokens_path())?;
-        Ok(t.tokens.get(profile).cloned())
     }
 
     /// Save a token and say where it went. The keychain is preferred where there is one; if it
-    /// refuses (locked, no GUI session), the owner-only file is used instead.
+    /// refuses (locked, no GUI session) or does not answer, the owner-only file is used instead.
+    /// Should the keychain finish that write late, it holds the same token as the file.
     pub fn set_token(&self, profile: &str, token: &str) -> Result<TokenWhere, String> {
-        if self.keychain_wanted() && keychain::set(profile, token).is_ok() {
-            // do not leave an older copy in the file
-            let _ = self.remove_file_token(profile);
-            return Ok(TokenWhere::Keychain);
+        let mut why = None;
+        if let Some(k) = &self.keychain {
+            match k.set(profile, token) {
+                Ok(()) => {
+                    // an older copy in the file would be used instead of the new token
+                    self.remove_file_token(profile)?;
+                    return Ok(TokenWhere::Keychain);
+                }
+                Err(e) => why = Some(e),
+            }
         }
         let mut t: Tokens = read_toml(&self.tokens_path())?;
         t.tokens.insert(profile.to_owned(), token.to_owned());
@@ -183,7 +206,7 @@ impl Store {
             &self.tokens_path(),
             &toml::to_string_pretty(&t).map_err(|e| e.to_string())?,
         )?;
-        Ok(TokenWhere::File)
+        Ok(TokenWhere::File(why))
     }
 
     fn remove_file_token(&self, profile: &str) -> Result<bool, String> {
@@ -199,73 +222,37 @@ impl Store {
     }
 
     /// Forget the saved token for a profile, wherever it is. True when there was one.
-    pub fn clear_token(&self, profile: &str) -> Result<bool, String> {
-        let mut had = self.remove_file_token(profile)?;
-        if self.keychain_wanted() {
-            had |= keychain::delete(profile)?;
+    pub fn clear_token(&self, profile: &str) -> Result<bool, TokenError> {
+        let mut had = self.remove_file_token(profile).map_err(TokenError::File)?;
+        if let Some(k) = &self.keychain {
+            had |= k.delete(profile).map_err(TokenError::Keychain)?;
         }
         Ok(had)
     }
 }
 
 /// Where a saved token lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenWhere {
     Keychain,
-    File,
+    /// In the file; with the reason when the keychain was tried first.
+    File(Option<KeychainError>),
 }
 
 impl TokenWhere {
-    pub fn describe(self) -> &'static str {
+    pub fn describe(&self) -> &'static str {
         match self {
             TokenWhere::Keychain => "the macOS keychain",
-            TokenWhere::File => "a private file (owner-only permissions)",
+            TokenWhere::File(_) => "a private file (owner-only permissions)",
         }
     }
 }
 
-#[cfg(target_os = "macos")]
-mod keychain {
-    const SERVICE: &str = "crabploy";
-
-    pub fn get(profile: &str) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new(SERVICE, profile).map_err(|e| e.to_string())?;
-        match entry.get_password() {
-            Ok(p) => Ok(Some(p)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    pub fn set(profile: &str, token: &str) -> Result<(), String> {
-        keyring::Entry::new(SERVICE, profile)
-            .and_then(|e| e.set_password(token))
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn delete(profile: &str) -> Result<bool, String> {
-        let entry = keyring::Entry::new(SERVICE, profile).map_err(|e| e.to_string())?;
-        match entry.delete_credential() {
-            Ok(()) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-}
-
-/// Linux and other systems have no dependable keychain on a server or in CI, so tokens stay in
-/// the owner-only file there (ADR 0010).
-#[cfg(not(target_os = "macos"))]
-mod keychain {
-    pub fn get(_: &str) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-    pub fn set(_: &str, _: &str) -> Result<(), String> {
-        Err("no keychain on this system".into())
-    }
-    pub fn delete(_: &str) -> Result<bool, String> {
-        Ok(false)
-    }
+/// Why a saved token could not be read or removed. Not the same as having none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenError {
+    Keychain(KeychainError),
+    File(String),
 }
 
 /// What a command needs to reach a server.
@@ -283,8 +270,19 @@ pub enum ResolveError {
     NoServer,
     /// A profile was asked for that does not exist.
     UnknownProfile(String),
+    /// Logged in to servers, but none is the current one.
+    NoneCurrent(Vec<String>),
     /// A server is known but there is no token for it.
-    NoToken(String),
+    NoToken {
+        profile: String,
+        server: String,
+    },
+    /// There may be a token, but the keychain did not hand it over.
+    Keychain {
+        profile: String,
+        server: String,
+        error: KeychainError,
+    },
     /// A server was named (flag, environment or `crabploy.toml`) that has no profile.
     NoProfileForServer {
         host: String,
@@ -298,11 +296,39 @@ impl std::fmt::Display for ResolveError {
         match self {
             ResolveError::NoServer => write!(f, "not logged in to any server. Run `crabploy login <host>`"),
             ResolveError::UnknownProfile(c) => write!(f, "no profile named {c:?}. `crabploy profiles` lists them"),
-            ResolveError::NoToken(c) => write!(f, "no token saved for {c:?}. Run `crabploy login <host> --name {c}`"),
+            ResolveError::NoneCurrent(names) => write!(f, "no profile is current. Run `crabploy use <name>` (you have: {})", names.join(", ")),
+            ResolveError::NoToken { profile, server } => write!(f, "no token saved for {profile:?}. Run `{}`", login_command(server, profile)),
+            ResolveError::Keychain { profile, error, .. } => write!(f, "cannot read the saved login {profile:?}: {error}"),
             ResolveError::NoProfileForServer { host, from_app: true } => write!(f, "crabploy.toml names the server {host} and you are not logged in to it. Run `crabploy login {host}`"),
             ResolveError::NoProfileForServer { host, from_app: false } => write!(f, "you are not logged in to {host}. Run `crabploy login {host}`"),
             ResolveError::Other(m) => write!(f, "{m}"),
         }
+    }
+}
+
+impl ResolveError {
+    /// The way out, when the message does not say it already.
+    pub fn hint(&self) -> Option<String> {
+        match self {
+            ResolveError::Keychain {
+                profile, server, ..
+            } => {
+                let login = login_command(server, profile);
+                Some(format!("Log in again: `{login}`. To keep the token in a private file instead of the Keychain: `CRABPLOY_TOKEN_STORE=file {login}`."))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The command that logs in to a saved profile again.
+pub fn login_command(server: &str, profile: &str) -> String {
+    let server = trim_url(server);
+    let host = server.strip_prefix("https://").unwrap_or(&server);
+    if profile == default_profile_name(&server) {
+        format!("crabploy login {host}")
+    } else {
+        format!("crabploy login {host} --name {profile}")
     }
 }
 
@@ -359,38 +385,77 @@ pub fn authority(server: &str) -> String {
 /// token, and with it a host that has no profile can be used (CI).
 pub fn resolve(store: &Store, sel: &Selection) -> Result<Target, ResolveError> {
     let cfg = store.load().map_err(ResolveError::Other)?;
-    let token_for = |name: &str| -> Result<String, ResolveError> {
-        match &sel.env_token {
-            Some(t) => Ok(t.clone()),
-            None => store
-                .token(name)
-                .map_err(ResolveError::Other)?
-                .ok_or_else(|| ResolveError::NoToken(name.to_owned())),
-        }
+    let (name, server) = pick(&cfg, sel)?;
+    let token = match &sel.env_token {
+        Some(t) => t.clone(),
+        None => match store.token(&name) {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                return Err(ResolveError::NoToken {
+                    profile: name,
+                    server,
+                })
+            }
+            Err(TokenError::Keychain(error)) => {
+                return Err(ResolveError::Keychain {
+                    profile: name,
+                    server,
+                    error,
+                })
+            }
+            Err(TokenError::File(m)) => return Err(ResolveError::Other(m)),
+        },
     };
-    let by_profile = |name: &str| -> Result<Target, ResolveError> {
+    Ok(Target {
+        name,
+        server,
+        token,
+    })
+}
+
+/// What this computer remembers about the login a command would use, without its token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedLogin {
+    pub profile: String,
+    pub server: String,
+    /// Unknown when `CRABPLOY_TOKEN` is used: it can belong to anyone.
+    pub user: Option<String>,
+    pub role: Option<String>,
+}
+
+/// The login [`resolve`] would use, as saved here. Needs neither the token nor the server.
+pub fn saved_login(store: &Store, sel: &Selection) -> Option<SavedLogin> {
+    let cfg = store.load().ok()?;
+    let (profile, server) = pick(&cfg, sel).ok()?;
+    let p = cfg
+        .profiles
+        .get(&profile)
+        .filter(|_| sel.env_token.is_none());
+    Some(SavedLogin {
+        user: p.and_then(|p| p.username.clone()),
+        role: p.and_then(|p| p.role.clone()),
+        profile,
+        server,
+    })
+}
+
+/// The profile name and server, in the order [`resolve`] documents.
+fn pick(cfg: &Config, sel: &Selection) -> Result<(String, String), ResolveError> {
+    let by_profile = |name: &str| {
         let p = cfg
             .profiles
             .get(name)
             .ok_or_else(|| ResolveError::UnknownProfile(name.to_owned()))?;
-        Ok(Target {
-            name: name.to_owned(),
-            server: trim_url(&p.server),
-            token: token_for(name)?,
-        })
+        Ok((name.to_owned(), trim_url(&p.server)))
     };
-    let by_server = |host: &str, from_app: bool| -> Result<Target, ResolveError> {
+    let by_server = |host: &str, from_app: bool| {
         let want = authority(host);
         if let Some((name, p)) = cfg
             .profiles
             .iter()
             .find(|(_, p)| authority(&p.server) == want)
         {
-            return Ok(Target {
-                name: name.clone(),
-                server: trim_url(&p.server),
-                token: token_for(name)?,
-            });
+            return Ok((name.clone(), trim_url(&p.server)));
         }
         match &sel.env_token {
             // A host that only the repo's crabploy.toml names never gets CRABPLOY_TOKEN: anyone
@@ -401,11 +466,10 @@ pub fn resolve(store: &Store, sel: &Selection) -> Result<Target, ResolveError> {
                 host = host.trim()
             ))),
             // CI: a host and a token are enough, no profile needed
-            Some(t) => Ok(Target {
-                name: "env".into(),
-                server: normalize_server(host).map_err(ResolveError::Other)?,
-                token: t.clone(),
-            }),
+            Some(_) => Ok((
+                "env".into(),
+                normalize_server(host).map_err(ResolveError::Other)?,
+            )),
             None => Err(ResolveError::NoProfileForServer {
                 host: host.trim().to_owned(),
                 from_app,
@@ -431,8 +495,13 @@ pub fn resolve(store: &Store, sel: &Selection) -> Result<Target, ResolveError> {
             by_server(a, true)
         };
     }
-    let current = cfg.current.clone().ok_or(ResolveError::NoServer)?;
-    by_profile(&current)
+    match &cfg.current {
+        Some(current) => by_profile(current),
+        None if cfg.profiles.is_empty() => Err(ResolveError::NoServer),
+        None => Err(ResolveError::NoneCurrent(
+            cfg.profiles.keys().cloned().collect(),
+        )),
+    }
 }
 
 pub fn trim_url(u: &str) -> String {
@@ -751,7 +820,91 @@ mod tests {
         s.save(&cfg).unwrap();
         assert_eq!(
             resolve(&s, &sel()),
-            Err(ResolveError::NoToken("prod".into()))
+            Err(ResolveError::NoToken {
+                profile: "prod".into(),
+                server: "https://p".into()
+            })
+        );
+    }
+
+    use crate::keychain::fake::{bounded, Fake, Mood};
+    use std::sync::Arc;
+
+    /// A store with a fake keychain and one saved login, `gc`, whose token is not in the file.
+    fn with_fake(k: &Arc<Fake>) -> Store {
+        let s = Store::with_keychain(tmp().dir, bounded(k));
+        let mut cfg = Config::default();
+        cfg.profiles
+            .insert("gc".into(), profile("https://gc.example.com"));
+        cfg.current = Some("gc".into());
+        s.save(&cfg).unwrap();
+        s
+    }
+
+    #[test]
+    fn a_keychain_that_does_not_answer_is_not_the_same_as_having_no_token() {
+        for (mood, says) in [
+            (Mood::Hangs, "did not answer"),
+            (Mood::Refuses, "User interaction is not allowed"),
+        ] {
+            let s = with_fake(&Fake::new(mood, &[("gc", "tk")]));
+            let e = resolve(&s, &sel()).unwrap_err();
+            assert!(matches!(e, ResolveError::Keychain { .. }), "{e:?}");
+            assert!(e.to_string().contains(says), "{e}");
+            let hint = e.hint().unwrap();
+            assert!(
+                hint.contains("`crabploy login gc.example.com --name gc`")
+                    && hint.contains("CRABPLOY_TOKEN_STORE=file crabploy login"),
+                "{hint}"
+            );
+            assert!(!s.tokens_path().exists(), "nothing was moved to the file");
+        }
+    }
+
+    #[test]
+    fn after_one_keychain_timeout_the_next_token_is_not_waited_for() {
+        let k = Fake::new(Mood::Hangs, &[("a", "ta"), ("b", "tb")]);
+        let s = with_fake(&k);
+        assert!(s.token("a").is_err());
+        // it would answer now: an error shows that it was not asked again
+        *k.mood.lock().unwrap() = Mood::Works;
+        assert!(s.token("b").is_err());
+    }
+
+    #[test]
+    fn a_login_the_keychain_did_not_take_is_used_from_the_file_until_it_takes_one() {
+        for mood in [Mood::Hangs, Mood::Refuses] {
+            let k = Fake::new(mood, &[("gc", "old")]);
+            let s = with_fake(&k);
+            assert!(matches!(
+                s.set_token("gc", "new"),
+                Ok(TokenWhere::File(Some(_)))
+            ));
+            assert_eq!(s.token("gc").unwrap().as_deref(), Some("new"));
+            // the next command: the keychain works again and still has the old token
+            *k.mood.lock().unwrap() = Mood::Works;
+            let s = Store::with_keychain(s.dir.clone(), bounded(&k));
+            assert_eq!(s.token("gc").unwrap().as_deref(), Some("new"));
+            // a later login goes to the keychain and leaves no copy in the file
+            assert_eq!(s.set_token("gc", "newer"), Ok(TokenWhere::Keychain));
+            assert_eq!(s.token("gc").unwrap().as_deref(), Some("newer"));
+            assert!(!std::fs::read_to_string(s.tokens_path())
+                .unwrap()
+                .contains("new"));
+        }
+    }
+
+    #[test]
+    fn several_logins_and_none_current_says_which_there_are() {
+        let s = tmp();
+        two(&s);
+        let mut cfg = s.load().unwrap();
+        cfg.current = None;
+        s.save(&cfg).unwrap();
+        let e = resolve(&s, &sel()).unwrap_err().to_string();
+        assert!(
+            e.contains("crabploy use") && e.contains("prod, stage"),
+            "{e}"
         );
     }
 }
