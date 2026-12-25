@@ -89,6 +89,7 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
   useEffect(() => {
     const ctl = new AbortController();
     setLines([]);
+    placed.current = 0;
     setConns({});
     for (const name of key.split(" ").filter(Boolean)) {
       void tail(
@@ -112,8 +113,14 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
     el.scrollTop = el.scrollHeight;
     placed.current = el.scrollTop;
   };
+  const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+  const movedUp = (el: HTMLElement) => !atEnd(el) && el.scrollTop < placed.current - 4;
   useEffect(() => {
-    if (follow) toEnd();
+    if (!follow) return;
+    // A line can also arrive just after the person scrolled up, before the scroll event says so:
+    // leave them there instead of pulling them back down.
+    if (body.current && movedUp(body.current)) setFollow(false);
+    else toEnd();
   }, [lines, follow]);
   const latest = () => {
     setFollow(true);
@@ -156,7 +163,7 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
           <span className="sr-only">Search these logs</span>
           <input type="search" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <button type="button" className="term-toggle" aria-pressed={follow} onClick={() => setFollow((f) => !f)}>
+        <button type="button" className="term-toggle" aria-pressed={follow} onClick={() => (follow ? setFollow(false) : latest())}>
           <Icon name="arrow-down-to-line" small />
           Follow
         </button>
@@ -179,10 +186,10 @@ export function Logs({ services, title }: { services: AppStatus[]; title: string
           onScroll={(e) => {
             // scrolling up stops following; coming back to the end follows again
             const el = e.currentTarget;
-            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
-            if (atBottom) {
-              if (!follow) setFollow(true);
-            } else if (follow && el.scrollTop < placed.current - 4) setFollow(false);
+            if (atEnd(el)) {
+              placed.current = el.scrollTop;
+              setFollow(true);
+            } else if (movedUp(el)) setFollow(false);
           }}
         >
           {shown.map((l, i) => (

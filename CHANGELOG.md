@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 ### Fixes
 
 - **fix: `crabploy status` no longer calls a stopped app healthy** when Docker has given its address to another app. Its visitors already got the right page.
+- **fix: scrolling up in the dashboard's logs stays put** when a new line arrives at that very moment.
 - **fix: Tab in a dashboard sheet scrolls to the field it lands on**, also when it goes from the last one back to the first.
 
 ## [0.1.4] - 2026-12-25

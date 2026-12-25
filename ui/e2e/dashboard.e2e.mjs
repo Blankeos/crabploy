@@ -85,6 +85,16 @@ const DEV = "dev@example.com";
 // The pages are the same DOM in both browsers (the layout differs only by CSS width), so the axe
 // scan runs once, in Chromium; the layout checks below run in both.
 async function axe(page, screen) {
+  // Measured at rest: a sheet that is still sliding open moves between two readings, which came out
+  // as gaps and focus rings a few pixels off. (The warning dot pulses for ever: not waited for.)
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => {})),
+    ),
+  );
   if (page.context().browser()?.browserType().name() !== "webkit") {
     const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
