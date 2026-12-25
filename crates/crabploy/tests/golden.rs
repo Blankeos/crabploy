@@ -410,6 +410,57 @@ async fn rollback_and_destroy_exit_codes() {
     );
 }
 
+/// `crabploy status` says "`crabploy restart` applies them": in the app's folder that is enough.
+/// Without an app or a file nothing is sent, and the message names the command to run.
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_rollback_and_restart_take_the_app_from_the_folder() {
+    let ok = r#"{"ok":true,"app":"x","deploy_id":"d_3","image":"i:1","url":""}"#;
+    let (addr, seen) = mock(Arc::new(move |_, p| match p {
+        "/v1/status" => (200, "{\"apps\":[]}".into()),
+        _ => (200, format!("{ok}\n")),
+    }))
+    .await;
+    let run = |file: bool, args: Vec<&'static str>| {
+        let dir = workdir("here");
+        if !file {
+            std::fs::remove_file(dir.join("crabploy.toml")).unwrap();
+        }
+        tokio::task::spawn_blocking(move || crabploy(Some(addr), "k", &dir, &[], &args))
+    };
+    let sent = || -> Vec<String> {
+        let mut all = seen.requests.lock().unwrap();
+        all.drain(..)
+            .map(|r| r.1)
+            .filter(|p| p != "/v1/status")
+            .collect()
+    };
+    for (args, path) in [
+        (vec!["logs"], "/v1/apps/myapp/logs?lines=100"),
+        (vec!["logs", "other"], "/v1/apps/other/logs?lines=100"),
+        (vec!["rollback"], "/v1/apps/myapp/rollback"),
+        (vec!["rollback", "other"], "/v1/apps/other/rollback"),
+        (vec!["restart"], "/v1/apps/myapp/restart"),
+        (
+            vec!["restart", "--preview", "pr-4"],
+            "/v1/apps/myapp--pr-4/restart",
+        ),
+    ] {
+        let r = run(true, args.clone()).await.unwrap();
+        assert_eq!(r.code, 0, "{args:?}: {}{}", r.stdout, r.stderr);
+        assert_eq!(sent(), [path], "{args:?}");
+    }
+    for command in ["logs", "rollback", "restart"] {
+        let r = run(false, vec![command]).await.unwrap();
+        assert_eq!(r.code, 2, "{command}: {}", r.stderr);
+        assert!(
+            r.stderr.contains(&format!("crabploy {command} <app>")),
+            "{}",
+            r.stderr
+        );
+        assert!(sent().is_empty(), "{command} sent something");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn usage_errors_are_exit_2_and_json_when_asked() {
     let dir = workdir("usage");
@@ -1166,6 +1217,15 @@ async fn several_servers_are_remembered_switched_and_chosen_per_command() {
         file("second");
         assert_eq!(cli(&d, &[], &["deploy", "--json"]).code, 0);
         assert_eq!((count(&seen_a), count(&seen_b)), (2, 2), "and server B by its profile name");
+        // a command that takes the app from the file takes the server from it too, not the
+        // current one; with a name on the command line the file does not matter
+        assert_eq!(cli(&d, &[], &["use", &name_a2]).code, 0);
+        let rolled = |s: &Seen| s.requests.lock().unwrap().iter().filter(|r| r.1 == "/v1/apps/myapp/rollback").count();
+        cli(&d, &[], &["rollback"]);
+        assert_eq!((rolled(&seen_a), rolled(&seen_b)), (0, 1), "the file's server");
+        cli(&d, &[], &["rollback", "myapp"]);
+        assert_eq!((rolled(&seen_a), rolled(&seen_b)), (1, 1), "the current server");
+        assert_eq!(cli(&d, &[], &["use", "second"]).code, 0);
         // a flag beats the app file
         assert_eq!(cli(&d, &[], &["deploy", "--server", &name_a2, "--json"]).code, 0);
         assert_eq!((count(&seen_a), count(&seen_b)), (3, 2));

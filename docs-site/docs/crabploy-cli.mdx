@@ -173,12 +173,12 @@ crabploy status [OPTIONS] [APP]
 Go back to the previous (or a chosen) version through the same health-checked swap.
 
 ```sh
-crabploy rollback [OPTIONS] <APP>
+crabploy rollback [OPTIONS] [APP]
 ```
 
 **Arguments**
 
-- `<APP>`: The app to roll back.
+- `[APP]`: The app to roll back (default: the one in crabploy.toml here).
 
 **Options**
 
@@ -189,12 +189,12 @@ crabploy rollback [OPTIONS] <APP>
 Show an app's logs. A multi-service app shows every service, prefixed with its name.
 
 ```sh
-crabploy logs [OPTIONS] <APP>
+crabploy logs [OPTIONS] [APP]
 ```
 
 **Arguments**
 
-- `<APP>`: The app whose logs to show.
+- `[APP]`: The app whose logs to show (default: the one in crabploy.toml here).
 
 **Options**
 
@@ -208,12 +208,12 @@ crabploy logs [OPTIONS] <APP>
 Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
 
 ```sh
-crabploy restart [OPTIONS] <APP>
+crabploy restart [OPTIONS] [APP]
 ```
 
 **Arguments**
 
-- `<APP>`.
+- `[APP]`: The app to restart (default: the one in crabploy.toml here).
 
 **Options**
 
