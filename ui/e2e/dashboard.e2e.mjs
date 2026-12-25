@@ -80,14 +80,10 @@ const login = async (email, label, password = PASSWORD) =>
 const OWNER = "carlo@example.com";
 const DEV = "dev@example.com";
 
-// Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation. The same
-// scan checks the layout (below), so every screen and sheet that is scanned is measured too.
-// The pages are the same DOM in both browsers (the layout differs only by CSS width), so the axe
-// scan runs once, in Chromium; the layout checks below run in both.
-async function axe(page, screen) {
-  // Measured at rest: a sheet that is still sliding open moves between two readings, which came out
-  // as gaps and focus rings a few pixels off. (The warning dot pulses for ever: not waited for.)
-  await page.evaluate(() =>
+// Screens are measured at rest: a sheet that is still sliding open moves between two readings, which
+// came out as gaps and focus rings a few pixels off. (The warning dot pulses for ever: not waited for.)
+const atRest = (page) =>
+  page.evaluate(() =>
     Promise.all(
       document
         .getAnimations()
@@ -95,6 +91,13 @@ async function axe(page, screen) {
         .map((a) => a.finished.catch(() => {})),
     ),
   );
+
+// Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation. The same
+// scan checks the layout (below), so every screen and sheet that is scanned is measured too.
+// The pages are the same DOM in both browsers (the layout differs only by CSS width), so the axe
+// scan runs once, in Chromium; the layout checks below run in both.
+async function axe(page, screen) {
+  await atRest(page);
   if (page.context().browser()?.browserType().name() !== "webkit") {
     const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
@@ -111,6 +114,7 @@ async function axe(page, screen) {
 // than the phone (a value or a button row running off the edge), focus rings are never cut off,
 // and stacked blocks are never closer than the spacing scale allows (e2e/spacing.mjs).
 async function layout(page, screen) {
+  await atRest(page);
   const r = await page.evaluate(() => {
     const small = [...document.querySelectorAll("input, select, textarea")]
       .filter((el) => el.getClientRects().length > 0 && !["checkbox", "radio", "hidden"].includes(el.type))
