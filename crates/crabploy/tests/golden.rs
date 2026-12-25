@@ -350,6 +350,66 @@ async fn status_json_shape_and_filtering() {
     assert!(r.stdout.contains("\"code\":\"not_found\""), "{}", r.stdout);
 }
 
+/// A multi-service app keeps its deploys per service: each is asked for by its own name, and the
+/// rollback command it prints names the service's app, not the group.
+#[tokio::test(flavor = "multi_thread")]
+async fn history_lists_every_service_and_the_ids_to_roll_back_to() {
+    let status = r#"{"apps":[
+        {"name":"shop-db","kind":"database","protected":true,"domain":"","deploy_id":"d_9","image":"postgres:17","health":"healthy","since":"2026-12-17T10:00:00Z","group":"shop","service":"db"},
+        {"name":"shop-web","kind":"app","protected":false,"domain":"shop.example.com","deploy_id":"d_2","image":"x:2","health":"healthy","since":"2026-12-17T10:00:00Z","group":"shop","service":"web"}]}"#;
+    let web = r#"{"deploys":[
+        {"deploy_id":"d_3","image":"x:3","status":"failed","created_at":"2026-12-18T10:00:00Z","error":"the container exited with code 1","last_logs":["boom"]},
+        {"deploy_id":"d_2","image":"x:2","status":"live","created_at":"2026-12-17T10:00:00Z","created_by":"ana@example.com"},
+        {"deploy_id":"d_1","image":"x:1","status":"superseded","created_at":"2026-12-16T10:00:00Z"}]}"#;
+    let db = r#"{"deploys":[{"deploy_id":"d_9","image":"postgres:17","status":"live","created_at":"2026-12-16T10:00:00Z"}]}"#;
+    let (addr, _) = mock(Arc::new(move |_, p| match p {
+        "/v1/status" => (200, status.into()),
+        "/v1/apps/shop-web/deploys" => (200, web.into()),
+        "/v1/apps/shop-db/deploys" => (200, db.into()),
+        _ => (
+            404,
+            r#"{"ok":false,"error":{"code":"not_found","message":"no app"}}"#.into(),
+        ),
+    }))
+    .await;
+    let run = |args: Vec<&'static str>| {
+        let dir = workdir("history");
+        tokio::task::spawn_blocking(move || crabploy(Some(addr), "k", &dir, &[], &args))
+    };
+    let r = run(vec!["history", "shop"]).await.unwrap();
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let (web_part, db_part) = r.stdout.split_once("service db").expect("both services");
+    assert!(web_part.starts_with("service web\n"), "{}", r.stdout);
+    for expected in ["d_3", "exited with code 1", "| boom", "d_1", "earlier"] {
+        assert!(web_part.contains(expected), "{expected}: {}", r.stdout);
+    }
+    assert!(
+        web_part.contains("crabploy rollback shop-web --to <deploy id>"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        !db_part.contains("rollback"),
+        "nothing to go back to: {db_part}"
+    );
+
+    // one service, cut short, for a script: the server's own words and how many there are in all
+    let r = run(vec![
+        "history", "shop", "-s", "web", "--limit", "1", "--json",
+    ])
+    .await
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&r.stdout).expect("one JSON line");
+    assert_eq!(v["app"], "shop-web");
+    assert_eq!(v["total"], 3);
+    assert_eq!(v["deploys"].as_array().unwrap().len(), 1);
+    assert_eq!(v["deploys"][0]["status"], "failed");
+
+    // an app that is not there is the server's answer, not an empty list
+    let r = run(vec!["history", "nope"]).await.unwrap();
+    assert_eq!(r.code, 1, "{}{}", r.stdout, r.stderr);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rollback_and_destroy_exit_codes() {
     let (addr, seen) = mock(Arc::new(|m, p| match (m, p) {

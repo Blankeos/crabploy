@@ -129,6 +129,7 @@ Ship an app, look at it, roll it back, and remove it.
 
 - [`deploy`](#deploy): Ship the app described by crabploy.toml: pull, health check, zero-downtime swap.
 - [`status`](#status): Show what runs on the server, in detail.
+- [`history`](#history): Show an app's deploys, newest first: their ids, who made them, and why a failed one failed.
 - [`rollback`](#rollback): Go back to the previous (or a chosen) version through the same health-checked swap.
 - [`logs`](#logs): Show an app's logs.
 - [`restart`](#restart): Start the running image again with the current server envs (no rebuild), through the same health-checked swap.
@@ -167,6 +168,23 @@ crabploy status [OPTIONS] [APP]
 **Arguments**
 
 - `[APP]`: Only this app.
+
+#### history
+
+Show an app's deploys, newest first: their ids, who made them, and why a failed one failed.
+
+```sh
+crabploy history [OPTIONS] <APP>
+```
+
+**Arguments**
+
+- `<APP>`: The app whose deploys to show.
+
+**Options**
+
+- `-s, --service <SERVICE>`: Only this service of a multi-service app.
+- `--limit <LIMIT>`: How many deploys to show. Default: `10`.
 
 #### rollback
 

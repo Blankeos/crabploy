@@ -25,7 +25,7 @@ const GROUPS: &[(&str, &str, &[&str])] = &[
         "Deploy and run apps",
         "Ship an app, look at it, roll it back, and remove it.",
         &[
-            "deploy", "status", "rollback", "logs", "restart", "destroy", "cleanup",
+            "deploy", "status", "history", "rollback", "logs", "restart", "destroy", "cleanup",
         ],
     ),
     (
