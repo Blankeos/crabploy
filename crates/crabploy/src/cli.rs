@@ -158,7 +158,7 @@ pub enum Command {
         /// Only this service of a multi-service app.
         #[arg(long, short = 's')]
         service: Option<String>,
-        /// Keep streaming new lines as they arrive.
+        /// Keep streaming new lines as they arrive, from every service unless --service picks one.
         #[arg(long, short = 'f')]
         follow: bool,
         /// How many recent lines to show first.
@@ -2333,11 +2333,7 @@ async fn logs(
         picked
     };
     if follow && targets.len() > 1 {
-        return out.fail(
-            "usage",
-            format!("{app} has several services; follow one with --service <name>"),
-            None,
-        );
+        return follow_all(out, api, targets, lines).await;
     }
     let quiet = if follow {
         Quiet {
@@ -2379,6 +2375,50 @@ async fn logs(
         }
     }
     exit::OK
+}
+
+/// Follow every service of an app at once, each line prefixed with its service. A service whose
+/// log ends or cannot be read says so, and the others go on.
+async fn follow_all(out: &Out, api: &Api, targets: Vec<(String, String)>, lines: usize) -> i32 {
+    const TEXT: &str = "(following every service. Ctrl+C stops.)";
+    wait::say(TEXT);
+    let mut streams = tokio::task::JoinSet::new();
+    for (name, label) in targets {
+        let api = api.clone();
+        streams.spawn(async move {
+            let quiet = Quiet {
+                after: wait::QUIET,
+                text: TEXT,
+            };
+            let path = format!("/v1/apps/{name}/logs?lines={lines}&follow=true");
+            let r = api
+                .stream_lines(Method::GET, &path, None::<&()>, &quiet, |l| {
+                    println!("{label} | {l}")
+                })
+                .await;
+            (label, r)
+        });
+    }
+    let mut worst = exit::OK;
+    while let Some(ended) = streams.join_next().await {
+        let Ok((label, r)) = ended else {
+            worst = exit::UNEXPECTED;
+            continue;
+        };
+        match r {
+            Ok(()) if !out.json => {
+                eprintln!("{label}: the log ended (that version stopped or was replaced).")
+            }
+            Ok(()) => {}
+            Err(e) => {
+                if !out.json {
+                    eprintln!("{label}:");
+                }
+                worst = api_failure(out, e);
+            }
+        }
+    }
+    worst
 }
 
 async fn extend(out: &Out, api: &Api, app: &str, label: &str, duration: &str) -> i32 {
