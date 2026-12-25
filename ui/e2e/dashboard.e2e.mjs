@@ -926,7 +926,11 @@ async function runBrowser([browserType, opts, label, b]) {
     // second minute yet. The real answer is used, with its latest point repeated one minute
     // earlier, so the screen draws now; how the sampler collects them is proven in Rust
     // (dashboard::the_sampler_sees_the_machine_and_each_apps_cpu_and_memory).
-    const pad = (a) => (a.length > 1 && a.at(-2) == null && a.at(-1) != null ? [...a.slice(0, -2), a.at(-1), a.at(-1)] : a);
+    // (The latest point is not always the last slot: that one is empty until its minute is sampled.)
+    const pad = (a) => {
+      const i = a.findLastIndex((v) => v != null);
+      return i > 0 && a[i - 1] == null ? a.with(i - 1, a[i]) : a;
+    };
     await page.route("**/v1/metrics*", async (route) => {
       const r = await route.fetch();
       const m = await r.json();
