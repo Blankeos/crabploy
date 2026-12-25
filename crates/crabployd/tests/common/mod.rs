@@ -225,6 +225,21 @@ fn docker_cli(args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// Write a program at `to`, ready to run. Another process writes it: tests share this one, and a
+/// child that another test starts while the file is open here holds it open too, so running it
+/// would fail with "Text file busy".
+pub fn install_program(content: &[u8], to: &std::path::Path) {
+    let from = to.with_extension("src");
+    std::fs::write(&from, content).unwrap();
+    let done = Command::new("install")
+        .args(["-m", "755"])
+        .arg(&from)
+        .arg(to)
+        .status();
+    assert!(done.unwrap().success(), "install {}", to.display());
+    std::fs::remove_file(&from).unwrap();
+}
+
 /// The local registry's API answers `GET /v2/` with 200.
 fn registry_answers() -> bool {
     use std::io::{Read, Write};

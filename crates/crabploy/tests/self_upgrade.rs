@@ -98,7 +98,13 @@ fn installed_copy(tag: &str) -> PathBuf {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let bin = dir.join("crabploy");
-    std::fs::copy(env!("CARGO_BIN_EXE_crabploy"), &bin).unwrap();
+    // Copied by another process: a child that another test starts while this one has the file open
+    // for writing holds it open too, and running it then fails with "Text file busy".
+    let copied = Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_crabploy"))
+        .arg(&bin)
+        .status();
+    assert!(copied.unwrap().success());
     bin
 }
 

@@ -381,12 +381,7 @@ async fn server_envs_end_to_end() {
     .await;
     assert_eq!(c, 0, "{o}");
     let varlock = dir.join("varlock");
-    std::fs::write(&varlock, "#!/bin/sh\nshift; [ \"$1\" = -- ] && shift\nAPP_MODE=from-varlock FROM_VARLOCK=resolved exec \"$@\"\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&varlock, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    install_program(b"#!/bin/sh\nshift; [ \"$1\" = -- ] && shift\nAPP_MODE=from-varlock FROM_VARLOCK=resolved exec \"$@\"\n", &varlock);
     let with_varlock = |args: &[&str]| {
         let (client, varlock, cfg, key, work) = (
             client.clone(),
@@ -478,20 +473,11 @@ async fn server_envs_end_to_end() {
 
     // ---- 7. env edit with a fake $EDITOR ---------------------------------------------------------------------
     let editor = dir.join("fake-editor.sh");
-    std::fs::write(
-        &editor,
-        "#!/bin/sh\nf=\"$1\"\n# the file must be private while it holds secrets\n\
+    install_program(b"#!/bin/sh\nf=\"$1\"\n# the file must be private while it holds secrets\n\
          [ \"$(stat -c %a \"$f\" 2>/dev/null || stat -f %Lp \"$f\")\" = 600 ] || exit 7\n\
          cp \"$f\" \"$f.seen\" 2>/dev/null\n\
          sed 's/^APP_MODE=.*/APP_MODE=edited/' \"$f\" > \"$f.new\" && cat \"$f.new\" > \"$f\" && rm \"$f.new\"\n\
-         sed 's/^# \\[runtime\\]$/# [runtime]\\nADDED_BY_EDITOR=hello/' \"$f\" > \"$f.new\" && cat \"$f.new\" > \"$f\" && rm \"$f.new\"\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+         sed 's/^# \\[runtime\\]$/# [runtime]\\nADDED_BY_EDITOR=hello/' \"$f\" > \"$f.new\" && cat \"$f.new\" > \"$f\" && rm \"$f.new\"\n", &editor);
     let envs = vec![("EDITOR".to_owned(), editor.display().to_string())];
     let (c, o, e) = cli_with(
         work.clone(),
