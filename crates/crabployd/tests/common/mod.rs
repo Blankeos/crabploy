@@ -271,8 +271,8 @@ pub fn skip_reason() -> Option<String> {
     None
 }
 
-/// Base images for the tests. GitHub's CI is rate limited by Docker Hub, so CI points these at
-/// mirrors (`CRABPLOY_TEST_BUSYBOX`, `CRABPLOY_TEST_REGISTRY_IMAGE`).
+/// Base images for the tests. CI fetches them before the tests and names its copies here
+/// (scripts/ci-test-images.sh): registries limit how much GitHub's runners may download.
 pub fn busybox_image() -> String {
     std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into())
 }

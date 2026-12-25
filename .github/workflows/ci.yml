@@ -72,10 +72,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/ci-test-images.sh
       - run: cargo build --locked --workspace --bins
       - run: cargo test --locked --workspace
         env:
           CRABPLOY_REQUIRE_DOCKER: "1"
-          # Docker Hub rate-limits GitHub's runners (429), so the tests use a public mirror.
-          CRABPLOY_TEST_BUSYBOX: public.ecr.aws/docker/library/busybox:1.37
-          CRABPLOY_TEST_REGISTRY_IMAGE: public.ecr.aws/docker/library/registry:2

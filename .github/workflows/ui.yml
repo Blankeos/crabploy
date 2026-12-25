@@ -13,6 +13,7 @@ on:
       - "crates/crabployd/tests/server-pages/**"
       - "crates/crabploy/testdata/dotenv-cases.json"
       - "scripts/dashboard-e2e.sh"
+      - "scripts/ci-test-images.sh"
       - "scripts/playwright-node.sh"
       - ".github/workflows/ui.yml"
   pull_request:
@@ -64,10 +65,8 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
         working-directory: ui
+      - run: scripts/ci-test-images.sh
       - run: scripts/dashboard-e2e.sh
         env:
           CRABPLOY_E2E_NODE: ${{ github.workspace }}/scripts/playwright-node.sh
           CRABPLOY_E2E_ON_HOST: "1"
-          # Docker Hub rate-limits GitHub's runners (429), so the tests use a public mirror.
-          CRABPLOY_TEST_BUSYBOX: public.ecr.aws/docker/library/busybox:1.37
-          CRABPLOY_TEST_REGISTRY_IMAGE: public.ecr.aws/docker/library/registry:2
