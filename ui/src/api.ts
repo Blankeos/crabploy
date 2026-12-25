@@ -245,6 +245,8 @@ export interface SetupItem {
   /** A short tag under the title ("Recommended"); absent for an optional item. */
   tag?: string;
   status?: string;
+  /** Something to paste elsewhere first: the callback URL Google and GitHub ask for. */
+  value?: { label: string; text: string };
   /** What to run, and where: `server` (a shell on the server) or `computer` (the crabploy CLI). */
   command?: { where: "server" | "computer"; text: string };
   /** A page that does the next step, like GitHub's page to install the app. */

@@ -412,6 +412,12 @@ async fn the_setup_checklist_asks_github_where_the_app_is_installed() {
     assert_eq!(missing, ["verified", "backups"], "{items:?}");
     assert_eq!(by("email")["tag"], "Recommended if you use verified emails");
     assert!(by("domain").get("tag").is_none() && by("push").get("tag").is_none());
+    // GitHub sign-in shows this server's callback URL, exactly as the sign-in will send it
+    let callback = by("github")["value"]["text"].as_str().unwrap().to_owned();
+    assert!(
+        callback.starts_with("http") && callback.ends_with("/auth/oidc/github/callback"),
+        "{callback}"
+    );
 
     // registered and installed (the fake GitHub has one installation, on "acme")
     set_up(api).await;

@@ -12,6 +12,10 @@ All notable changes to this project will be documented in this file.
 - **feat: `crabploy logs`, `rollback` and `restart` need no app name** in the folder of a `crabploy.toml`, like `deploy` and `env`.
 - **feat: Google and GitHub logos on the approval page.** The buttons `crabploy login` leads to now look like the dashboard's.
 
+### Dashboard
+
+- **feat: Setup shows the callback address that Google and GitHub sign-in ask for**, ready to copy, with a link to the page to paste it on.
+
 ## [0.1.4] - 2026-12-25
 
 ### Fixes

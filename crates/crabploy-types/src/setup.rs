@@ -38,6 +38,10 @@ pub struct SetupItem {
     /// The current state in a few words ("deploy.example.com, HTTPS until 18 Mar").
     #[serde(default)]
     pub status: String,
+    /// Something to paste elsewhere before the command (the callback URL Google and GitHub ask
+    /// for), when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<SetupValue>,
     /// What to run to set it up, and where (`on the server`, `on your computer`). Empty when done
     /// or when there is nothing to run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,6 +51,12 @@ pub struct SetupItem {
     pub link: Option<SetupLink>,
     /// The docs page that explains it, as a full URL.
     pub docs: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SetupValue {
+    pub label: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
