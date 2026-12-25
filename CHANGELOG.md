@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- **feat: `crabploy init` writes your first `crabploy.toml`** from the folder: its name, the Dockerfile and the port it exposes.
 - **feat: use a template with one command.** `crabploy template use directus --set DOMAIN=cms.example.com` gets that one app, secrets included. No clone. Find one with `crabploy template ls`, see what it needs with `crabploy template info`.
 - **feat: `crabploy history <app>` lists an app's deploys**: who made each one, why a failed one failed, and the id `crabploy rollback --to` takes.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.

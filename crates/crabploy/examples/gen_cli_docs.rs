@@ -22,6 +22,11 @@ const GROUPS: &[(&str, &str, &[&str])] = &[
         &["login", "logout", "whoami", "profiles", "use"],
     ),
     (
+        "Start an app",
+        "Write the file that describes it.",
+        &["init"],
+    ),
+    (
         "Deploy and run apps",
         "Ship an app, look at it, roll it back, and remove it.",
         &[

@@ -549,6 +549,60 @@ async fn usage_errors_are_exit_2_and_json_when_asked() {
 
 // S1.11 / ADR 0033: the .env.schema is the allowlist of names; a plain shell variable is sent
 // only when named (`forward`, `--env KEY`); nothing else from the environment leaves.
+/// What `init` writes is what `deploy` reads: no server is involved in either, and a second run
+/// leaves the first file as it was.
+#[test]
+fn init_writes_a_file_that_deploy_accepts_and_never_replaces_one() {
+    let dir = workdir("init").join("My Shop");
+    std::fs::create_dir(&dir).unwrap();
+    let run = |args: &[&str]| crabploy(None, "", &dir, &[], args);
+
+    // nothing to build and no image: the two ways on, and no file
+    let r = run(&["init"]);
+    assert_eq!(r.code, 2, "{}", r.stdout);
+    assert!(r.stderr.contains("crabploy init --image"), "{}", r.stderr);
+    assert!(!dir.join("crabploy.toml").exists());
+
+    std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 8080\n").unwrap();
+    let r = run(&["init"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let written = std::fs::read_to_string(dir.join("crabploy.toml")).unwrap();
+    assert!(r.stdout.contains(&written), "{}", r.stdout);
+    let file: toml::Table = written.parse().unwrap();
+    assert_eq!(file["name"].as_str(), Some("my-shop"));
+    assert_eq!(file["build"].as_str(), Some("."));
+    assert_eq!(file["domain"].as_str(), Some("auto"));
+    assert_eq!(file["port"].as_integer(), Some(8080));
+    let r = run(&["deploy", "--dry-run"]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+
+    let r = run(&["init", "--name", "other"]);
+    assert_eq!(r.code, 2, "{}", r.stdout);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("crabploy.toml")).unwrap(),
+        written
+    );
+
+    // everything said on the command line
+    std::fs::remove_file(dir.join("crabploy.toml")).unwrap();
+    let r = run(&[
+        "init",
+        "--name",
+        "web",
+        "--image",
+        "ghcr.io/x/web",
+        "--domain",
+        "web.example.com",
+        "--port",
+        "80",
+        "--json",
+    ]);
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    assert_eq!(json_of(&r)["image"], "ghcr.io/x/web");
+    let r = run(&["deploy", "--dry-run"]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_schema_keys_and_named_shell_variables_are_sent() {
     let (addr, seen) = mock(fixed(200, OK_STREAM)).await;

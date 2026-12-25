@@ -13,6 +13,7 @@ pub mod envs;
 pub mod git;
 pub mod history;
 pub mod http;
+pub mod init;
 pub mod input;
 pub mod keychain;
 pub mod localbuild;
