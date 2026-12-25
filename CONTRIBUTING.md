@@ -12,7 +12,9 @@ Never put real server details (IP addresses, domains, hostnames, bucket or app n
 | Full | `just test-full` | Everything, with real Docker, in a Linux container like a VPS (`scripts/test-in-linux.sh`). | About 2 minutes warm |
 | Dashboard | `just e2e` | The dashboard in Chromium and WebKit (iPhone) against a real daemon in the Linux container (`scripts/dashboard-e2e.sh`). | About 45 s |
 
-Run the fast tier on every change and the full tier once before you push a piece of work. CI runs the fast tier on every push and pull request that changes code, and the full tier on pull requests, every Monday and by hand (`.github/workflows/ci.yml`). To keep CI quick, a change to only docs, the docs site, Markdown or the dashboard source skips the Rust workflow, the dashboard has its own (`ui.yml`), and the dependency checks run when the dependencies change. Check the docs site yourself with `just docs-deploy`. After changing a page Crabploy renders on the server side (`crates/crabploy-proxy/src/page.rs`, `crates/crabployd/src/pages.rs` and the pages that use them), run `just server-pages-check`: it renders them again into `crates/crabployd/tests/server-pages/` (commit those) and checks their layout on a phone.
+**Before every push, run `just check`**: formatting, lints, the generated CLI pages, and that the committed dashboard build is up to date and within its size budget. These are the checks CI starts with; `just cli-docs` and `just ui-build` fix the two that are generated.
+
+Run the fast tier on every change and the full tier once before you push a piece of work. CI runs the fast tier on every push and pull request that changes code, and the full tier on pull requests, every Monday and by hand (`.github/workflows/ci.yml`). To keep CI quick, a change to only docs, the docs site, Markdown or the dashboard source skips the Rust workflow, the dashboard has its own (`ui.yml`, with the full browser test below), and the dependency checks run when the dependencies change. Check the docs site yourself with `just docs-deploy`. After changing a page Crabploy renders on the server side (`crates/crabploy-proxy/src/page.rs`, `crates/crabployd/src/pages.rs` and the pages that use them), run `just server-pages-check`: it renders them again into `crates/crabployd/tests/server-pages/` (commit those) and checks their layout on a phone.
 
 The full tier builds in the shared Docker volume `crabploy-linux-target`. Do not give runs volumes of their own (`CRABPLOY_LINUX_TARGET_VOLUME`) on a machine short of disk: each is several GB.
 
@@ -34,6 +36,7 @@ Per-test times of the last full run are in `docs/spec/test-timings.md`.
 
 - **Changed only the dashboard?** Run `just ui-build`, then `just e2e --only 'logs|Server'` (a regex over the check names) or `just e2e --browser webkit`. The full run is the gate before you push.
 - **The daemon binary is cached** per source (a hash of `crates/`, the built dashboard included, `Cargo.toml` and `Cargo.lock`) in the shared build volume, so a run on unchanged source starts it at once and a changed one rebuilds only our own crates, in seconds.
+- **On GitHub** Playwright runs in its own Docker image (`scripts/playwright-node.sh`), so no job waits for Ubuntu's package mirror.
 - **Screenshots** only when asked for: `CRABPLOY_E2E_SHOTS=/tmp/shots just e2e`. Nothing compares them.
 - `DASH_E2E_KEEP=1` leaves the daemon running afterwards (port 18991).
 
@@ -112,6 +115,7 @@ Crabploy reads varlock's `.env.schema` in Rust (names, `@internal`, which names 
   - time-based logic: tokio's paused clock (`#[tokio::test(start_paused = true)]`) or the daemon's clock offset.
 
   A delay that is part of the scenario (an app that answers slowly, a stream with a gap) is not a wait: say so in a comment next to it.
+- **Other tests run at the same time.** Look only at your own app's containers, processes and images, never at a count for the whole machine. For a server you start as a process, take its port from `free_port()`. Docker gives a stopped container's address to the next one that starts, so an answer at an address does not say who answered.
 - A test that creates containers cleans up even when it fails: `let _leftovers = Leftovers(app.clone());` (daemon tests).
 - One behaviour per test, and a name that says it. Prefer the cheapest test that crosses the boundary that matters; keep slow real-Docker stories for what only they can prove.
 - Browser checks in `docs-site/scripts/` wait for conditions too (`waitForFunction`, polling). Checks that measure time on purpose (autoplay, pacing) keep their timing, with a tolerance and a comment.

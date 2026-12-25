@@ -6,10 +6,11 @@
 //! No Docker is needed: none of these commands deploys anything.
 
 use std::io::Write;
-use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+
+use crate::common::free_port;
 
 struct Server(Child);
 impl Drop for Server {
@@ -17,14 +18,6 @@ impl Drop for Server {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-fn free_port() -> u16 {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn client() -> Option<PathBuf> {

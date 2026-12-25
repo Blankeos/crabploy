@@ -13,6 +13,16 @@ serve *args:
 test-fast *args:
     scripts/test-fast.sh {{ args }}
 
+# Formatting, lints, the generated CLI pages, the committed dashboard build and its size: what CI
+# checks first, and what most often makes it fail for nothing. It changes no committed file.
+# Run before every push: the quick checks CI starts with.
+check:
+    cargo fmt --all -- --check
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    scripts/check-cli-docs.sh
+    scripts/check-test-sleeps.sh
+    cd ui && bun install --frozen-lockfile && bun run test && bun run lint:spacing && bun run build:check
+
 # Every test, with real Docker, in a Linux container like a VPS (about 2 minutes warm). Run once per task.
 # Set CRABPLOY_LINUX_TARGET_VOLUME=<name> to give a parallel run its own build cache.
 test-full:

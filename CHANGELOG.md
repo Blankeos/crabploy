@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
 
 - **feat: Setup shows the callback address that Google and GitHub sign-in ask for**, ready to copy, with a link to the page to paste it on.
 
+### Fixes
+
+- **fix: `crabploy status` no longer calls a stopped app healthy** when Docker has given its address to another app. Its visitors already got the right page.
+- **fix: Tab in a dashboard sheet scrolls to the field it lands on**, also when it goes from the last one back to the first.
+
 ## [0.1.4] - 2026-12-25
 
 ### Fixes

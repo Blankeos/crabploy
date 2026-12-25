@@ -23,14 +23,6 @@ fn dockerfile() -> String {
     )
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// Wait for the commit's status to settle; return its last (state, description).
 async fn settled(fake: &FakeGithub, sha: &str) -> (String, String) {
     let wait = Deadline::new(

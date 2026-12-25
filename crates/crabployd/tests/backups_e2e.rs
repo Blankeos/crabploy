@@ -5,7 +5,6 @@
 //! Needs Docker and CRABPLOY_TEST_REAL_IMAGES=1 (pulls postgres and the S3 server). Run it in
 //! Linux with `scripts/test-in-linux.sh -p crabployd --test backups_e2e`.
 
-use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -29,14 +28,6 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn free_port() -> u16 {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn client() -> Option<PathBuf> {

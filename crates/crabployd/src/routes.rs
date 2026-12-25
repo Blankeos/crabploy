@@ -9,9 +9,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use crabploy_proxy::health::probe_mode;
 use crabploy_types::{
-    code, AppStatus, DeployInfo, DeployOk, DeployRequest, DeploysResponse, ErrorBody,
-    ErrorResponse, ExtendRequest, ExtendResponse, Health, RollbackRequest, StatusResponse,
-    StreamLine, PREVIEW_MAX_TTL_SECS, PREVIEW_MIN_TTL_SECS,
+    app_network_name, code, AppStatus, DeployInfo, DeployOk, DeployRequest, DeploysResponse,
+    ErrorBody, ErrorResponse, ExtendRequest, ExtendResponse, Health, RollbackRequest,
+    StatusResponse, StreamLine, PREVIEW_MAX_TTL_SECS, PREVIEW_MIN_TTL_SECS,
 };
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming};
@@ -179,6 +179,25 @@ fn not_found(app: &str) -> Response<ApiBody> {
     )
 }
 
+/// Whether what answers at `addr` is this app's container. Docker gives a stopped container's
+/// address to the next one that starts, so an answer there can come from another app. When Docker
+/// cannot say, the answer counts.
+async fn still_at(
+    state: &State,
+    container: Option<&str>,
+    network: &str,
+    addr: std::net::SocketAddr,
+) -> bool {
+    let Some(container) = container else {
+        return true;
+    };
+    match state.docker.inspect(container, network).await {
+        Ok(Some(i)) => i.running && i.ip.as_deref() == Some(addr.ip().to_string().as_str()),
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
 async fn status(state: &Arc<State>) -> Response<ApiBody> {
     let apps = match state.store.list_apps() {
         Ok(a) => a,
@@ -191,13 +210,17 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
             .as_ref()
             .and_then(|id| state.store.get_deploy(id).ok().flatten());
         let health_path = app.spec.health.clone();
+        let (state, network) = (state.clone(), app_network_name(&app.spec));
         set.spawn(async move {
             let health = match deploy.as_ref().and_then(|d| d.upstream.as_ref()) {
                 Some(up) => match up.parse() {
                     Ok(addr) => {
+                        let container = deploy.as_ref().and_then(|d| d.container.as_deref());
                         match probe_mode(addr, &health_path, Duration::from_secs(2)).await {
-                            Ok(()) => Health::Healthy,
-                            Err(_) => Health::Unhealthy,
+                            Ok(()) if still_at(&state, container, &network, addr).await => {
+                                Health::Healthy
+                            }
+                            _ => Health::Unhealthy,
                         }
                     }
                     Err(_) => Health::Unknown,

@@ -19,6 +19,26 @@ use tokio::net::TcpListener;
 
 pub const KEY: &str = "cb_test_key_for_integration_tests";
 
+/// A port for a server that a test starts as its own process. Binding port 0 and letting go of it
+/// is not enough: until the server binds it, the system may give the same port to another test or
+/// to any outgoing connection. These come from below the range systems hand out by themselves
+/// (32768 and up on Linux), and no port is given twice in a run.
+pub fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const FIRST: u32 = 20_000;
+    const COUNT: u32 = 12_000;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // two test runs on one machine start at different places
+    let start = std::process::id().wrapping_mul(97) % COUNT;
+    for _ in 0..COUNT {
+        let port = FIRST + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT;
+        if std::net::TcpListener::bind(("0.0.0.0", port as u16)).is_ok() {
+            return port as u16;
+        }
+    }
+    panic!("no free port between {FIRST} and {}", FIRST + COUNT);
+}
+
 pub fn test_config(tls_off_http_port: u16) -> Config {
     let hash = crabployd::auth::hash_key(KEY);
     // a run of its own: this daemon only ever sweeps up containers it made
@@ -762,10 +782,7 @@ impl S3Server {
         let image = std::env::var("CRABPLOY_TEST_S3_IMAGE")
             .unwrap_or_else(|_| "versity/versitygw:latest".into());
         let name = format!("crabploy-test-s3-{}", crabployd::util::random_hex(3));
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
+        let port = free_port();
         let out = Command::new("docker")
             .args([
                 "run",

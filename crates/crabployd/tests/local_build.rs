@@ -3,7 +3,6 @@
 //! server's platform, `docker save`s the image, uploads it, and the daemon loads it and swaps it
 //! in like an image it built itself. The first test needs no Docker.
 
-use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -30,14 +29,6 @@ fn config(http_port: u16, extra: &str) -> Config {
     // this file looks inside previews; who can open them is tested on its own (ADR 0043)
     cfg.previews.protect = false;
     cfg
-}
-
-fn free_port() -> u16 {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 const UPLOAD_ID: &str = "0123456789abcdef0123456789abcdef";

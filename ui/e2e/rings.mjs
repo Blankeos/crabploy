@@ -81,10 +81,12 @@ export async function focusRingProblems(page, screen) {
       if (!el.dataset.ringKey) el.dataset.ringKey = String(Math.random());
       return el.dataset.ringKey;
     });
-    if (!key || seen.has(key)) break;
-    seen.add(key);
+    if (!key) break;
+    // also where Tab comes round to again: a focus trap jumps there without the browser's scroll
     const p = await page.evaluate(inPage, "active");
     if (p) problems.add(`${screen}: ${p}`);
+    if (seen.has(key)) break;
+    seen.add(key);
   }
   for (const p of await page.evaluate(inPage, "fields")) problems.add(`${screen}: ${p}`);
 

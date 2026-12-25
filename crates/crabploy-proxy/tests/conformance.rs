@@ -94,7 +94,10 @@ async fn probe_reports_error_status_refused_connection_and_timeout() {
 
 #[tokio::test]
 async fn server_sent_events_reach_the_client_as_they_are_produced() {
-    // A backend that sends one event, waits 700 ms, then sends another.
+    // A backend that sends one event, and the second only once the client has read the first: a
+    // proxy that held the first back until the stream ends would never get there.
+    let first_read = std::sync::Arc::new(tokio::sync::Notify::new());
+    let may_go_on = first_read.clone();
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move {
@@ -102,6 +105,7 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
             let Ok((mut s, _)) = l.accept().await else {
                 return;
             };
+            let may_go_on = may_go_on.clone();
             tokio::spawn(async move {
                 let mut buf = [0u8; 2048];
                 let n = s.read(&mut buf).await.unwrap_or(0);
@@ -118,8 +122,7 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
                     .await;
                 let _ = s.write_all(b"8\r\ndata: 1\n\r\n").await;
-                // sleep-ok: part of the scenario, a stream with a 0.4 s gap between events
-                tokio::time::sleep(Duration::from_millis(400)).await;
+                may_go_on.notified().await;
                 let _ = s.write_all(b"8\r\ndata: 2\n\r\n0\r\n\r\n").await;
             });
         }
@@ -134,18 +137,21 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
     c.write_all(b"GET /events HTTP/1.1\r\nHost: sse.test\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
-    let started = Instant::now();
     let mut got = Vec::new();
-    let mut first_at = None;
+    let mut told = false;
     let mut buf = [0u8; 1024];
     loop {
-        let n = c.read(&mut buf).await.unwrap();
+        let n = tokio::time::timeout(Duration::from_secs(10), c.read(&mut buf))
+            .await
+            .expect("the first event must not wait for the stream to end")
+            .unwrap();
         if n == 0 {
             break;
         }
         got.extend_from_slice(&buf[..n]);
-        if first_at.is_none() && String::from_utf8_lossy(&got).contains("data: 1") {
-            first_at = Some(started.elapsed());
+        if !told && String::from_utf8_lossy(&got).contains("data: 1") {
+            told = true;
+            first_read.notify_one();
         }
     }
     let text = String::from_utf8_lossy(&got);
@@ -153,12 +159,6 @@ async fn server_sent_events_reach_the_client_as_they_are_produced() {
         text.contains("data: 1") && text.contains("data: 2"),
         "{text}"
     );
-    assert!(
-        first_at.unwrap() < Duration::from_millis(250),
-        "the first event must not wait for the stream to end (arrived after {:?})",
-        first_at
-    );
-    assert!(started.elapsed() >= Duration::from_millis(350));
 }
 
 // ---- Let's Encrypt automation (kamal-proxy tls_on_demand_test.go) --------------------------

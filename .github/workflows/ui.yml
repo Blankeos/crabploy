@@ -1,8 +1,9 @@
 name: ui
 # The dashboard (ADR 0035): spacing lint and the committed build (crates/crabployd/ui-dist) is up
 # to date and within budget, then the layout of the pages the daemon renders itself (their copies
-# in crates/crabployd/tests/server-pages, kept up to date by the Rust test `server_pages`). Runs
-# only when the dashboard source, its committed build, those copies or this workflow changes.
+# in crates/crabployd/tests/server-pages, kept up to date by the Rust test `server_pages`), and the
+# full dashboard browser test. Runs only when the dashboard source, its committed build, those
+# copies, the browser test's scripts or this workflow changes.
 on:
   push:
     branches: [main]
@@ -11,6 +12,9 @@ on:
       - "crates/crabployd/ui-dist/**"
       - "crates/crabployd/tests/server-pages/**"
       - "crates/crabploy/testdata/dotenv-cases.json"
+      - "scripts/dashboard-e2e.sh"
+      - "scripts/linux-test.Dockerfile"
+      - "scripts/playwright-node.sh"
       - ".github/workflows/ui.yml"
   pull_request:
     paths: *ui
@@ -19,8 +23,9 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run for the older one. On main every run finishes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -43,6 +48,24 @@ jobs:
       - name: The committed dashboard build is up to date and within budget
         run: bun run build:check
       - name: The daemon's own pages fit a phone (gaps, 16px fields, no overflow)
-        run: |
-          bunx playwright install --with-deps webkit chromium
-          node scripts/check-server-pages.mjs
+        run: ../scripts/playwright-node.sh scripts/check-server-pages.mjs
+
+  # The whole dashboard against a real daemon and real apps: Chromium on a desktop, WebKit as an iPhone.
+  browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+        working-directory: ui
+      - run: scripts/dashboard-e2e.sh
+        env:
+          CRABPLOY_E2E_NODE: ${{ github.workspace }}/scripts/playwright-node.sh
+          # Docker Hub rate-limits GitHub's runners (429), so the images come from a public mirror.
+          RUST_IMAGE: public.ecr.aws/docker/library/rust:1-bookworm
+          DOCKER_CLI_IMAGE: public.ecr.aws/docker/library/docker:cli
+          CRABPLOY_TEST_BUSYBOX: public.ecr.aws/docker/library/busybox:1.37
+          CRABPLOY_TEST_REGISTRY_IMAGE: public.ecr.aws/docker/library/registry:2

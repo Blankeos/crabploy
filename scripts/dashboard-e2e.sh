@@ -56,7 +56,9 @@ trap 'exit 130' INT TERM
 # holding the lock, no other test run is live: remove what earlier runs left behind
 "$ROOT/scripts/sweep-test-docker.sh"
 
-docker build -q -t crabploy-linux-test -f scripts/linux-test.Dockerfile scripts >/dev/null
+docker build -q -t crabploy-linux-test -f scripts/linux-test.Dockerfile \
+  ${RUST_IMAGE:+--build-arg RUST_IMAGE="$RUST_IMAGE"} \
+  ${DOCKER_CLI_IMAGE:+--build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMAGE"} scripts >/dev/null
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 
 # The test apps (busybox web servers in a local registry) are made by the Rust test helpers.
@@ -64,7 +66,7 @@ if ! curl -s -m 3 http://127.0.0.1:5055/v2/crabploy-test/app/tags/list | grep -q
   say "building the test images"
   docker run --rm --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
     -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
-    -e CARGO_TARGET_DIR=/target crabploy-linux-test \
+    -e CARGO_TARGET_DIR=/target -e CRABPLOY_TEST_BUSYBOX -e CRABPLOY_TEST_REGISTRY_IMAGE crabploy-linux-test \
     sh -c 'cargo test -q -p crabployd --test fast dashboard::logs_stream >/dev/null'
 fi
 
@@ -174,6 +176,6 @@ say "apps deployed; starting the browsers"
 
 cd ui
 CRABPLOY_E2E_CONTAINER="$NAME" CRABPLOY_E2E_ONLY="$ONLY" CRABPLOY_E2E_BROWSER="$BROWSER" CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_PROXY="http://127.0.0.1:$PROXY_PORT" CRABPLOY_E2E_PASSWORD="$PASSWORD" \
-  node e2e/dashboard.e2e.mjs || rc=$?
+  ${CRABPLOY_E2E_NODE:-node} e2e/dashboard.e2e.mjs || rc=$?
 say "done"
 exit "${rc:-0}"

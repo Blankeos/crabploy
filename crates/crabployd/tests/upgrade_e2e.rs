@@ -9,7 +9,7 @@
 //! product: the upgrade calls `systemctl` as it would on a server.
 
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, TcpListener as StdListener};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -21,14 +21,6 @@ use crabploy_types::{AuditResponse, UpgradeStatus};
 use http_body_util::Full;
 use hyper::Method;
 use sha2::Digest;
-
-fn free_port() -> u16 {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
 
 /// A GitHub-shaped release server: `/repos/Blankeos/crabploy/releases/latest` and the files.
 /// `set` replaces the release it offers.
