@@ -17,10 +17,14 @@ const PASSWORD = process.env.CRABPLOY_E2E_PASSWORD;
 // Screenshots only when asked for (CRABPLOY_E2E_SHOTS=<folder>): nothing compares them, and
 // taking them is a good part of a run's time.
 const SHOTS = process.env.CRABPLOY_E2E_SHOTS || "";
-// The daemon's container, to change its server.env the way `crabployd auth set` would.
-const CONTAINER = process.env.CRABPLOY_E2E_CONTAINER || "crabploy-dash-e2e";
-const serverEnv = (text) =>
-  execFileSync("docker", ["exec", CONTAINER, "sh", "-c", text === null ? "rm -f /tmp/dash-e2e/server.env" : `printf '${text}' > /tmp/dash-e2e/server.env`]);
+// The daemon's container (empty when it runs on this machine), to change its server.env the way
+// `crabployd auth set` would.
+const CONTAINER = process.env.CRABPLOY_E2E_CONTAINER;
+const serverEnv = (text) => {
+  const run = ["sh", "-c", text === null ? "rm -f /tmp/dash-e2e/server.env" : `printf '${text}' > /tmp/dash-e2e/server.env`];
+  const [cmd, ...args] = CONTAINER ? ["docker", "exec", CONTAINER, ...run] : run;
+  execFileSync(cmd, args);
+};
 if (!BASE || !PROXY || !PASSWORD) throw new Error("run me through scripts/dashboard-e2e.sh");
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
