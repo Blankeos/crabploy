@@ -7,6 +7,8 @@
 #   scripts/dashboard-e2e.sh                       run every check, both browsers at once
 #   scripts/dashboard-e2e.sh --only 'logs|Server'  only the checks whose name matches (a regex)
 #   scripts/dashboard-e2e.sh --browser webkit      one browser (webkit or chromium)
+#   CRABPLOY_E2E_ON_HOST=1 scripts/dashboard-e2e.sh  on a Linux machine with Rust (GitHub's runners):
+#                                                  the daemon runs on it directly, no test container
 #   DASH_E2E_KEEP=1 scripts/dashboard-e2e.sh       leave the daemon running afterwards (port 18991)
 #
 # Fast by design: the Linux build of crabployd is cached per source (a hash of crates/, which
@@ -32,6 +34,9 @@ T0=$(date +%s)
 ROOT=$PWD
 say() { echo "[$(( $(date +%s) - T0 ))s] $*" >&2; }
 PASSWORD="a long enough password"
+ON_HOST=${CRABPLOY_E2E_ON_HOST:-}
+DAEMON="" # its process id, when it runs on this machine
+LOG=/tmp/crabploy-dash-e2e.log
 
 # One real-Docker run at a time (the same lock as scripts/test-in-linux.sh).
 LOCK=/tmp/crabploy-test-docker.lock
@@ -46,6 +51,7 @@ echo "dashboard-e2e" > "$LOCK/what"
 cleanup() {
   # the daemon, and the apps it made (they carry its server id), their networks and volumes
   if [ -z "${DASH_E2E_KEEP:-}" ]; then
+    if [ -n "$DAEMON" ]; then kill "$DAEMON" 2>/dev/null || true; fi
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     "$ROOT/scripts/sweep-test-docker.sh"
   fi
@@ -56,16 +62,22 @@ trap 'exit 130' INT TERM
 # holding the lock, no other test run is live: remove what earlier runs left behind
 "$ROOT/scripts/sweep-test-docker.sh"
 
-docker build -q -t crabploy-linux-test -f scripts/linux-test.Dockerfile scripts >/dev/null
+if [ -z "$ON_HOST" ]; then
+  docker build -q -t crabploy-linux-test -f scripts/linux-test.Dockerfile scripts >/dev/null
+fi
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 
 # The test apps (busybox web servers in a local registry) are made by the Rust test helpers.
 if ! curl -s -m 3 http://127.0.0.1:5055/v2/crabploy-test/app/tags/list | grep -q '"rev-2"'; then
   say "building the test images"
-  docker run --rm --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
-    -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
-    -e CARGO_TARGET_DIR=/target crabploy-linux-test \
-    sh -c 'cargo test -q -p crabployd --test fast dashboard::logs_stream >/dev/null'
+  make_images='out=$(cargo test -q -p crabployd --test fast dashboard::logs_stream 2>&1) || { echo "$out" >&2; exit 1; }'
+  if [ -n "$ON_HOST" ]; then
+    sh -c "$make_images"
+  else
+    docker run --rm --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
+      -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
+      -e CARGO_TARGET_DIR=/target crabploy-linux-test sh -c "$make_images"
+  fi
 fi
 
 # The daemon's source, dashboard files included: the cached Linux binary for this exact source
@@ -73,27 +85,8 @@ fi
 SRC=$(git ls-files -z -co --exclude-standard -- crates Cargo.toml Cargo.lock .cargo \
   | xargs -0 shasum -a 256 2>/dev/null | shasum -a 256 | cut -c1-16)
 KEY_HASH="sha256:$(printf 'dash-e2e-bootstrap-key' | shasum -a 256 | cut -d' ' -f1)"
-docker run -d --name "$NAME" --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
-  -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
-  -e CARGO_TARGET_DIR=/target -e CARGO_INCREMENTAL=0 -e CRABPLOY_WORKTREE="$PWD" \
-  crabploy-linux-test sh -c "
-    set -e
-    BIN=/target/bin-cache/crabployd-$SRC
-    if [ ! -x \$BIN ]; then
-      echo 'building crabployd (source changed)' >&2
-      # The build volume is shared by every worktree (all mounted at /work), and Cargo cannot
-      # tell their crates apart (it goes by file times), so another worktree's build of our
-      # crates could pass for this one's. Before building, clean this repository's own crates;
-      # third-party crates stay built. Only on a cache miss, so it costs a few seconds rarely.
-      for m in crates/*/Cargo.toml; do cargo clean -q -p \"\$(sed -n 's/^name *= *\"\\(.*\\)\"/\\1/p' \$m | head -n 1)\"; done
-      # and say so, for scripts/test-in-linux.sh, which cleans them when another worktree built last
-      printf '%s' \"\$CRABPLOY_WORKTREE\" > /target/.crabploy-worktree
-      cargo build -q --workspace --bins
-      mkdir -p /target/bin-cache
-      cp /target/debug/crabployd \$BIN.tmp && mv \$BIN.tmp \$BIN
-      # keep the newest three
-      ls -t /target/bin-cache/crabployd-* | tail -n +4 | xargs -r rm -f
-    fi
+# Its settings, the Owner, then the daemon itself ($BIN)
+START="
     D=/tmp/dash-e2e; rm -rf \$D; mkdir -p \$D
     cat > \$D/server.toml <<EOF
 host = \"deploy.test\"
@@ -112,14 +105,46 @@ metrics_interval_secs = 5
 EOF
     printf '$PASSWORD\n' | \$BIN create-owner --email carlo@example.com --config \$D/server.toml
     exec \$BIN run --config \$D/server.toml
-  " >/dev/null
+"
+if [ -n "$ON_HOST" ]; then
+  say "building crabployd"
+  cargo build -q --locked -p crabployd
+  # not a child of this shell, whose `wait` below is for the deploys only
+  DAEMON=$(BIN="$PWD/target/debug/crabployd" sh -ec "$START" > "$LOG" 2>&1 & echo $!)
+else
+  docker run -d --name "$NAME" --network host -v "$PWD":/work -v /var/run/docker.sock:/var/run/docker.sock \
+    -v crabploy-cargo-registry:/usr/local/cargo/registry -v crabploy-linux-target:/target \
+    -e CARGO_TARGET_DIR=/target -e CARGO_INCREMENTAL=0 -e CRABPLOY_WORKTREE="$PWD" \
+    crabploy-linux-test sh -c "
+      set -e
+      BIN=/target/bin-cache/crabployd-$SRC
+      if [ ! -x \$BIN ]; then
+        echo 'building crabployd (source changed)' >&2
+        # The build volume is shared by every worktree (all mounted at /work), and Cargo cannot
+        # tell their crates apart (it goes by file times), so another worktree's build of our
+        # crates could pass for this one's. Before building, clean this repository's own crates;
+        # third-party crates stay built. Only on a cache miss, so it costs a few seconds rarely.
+        for m in crates/*/Cargo.toml; do cargo clean -q -p \"\$(sed -n 's/^name *= *\"\\(.*\\)\"/\\1/p' \$m | head -n 1)\"; done
+        # and say so, for scripts/test-in-linux.sh, which cleans them when another worktree built last
+        printf '%s' \"\$CRABPLOY_WORKTREE\" > /target/.crabploy-worktree
+        cargo build -q --workspace --bins
+        mkdir -p /target/bin-cache
+        cp /target/debug/crabployd \$BIN.tmp && mv \$BIN.tmp \$BIN
+        # keep the newest three
+        ls -t /target/bin-cache/crabployd-* | tail -n +4 | xargs -r rm -f
+      fi
+      $START
+    " >/dev/null
+fi
+daemon_log() { if [ -n "$DAEMON" ]; then tail -40 "$LOG" >&2; else docker logs --tail 40 "$NAME" >&2; fi; }
+daemon_runs() { if [ -n "$DAEMON" ]; then kill -0 "$DAEMON" 2>/dev/null; else [ -n "$(docker ps -q --filter name=$NAME)" ]; fi; }
 
 say "starting the daemon"
 i=0
 until curl -s -m 2 "$BASE/v1/health" >/dev/null 2>&1; do
   i=$((i + 1))
-  if [ "$i" -gt 3000 ]; then docker logs --tail 40 "$NAME" >&2; echo "the daemon never answered" >&2; exit 1; fi
-  if [ -z "$(docker ps -q --filter name=$NAME)" ]; then docker logs --tail 40 "$NAME" >&2; exit 1; fi
+  if [ "$i" -gt 3000 ]; then daemon_log; echo "the daemon never answered" >&2; exit 1; fi
+  if ! daemon_runs; then daemon_log; exit 1; fi
   sleep 0.2
 done
 
@@ -172,8 +197,9 @@ apps_for desk &
 wait
 say "apps deployed; starting the browsers"
 
+if [ -n "$ON_HOST" ]; then CONTAINER=""; else CONTAINER=$NAME; fi
 cd ui
-CRABPLOY_E2E_CONTAINER="$NAME" CRABPLOY_E2E_ONLY="$ONLY" CRABPLOY_E2E_BROWSER="$BROWSER" CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_PROXY="http://127.0.0.1:$PROXY_PORT" CRABPLOY_E2E_PASSWORD="$PASSWORD" \
-  node e2e/dashboard.e2e.mjs || rc=$?
+CRABPLOY_E2E_CONTAINER="$CONTAINER" CRABPLOY_E2E_ONLY="$ONLY" CRABPLOY_E2E_BROWSER="$BROWSER" CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_PROXY="http://127.0.0.1:$PROXY_PORT" CRABPLOY_E2E_PASSWORD="$PASSWORD" \
+  ${CRABPLOY_E2E_NODE:-node} e2e/dashboard.e2e.mjs || rc=$?
 say "done"
 exit "${rc:-0}"

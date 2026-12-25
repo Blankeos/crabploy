@@ -9,7 +9,7 @@
 //! product: the upgrade calls `systemctl` as it would on a server.
 
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, TcpListener as StdListener};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -21,14 +21,6 @@ use crabploy_types::{AuditResponse, UpgradeStatus};
 use http_body_util::Full;
 use hyper::Method;
 use sha2::Digest;
-
-fn free_port() -> u16 {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
 
 /// A GitHub-shaped release server: `/repos/Blankeos/crabploy/releases/latest` and the files.
 /// `set` replaces the release it offers.
@@ -235,23 +227,18 @@ async fn an_upgrade_backs_up_swaps_and_restarts_and_rolls_back_by_itself_while_a
     }
     let original = std::fs::read(env!("CARGO_BIN_EXE_crabployd")).unwrap();
     let bin = work.join("bin/crabployd");
-    std::fs::write(&bin, &original).unwrap();
+    install_program(&original, &bin);
     for (name, from) in [
         ("systemctl", "fake-systemctl"),
         ("journalctl", "fake-journalctl"),
     ] {
-        let to = work.join("fakebin").join(name);
-        std::fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures")
-                .join(from),
-            &to,
-        )
-        .unwrap();
-        for p in [&to, &bin] {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(from);
+        install_program(
+            &std::fs::read(fixture).unwrap(),
+            &work.join("fakebin").join(name),
+        );
     }
     let (http_port, api_port) = (free_port(), free_port());
     let mut cfg = test_config(http_port);

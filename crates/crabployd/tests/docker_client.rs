@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use crate::common::{ensure_test_images, IMAGE};
 use crabployd::docker::{ContainerSpec, Docker, LABEL_APP, LABEL_DEPLOY};
 
 fn socket() -> String {
@@ -30,7 +31,9 @@ async fn container_lifecycle_inspect_logs_labels() {
     let Some(d) = docker_or_skip().await else {
         return;
     };
-    let busybox = std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into());
+    // pulled from the tests' own registry, so no public one can refuse it
+    ensure_test_images();
+    let busybox = format!("{IMAGE}:v1");
     d.ensure_network("crabploy").await.unwrap();
     d.ensure_network("crabploy").await.unwrap(); // idempotent
 
@@ -150,7 +153,9 @@ async fn files_are_placed_and_a_group_has_its_own_network() {
     let Some(d) = docker_or_skip().await else {
         return;
     };
-    let busybox = std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into());
+    // pulled from the tests' own registry, so no public one can refuse it
+    ensure_test_images();
+    let busybox = format!("{IMAGE}:v1");
     d.pull(&busybox, None).await.unwrap();
     let suffix = crabployd::util::random_hex(3);
     let network = format!("crabploy_it{suffix}");

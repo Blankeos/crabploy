@@ -2,8 +2,7 @@ name: ci
 # Rust only; the dashboard has its own workflow (ui.yml).
 # fast: every push to main and every pull request that touches code (no Docker, a minute or two).
 # full: the real-Docker tests (about 18 minutes), on pull requests, every Monday and by hand.
-# The repo is private, so every minute counts against the account's monthly Actions quota:
-# pushes that change only docs, the docs site, the dashboard source or Markdown skip this workflow.
+# Pushes that change only docs, the docs site, the dashboard source or Markdown skip this workflow.
 # The docs site is checked by `just docs-deploy` (a strict build plus a live smoke test).
 on:
   push:
@@ -32,9 +31,9 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch (or PR) cancels the run still going for the older one.
+# A newer push to a pull request cancels the run for the older one. On main every run finishes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -51,14 +50,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: The CLI reference pages are up to date
-        run: |
-          for pkg in crabploy crabployd; do
-            cargo run --locked -q -p "$pkg" --example gen_cli_docs > "$RUNNER_TEMP/$pkg-cli.mdx"
-            diff -u "docs-site/docs/$pkg-cli.mdx" "$RUNNER_TEMP/$pkg-cli.mdx" || {
-              echo "::error file=docs-site/docs/$pkg-cli.mdx::The $pkg CLI reference is out of date. Run 'just cli-docs' and commit the result."
-              exit 1
-            }
-          done
+        run: scripts/check-cli-docs.sh
       - run: scripts/test-fast.sh --locked
       - name: The .env.schema reader agrees with varlock's own loader
         run: |
@@ -80,10 +72,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/ci-test-images.sh
       - run: cargo build --locked --workspace --bins
       - run: cargo test --locked --workspace
         env:
           CRABPLOY_REQUIRE_DOCKER: "1"
-          # Docker Hub rate-limits GitHub's runners (429), so the tests use a public mirror.
-          CRABPLOY_TEST_BUSYBOX: public.ecr.aws/docker/library/busybox:1.37
-          CRABPLOY_TEST_REGISTRY_IMAGE: public.ecr.aws/docker/library/registry:2

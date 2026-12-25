@@ -17,10 +17,14 @@ const PASSWORD = process.env.CRABPLOY_E2E_PASSWORD;
 // Screenshots only when asked for (CRABPLOY_E2E_SHOTS=<folder>): nothing compares them, and
 // taking them is a good part of a run's time.
 const SHOTS = process.env.CRABPLOY_E2E_SHOTS || "";
-// The daemon's container, to change its server.env the way `crabployd auth set` would.
-const CONTAINER = process.env.CRABPLOY_E2E_CONTAINER || "crabploy-dash-e2e";
-const serverEnv = (text) =>
-  execFileSync("docker", ["exec", CONTAINER, "sh", "-c", text === null ? "rm -f /tmp/dash-e2e/server.env" : `printf '${text}' > /tmp/dash-e2e/server.env`]);
+// The daemon's container (empty when it runs on this machine), to change its server.env the way
+// `crabployd auth set` would.
+const CONTAINER = process.env.CRABPLOY_E2E_CONTAINER;
+const serverEnv = (text) => {
+  const run = ["sh", "-c", text === null ? "rm -f /tmp/dash-e2e/server.env" : `printf '${text}' > /tmp/dash-e2e/server.env`];
+  const [cmd, ...args] = CONTAINER ? ["docker", "exec", CONTAINER, ...run] : run;
+  execFileSync(cmd, args);
+};
 if (!BASE || !PROXY || !PASSWORD) throw new Error("run me through scripts/dashboard-e2e.sh");
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -76,11 +80,24 @@ const login = async (email, label, password = PASSWORD) =>
 const OWNER = "carlo@example.com";
 const DEV = "dev@example.com";
 
+// Screens are measured at rest: a sheet that is still sliding open moves between two readings, which
+// came out as gaps and focus rings a few pixels off. (The warning dot pulses for ever: not waited for.)
+const atRest = (page) =>
+  page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => {})),
+    ),
+  );
+
 // Every screen is scanned with axe: no serious or critical WCAG 2.1 A/AA violation. The same
 // scan checks the layout (below), so every screen and sheet that is scanned is measured too.
 // The pages are the same DOM in both browsers (the layout differs only by CSS width), so the axe
 // scan runs once, in Chromium; the layout checks below run in both.
 async function axe(page, screen) {
+  await atRest(page);
   if (page.context().browser()?.browserType().name() !== "webkit") {
     const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
@@ -97,6 +114,7 @@ async function axe(page, screen) {
 // than the phone (a value or a button row running off the edge), focus rings are never cut off,
 // and stacked blocks are never closer than the spacing scale allows (e2e/spacing.mjs).
 async function layout(page, screen) {
+  await atRest(page);
   const r = await page.evaluate(() => {
     const small = [...document.querySelectorAll("input, select, textarea")]
       .filter((el) => el.getClientRects().length > 0 && !["checkbox", "radio", "hidden"].includes(el.type))
@@ -908,7 +926,11 @@ async function runBrowser([browserType, opts, label, b]) {
     // second minute yet. The real answer is used, with its latest point repeated one minute
     // earlier, so the screen draws now; how the sampler collects them is proven in Rust
     // (dashboard::the_sampler_sees_the_machine_and_each_apps_cpu_and_memory).
-    const pad = (a) => (a.length > 1 && a.at(-2) == null && a.at(-1) != null ? [...a.slice(0, -2), a.at(-1), a.at(-1)] : a);
+    // (The latest point is not always the last slot: that one is empty until its minute is sampled.)
+    const pad = (a) => {
+      const i = a.findLastIndex((v) => v != null);
+      return i > 0 && a[i - 1] == null ? a.with(i - 1, a[i]) : a;
+    };
     await page.route("**/v1/metrics*", async (route) => {
       const r = await route.fetch();
       const m = await r.json();

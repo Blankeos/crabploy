@@ -6,7 +6,6 @@
 //! `MEASURED:` lines (upload size, build times, memory) for the report.
 
 use std::io::{BufRead, BufReader};
-use std::net::TcpListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -20,14 +19,6 @@ impl Drop for Server {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-fn free_port() -> u16 {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn client() -> Option<PathBuf> {
@@ -139,6 +130,33 @@ impl Running {
             .collect::<Vec<_>>()
             .join("\n");
         (code, text)
+    }
+}
+
+/// Answer HTTP on this port from now on: what a build step that waits for it is waiting for.
+fn open_gate(port: u16) {
+    use std::io::{Read, Write};
+    let gate = std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
+    std::thread::spawn(move || {
+        for mut s in gate.incoming().flatten() {
+            let _ = s.read(&mut [0; 1024]);
+            let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+}
+
+/// The `docker build` processes of this test's apps (other tests build at the same time) end once
+/// their builds are cancelled or fail.
+async fn no_build_left_running(app: &str) {
+    let wait = Deadline::new(
+        "the docker builds of this test to end",
+        Duration::from_secs(10),
+    );
+    while sh(&format!(
+        "ps ax | grep '[d]ocker build' | grep -c 'crabploy-build/{app}'"
+    )) != "0"
+    {
+        wait.tick().await;
     }
 }
 
@@ -572,29 +590,37 @@ async fn building_on_the_server_works_end_to_end() {
     );
 
     // ---- 9. two deploys at once: one build at a time -----------------------------------------
-    let slow_a = project(
+    let first = project(
         &projects,
         &format!("{app}a"),
         &format!("{app}a.test"),
         "a",
         "",
     );
-    let slow_b = project(
+    let second = project(
         &projects,
         &format!("{app}b"),
         &format!("{app}b.test"),
         "b",
         "",
     );
-    for d in [&slow_a, &slow_b] {
-        std::fs::write(d.join("Dockerfile"), dockerfile("RUN sleep 2\n")).unwrap();
-    }
-    let a = spawn_cli(slow_a.clone(), &["deploy", "--json"]);
+    // A's build goes on until the test lets it finish, so B always finds it running
+    let gate = free_port();
+    std::fs::write(
+        first.join("Dockerfile"),
+        dockerfile(&format!(
+            "RUN i=0; host=$(ip route | awk '/^default/ {{ print $3 }}'); \
+             until wget -q -T 1 -O /dev/null http://$host:{gate}/; do \
+             i=$((i+1)); [ $i -lt 600 ] || exit 1; sleep 0.1; done\n"
+        )),
+    )
+    .unwrap();
+    let a = spawn_cli(first.clone(), &["deploy", "--json"]);
     assert!(
         a.wait_for("\"status\":\"started\"", 30),
         "A started its build"
     );
-    let b = spawn_cli(slow_b.clone(), &["deploy", "--json"]);
+    let b = spawn_cli(second.clone(), &["deploy", "--json"]);
     assert!(
         b.wait_for("\"status\":\"queued\"", 30),
         "B waits for A's build"
@@ -609,14 +635,18 @@ async fn building_on_the_server_works_end_to_end() {
         st.contains("\"build\":\"building\"") && st.contains("\"build\":\"queued\""),
         "{st}"
     );
+    open_gate(gate);
     // B's build must start only after A's build is over (the lines carry their arrival time)
     assert!(
         b.wait_for("\"event\":\"build\",\"status\":\"started\"", 60),
         "B's build started"
     );
-    let a_build_ok = a
-        .at("\"event\":\"build\",\"status\":\"ok\"")
-        .expect("A's build finished before B's started");
+    // A's and B's lines come from two processes, so A's may reach the test a moment after B's
+    assert!(
+        a.wait_for("\"event\":\"build\",\"status\":\"ok\"", 10),
+        "A's build finished"
+    );
+    let a_build_ok = a.at("\"event\":\"build\",\"status\":\"ok\"").unwrap();
     let b_build_started = b.at("\"event\":\"build\",\"status\":\"started\"").unwrap();
     assert!(
         b_build_started + Duration::from_millis(300) >= a_build_ok,
@@ -667,14 +697,7 @@ async fn building_on_the_server_works_end_to_end() {
         freed,
         "the build was cancelled and the build slot is free again"
     );
-    assert_eq!(
-        // only this test's apps: other tests build at the same time
-        sh(&format!(
-            "ps ax | grep '[d]ocker build' | grep -c 'crabploy-build/{app}'"
-        )),
-        "0",
-        "no docker build of ours is left running"
-    );
+    no_build_left_running(&app).await;
     assert!(
         std::fs::read_dir(data.join("builds"))
             .map(|d| d.flatten().all(|e| {
@@ -715,13 +738,7 @@ async fn building_on_the_server_works_end_to_end() {
         (200, "v6".into()),
         "the old version kept serving"
     );
-    assert_eq!(
-        // only this test's apps: other tests build at the same time
-        sh(&format!(
-            "ps ax | grep '[d]ocker build' | grep -c 'crabploy-build/{app}'"
-        )),
-        "0"
-    );
+    no_build_left_running(&app).await;
     std::fs::write(work.join("Dockerfile"), dockerfile("")).unwrap();
 
     // ---- 11. what the server program cost ----------------------------------------------------

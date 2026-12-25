@@ -43,7 +43,10 @@ export function Sheet({
           }}
         >
           <Drawer.Handle className="sheet-handle" />
-          <div className="sheet-body">
+          {/* Tab past the last control goes back to the first without scrolling to it (Radix's focus
+              trap asks for that), which left it hidden above a scrolled sheet. Centred: WebKit's
+              "nearest" leaves a control alone when only its focus ring is cut off. */}
+          <div className="sheet-body" onKeyUp={(e) => e.key === "Tab" && (e.target as Element).scrollIntoView({ block: "center" })}>
             <Drawer.Title className="sheet-title">{title}</Drawer.Title>
             {description ? (
               <Drawer.Description className="sheet-desc">{description}</Drawer.Description>

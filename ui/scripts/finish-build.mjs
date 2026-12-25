@@ -47,9 +47,9 @@ for (const f of walk(dist)) {
   }
 }
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
-console.log(`dashboard: code ${kb(gz)} gzipped (budget ${kb(BUDGET_GZ)}), fonts ${kb(fonts)}, ${kb(raw)} raw in all`);
+console.log(`dashboard: code ${kb(gz)} gzipped (budget ${kb(BUDGET_GZ)}, ${BUDGET_GZ - gz} bytes left), fonts ${kb(fonts)}, ${kb(raw)} raw in all`);
 if (gz > BUDGET_GZ) {
-  console.error(`over the ${kb(BUDGET_GZ)} budget of ADR 0035`);
+  console.error(`${gz - BUDGET_GZ} bytes over the ${kb(BUDGET_GZ)} budget of ADR 0035`);
   process.exit(1);
 }
 

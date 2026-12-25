@@ -63,4 +63,4 @@ curl -s -o /dev/null "$BASE/v1/users" -H "authorization: Bearer $TOKEN" -H 'cont
 
 cd ui
 CRABPLOY_E2E_BASE="$BASE" CRABPLOY_E2E_ISSUER="$ISSUER" \
-  CRABPLOY_E2E_CLI="$CLI" CRABPLOY_E2E_CLI_CONFIG="$D/cli" node e2e/google.e2e.mjs
+  CRABPLOY_E2E_CLI="$CLI" CRABPLOY_E2E_CLI_CONFIG="$D/cli" ${CRABPLOY_E2E_NODE:-node} e2e/google.e2e.mjs

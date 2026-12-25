@@ -5,6 +5,8 @@ use std::net::TcpListener as StdListener;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::common::free_port;
+
 fn init(dir: &std::path::Path, http: u16, api: u16) -> std::path::PathBuf {
     let config = dir.join("server.toml");
     let out = Command::new(env!("CARGO_BIN_EXE_crabployd"))
@@ -61,18 +63,7 @@ fn a_port_that_is_already_bound_is_a_clear_error_not_a_hang() {
 #[test]
 fn sigterm_stops_the_daemon_cleanly() {
     let dir = tmp("term");
-    let (http, api) = (
-        StdListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port(),
-        StdListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port(),
-    );
+    let (http, api) = (free_port(), free_port());
     let config = init(&dir, http, api);
     let mut child = Command::new(env!("CARGO_BIN_EXE_crabployd"))
         .args(["run", "--config", config.to_str().unwrap()])

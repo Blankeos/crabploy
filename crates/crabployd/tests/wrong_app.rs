@@ -7,7 +7,8 @@ mod common;
 use std::time::Duration;
 
 use crate::common::*;
-use crabploy_types::{network_name, StreamLine};
+use crabploy_types::{network_name, Health, StatusResponse, StreamLine};
+use hyper::Method;
 
 macro_rules! need_docker {
     () => {
@@ -71,6 +72,12 @@ fn intruder(name: &str, network: &str) -> String {
     ])
 }
 
+async fn health_of(d: &Daemon, app: &str) -> Health {
+    let r = call(d.api, Method::GET, "/v1/status", Some(KEY), None).await;
+    let st: StatusResponse = serde_json::from_str(&r.body).unwrap();
+    st.apps.into_iter().find(|a| a.name == app).unwrap().health
+}
+
 /// What visitors of `host` get right now.
 async fn visit(d: &Daemon, host: &str) -> (u16, String) {
     get(d.proxy, host, "/").await.unwrap_or((0, String::new()))
@@ -130,6 +137,8 @@ async fn a_stopped_app_answers_restarting_and_never_the_app_that_took_its_addres
     }
     let seen = never_b(&d, &host, 50).await;
     assert!(seen.iter().all(|s| *s == 503), "A's visitors got {seen:?}");
+    // B answers A's health check at that address, and `status` still says A is down
+    assert_eq!(health_of(&d, &app).await, Health::Unhealthy);
 
     // A comes back (on a new address, since B holds its old one): traffic goes back to A
     docker(&["start", &container]);
@@ -143,6 +152,7 @@ async fn a_stopped_app_answers_restarting_and_never_the_app_that_took_its_addres
         }
         wait.tick().await;
     }
+    assert_eq!(health_of(&d, &app).await, Health::Healthy);
     cleanup(&d, &app).await;
 }
 

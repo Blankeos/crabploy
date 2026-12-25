@@ -19,6 +19,26 @@ use tokio::net::TcpListener;
 
 pub const KEY: &str = "cb_test_key_for_integration_tests";
 
+/// A port for a server that a test starts as its own process. Binding port 0 and letting go of it
+/// is not enough: until the server binds it, the system may give the same port to another test or
+/// to any outgoing connection. These come from below the range systems hand out by themselves
+/// (32768 and up on Linux), and no port is given twice in a run.
+pub fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const FIRST: u32 = 20_000;
+    const COUNT: u32 = 12_000;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // two test runs on one machine start at different places
+    let start = std::process::id().wrapping_mul(97) % COUNT;
+    for _ in 0..COUNT {
+        let port = FIRST + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT;
+        if std::net::TcpListener::bind(("0.0.0.0", port as u16)).is_ok() {
+            return port as u16;
+        }
+    }
+    panic!("no free port between {FIRST} and {}", FIRST + COUNT);
+}
+
 pub fn test_config(tls_off_http_port: u16) -> Config {
     let hash = crabployd::auth::hash_key(KEY);
     // a run of its own: this daemon only ever sweeps up containers it made
@@ -205,6 +225,21 @@ fn docker_cli(args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// Write a program at `to`, ready to run. Another process writes it: tests share this one, and a
+/// child that another test starts while the file is open here holds it open too, so running it
+/// would fail with "Text file busy".
+pub fn install_program(content: &[u8], to: &std::path::Path) {
+    let from = to.with_extension("src");
+    std::fs::write(&from, content).unwrap();
+    let done = Command::new("install")
+        .args(["-m", "755"])
+        .arg(&from)
+        .arg(to)
+        .status();
+    assert!(done.unwrap().success(), "install {}", to.display());
+    std::fs::remove_file(&from).unwrap();
+}
+
 /// The local registry's API answers `GET /v2/` with 200.
 fn registry_answers() -> bool {
     use std::io::{Read, Write};
@@ -251,8 +286,8 @@ pub fn skip_reason() -> Option<String> {
     None
 }
 
-/// Base images for the tests. GitHub's CI is rate limited by Docker Hub, so CI points these at
-/// mirrors (`CRABPLOY_TEST_BUSYBOX`, `CRABPLOY_TEST_REGISTRY_IMAGE`).
+/// Base images for the tests. CI fetches them before the tests and names its copies here
+/// (scripts/ci-test-images.sh): registries limit how much GitHub's runners may download.
 pub fn busybox_image() -> String {
     std::env::var("CRABPLOY_TEST_BUSYBOX").unwrap_or_else(|_| "busybox:1.37".into())
 }
@@ -762,10 +797,7 @@ impl S3Server {
         let image = std::env::var("CRABPLOY_TEST_S3_IMAGE")
             .unwrap_or_else(|_| "versity/versitygw:latest".into());
         let name = format!("crabploy-test-s3-{}", crabployd::util::random_hex(3));
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
+        let port = free_port();
         let out = Command::new("docker")
             .args([
                 "run",
