@@ -17,6 +17,7 @@ pub mod engine;
 pub mod envcrypt;
 pub mod envs;
 pub mod github;
+pub mod hostports;
 pub mod mail;
 pub mod metrics;
 pub mod notify;

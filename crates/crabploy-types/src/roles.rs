@@ -94,10 +94,12 @@ pub enum Action {
     /// See what can be cleaned up on the server, clean it up, and turn the daily run on or off
     /// (ADR 0047).
     CleanServer,
+    /// Put an app on the server's own network (ADR 0048). Once it is there, `Deploy` is enough.
+    HostNetwork,
 }
 
 impl Action {
-    pub const ALL: [Action; 17] = [
+    pub const ALL: [Action; 18] = [
         Action::Deploy,
         Action::Rollback,
         Action::Logs,
@@ -115,6 +117,7 @@ impl Action {
         Action::GitConnect,
         Action::ServerSetup,
         Action::CleanServer,
+        Action::HostNetwork,
     ];
 
     /// The least powerful role that may do this. THE permission table.
@@ -125,7 +128,7 @@ impl Action {
             // the IP addresses and token ids (see `crabployd::accounts::audit`).
             Deploy | Rollback | Logs | Status | Previews | EnvNames | ReadAudit => Role::Developer,
             EnvRead | EnvEdit | DestroyApp | ManageKeys | ManageDevelopers | GitConnect
-            | ServerSetup | CleanServer => Role::Admin,
+            | ServerSetup | CleanServer | HostNetwork => Role::Admin,
             ManageAdmins | ServerAdmin => Role::Owner,
         }
     }
@@ -151,6 +154,7 @@ impl Action {
             GitConnect => "connect apps to GitHub repositories",
             ServerSetup => "see the server setup checklist",
             CleanServer => "clean up the server",
+            HostNetwork => "put an app on the server's network",
         }
     }
 }
@@ -208,7 +212,7 @@ mod tests {
     use super::*;
 
     /// The matrix of ADR 0030, cell by cell: (action, owner, admin, developer).
-    const MATRIX: [(Action, bool, bool, bool); 17] = [
+    const MATRIX: [(Action, bool, bool, bool); 18] = [
         (Action::Deploy, true, true, true),
         (Action::Rollback, true, true, true),
         (Action::Logs, true, true, true),
@@ -226,6 +230,7 @@ mod tests {
         (Action::GitConnect, true, true, false),
         (Action::ServerSetup, true, true, false),
         (Action::CleanServer, true, true, false),
+        (Action::HostNetwork, true, true, false),
     ];
 
     #[test]

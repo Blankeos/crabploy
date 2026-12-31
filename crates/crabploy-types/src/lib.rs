@@ -272,6 +272,11 @@ pub struct AppSpec {
     /// `strategy = "recreate"` because one host port has one owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    /// `host`: the container uses the server's own network instead of a private one (ADR 0048).
+    /// Docker then publishes nothing and starts no helper per port; `ports` says which ports the
+    /// app itself listens on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
     /// Build the image on the server from the app's Dockerfile instead of pulling `image`
     /// (ADR 0028). A service has `image` or `build`, never both; with `build` the `image` is
     /// empty and the server names the image it builds.
@@ -287,6 +292,14 @@ pub struct AppSpec {
     /// (ADR 0041). Empty when the preview has its own host, and for anything that is not a preview.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wanted_host: String,
+}
+
+/// The network of a service, when it is not the app's private one (`network` in crabploy.toml).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Network {
+    /// The server's own network, with nothing in between (ADR 0048).
+    Host,
 }
 
 /// Where the docs live, for links in messages that reach people outside a terminal (a pull
@@ -877,6 +890,41 @@ impl AppSpec {
         out
     }
 
+    /// The ports of the server this service holds. Published ones, or on the host network every
+    /// port it listens on: `ports`, and the ones Crabploy itself talks to (`port`, and each
+    /// route's), which are open on the server too.
+    pub fn host_ports(&self) -> Vec<PortSpec> {
+        let mut held: Vec<PortSpec> = self
+            .ports
+            .iter()
+            .filter_map(|p| PortSpec::parse(p).ok())
+            .collect();
+        if self.network.is_some() {
+            let mut talks_to: Vec<u16> = self.claims().iter().map(|c| c.port).collect();
+            if self.health != "running" {
+                talks_to.push(self.port);
+            }
+            for port in talks_to {
+                let p = PortSpec {
+                    ip: None,
+                    host: port,
+                    container: port,
+                    count: 1,
+                    proto: Proto::Tcp,
+                };
+                if !held.iter().any(|h| h.overlaps(&p)) {
+                    held.push(p);
+                }
+            }
+        }
+        held
+    }
+
+    /// Does this service hold ports of the server, so that two copies cannot run at once?
+    pub fn holds_host_ports(&self) -> bool {
+        !self.ports.is_empty() || self.network.is_some()
+    }
+
     /// The host to show for this service: its domain, else the host of its first route.
     pub fn public_host(&self) -> Option<String> {
         self.claims().into_iter().next().map(|c| c.host)
@@ -957,6 +1005,9 @@ impl AppSpec {
             if !self.preview.is_empty() {
                 return Err("a preview deployment cannot publish ports: the host ports belong to one copy. Leave `ports` out of previews".into());
             }
+        }
+        if self.network.is_some() {
+            self.validate_host_network()?;
         }
         for v in &self.volumes {
             parse_volume(v)?;
@@ -1039,6 +1090,32 @@ impl AppSpec {
                     return Err(format!("{what} must be a non-empty list of strings"));
                 }
             }
+        }
+        Ok(())
+    }
+}
+
+impl AppSpec {
+    /// The rules of `network = "host"` (ADR 0048).
+    fn validate_host_network(&self) -> Result<(), String> {
+        for e in &self.ports {
+            let p = PortSpec::parse(e)?;
+            if p.ip.is_some() || p.host != p.container {
+                return Err(format!(
+                    "ports entry {e:?}: with network = \"host\" the app itself opens its ports, so nothing can be mapped. Write the ports it listens on, like \"8890\", and change them in the app"
+                ));
+            }
+        }
+        let held: Vec<String> = self.host_ports().iter().map(PortSpec::to_string).collect();
+        validate_ports(&held).map_err(|m| format!("network = \"host\": {m}"))?;
+        if self.strategy == Strategy::BlueGreen {
+            return Err("a service with network = \"host\" must use strategy = \"recreate\": two copies cannot listen on the same ports, so the old version has to stop before the new one starts".into());
+        }
+        if !self.preview.is_empty() {
+            return Err("a preview deployment cannot use the server's network: its ports belong to the real app. Leave `network` out of previews".into());
+        }
+        if self.kind == "database" || self.backup.as_ref().is_some_and(|b| b.engine == "postgres") {
+            return Err("a database cannot use network = \"host\": it would be open to the internet, and the app's other services could not find it by name".into());
         }
         Ok(())
     }
@@ -1173,6 +1250,9 @@ pub struct DeployOk {
     /// The raw TCP/UDP ports the service publishes on the server (ADR 0027), if any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    /// `host` when it runs on the server's own network (ADR 0048).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
     /// A preview on a generated address: the DNS record that would give it its own (ADR 0041).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_hint: Option<DnsHint>,
@@ -1220,6 +1300,9 @@ pub struct AppStatus {
     /// Raw TCP/UDP ports the service publishes on the server (`8809/udp`). Empty for web apps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    /// `host` when it runs on the server's own network (ADR 0048).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
     /// `building` or `queued` while the server builds this service's image (ADR 0028).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub build: String,
@@ -2136,6 +2219,36 @@ mod preview_tests {
         assert!(s.validate().is_err());
         // an ordinary app's JSON does not carry the key, and an old record without it still loads
         assert!(!serde_json::to_string(&spec()).unwrap().contains("ports"));
+    }
+
+    #[test]
+    fn host_network_rules() {
+        let mut s = spec();
+        s.network = Some(Network::Host);
+        s.ports = vec![format!("{}", s.port), "49152-49351/udp".into()];
+        assert!(s.validate().unwrap_err().contains("recreate"));
+        s.strategy = Strategy::Recreate;
+        assert_eq!(s.validate(), Ok(()));
+        // the ports it answers on count as held even when `publish` leaves them out
+        s.ports = vec!["8809/udp".into()];
+        let held: Vec<String> = s.host_ports().iter().map(PortSpec::to_string).collect();
+        assert_eq!(held, ["8809/udp".to_owned(), s.port.to_string()]);
+        for (ports, why) in [("8890:9000", "mapped"), ("127.0.0.1:8890:8890", "mapped")] {
+            s.ports = vec![ports.into()];
+            assert!(s.validate().unwrap_err().contains(why));
+        }
+        s.ports.clear();
+        let refused = |change: fn(&mut AppSpec), why: &str| {
+            let mut s = s.clone();
+            change(&mut s);
+            let e = s.validate().unwrap_err();
+            assert!(e.contains(why), "{e}");
+        };
+        refused(|s| s.port = 443, "HTTP proxy");
+        refused(|s| s.preview = "pr-1".into(), "preview");
+        refused(|s| s.kind = "database".into(), "database");
+        // every other app's JSON stays as it was
+        assert!(!serde_json::to_string(&spec()).unwrap().contains("network"));
     }
 
     #[test]

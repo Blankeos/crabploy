@@ -1822,6 +1822,29 @@ fn save_app_id(text: &str, id: &str) -> Option<String> {
     inserted.then_some(out)
 }
 
+/// From this many published ports on, Docker's helpers (two per port, over 1 MB each) cost more
+/// memory than most apps.
+const MANY_PORTS: u32 = 100;
+
+/// What to know about how a service is on the network, in one line (ADR 0048).
+fn network_note(spec: &crabploy_types::AppSpec) -> Option<String> {
+    let docs = format!("{}/game-servers#-host-networking", crabploy_types::DOCS_URL);
+    if spec.network.is_some() {
+        return Some(format!(
+            "{} uses the server's own network. It can reach services on the server's localhost, and only your firewall guards its ports: {docs}",
+            spec.name
+        ));
+    }
+    let ports: u32 = spec.host_ports().iter().map(|p| p.count).sum();
+    (ports >= MANY_PORTS).then(|| {
+        format!(
+            "{} publishes {ports} ports, and Docker keeps about {} helper programs running for them. `network = \"host\"` needs none: {docs}",
+            spec.name,
+            ports * 2
+        )
+    })
+}
+
 async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
     let had_id = !file.id.is_empty();
     let warnings = if a.dry_run && out.json {
@@ -1867,6 +1890,11 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 svc.key,
                 svc.env_not_set.join(", ")
             );
+        }
+    }
+    if !out.json {
+        for note in plan.services.iter().filter_map(|s| network_note(&s.spec)) {
+            eprintln!("note: {note}");
         }
     }
     let registry = match (
@@ -2075,6 +2103,16 @@ async fn deploy(out: &Out, api: &Api, a: &DeployArgs, file: AppFile) -> i32 {
                 );
             }
             return code;
+        }
+        // an older server does not know the key, and publishes the ports like before
+        if !out.json
+            && svc.spec.network.is_some()
+            && ok.as_ref().is_some_and(|o| o.network.is_none())
+        {
+            eprintln!(
+                "note: this server ignored `network = \"host\"` for {}: upgrade it with `crabploy server upgrade`, then deploy again",
+                svc.key
+            );
         }
         if !saved_id {
             if let Some(id) = ok.iter().map(|o| o.app_id.clone()).find(|s| !s.is_empty()) {
@@ -2335,6 +2373,9 @@ async fn status(out: &Out, api: &Api, server_name: &str, only: Option<&str>) -> 
         }
         if !a.ports.is_empty() {
             println!("{indent}  ports {}", a.ports.join(", "));
+        }
+        if a.network.is_some() {
+            println!("{indent}  network host");
         }
         if !a.preview.is_empty() {
             println!("{indent}  preview {}, expires {}", a.preview, a.expires_at);

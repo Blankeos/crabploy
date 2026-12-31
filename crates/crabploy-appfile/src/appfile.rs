@@ -113,6 +113,10 @@ pub struct ServiceFile {
     /// Deprecated name of `publish`.
     #[serde(default)]
     pub ports: Vec<String>,
+    /// `network = "host"`: run on the server's own network, for services with very many ports.
+    /// `publish` then lists the ports the app itself listens on.
+    #[serde(default)]
+    pub network: Option<crabploy_types::Network>,
     /// Services that must be running and healthy before this one starts.
     #[serde(default)]
     pub depends_on: Vec<String>,
@@ -212,6 +216,9 @@ pub struct AppFile {
     /// Deprecated name of `publish`.
     #[serde(default)]
     pub ports: Vec<String>,
+    /// `network = "host"` (the one-service form of the same key).
+    #[serde(default)]
+    pub network: Option<crabploy_types::Network>,
     #[serde(default)]
     pub kind: Option<String>,
     /// More public routes (the one-service form of `[[services.<name>.routes]]`).
@@ -632,6 +639,7 @@ impl AppFile {
                     strategy: self.strategy,
                     publish: self.publish.clone(),
                     ports: self.ports.clone(),
+                    network: self.network,
                     depends_on: Vec::new(),
                     kind: self.kind.clone(),
                     routes: self.routes.clone(),
@@ -817,6 +825,7 @@ impl Plan {
             svc.spec.protected = false;
             // The host ports belong to the real service; a preview copy runs without them.
             svc.spec.ports.clear();
+            svc.spec.network = None;
             svc.spec.domain = crabploy_types::preview_domain(&svc.spec.domain, label);
             for r in &mut svc.spec.routes {
                 r.host = crabploy_types::preview_domain(&r.host, label);
@@ -1122,7 +1131,7 @@ fn plan_service(
     // A service that opens ports and has no web address has no page to ask for `/up`: check the
     // first TCP port instead, or just that it stays up when it only speaks UDP.
     let mut health = sf.health.clone();
-    if !ports.is_empty()
+    if (!ports.is_empty() || sf.network.is_some())
         && health == crabploy_types::default_health()
         && domain.is_empty()
         && routes.is_empty()
@@ -1147,13 +1156,13 @@ fn plan_service(
         entrypoint,
         user,
         health_timeout: sf.health_timeout,
-        strategy: sf
-            .strategy
-            .unwrap_or(if volumes.is_empty() && ports.is_empty() {
+        strategy: sf.strategy.unwrap_or(
+            if volumes.is_empty() && ports.is_empty() && sf.network.is_none() {
                 Strategy::BlueGreen
             } else {
                 Strategy::Recreate
-            }),
+            },
+        ),
         volumes,
         group: if grouped {
             app.to_owned()
@@ -1172,6 +1181,7 @@ fn plan_service(
         backup: sf.backup.clone(),
         routes,
         ports,
+        network: sf.network,
         build: build_spec,
         required_env: required.to_vec(),
         wanted_host: String::new(),
@@ -2370,6 +2380,18 @@ volumes = ["data:/var/lib/postgresql/data"]
         .unwrap();
         assert!(pv.services[0].spec.ports.is_empty());
         assert_eq!(pv.services[0].spec.preview, "pr-3");
+    }
+
+    #[test]
+    fn host_network_is_one_more_line_and_a_preview_runs_without_it() {
+        let file = "name = \"a\"\nimage = \"i\"\nport = 8890\nnetwork = \"host\"";
+        let s = plan_of(file, &|_| None).unwrap().services[0].spec.clone();
+        assert_eq!(s.network, Some(crabploy_types::Network::Host));
+        assert_eq!(s.strategy, Strategy::Recreate);
+        assert_eq!(s.health, "tcp");
+        let pv = preview_plan(file, "pr-3", 60).unwrap();
+        assert_eq!(pv.services[0].spec.network, None);
+        assert!(plan_of(&file.replace("host", "bridge"), &|_| None).is_err());
     }
 
     #[test]

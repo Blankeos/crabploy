@@ -397,3 +397,91 @@ async fn rollback_works_for_a_service_with_ports() {
     assert_eq!(http_body(19181).unwrap(), "v1");
     cleanup(&d, &app).await;
 }
+
+/// `game` on the server's own network (ADR 0048), with a web address.
+fn host_game(app: &str, tcp: u16, udp: u16) -> AppSpec {
+    let mut s = game(app, tcp, udp);
+    s.network = Some(crabploy_types::Network::Host);
+    s.domain = format!("{app}.test");
+    s
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_network_app_deploys_fails_safely_and_rolls_back() {
+    need_docker!();
+    let mut cfg = test_config(18080);
+    cfg.health_deadline_secs = 3;
+    let d = start_daemon_with(cfg, crabployd::store::Store::open_memory().unwrap()).await;
+    let app = unique("gs-host");
+    let published = game(&app, 19201, 19202);
+    let host = host_game(&app, 19201, 19202);
+    ok(&deploy(&d, &published, "v1", &[]).await);
+
+    // over to the server's network: same ports, nothing published, and the proxy reaches it
+    let o = ok(&deploy(&d, &host, "v2", &[]).await).clone();
+    assert_eq!(o.network, Some(crabploy_types::Network::Host));
+    assert_eq!(http_body(19201).unwrap(), "v2");
+    assert_eq!(udp_echo(19202).unwrap(), "ping-from-test");
+    let ours = d.state.docker.published_ports().await.unwrap();
+    assert!(!ours.iter().any(|(_, name, _)| name.starts_with(&app)));
+    let routes = d.state.router.snapshot();
+    let local = SocketAddr::from(([127, 0, 0, 1], 19201));
+    assert!(routes.contains(&(host.domain.clone(), local)), "{routes:?}");
+
+    // a version that never listens is taken back
+    let mut broken = host.clone();
+    broken.command = Some(vec!["sleep".into(), "3600".into()]);
+    let lines = deploy(&d, &broken, "v1", &[]).await;
+    assert_eq!(err(&lines).code, code::HEALTH_CHECK_FAILED);
+    wait_until("the old version back", || {
+        http_body(19201).is_ok_and(|b| b == "v2")
+    });
+
+    // and back to published ports
+    let r = call(
+        d.api,
+        Method::POST,
+        &format!("/v1/apps/{app}/rollback"),
+        Some(KEY),
+        Some("{}"),
+    )
+    .await;
+    ok(&parse_stream(&r.body));
+    assert_eq!(http_body(19201).unwrap(), "v1");
+    let ours = d.state.docker.published_ports().await.unwrap();
+    assert!(ours.iter().any(|(_, name, _)| name.starts_with(&app)));
+    cleanup(&d, &app).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_network_app_is_refused_a_port_that_any_program_holds() {
+    need_docker!();
+    let d = start_daemon().await;
+    let app = unique("gs-host-taken");
+    ok(&deploy(&d, &game(&app, 19211, 19212), "v1", &[]).await);
+    // no container: a program on the server itself, like SSH
+    let _held = UdpSocket::bind("127.0.0.1:19213").unwrap();
+    let lines = deploy(&d, &host_game(&app, 19211, 19213), "v2", &[]).await;
+    let e = err(&lines);
+    assert!(e.message.contains("19213/udp"), "{}", e.message);
+    assert!(!events(&lines).contains(&"stop:ok".to_string()));
+    assert_eq!(http_body(19211).unwrap(), "v1", "never stopped");
+
+    // a running host-network version may hold a port its `publish` forgot, so listing it later
+    // works; a port that something else holds brings the old version back
+    ok(&deploy(&d, &host_game(&app, 19211, 19212), "v1", &[]).await);
+    let mut forgot = host_game(&app, 19211, 19212);
+    forgot.ports = vec!["19212/udp".into()];
+    forgot.port = 19212;
+    forgot.domain.clear();
+    forgot.health = "running".into();
+    ok(&deploy(&d, &forgot, "v1", &[]).await);
+    ok(&deploy(&d, &host_game(&app, 19211, 19212), "v2", &[]).await);
+    let lines = deploy(&d, &host_game(&app, 19211, 19213), "v1", &[]).await;
+    assert!(err(&lines).message.contains("19213/udp"));
+    assert!(events(&lines).contains(&"restore:ok".to_string()));
+    wait_until("the old version back", || {
+        http_body(19211).is_ok_and(|b| b == "v2")
+    });
+    cleanup(&d, &app).await;
+}
