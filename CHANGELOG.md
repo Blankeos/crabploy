@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+
+- **feat: a clean-up shows how far it is**, in the dashboard and in `crabploy server clean`: which step, how many of how many, and a clock while Docker clears the build cache. Close the page or start a second CLI and it is still followed. If the server restarts halfway, both say so.
+
 ## [0.1.5] - 2027-01-01
 
 ### Changed

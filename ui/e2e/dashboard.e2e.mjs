@@ -178,7 +178,7 @@ async function standInClean(context) {
   const img = (id, name, detail, gb) => ({ id, name, detail, bytes: Math.round(gb * GB) });
   const state = {
     asked: null,
-    polls: 0,
+    finish: false,
     status: { auto: false, running: false },
     plan: {
       app_images: [img("i1", "ghcr.io/example/shop:1.4.0", "built 12 days ago", 0.8), img("i2", "ghcr.io/example/shop:1.3.9", "built 20 days ago", 0.6), img("i3", "untagged", "built 31 days ago", 0.3)],
@@ -195,8 +195,10 @@ async function standInClean(context) {
     if (q.method() === "POST") {
       state.asked = q.postDataJSON();
       state.status.running = true;
-    } else if (q.method() === "GET" && state.status.running && ++state.polls > 1) {
+      state.status.progress = { step: "images", at: 2, containers: 1, images: 3, build_cache: true, secs: 1 };
+    } else if (q.method() === "GET" && state.status.running && state.finish) {
       state.status.running = false;
+      delete state.status.progress;
       state.status.last = { at: Math.floor(Date.now() / 1000), by: "carlo@example.com", images: 3, containers: 1, freed: 6 * GB, build_cache: Math.round(4.5 * GB), kept: 0 };
       state.plan = { app_images: [], build_cache: 0, build_cache_old: 0, other_images: state.plan.other_images, containers: [] };
     }
@@ -1031,6 +1033,18 @@ async function runBrowser([browserType, opts, label, b]) {
     await shot("clean-sheet");
     await dialog.getByRole("checkbox", { name: /^Stopped containers/ }).check();
     await dialog.getByRole("button", { name: /^Free about/ }).click();
+    await dialog.getByText("2 of 3").waitFor();
+    await axe(page, "clean up, running");
+    await shot("clean-running");
+    // closed and reloaded, it is still followed; the build cache has no count, only a clock
+    s.clean.status.progress = { ...s.clean.status.progress, step: "build_cache", at: 0, secs: 47 };
+    await page.reload();
+    await section.getByText("Clearing build cache · 0:47").waitFor();
+    await section.getByRole("button", { name: "Show" }).click();
+    await dialog.getByText("0:47").waitFor();
+    await axe(page, "clean up, the build cache");
+    await shot("clean-running-cache");
+    s.clean.finish = true;
     await dialog.getByText("Freed 6.0 GB").waitFor();
     expect(JSON.stringify(s.clean.asked) === JSON.stringify({ images: ["i1", "i2", "i3"], containers: ["c1"], build_cache: true }), `asked for ${JSON.stringify(s.clean.asked)}`);
     await axe(page, "clean up, done");

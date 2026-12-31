@@ -670,6 +670,8 @@ a.row:hover { background: var(--color-ground-2); }
 /* Clean up (ADR 0047): a group to tick, its size at the end, and what is in it behind "Show" */
 .clean-group { align-items: center; cursor: pointer; }
 .clean-group > input { flex: none; margin: 0; width: var(--size-icon); height: var(--size-icon); accent-color: var(--color-ink); }
+.clean-step { align-items: center; }
+li:not([aria-current]) > .clean-step .row-name { color: var(--color-ink-2); font-weight: 400; }
 .clean-items { padding: 0 0 var(--row-pad-y) calc(var(--size-icon) + var(--space-3)); }
 .clean-items > summary { width: fit-content; cursor: pointer; font: 500 var(--text-sm) / var(--leading-normal) var(--font-sans); color: var(--color-ink-2); }
 .clean-items > ul { list-style: none; margin: 0; padding: var(--space-2) 0 0; display: flex; flex-direction: column; gap: var(--space-3); }

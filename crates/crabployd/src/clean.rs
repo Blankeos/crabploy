@@ -7,11 +7,11 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crabploy_types::{
-    code, CleanAutoRequest, CleanItem, CleanPlan, CleanPlanResponse, CleanRequest, CleanRun,
-    CleanStatus, ErrorBody, BUILD_IMAGE_REPO,
+    code, CleanAutoRequest, CleanItem, CleanPlan, CleanPlanResponse, CleanProgress, CleanRequest,
+    CleanRun, CleanStatus, ErrorBody, BUILD_IMAGE_REPO,
 };
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
@@ -188,8 +188,29 @@ enum Pick {
 
 /// Held for a whole run: no deploy, build or backup works meanwhile.
 struct Alone {
+    _progress: Progress,
     _gate: tokio::sync::OwnedRwLockWriteGuard<()>,
     _backup: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// While it lives, the run says where it is; gone with the run, however that ends.
+struct Progress(Arc<State>);
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        *self.0.clean_progress.lock().unwrap() = None;
+    }
+}
+
+/// The run is now at number `at` of `step`.
+fn at(state: &State, step: &str, at: usize) {
+    if let Some((p, since)) = state.clean_progress.lock().unwrap().as_mut() {
+        if p.step != step {
+            p.step = step.to_owned();
+            *since = Instant::now();
+        }
+        p.at = at;
+    }
 }
 
 fn alone(state: &Arc<State>) -> Result<Alone, ErrorBody> {
@@ -214,7 +235,13 @@ fn alone(state: &Arc<State>) -> Result<Alone, ErrorBody> {
     if state.busy() > 0 {
         return Err(busy("a deploy"));
     }
+    let first = CleanProgress {
+        step: "checking".into(),
+        ..Default::default()
+    };
+    *state.clean_progress.lock().unwrap() = Some((first, Instant::now()));
     Ok(Alone {
+        _progress: Progress(state.clone()),
         _gate: gate,
         _backup: backup,
     })
@@ -257,7 +284,12 @@ async fn remove(state: &State, pick: &Pick, done: &mut CleanRun) -> Result<(), D
         }
     };
 
-    for c in &containers {
+    if let Some((p, _)) = state.clean_progress.lock().unwrap().as_mut() {
+        (p.containers, p.images, p.build_cache) = (containers.len(), images.len(), cache);
+    }
+
+    for (n, c) in containers.iter().enumerate() {
+        at(state, "containers", n + 1);
         if state.docker.remove_stopped(&c.id).await? {
             done.containers += 1;
             done.freed += c.bytes;
@@ -273,7 +305,8 @@ async fn remove(state: &State, pick: &Pick, done: &mut CleanRun) -> Result<(), D
         state.docker.images_bytes().await.ok()
     };
     let mut own = 0;
-    for i in &images {
+    for (n, i) in images.iter().enumerate() {
+        at(state, "images", n + 1);
         let tags = f
             .images
             .iter()
@@ -303,6 +336,7 @@ async fn remove(state: &State, pick: &Pick, done: &mut CleanRun) -> Result<(), D
     };
 
     if cache {
+        at(state, "build_cache", 0);
         // Docker also counts what the cache shares with images that stay, which frees nothing
         let said = state.docker.prune_build_cache(unused_hours).await?;
         done.build_cache = said.min(cache_bytes);
@@ -401,6 +435,15 @@ pub fn status(state: &State) -> CleanStatus {
         auto,
         next_at: auto.then(|| next_daily(state.now())),
         running: state.clean_gate.try_read().is_err(),
+        progress: state
+            .clean_progress
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(p, since)| CleanProgress {
+                secs: since.elapsed().as_secs(),
+                ..p.clone()
+            }),
         last: state
             .store
             .meta_get(META_LAST)

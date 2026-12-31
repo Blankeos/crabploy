@@ -40,8 +40,27 @@ pub struct CleanStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_at: Option<i64>,
     pub running: bool,
+    /// Where the run is; a server before 0.1.6 does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<CleanProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<CleanRun>,
+}
+
+/// How far a run is. Kept in memory only, so a restarted server never claims to be at it still.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CleanProgress {
+    /// `checking`, then `containers`, `images` and `build_cache`.
+    pub step: String,
+    /// Which container or image of this step it is at, from 1.
+    pub at: usize,
+    /// How many containers and images this run goes through, and whether build cache too.
+    /// Known once `checking` is over.
+    pub containers: usize,
+    pub images: usize,
+    pub build_cache: bool,
+    /// How long this step has taken. Docker says nothing while it clears the build cache.
+    pub secs: u64,
 }
 
 /// `GET /v1/server/clean/plan`.

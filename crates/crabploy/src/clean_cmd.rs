@@ -1,23 +1,26 @@
 //! `crabploy server usage` (where the server's memory and disk go) and `crabploy server clean`
 //! (ADR 0047).
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::time::Duration;
 
 use crabploy_types::{
-    exit, CleanAutoRequest, CleanItem, CleanPlanResponse, CleanRequest, CleanRun, CleanStatus,
+    exit, CleanAutoRequest, CleanItem, CleanPlanResponse, CleanProgress, CleanRequest, CleanRun,
+    CleanStatus,
 };
 use hyper::Method;
 use serde_json::Value;
 
 use crate::backup_cmd::human_size;
 use crate::cli::{api_failure, CleanArgs};
-use crate::http::Api;
+use crate::http::{Api, ApiError};
 use crate::input;
 use crate::output::Out;
 
 /// How often a running clean-up is asked whether it is done.
 const POLL: Duration = Duration::from_millis(500);
+/// A server that restarts is back within seconds: how many polls may go unanswered.
+const LOST: usize = 20;
 
 fn row(indent: usize, name: &str, bytes: u64) {
     let width = 34 - indent;
@@ -137,6 +140,89 @@ fn result_line(r: &CleanRun) -> String {
     s
 }
 
+/// What the run does now. `live` is for a line that is written over again and again.
+fn step_line(p: &CleanProgress, live: bool) -> String {
+    let count = |what: &str, all: usize| match live {
+        true => format!("removing {what} {} of {all}", p.at),
+        false => format!("removing {what}: {all}"),
+    };
+    match p.step.as_str() {
+        "checking" => "checking what can go".into(),
+        "containers" => count("containers", p.containers),
+        "images" => count("images", p.images),
+        "build_cache" if live => format!(
+            "clearing the build cache, {}:{:02} (can take a few minutes)",
+            p.secs / 60,
+            p.secs % 60
+        ),
+        "build_cache" => "clearing the build cache (can take a few minutes)".into(),
+        _ => "cleaning up".into(),
+    }
+}
+
+/// Follow the run that is going on. `before` is the last run from before it: when that is still
+/// the last one afterwards, the server restarted halfway.
+async fn follow(out: &Out, api: &Api, before: Option<CleanRun>) -> i32 {
+    out.info("-> cleaning up (Ctrl+C stops waiting, not the clean-up)");
+    // one line that changes in place for a person, one line a step for everything else
+    let live = !out.json
+        && std::io::stderr().is_terminal()
+        && std::env::var_os("TERM").is_none_or(|t| t != "dumb");
+    let mut shown = String::new();
+    let mut lost = 0;
+    let end = loop {
+        match api
+            .json::<CleanStatus>(Method::GET, "/v1/server/clean", None::<&()>)
+            .await
+        {
+            Ok(s) if !s.running => break Ok(s.last),
+            Ok(s) => {
+                lost = 0;
+                let line = s.progress.map(|p| step_line(&p, live)).unwrap_or_default();
+                if !line.is_empty() && line != shown {
+                    if live {
+                        eprint!("\r\x1b[2K-> {line}");
+                    } else {
+                        out.info(format!("-> {line}"));
+                    }
+                    shown = line;
+                }
+            }
+            Err(ApiError::Unreachable(_)) if lost < LOST => lost += 1,
+            Err(e) => break Err(e),
+        }
+        tokio::time::sleep(POLL).await;
+    };
+    if live && !shown.is_empty() {
+        eprint!("\r\x1b[2K");
+    }
+    let last = match end {
+        Ok(last) if last == before => {
+            return out.fail(
+                crabploy_types::code::INTERNAL,
+                "the server restarted before the clean-up was done",
+                Some("What it removed is gone. Run it again for the rest."),
+            )
+        }
+        Ok(last) => last.unwrap_or_default(),
+        Err(e) => return api_failure(out, e),
+    };
+    if out.json {
+        out.json_value(&last);
+    } else if last.error.is_empty() {
+        println!("{}", result_line(&last));
+    }
+    if last.error.is_empty() {
+        exit::OK
+    } else {
+        out.fail(
+            crabploy_types::code::INTERNAL,
+            format!("the clean-up stopped: {}", last.error),
+            None,
+        )
+    }
+}
+
 pub async fn clean(yes: bool, out: &Out, api: &Api, a: &CleanArgs) -> i32 {
     if let Some(daily) = a.daily {
         let body = CleanAutoRequest {
@@ -164,6 +250,10 @@ pub async fn clean(yes: bool, out: &Out, api: &Api, a: &CleanArgs) -> i32 {
         Ok(p) => p,
         Err(e) => return api_failure(out, e),
     };
+    if found.status.running && !a.dry_run {
+        out.info("A clean-up is already running.");
+        return follow(out, api, found.status.last).await;
+    }
     let p = &found.plan;
     let mut images: Vec<&CleanItem> = p.app_images.iter().collect();
     if a.unused_images {
@@ -243,35 +333,11 @@ pub async fn clean(yes: bool, out: &Out, api: &Api, a: &CleanArgs) -> i32 {
         containers: containers.iter().map(|c| c.id.clone()).collect(),
         build_cache: p.build_cache > 0,
     };
-    if let Err(e) = api
+    match api
         .json::<CleanStatus>(Method::POST, "/v1/server/clean", Some(&body))
         .await
     {
-        return api_failure(out, e);
-    }
-    out.info("-> cleaning up (Ctrl+C stops waiting, not the clean-up)");
-    let last = loop {
-        match api
-            .json::<CleanStatus>(Method::GET, "/v1/server/clean", None::<&()>)
-            .await
-        {
-            Ok(s) if !s.running => break s.last.unwrap_or_default(),
-            Ok(_) => tokio::time::sleep(POLL).await,
-            Err(e) => return api_failure(out, e),
-        }
-    };
-    if out.json {
-        out.json_value(&last);
-    } else if last.error.is_empty() {
-        println!("{}", result_line(&last));
-    }
-    if last.error.is_empty() {
-        exit::OK
-    } else {
-        out.fail(
-            crabploy_types::code::INTERNAL,
-            format!("the clean-up stopped: {}", last.error),
-            None,
-        )
+        Ok(started) => follow(out, api, started.last).await,
+        Err(e) => api_failure(out, e),
     }
 }

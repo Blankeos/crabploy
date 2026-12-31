@@ -36,6 +36,12 @@ A stopped container's own files go with it. Its volumes stay.
 
 It never runs next to a deploy, a build, a backup or an upgrade. If one is running, a clean-up by hand is refused and the daily one tries again later. A deploy that starts during a clean-up waits for it.
 
+## ⏳ While it runs
+
+The dashboard and the CLI show the step it is at: containers, images (`12 of 40`), then the build cache. That last one can take a few minutes. Docker does it in one go and says nothing until it is done, so you see a clock instead of a count.
+
+You can close the page or stop the CLI: the clean-up goes on, and anyone who may clean up can follow it. If the server restarts halfway, the clean-up stops there. Run it again for the rest.
+
 ## 🌙 Every day
 
 **Off until you turn it on**, also after an upgrade. Turn it off with `crabploy server clean --daily off`. The Server screen shows the last run and how much it freed, and each run that removed something is in **Activity**.
