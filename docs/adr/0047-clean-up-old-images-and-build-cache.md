@@ -26,6 +26,8 @@ Dokploy has buttons to clean images, volumes, containers and the build cache, an
 
 **Nothing else runs meanwhile.** A clean-up is refused while a deploy, build, backup or upgrade works. A deploy that arrives during one waits for it and says so.
 
+**A run says where it is.** `GET /v1/server/clean` carries the step, the count within it and how long the step has taken. It lives in memory only and goes with the run, so a restarted server never claims to be cleaning still; a client that finds the same last run as before knows it was cut short. Clearing the build cache is one Docker call that answers at the end, so it has a clock and no percentage. Space freed is measured once, at the end: until the cache is cleared too, layers it shares with a removed image are still on the disk.
+
 **The daily run is off until someone turns it on.** An upgrade must not start deleting things on a server that never asked. When on, it runs at 04:00 on the server's clock, and waits up to two hours for a deploy or backup to finish. One schedule, no settings.
 
 **Owner and Admins** (`CleanServer` in [ADR 0030](0030-roles-owner-admin-developer.md)'s matrix). Every run is in the activity feed, except a daily one that found nothing.

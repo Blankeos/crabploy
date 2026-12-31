@@ -42,6 +42,8 @@ pub struct State {
     /// share from its pull to its last step. So an image is never removed under a deploy, and a
     /// deploy that starts meanwhile waits.
     pub clean_gate: Arc<tokio::sync::RwLock<()>>,
+    /// Where the running clean-up is, and since when.
+    pub clean_progress: Mutex<Option<(crabploy_types::CleanProgress, std::time::Instant)>>,
     /// Woken when the daily clean-up is turned on or off.
     pub clean_wake: tokio::sync::Notify,
     /// The latest long-running job (a backup run, a verify or a restore).
@@ -114,6 +116,7 @@ impl State {
             build_slot: tokio::sync::Semaphore::new(1),
             build_state: Mutex::new(std::collections::BTreeMap::new()),
             clean_gate: Default::default(),
+            clean_progress: Default::default(),
             clean_wake: tokio::sync::Notify::new(),
             clock_offset: std::sync::atomic::AtomicI64::new(0),
             release: Mutex::new(Default::default()),

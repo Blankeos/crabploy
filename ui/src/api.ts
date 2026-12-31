@@ -324,7 +324,17 @@ export interface CleanStatus {
   auto: boolean;
   next_at?: number;
   running: boolean;
+  progress?: CleanProgress;
   last?: CleanRun;
+}
+/** Where a run is: `at` counts within the step, `secs` is how long the step has taken. */
+export interface CleanProgress {
+  step: "checking" | "containers" | "images" | "build_cache" | string;
+  at: number;
+  containers: number;
+  images: number;
+  build_cache: boolean;
+  secs: number;
 }
 
 export interface UpgradeStatus {

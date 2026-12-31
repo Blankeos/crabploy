@@ -2,8 +2,8 @@
 // the sheet that shows exactly what before anything goes, and the daily run. The server decides
 // what may go (GET /v1/server/clean/plan) and checks each thing again when asked to remove it.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, HttpError, type CleanItem, type CleanPlan, type CleanRun, type CleanStatus } from "@/api";
-import { Banner, Button, Section } from "@/components/ui-kit";
+import { api, HttpError, type CleanItem, type CleanPlan, type CleanProgress, type CleanRun, type CleanStatus } from "@/api";
+import { Banner, Button, Icon, Section } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
 import { ago, bytes } from "@/format";
 
@@ -12,12 +12,22 @@ const sum = (items: CleanItem[]) => items.reduce((s, i) => s + i.bytes, 0);
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const when = (unix: number) => ago(new Date(unix * 1000).toISOString());
 
+/** How a run ended. "cut": the server restarted before it was done. */
+type Outcome = CleanRun | "cut";
+const CUT = "The server restarted before it was done. Clean up again for the rest.";
+const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+const STEPS: Record<string, string> = { checking: "Checking what can go", containers: "Removing containers", images: "Removing images", build_cache: "Clearing build cache" };
+const stepName = (p?: CleanProgress) => (p && STEPS[p.step]) || "Cleaning up";
+/** "12 of 40", or how long Docker has been at the build cache: it says nothing until it is done. */
+const stepCount = (p: CleanProgress) => (p.step === "build_cache" ? clock(p.secs) : p.step === "images" ? `${p.at} of ${p.images}` : p.step === "containers" ? `${p.at} of ${p.containers}` : "");
+
 export function CleanUp({ done }: { done: () => void }) {
   const [plan, setPlan] = useState<CleanPlan | null>(null);
   const [status, setStatus] = useState<CleanStatus | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   const load = useCallback(() => {
     api.cleanPlan().then(
@@ -30,6 +40,39 @@ export function CleanUp({ done }: { done: () => void }) {
     );
   }, []);
   useEffect(load, [load]);
+
+  // follow a run, whoever started it and also after a reload; nothing is asked when none runs
+  const running = !!status?.running;
+  const before = useRef<number | undefined>(undefined);
+  if (status) before.current = running ? (status.last?.at ?? before.current) : status.last?.at;
+  const tell = useRef(done);
+  tell.current = done;
+  useEffect(() => {
+    if (!running) return;
+    setOutcome(null);
+    let timer = 0;
+    let off = false;
+    const ask = () =>
+      api
+        .cleanStatus()
+        .then((s) => {
+          if (off) return;
+          if (s.running) return setStatus(s);
+          setOutcome(s.last && s.last.at !== before.current ? s.last : "cut");
+          setStatus(s);
+          load();
+          tell.current();
+        })
+        .catch(() => {}) // it may be restarting
+        .then(() => {
+          if (!off) timer = window.setTimeout(ask, 1000);
+        });
+    timer = window.setTimeout(ask, 500);
+    return () => {
+      off = true;
+      window.clearTimeout(timer);
+    };
+  }, [running, load]);
 
   const daily = async (auto: boolean) => {
     setSaving(true);
@@ -59,17 +102,21 @@ export function CleanUp({ done }: { done: () => void }) {
             <li>
               <div className="row">
                 <span className="row-main">
-                  <span className="row-name">{nothing ? "Nothing to clean up" : mine > 0 ? `${bytes(mine)} can go` : `${more} to look at`}</span>
-                  {!nothing && (
+                  <span className="row-name">{running ? "Cleaning up" : nothing ? "Nothing to clean up" : mine > 0 ? `${bytes(mine)} can go` : `${more} to look at`}</span>
+                  {(running || !nothing) && (
                     <span className="row-meta">
-                      {mine > 0 ? `Old images and build cache${more > 0 ? ` · ${more} more` : ""}` : "Unused images and stopped containers, not from your apps"}
+                      {running
+                        ? [stepName(status.progress), status.progress && stepCount(status.progress)].filter(Boolean).join(" · ")
+                        : mine > 0
+                          ? `Old images and build cache${more > 0 ? ` · ${more} more` : ""}`
+                          : "Unused images and stopped containers, not from your apps"}
                     </span>
                   )}
                 </span>
-                {!nothing && (
+                {(running || !nothing) && (
                   <span className="row-trail">
-                    <Button tone="secondary" size="sm" disabled={status.running} onClick={() => setOpen(true)}>
-                      {status.running ? "Running…" : "Clean up"}
+                    <Button tone="secondary" size="sm" onClick={() => { if (!running) setOutcome(null); setOpen(true); }}>
+                      {running ? "Show" : "Clean up"}
                     </Button>
                   </span>
                 )}
@@ -90,18 +137,24 @@ export function CleanUp({ done }: { done: () => void }) {
             </li>
           </ul>
           <p className="note">
-            {last
-              ? `Last ${when(last.at)}${last.by ? "" : ", by itself"}: ${last.error ? "it stopped halfway" : `freed ${bytes(last.freed)}`}.`
+            {outcome === "cut"
+              ? CUT
+              : last
+                ? `Last ${when(last.at)}${last.by ? "" : ", by itself"}: ${last.error ? "it stopped halfway" : `freed ${bytes(last.freed)}`}.`
               : "The daily run takes old app images and week-old build cache."}
           </p>
+          <Announce>{running ? stepName(status.progress) : ""}</Announce>
           <CleanSheet
             open={open}
             plan={plan}
+            status={status}
+            outcome={outcome}
+            started={setStatus}
+            refused={load}
             close={() => {
               setOpen(false);
-              load();
+              if (!running) load();
             }}
-            done={done}
           />
         </>
       )}
@@ -116,18 +169,68 @@ function at(unix: number): string {
 
 type GroupId = "app_images" | "build_cache" | "other_images" | "containers";
 
-function CleanSheet({ open, plan, close, done }: { open: boolean; plan: CleanPlan; close: () => void; done: () => void }) {
+/** Says a change once, politely: the step's name, never the counting. */
+const Announce = ({ children }: { children: string }) => (
+  <span className="clean-said">
+    <span className="sr-only" aria-live="polite">
+      {children}
+    </span>
+  </span>
+);
+
+/** What the run goes through: done, at it now, still to come. */
+function Steps({ progress: p }: { progress?: CleanProgress }) {
+  if (!p || p.step === "checking" || !STEPS[p.step]) return <div className="empty">{stepName(p)}…</div>;
+  const steps = [
+    { id: "containers", name: "Containers", all: p.containers },
+    { id: "images", name: "Images", all: p.images },
+    { id: "build_cache", name: "Build cache", all: p.build_cache ? 1 : 0 },
+  ].filter((s) => s.all > 0);
+  const now = steps.findIndex((s) => s.id === p.step);
+  return (
+    <ul className="list" aria-label="Progress">
+      {steps.map((s, i) => (
+        <li key={s.id} aria-current={i === now ? "step" : undefined}>
+          <div className="row clean-step">
+            <span className="row-main">
+              <span className="row-name">{s.name}</span>
+              {s.id === "build_cache" && <span className="row-meta">Can take a few minutes</span>}
+            </span>
+            <span className="row-time">
+              {i === now ? stepCount(p) : i < now ? <Icon name="check" small /> : s.id === "build_cache" ? "" : s.all}
+              {i < now && <span className="sr-only">Done</span>}
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CleanSheet({
+  open,
+  plan,
+  status,
+  outcome,
+  started,
+  refused,
+  close,
+}: {
+  open: boolean;
+  plan: CleanPlan;
+  status: CleanStatus;
+  outcome: Outcome | null;
+  started: (s: CleanStatus) => void;
+  refused: () => void;
+  close: () => void;
+}) {
   const [picked, setPicked] = useState<Set<GroupId>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<CleanRun | null>(null);
   const [error, setError] = useState("");
-  const timer = useRef<number | null>(null);
-  useEffect(() => () => void (timer.current && window.clearTimeout(timer.current)), []);
   // what is safe to repeat is picked; what only someone who knows it should remove is not
   useEffect(() => {
     if (!open) return;
     setPicked(new Set(["app_images", "build_cache"]));
-    setResult(null);
     setError("");
   }, [open]);
 
@@ -145,39 +248,35 @@ function CleanSheet({ open, plan, close, done }: { open: boolean; plan: CleanPla
     if (!next.delete(id)) next.add(id);
     setPicked(next);
   };
-  const follow = () =>
-    api.cleanStatus().then(
-      (s) => {
-        if (s.running) {
-          timer.current = window.setTimeout(follow, 1000);
-          return;
-        }
-        setBusy(false);
-        setResult(s.last ?? null);
-        done();
-      },
-      () => (timer.current = window.setTimeout(follow, 1000)),
-    );
   const run = async () => {
     setBusy(true);
     setError("");
     const ids = (id: GroupId, items: CleanItem[]) => (picked.has(id) ? items.map((i) => i.id) : []);
     try {
-      await api.clean({
+      const s = await api.clean({
         images: [...ids("app_images", plan.app_images), ...ids("other_images", plan.other_images)],
         containers: ids("containers", plan.containers),
         build_cache: picked.has("build_cache") && plan.build_cache > 0,
       });
-      follow();
+      started({ ...s, running: true });
     } catch (e) {
-      setBusy(false);
       setError(said(e, "Could not start the clean-up."));
+      refused(); // someone else's may be running
+    } finally {
+      setBusy(false);
     }
   };
 
+  const running = status.running;
+  const cut = outcome === "cut";
+  const result = outcome === "cut" ? null : outcome;
+
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && !busy && close()} title={result ? "Cleaned up" : "Clean up?"} description="Frees disk space, not memory. Volumes, running containers and the versions you can roll back to always stay.">
-      {result ? (
+    <Sheet open={open} onOpenChange={(o) => !o && !busy && close()} title={running ? "Cleaning up" : result ? "Cleaned up" : cut ? "Not finished" : "Clean up?"} description={running ? "It goes on when you close this." : cut ? CUT : "Frees disk space, not memory. Volumes, running containers and the versions you can roll back to always stay."}>
+      <Announce>{running ? stepName(status.progress) : ""}</Announce>
+      {running ? (
+        <Steps progress={status.progress} />
+      ) : cut ? null : result ? (
         <Banner tone={result.error ? "bad" : "ok"} title={result.error ? "It stopped halfway" : `Freed ${bytes(result.freed)}`}>
           {result.error || summary(result)}
         </Banner>
@@ -217,14 +316,14 @@ function CleanSheet({ open, plan, close, done }: { open: boolean; plan: CleanPla
         {error}
       </div>
       <div className="sheet-actions">
-        {result ? (
-          <Button block onClick={close}>
+        {running || outcome ? (
+          <Button block tone={running ? "secondary" : undefined} onClick={close}>
             Close
           </Button>
         ) : (
           <>
             <Button block tone="danger" disabled={busy || chosen.length === 0} onClick={run}>
-              {busy ? "Cleaning up…" : chosen.length === 0 ? "Pick something" : `Free about ${bytes(size)}`}
+              {busy ? "Starting…" : chosen.length === 0 ? "Pick something" : `Free about ${bytes(size)}`}
             </Button>
             <Button block tone="secondary" disabled={busy} onClick={close}>
               Cancel

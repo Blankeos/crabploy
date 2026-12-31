@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 
 use crate::common::*;
 
+/// While a test holds it, clearing the build cache does not end.
+type Hold = Arc<tokio::sync::Mutex<()>>;
+
 /// What the stand-in Docker was asked to change, as `DELETE /images/x`.
 type Changes = Arc<Mutex<Vec<String>>>;
 
@@ -67,14 +70,14 @@ fn answer(path: &str) -> Value {
     }
 }
 
-async fn fake_docker(cfg: &crabployd::config::Config) -> (Docker, Changes) {
+async fn fake_docker(cfg: &crabployd::config::Config, prune: Hold) -> (Docker, Changes) {
     let socket = cfg.data_dir.join("d.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let changes = Changes::default();
     let log = changes.clone();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let log = log.clone();
+            let (log, prune) = (log.clone(), prune.clone());
             let service = hyper::service::service_fn(move |req: hyper::Request<_>| {
                 let _: &hyper::body::Incoming = req.body();
                 if req.method() != Method::GET {
@@ -82,12 +85,16 @@ async fn fake_docker(cfg: &crabployd::config::Config) -> (Docker, Changes) {
                     log.lock().unwrap().push(line);
                 }
                 let body = answer(req.uri().path());
+                let prune = (req.uri().path() == "/build/prune").then(|| prune.clone());
                 let status = if body.is_null() && req.method() == Method::GET {
                     404
                 } else {
                     200
                 };
                 async move {
+                    if let Some(p) = prune {
+                        drop(p.lock().await);
+                    }
                     Response::builder()
                         .status(status)
                         .body(Full::new(Bytes::from(body.to_string())))
@@ -104,8 +111,12 @@ async fn fake_docker(cfg: &crabployd::config::Config) -> (Docker, Changes) {
 
 /// A server with one app: version 3 is live, 2 is what a rollback goes back to.
 async fn server() -> (std::net::SocketAddr, Arc<State>, Changes) {
+    server_with(Hold::default()).await
+}
+
+async fn server_with(prune: Hold) -> (std::net::SocketAddr, Arc<State>, Changes) {
     let cfg = test_config(0);
-    let (docker, changes) = fake_docker(&cfg).await;
+    let (docker, changes) = fake_docker(&cfg, prune).await;
     let mut state = test_state(cfg);
     Arc::get_mut(&mut state).unwrap().docker = docker;
     let app = spec("shop", "shop.test");
@@ -241,4 +252,32 @@ async fn nothing_goes_while_a_deploy_or_a_backup_runs() {
     assert_eq!(r.status, 409, "{}", r.body);
     drop(backup);
     assert!(changes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_run_says_where_it_is_until_it_is_over() {
+    let hold = Hold::default();
+    let held = hold.clone().lock_owned().await;
+    let (api, _, _) = server_with(hold).await;
+    let all = Some(r#"{"images":["old","untagged"],"containers":["job"],"build_cache":true}"#);
+    let r = call(api, Method::POST, "/v1/server/clean", Some(KEY), all).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["running"], true, "the first answer already says so: {v}");
+
+    // anyone who asks, not only who started it
+    let wait = Deadline::new("the build cache step", std::time::Duration::from_secs(10));
+    let p = loop {
+        let r = call(api, Method::GET, "/v1/server/clean", Some(KEY), None).await;
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        if v["progress"]["step"] == "build_cache" {
+            break v["progress"].clone();
+        }
+        wait.tick().await;
+    };
+    assert_eq!((&p["containers"], &p["images"]), (&json!(1), &json!(2)));
+    drop(held);
+    finished(api).await;
+    let r = call(api, Method::GET, "/v1/server/clean", Some(KEY), None).await;
+    assert!(!r.body.contains("progress"), "{}", r.body);
 }
