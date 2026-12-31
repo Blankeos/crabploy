@@ -417,6 +417,15 @@ async fn a_host_network_app_deploys_fails_safely_and_rolls_back() {
     let host = host_game(&app, 19201, 19202);
     ok(&deploy(&d, &published, "v1", &[]).await);
 
+    // a switch that fails leaves the published version running, and status says so
+    let mut broken = host.clone();
+    broken.command = Some(vec!["sleep".into(), "3600".into()]);
+    err(&deploy(&d, &broken, "v2", &[]).await);
+    let r = call(d.api, Method::GET, "/v1/status", Some(KEY), None).await;
+    let st: StatusResponse = serde_json::from_str(&r.body).unwrap();
+    let me = st.apps.iter().find(|a| a.name == app).unwrap();
+    assert_eq!(me.network, None);
+
     // over to the server's network: same ports, nothing published, and the proxy reaches it
     let o = ok(&deploy(&d, &host, "v2", &[]).await).clone();
     assert_eq!(o.network, Some(crabploy_types::Network::Host));
@@ -429,8 +438,6 @@ async fn a_host_network_app_deploys_fails_safely_and_rolls_back() {
     assert!(routes.contains(&(host.domain.clone(), local)), "{routes:?}");
 
     // a version that never listens is taken back
-    let mut broken = host.clone();
-    broken.command = Some(vec!["sleep".into(), "3600".into()]);
     let lines = deploy(&d, &broken, "v1", &[]).await;
     assert_eq!(err(&lines).code, code::HEALTH_CHECK_FAILED);
     wait_until("the old version back", || {

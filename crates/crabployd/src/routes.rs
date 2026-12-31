@@ -252,6 +252,9 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
             let commit = deploy
                 .as_ref()
                 .and_then(|d| state.store.deploy_commit(&d.id).ok().flatten());
+            // the running version's: the app's own definition may be one that failed
+            let running = deploy.as_ref().map_or(&app.spec, |d| &d.spec);
+            let (ports, network) = (running.ports.clone(), running.network);
             let mut hosts: Vec<String> = Vec::new();
             for c in app.spec.claims() {
                 if !hosts.contains(&c.host) {
@@ -274,8 +277,8 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                     .unwrap_or_default(),
                 preview: app.spec.preview.clone(),
                 expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
-                ports: app.spec.ports.clone(),
-                network: app.spec.network,
+                ports,
+                network,
                 needs,
                 hosts,
                 latest: newest.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
