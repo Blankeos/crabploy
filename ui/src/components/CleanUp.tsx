@@ -171,8 +171,10 @@ type GroupId = "app_images" | "build_cache" | "other_images" | "containers";
 
 /** Says a change once, politely: the step's name, never the counting. */
 const Announce = ({ children }: { children: string }) => (
-  <span className="sr-only" aria-live="polite">
-    {children}
+  <span className="clean-said">
+    <span className="sr-only" aria-live="polite">
+      {children}
+    </span>
   </span>
 );
 

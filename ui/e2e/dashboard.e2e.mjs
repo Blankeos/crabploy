@@ -1115,7 +1115,7 @@ async function runBrowser([browserType, opts, label, b]) {
     // the tags: recommended, recommended with a condition, and none for the optional rows
     await item("Backups").getByText("Recommended", { exact: true }).waitFor();
     await item("Verified emails only").getByText("Recommended", { exact: true }).waitFor();
-    await item("Email").getByText("Recommended if you use verified emails").waitFor();
+    await item("Send emails (SMTP)").getByText("Recommended if you use verified emails").waitFor();
     expect((await item("HTTPS domain").getByText(/^Recommended/).count()) === 0, "an optional row is tagged recommended");
     // a row is one line: its title and a short state; the command is behind a tap
     await item("GitHub sign-in").getByText("Not set").waitFor();
