@@ -17,6 +17,8 @@ mod upgrade;
 pub use upgrade::*;
 mod setup;
 pub use setup::*;
+mod clean;
+pub use clean::*;
 
 use serde::{Deserialize, Serialize};
 

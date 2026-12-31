@@ -204,6 +204,9 @@ pub enum Route {
     ServerUpgrade,
     ServerUpgradeStatus,
     ServerSetup,
+    /// The clean-up (ADR 0047): its state (GET), run it (POST), the daily run (PUT).
+    ServerClean,
+    ServerCleanPlan,
     GithubToken,
     Github,
     GithubSetup,
@@ -347,6 +350,8 @@ pub fn route(method: &Method, path: &str) -> Route {
         (["server", "upgrade"], &Method::POST) => Route::ServerUpgrade,
         (["server", "upgrade"], &Method::GET) => Route::ServerUpgradeStatus,
         (["server", "setup"], &Method::GET) => Route::ServerSetup,
+        (["server", "clean"], &Method::GET | &Method::POST | &Method::PUT) => Route::ServerClean,
+        (["server", "clean", "plan"], &Method::GET) => Route::ServerCleanPlan,
         (["server", "github-token"], &Method::PUT | &Method::DELETE) => Route::GithubToken,
         (["github"], &Method::GET) => Route::Github,
         (["github", "setup"], &Method::POST | &Method::DELETE) => Route::GithubSetup,
@@ -372,7 +377,8 @@ pub fn route(method: &Method, path: &str) -> Route {
             | ["backups", "config" | "run" | "verify"]
             | ["owner", "transfer"]
             | ["restore"]
-            | ["server", "version" | "upgrade" | "github-token" | "setup"]
+            | ["server", "version" | "upgrade" | "github-token" | "setup" | "clean"]
+            | ["server", "clean", "plan"]
             | ["build", "platform"],
             _,
         )
@@ -443,6 +449,7 @@ fn action_for(route: &Route) -> Option<Action> {
         | Route::GithubSetup => Some(Action::ServerAdmin),
         Route::Github => Some(Action::Status),
         Route::ServerSetup => Some(Action::ServerSetup),
+        Route::ServerClean | Route::ServerCleanPlan => Some(Action::CleanServer),
         Route::GithubRepos => Some(Action::GitConnect),
         // reading the link is for everyone; the handler asks for more to change it
         Route::AppGit { .. } => Some(Action::Status),
@@ -678,7 +685,12 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         Route::Job { id } => crate::backup_routes::job(&state, id),
         Route::Metrics => json(
             StatusCode::OK,
-            &crate::metrics::response(&state.metrics, state.now(), query.as_deref()),
+            &crate::metrics::response(
+                &state.metrics,
+                state.now(),
+                query.as_deref(),
+                crabploy_types::can(who.role, Action::CleanServer),
+            ),
         ),
         Route::ServerVersion => {
             let refresh = query
@@ -736,6 +748,14 @@ pub async fn handle(state: Arc<State>, mut req: Request<Incoming>) -> Response<A
         },
         Route::Github => crate::github::info(&state),
         Route::ServerSetup => json(StatusCode::OK, &crate::setup::items(&state).await),
+        Route::ServerCleanPlan => crate::clean::plan_response(&state).await,
+        Route::ServerClean if req.method() == Method::GET => {
+            json(StatusCode::OK, &crate::clean::status(&state))
+        }
+        Route::ServerClean if req.method() == Method::PUT => {
+            crate::clean::set_auto(&state, &who, &ip, req).await
+        }
+        Route::ServerClean => crate::clean::start(&state, &who, &ip, req).await,
         Route::GithubSetup if req.method() == Method::DELETE => {
             crate::github::setup_remove(&state, &who, &ip)
         }
@@ -980,11 +1000,13 @@ mod tests {
                 Route::EmailVerify => 60,
                 Route::ServerSetup => 61,
                 Route::PreviewBypass { .. } => 62,
-                Route::NotFound => 63,
-                Route::MethodNotAllowed => 64,
+                Route::ServerClean => 63,
+                Route::ServerCleanPlan => 64,
+                Route::NotFound => 65,
+                Route::MethodNotAllowed => 66,
             }
         }
-        const ROUTES: usize = 63; // every kind but NotFound and MethodNotAllowed
+        const ROUTES: usize = 65; // every kind but NotFound and MethodNotAllowed
         let table: &[(Method, &str, Option<Action>)] = &[
             (Method::GET, "/v1/health", None),
             (Method::GET, "/v1/status", Some(A::Status)),
@@ -1041,6 +1063,10 @@ mod tests {
             (Method::DELETE, "/v1/session", None),
             (Method::GET, "/v1/server/version", Some(A::Status)),
             (Method::GET, "/v1/server/setup", Some(A::ServerSetup)),
+            (Method::GET, "/v1/server/clean", Some(A::CleanServer)),
+            (Method::POST, "/v1/server/clean", Some(A::CleanServer)),
+            (Method::PUT, "/v1/server/clean", Some(A::CleanServer)),
+            (Method::GET, "/v1/server/clean/plan", Some(A::CleanServer)),
             (Method::POST, "/v1/server/upgrade", Some(A::ServerAdmin)),
             (Method::GET, "/v1/server/upgrade", Some(A::ServerAdmin)),
             (Method::PUT, "/v1/server/github-token", Some(A::ServerAdmin)),

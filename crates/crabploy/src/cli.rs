@@ -582,12 +582,49 @@ pub enum ServerAction {
         #[arg(long, conflicts_with_all = ["version", "force", "no_wait"])]
         status: bool,
     },
+    /// Where the server's memory and disk go: your apps, containers Crabploy did not make, Docker
+    /// itself, and what is free.
+    Usage,
+    /// Free disk space (Owner and Admins): old app images, untagged leftovers and build cache.
+    /// Shows what would go and asks first. Volumes, running containers and the images a rollback
+    /// needs are never removed.
+    Clean(CleanArgs),
     /// The GitHub token the server uses to find and download releases while the repository is
     /// private (Owner). Not needed once it is public.
     GithubToken {
         #[command(subcommand)]
         action: TokenAction,
     },
+}
+
+#[derive(Args)]
+pub struct CleanArgs {
+    /// Only show what would go.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Also images nothing uses that no app here ever had.
+    #[arg(long)]
+    pub unused_images: bool,
+    /// Also stopped containers Crabploy did not make. Their volumes stay; files they wrote
+    /// outside a volume go.
+    #[arg(long)]
+    pub containers: bool,
+    /// Clean up by itself every day at 04:00 server time, or stop doing that. It removes old app
+    /// images, untagged leftovers and build cache nothing used for a week.
+    #[arg(long, value_name = "ON|OFF", conflicts_with_all = ["dry_run", "unused_images", "containers"])]
+    pub daily: Option<OnOff>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+impl OnOff {
+    pub fn is_on(self) -> bool {
+        self == OnOff::On
+    }
 }
 
 #[derive(Subcommand)]

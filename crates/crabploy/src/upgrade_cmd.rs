@@ -365,6 +365,8 @@ pub async fn server(cli: &Cli, out: &Out, store: &Store, action: &ServerAction) 
             }
             follow(out, &api, &accepted.id).await
         }
+        ServerAction::Usage => crate::clean_cmd::usage(out, &api, &t.name).await,
+        ServerAction::Clean(a) => crate::clean_cmd::clean(cli.yes, out, &api, a).await,
         ServerAction::GithubToken { action } => match action {
             TokenAction::Set => {
                 let token = if input::at_terminal() {

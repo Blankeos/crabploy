@@ -272,12 +272,57 @@ export interface Metrics {
     disk_used?: number | null;
     disk_total?: number | null;
     daemon_rss?: number | null;
-    /** Docker's own memory (dockerd, containerd, shims); null where the server cannot read it. */
-    docker_mem?: number | null;
+    /** What Docker holds besides the apps. */
+    docker?: {
+      /** Docker's own programs; null where the server cannot read it. */
+      engine?: number | null;
+      /** One small program per published port. */
+      ports?: number | null;
+      port_helpers?: number;
+      /** Disk cache Docker filled: Linux takes it back, so it counts as free. */
+      engine_cache?: number | null;
+      builds?: number | null;
+      /** Running containers Crabploy did not make. No name for a role that may not see it. */
+      others: { name?: string; mem: number }[];
+    };
+    /** The part of the free memory Linux keeps files in until it is needed. */
+    cache?: number | null;
     sample_micros: number;
   };
   /** Per app: CPU in tenths of a percent of the machine, memory in MiB. */
   apps: Record<string, { cpu: (number | null)[]; mem: (number | null)[]; cpu_now?: number | null; mem_now?: number | null }>;
+}
+
+/** Freeing disk space (ADR 0047). */
+export interface CleanItem {
+  id: string;
+  name: string;
+  detail?: string;
+  bytes: number;
+}
+export interface CleanPlan {
+  app_images: CleanItem[];
+  build_cache: number;
+  build_cache_old: number;
+  other_images: CleanItem[];
+  containers: CleanItem[];
+}
+export interface CleanRun {
+  at: number;
+  /** Absent for the daily run. */
+  by?: string;
+  images: number;
+  containers: number;
+  freed: number;
+  build_cache: number;
+  kept: number;
+  error?: string;
+}
+export interface CleanStatus {
+  auto: boolean;
+  next_at?: number;
+  running: boolean;
+  last?: CleanRun;
 }
 
 export interface UpgradeStatus {
@@ -387,6 +432,10 @@ export const api = {
     call<Metrics>("GET", `metrics?step=${step}${apps === true ? "" : apps === "now" ? "&apps=now" : "&apps=0"}`),
   serverSetup: () => call<ServerSetup>("GET", "server/setup"),
   serverVersion: (refresh = false) => call<ServerVersion>("GET", `server/version${refresh ? "?refresh=1" : ""}`),
+  cleanPlan: () => call<{ plan: CleanPlan; status: CleanStatus }>("GET", "server/clean/plan"),
+  cleanStatus: () => call<CleanStatus>("GET", "server/clean"),
+  cleanDaily: (auto: boolean) => call<CleanStatus>("PUT", "server/clean", { auto }),
+  clean: (body: { images: string[]; containers: string[]; build_cache: boolean }) => call<CleanStatus>("POST", "server/clean", body),
   upgrade: () => call<{ id: string; from: string; to: string }>("POST", "server/upgrade", {}),
   upgradeStatus: () => call<UpgradeStatus>("GET", "server/upgrade"),
   backups: () => call<BackupList>("GET", "backups"),

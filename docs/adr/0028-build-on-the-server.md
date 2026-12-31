@@ -55,7 +55,7 @@ domain = "shop.example.com"
 ## Consequences
 - ➕ A repo with a Dockerfile deploys with four lines and one command, with no registry, no CI and no extra account. A GitHub Action can build on the server by running `crabploy deploy`.
 - ➕ Rollback to a recent version is instant and needs no rebuild.
-- ➖ Builds use the server's CPU, memory and disk. With one build at a time and a timeout, a build cannot starve the apps by running many at once, but one build can still slow them. Layers and images take disk until pruned.
+- ➖ Builds use the server's CPU, memory and disk. With one build at a time and a timeout, a build cannot starve the apps by running many at once, but one build can still slow them. Layers and images take disk until cleaned up ([ADR 0047](0047-clean-up-old-images-and-build-cache.md)).
 - ➖ The server needs the Docker CLI and the buildx plugin. The build runs through the daemon's Docker access, so it can do whatever the daemon can do with Docker.
 - ➖ Large contexts are uploaded from the laptop each time; `.dockerignore` matters.
 - ➖ A private base image needs a `docker login` done once for the daemon's Docker settings (`<data dir>/.docker`); Crabploy does not pass registry credentials to builds yet.

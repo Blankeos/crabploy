@@ -296,6 +296,12 @@ export function describe(e: AuditEntry): { title: string; meta: string } {
     case "backup-verify":
       title = tried("started", "a restore test");
       break;
+    case "server.clean":
+      title = e.actor === "-" ? `The daily clean-up ${ok ? "ran" : "stopped halfway"}` : tried("cleaned up", "the server");
+      break;
+    case "server.clean-daily":
+      title = tried("changed", "the daily clean-up");
+      break;
     case "restore":
       title = tried("restored", "a backup");
       break;

@@ -552,8 +552,20 @@ a.row:hover { background: var(--color-ground-2); }
 .mem-ring-value { font: 650 var(--text-xl) / 1 var(--font-sans); color: var(--color-ink); }
 .mem-ring-note { font: 400 var(--text-xs) / 1 var(--font-sans); color: var(--color-ink-3); }
 .parts-legend { list-style: none; margin: 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; gap: var(--space-2); }
-.parts-legend li { display: grid; grid-template-columns: var(--space-3) minmax(0, 1fr) auto var(--space-8); align-items: center; gap: var(--space-2); font: 400 var(--text-sm) / var(--leading-tight) var(--font-sans); }
-.parts-legend li[data-free] .parts-name { color: var(--color-ink-2); }
+.parts-row { display: grid; grid-template-columns: var(--space-3) minmax(0, 1fr) auto var(--space-8); align-items: center; gap: var(--space-2); font: 400 var(--text-sm) / var(--leading-tight) var(--font-sans); }
+.parts-legend [data-free] .parts-name { color: var(--color-ink-2); }
+/* a part made of several things opens in place; its rows line up with the names above */
+.parts-open { width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm); }
+.parts-open:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.parts-open .icon-sm { display: inline-block; color: var(--color-ink-3); margin-left: var(--space-1); vertical-align: middle; }
+.parts-hint { margin-left: var(--inline-gap); color: var(--color-ink-3); font-size: var(--text-xs); }
+.parts-inside { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows var(--dur-base) var(--ease-in-out), visibility 0s linear var(--dur-base); }
+.parts-inside[data-open] { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows var(--dur-base) var(--ease-in-out), visibility 0s linear 0s; }
+.parts-inside-clip { min-height: 0; overflow: hidden; padding-left: calc(var(--space-3) + var(--space-2)); }
+.parts-inside ul { list-style: none; margin: 0; padding: var(--space-2) 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.parts-inside .parts-row { grid-template-columns: minmax(0, 1fr) auto var(--space-8); }
+.parts-inside .parts-name { color: var(--color-ink-2); }
+.parts-inside .note { padding-bottom: var(--space-2); }
 .parts-swatch { width: var(--space-3); height: var(--space-3); border-radius: var(--radius-sm); }
 .parts-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .parts-value { color: var(--color-ink-2); font-variant-numeric: tabular-nums; text-align: right; }
@@ -654,3 +666,12 @@ a.row:hover { background: var(--color-ground-2); }
 .setup-panel-body > .list { margin: 0 calc(-1 * var(--page-pad)); }
 .setup-panel-body > .list > li:first-child { border-top: 0; }
 .setup-nudge-title { font: 600 var(--text-sm) / var(--leading-tight) var(--font-sans); }
+
+/* Clean up (ADR 0047): a group to tick, its size at the end, and what is in it behind "Show" */
+.clean-group { align-items: center; cursor: pointer; }
+.clean-group > input { flex: none; margin: 0; width: var(--size-icon); height: var(--size-icon); accent-color: var(--color-ink); }
+.clean-items { padding: 0 0 var(--row-pad-y) calc(var(--size-icon) + var(--space-3)); }
+.clean-items > summary { width: fit-content; cursor: pointer; font: 500 var(--text-sm) / var(--leading-normal) var(--font-sans); color: var(--color-ink-2); }
+.clean-items > ul { list-style: none; margin: 0; padding: var(--space-2) 0 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.clean-items > ul > li { display: flex; flex-direction: column; gap: var(--label-gap); }
+.clean-name { font: 400 var(--text-sm) / var(--leading-tight) var(--font-mono); overflow-wrap: anywhere; }

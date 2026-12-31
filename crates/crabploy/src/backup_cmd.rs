@@ -66,7 +66,7 @@ fn fmt_time(secs: i64) -> String {
     )
 }
 
-fn human_size(n: u64) -> String {
+pub(crate) fn human_size(n: u64) -> String {
     const U: [&str; 4] = ["B", "KB", "MB", "GB"];
     let (mut v, mut i) = (n as f64, 0);
     while v >= 1024.0 && i < U.len() - 1 {

@@ -1,15 +1,20 @@
 //! A tiny metrics sampler for the dashboard's Server screen and sparklines (ADR 0035, v3).
 //!
 //! Once a minute: the machine's CPU use, its memory in use, the disk of the data folder, the
-//! daemon's own memory, Docker's own memory (its `docker` and `containerd` services), and each
-//! app's CPU use and memory. The minute samples go into fixed
+//! daemon's own memory, what Docker holds besides the apps (its `docker` and `containerd`
+//! services, running builds, and the containers Crabploy did not make), and each app's CPU use
+//! and memory. The minute samples go into fixed
 //! in-memory rings of 24 hours (1,440 points each); nothing is written to disk, and a restart
 //! starts them empty. `metrics = false` in `server.toml` (or `ui = false`) turns it off.
+//!
+//! Memory "in use" is what Linux cannot take back at once: the disk cache and the like, which it
+//! drops when a program needs the room, is counted apart, everywhere the same way. Counting it as
+//! used made a server that had just built an image look full.
 //!
 //! Cost: one read of a few small `/proc` and cgroup files per minute (Docker's stats API only
 //! where cgroup files cannot be read), and 2 x 1,440 x 2 bytes = 5.6 KB per series pair.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -134,11 +139,41 @@ pub struct Inner {
     pub mem_total: Option<u64>,
     pub disk: Option<(u64, u64)>,
     pub daemon_rss: Option<u64>,
-    pub docker_mem: Option<u64>,
+    pub docker: DockerMem,
+    pub cache: Option<u64>,
     pub cpus: Option<u32>,
     pub apps: BTreeMap<String, Series>,
     /// How long the last sample took, in microseconds (the sampler's own cost).
     pub sample_micros: u64,
+}
+
+/// What Docker holds besides the apps.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct DockerMem {
+    /// Docker's own programs (dockerd, containerd and its per-container shims); `null` where
+    /// their cgroups cannot be read.
+    pub engine: Option<u64>,
+    /// Its port helpers: Docker runs one small `docker-proxy` program (two with IPv6) for every
+    /// published port, so an app that publishes a range of ports pays for each one. Not part of
+    /// `engine`.
+    pub ports: Option<u64>,
+    /// How many of them run.
+    pub port_helpers: usize,
+    /// The disk cache its programs filled. Linux takes it back when needed: not part of
+    /// `engine`, nor of the machine's memory in use.
+    pub engine_cache: Option<u64>,
+    /// The steps of image builds that run right now.
+    pub builds: Option<u64>,
+    /// Running containers Crabploy did not make, the biggest first.
+    pub others: Vec<OtherContainer>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct OtherContainer {
+    /// Empty for a role that may not see it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub mem: u64,
 }
 
 /// What one sample saw.
@@ -150,8 +185,9 @@ pub struct Sample {
     pub mem_total: Option<u64>,
     pub disk: Option<(u64, u64)>,
     pub daemon_rss: Option<u64>,
-    /// Memory of Docker itself (dockerd, containerd and its per-container shims), not of the apps.
-    pub docker_mem: Option<u64>,
+    pub docker: DockerMem,
+    /// Memory Linux uses as disk cache until a program needs it (part of what is free).
+    pub cache: Option<u64>,
     pub cpus: Option<u32>,
     /// app -> (CPU tenths of a percent of the machine, memory bytes)
     pub apps: BTreeMap<String, (Option<u16>, Option<u64>)>,
@@ -174,7 +210,8 @@ impl Metrics {
         m.mem_total = s.mem_total;
         m.disk = s.disk;
         m.daemon_rss = s.daemon_rss;
-        m.docker_mem = s.docker_mem;
+        m.docker = s.docker.clone();
+        m.cache = s.cache;
         m.cpus = s.cpus;
         for (app, (cpu, mem)) in &s.apps {
             let e = m.apps.entry(app.clone()).or_default();
@@ -222,8 +259,9 @@ pub fn parse_proc_stat(text: &str) -> Option<((u64, u64), u32)> {
     Some(((total - idle, total), cpus.max(1)))
 }
 
-/// `/proc/meminfo`: (used, total) bytes, used = total - available.
-pub fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
+/// `/proc/meminfo`: (used, total, cache) bytes. Used is total - available; cache is the part of
+/// what is available that Linux keeps files in until it is needed.
+pub fn parse_meminfo(text: &str) -> Option<(u64, u64, u64)> {
     let kb = |name: &str| -> Option<u64> {
         text.lines()
             .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
@@ -232,7 +270,12 @@ pub fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
     };
     let total = kb("MemTotal")?;
     let available = kb("MemAvailable")?;
-    Some((total.saturating_sub(available), total))
+    let free = kb("MemFree").unwrap_or(available);
+    Some((
+        total.saturating_sub(available),
+        total,
+        available.saturating_sub(free),
+    ))
 }
 
 /// `VmRSS` from `/proc/self/status`, in bytes.
@@ -251,27 +294,36 @@ pub fn parse_cgroup_cpu(text: &str) -> Option<u64> {
         .map(|us| us * 1000)
 }
 
-/// Memory in use the way `docker stats` counts it: `memory.current` minus the page cache that
-/// can be dropped at once (`inactive_file` in `memory.stat`).
-pub fn cgroup_memory(current: &str, stat: &str) -> Option<u64> {
+/// What a cgroup really holds and what Linux can take back from it: (used, cache) bytes, from
+/// `memory.current` and `memory.stat`. The cache is its file pages and the kernel's reclaimable
+/// records of them, the same things `MemAvailable` counts as available for the whole machine.
+/// `docker stats` leaves out only half of the file pages (`inactive_file`), so it says more.
+pub fn cgroup_memory(current: &str, stat: &str) -> Option<(u64, u64)> {
     let cur: u64 = current.trim().parse().ok()?;
-    let inactive = stat
+    let cache: u64 = stat
         .lines()
-        .find_map(|l| l.strip_prefix("inactive_file "))
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    Some(cur.saturating_sub(inactive))
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(k, _)| RECLAIMABLE.contains(k))
+        .filter_map(|(_, v)| v.trim().parse::<u64>().ok())
+        .sum();
+    Some((cur.saturating_sub(cache), cache.min(cur)))
 }
 
-/// Docker's one-shot stats JSON: (CPU nanoseconds used so far, memory bytes like `docker stats`).
+const RECLAIMABLE: [&str; 3] = ["inactive_file", "active_file", "slab_reclaimable"];
+
+/// Docker's one-shot stats JSON: (CPU nanoseconds used so far, memory bytes like [`cgroup_memory`]).
 pub fn parse_docker_stats(v: &serde_json::Value) -> (Option<u64>, Option<u64>) {
     let cpu = v["cpu_stats"]["cpu_usage"]["total_usage"].as_u64();
     let usage = v["memory_stats"]["usage"].as_u64();
     let stats = &v["memory_stats"]["stats"];
-    let cache = stats["inactive_file"]
-        .as_u64()
-        .or_else(|| stats["total_inactive_file"].as_u64())
-        .unwrap_or(0);
+    let cache: u64 = RECLAIMABLE
+        .iter()
+        .filter_map(|k| {
+            stats[*k]
+                .as_u64()
+                .or_else(|| stats[format!("total_{k}")].as_u64())
+        })
+        .sum();
     (cpu, usage.map(|u| u.saturating_sub(cache)))
 }
 
@@ -320,30 +372,79 @@ fn cgroup_reading(id: &str) -> Option<(u64, u64)> {
         let Some(cpu) = read(&format!("{dir}/cpu.stat")).and_then(|t| parse_cgroup_cpu(&t)) else {
             continue;
         };
-        let mem = cgroup_memory(
-            &read(&format!("{dir}/memory.current"))?,
-            &read(&format!("{dir}/memory.stat")).unwrap_or_default(),
-        )?;
+        let (mem, _) = cgroup_dir(std::path::Path::new(&dir))?;
         return Some((cpu, mem));
     }
     None
 }
 
-/// Docker's own memory: the `docker` and `containerd` services' cgroups under `root` (systemd's
-/// layout; containerd's cgroup also holds the per-container shims), without their page cache.
-/// `None` where neither is there, e.g. without systemd.
-pub fn engine_memory(root: &std::path::Path) -> Option<u64> {
+fn cgroup_dir(dir: &std::path::Path) -> Option<(u64, u64)> {
+    cgroup_memory(
+        &std::fs::read_to_string(dir.join("memory.current")).ok()?,
+        &std::fs::read_to_string(dir.join("memory.stat")).unwrap_or_default(),
+    )
+}
+
+/// Docker's own (used, cache) memory: the `docker` and `containerd` services' cgroups under
+/// `root` (systemd's layout; containerd's cgroup also holds the per-container shims). `None`
+/// where neither is there, e.g. without systemd.
+pub fn engine_memory(root: &std::path::Path) -> Option<(u64, u64)> {
+    ["docker.service", "containerd.service"]
+        .iter()
+        .filter_map(|unit| cgroup_dir(&root.join("system.slice").join(unit)))
+        .reduce(|a, b| (a.0 + b.0, a.1 + b.1))
+}
+
+/// Memory of Docker's `docker-proxy` programs, and how many run: what each holds itself (its
+/// anonymous pages and page tables), not the program file they all share.
+fn port_helpers(service: &std::path::Path, proc: &std::path::Path) -> (u64, usize) {
+    let pids = std::fs::read_to_string(service.join("cgroup.procs")).unwrap_or_default();
+    pids.lines()
+        .filter_map(|pid| std::fs::read_to_string(proc.join(pid.trim()).join("status")).ok())
+        .filter(|s| s.lines().next() == Some("Name:\tdocker-proxy"))
+        .fold((0, 0), |(sum, n), s| {
+            let own: u64 = s
+                .lines()
+                .filter_map(|l| l.split_once(':'))
+                .filter(|(k, _)| ["RssAnon", "VmPTE"].contains(k))
+                .filter_map(|(_, v)| v.split_whitespace().next()?.parse::<u64>().ok())
+                .sum();
+            (sum + own * 1024, n + 1)
+        })
+}
+
+/// Memory of the image builds that run now. BuildKit runs each step in a cgroup next to the
+/// containers', with an id no container has: `system.slice/docker-<id>.scope` (or `buildkit-`)
+/// under systemd, `docker/buildkit/<id>` without it. `containers` are the ids Docker lists.
+pub fn builds_memory(root: &std::path::Path, containers: &HashSet<String>) -> Option<u64> {
     let mut total = None;
-    for unit in ["docker.service", "containerd.service"] {
-        let dir = root.join("system.slice").join(unit);
-        let Ok(current) = std::fs::read_to_string(dir.join("memory.current")) else {
+    let mut add = |dir: std::path::PathBuf| {
+        if let Some((used, _)) = cgroup_dir(&dir) {
+            total = Some(total.unwrap_or(0) + used);
+        }
+    };
+    let names = |dir: &std::path::Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    };
+    let slice = root.join("system.slice");
+    for n in names(&slice) {
+        let Some(scope) = n.strip_suffix(".scope") else {
             continue;
         };
-        let stat = std::fs::read_to_string(dir.join("memory.stat")).unwrap_or_default();
-        if let Some(m) = cgroup_memory(&current, &stat) {
-            total = Some(total.unwrap_or(0) + m);
+        let step = scope.starts_with("buildkit-")
+            || scope
+                .strip_prefix("docker-")
+                .is_some_and(|id| !containers.contains(id));
+        if step {
+            add(slice.join(&n));
         }
     }
+    add(root.join("docker").join("buildkit"));
     total
 }
 
@@ -359,29 +460,36 @@ async fn sample(state: &State, prev: &mut Previous, ncpu: u32) -> Sample {
         prev.host = Some((busy, total));
         s.cpus = Some(cpus);
     }
-    if let Some((used, total)) = read("/proc/meminfo").and_then(|t| parse_meminfo(&t)) {
+    if let Some((used, total, cache)) = read("/proc/meminfo").and_then(|t| parse_meminfo(&t)) {
         s.mem_used = Some(used);
         s.mem_total = Some(total);
+        s.cache = Some(cache);
     }
     s.disk = disk_usage(&state.cfg.data_dir);
     s.daemon_rss = read("/proc/self/status").and_then(|t| parse_vmrss(&t));
-    s.docker_mem = engine_memory(std::path::Path::new("/sys/fs/cgroup"));
+    let cgroups = std::path::Path::new("/sys/fs/cgroup");
+    if let Some((used, cache)) = engine_memory(cgroups) {
+        let (ports, helpers) = port_helpers(
+            &cgroups.join("system.slice/docker.service"),
+            std::path::Path::new("/proc"),
+        );
+        s.docker.engine = Some(used.saturating_sub(ports));
+        s.docker.ports = (helpers > 0).then_some(ports.min(used));
+        s.docker.port_helpers = helpers;
+        s.docker.engine_cache = Some(cache);
+    }
     let ncpu = s.cpus.unwrap_or(ncpu).max(1) as u64;
 
-    // each app's running containers, summed per app
-    let Ok(list) = state
-        .docker
-        .list_by_label(crate::docker::LABEL_SERVER, Some(&state.cfg.server_id))
-        .await
-    else {
+    // each app's running containers, summed per app; the others one by one
+    let Ok(list) = state.docker.list_all(false).await else {
         return s;
     };
+    s.docker.builds = builds_memory(cgroups, &list.iter().map(|c| c.id.clone()).collect());
     let now = Instant::now();
     let mut seen = BTreeMap::new();
     for c in list.iter().filter(|c| c.state == "running") {
-        let Some(app) = c.labels.get(crate::docker::LABEL_APP) else {
-            continue;
-        };
+        let ours = c.labels.get(crate::docker::LABEL_SERVER) == Some(&state.cfg.server_id);
+        let app = c.labels.get(crate::docker::LABEL_APP).filter(|_| ours);
         if c.labels.contains_key(crate::docker::LABEL_HELPER) {
             continue;
         }
@@ -398,6 +506,13 @@ async fn sample(state: &State, prev: &mut Previous, ncpu: u32) -> Sample {
         let Some((cpu_ns, mem)) = reading else {
             continue;
         };
+        let Some(app) = app else {
+            s.docker.others.push(OtherContainer {
+                name: c.name.clone(),
+                mem,
+            });
+            continue;
+        };
         let cpu = prev.containers.get(&c.id).and_then(|(p, when)| {
             let wall = now.duration_since(*when).as_nanos() as u64 * ncpu;
             share_tenths(cpu_ns.saturating_sub(*p), wall)
@@ -410,6 +525,9 @@ async fn sample(state: &State, prev: &mut Previous, ncpu: u32) -> Sample {
         };
         e.1 = Some(e.1.unwrap_or(0) + mem);
     }
+    s.docker
+        .others
+        .sort_by(|a, b| b.mem.cmp(&a.mem).then(a.name.cmp(&b.name)));
     prev.containers = seen;
     s
 }
@@ -463,8 +581,10 @@ pub struct HostMetrics {
     pub disk_used: Option<u64>,
     pub disk_total: Option<u64>,
     pub daemon_rss: Option<u64>,
-    /// Docker's own memory in bytes (`null` where its services' cgroups cannot be read).
-    pub docker_mem: Option<u64>,
+    /// What Docker holds besides the apps.
+    pub docker: DockerMem,
+    /// The part of the free memory Linux keeps files in until it is needed.
+    pub cache: Option<u64>,
     pub sample_micros: u64,
 }
 
@@ -479,8 +599,9 @@ pub struct AppMetrics {
 
 /// `GET /v1/metrics[?step=<minutes>][&apps=0|now]`: the last 24 hours, one point per `step`
 /// minutes (1 by default; the Apps list asks for 30). `apps=0` leaves the apps out, `apps=now`
-/// gives only their current values (the Server screen's memory by app).
-pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResponse {
+/// gives only their current values (the Server screen's memory by app). `names`: may this role
+/// see what the containers Crabploy did not make are called?
+pub fn response(metrics: &Metrics, now: i64, query: Option<&str>, names: bool) -> MetricsResponse {
     let param = |name: &str| -> Option<String> {
         query?
             .split('&')
@@ -495,6 +616,10 @@ pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResp
     let with_apps = apps.as_deref() != Some("0");
     let arrays = apps.as_deref() != Some("now");
     let m = metrics.inner.lock().expect("metrics lock");
+    let mut docker = m.docker.clone();
+    if !names {
+        docker.others.iter_mut().for_each(|o| o.name.clear());
+    }
     MetricsResponse {
         ok: true,
         step_secs: step as i64 * EVERY_SECS,
@@ -509,7 +634,8 @@ pub fn response(metrics: &Metrics, now: i64, query: Option<&str>) -> MetricsResp
             disk_used: m.disk.map(|d| d.0),
             disk_total: m.disk.map(|d| d.1),
             daemon_rss: m.daemon_rss,
-            docker_mem: m.docker_mem,
+            docker,
+            cache: m.cache,
             sample_micros: m.sample_micros,
         },
         apps: if with_apps {
@@ -628,20 +754,20 @@ mod tests {
         s.apps
             .insert("shop".into(), (Some(25), Some(64 * 1024 * 1024)));
         m.record(&s);
-        let r = response(&m, T0, None);
+        let r = response(&m, T0, None, true);
         assert_eq!(r.apps["shop"].mem[POINTS - 1], Some(64));
         assert_eq!(r.apps["shop"].cpu_now, Some(25));
         // it stops: an hour later it is still listed, with gaps and no current value
         s.apps.clear();
         s.at = T0 + 3_600;
         m.record(&s);
-        let r = response(&m, T0 + 3_600, None);
+        let r = response(&m, T0 + 3_600, None, true);
         assert_eq!(r.apps["shop"].cpu_now, None);
         assert_eq!(r.apps["shop"].cpu[POINTS - 1], None);
         // a day later its 24 hours hold nothing and it goes
         s.at = T0 + 86_400 + 60;
         m.record(&s);
-        assert!(response(&m, s.at, None).apps.is_empty());
+        assert!(response(&m, s.at, None, true).apps.is_empty());
     }
 
     #[test]
@@ -666,7 +792,7 @@ mod tests {
         let meminfo = "MemTotal:        2048000 kB\nMemFree:          100000 kB\nMemAvailable:    1024000 kB\nBuffers:            2000 kB\n";
         assert_eq!(
             parse_meminfo(meminfo),
-            Some((1024000 * 1024, 2048000 * 1024))
+            Some((1024000 * 1024, 2048000 * 1024, 924000 * 1024))
         );
         assert_eq!(
             parse_vmrss("Name:\tcrabployd\nVmRSS:\t    2048 kB\n"),
@@ -678,13 +804,22 @@ mod tests {
             Some(1_500_000)
         );
         assert_eq!(
-            cgroup_memory("10485760\n", "anon 5\nfile 6\ninactive_file 2097152\n"),
-            Some(8 * 1024 * 1024)
+            cgroup_memory(
+                "10485760\n",
+                "anon 5\nfile 6\ninactive_file 1048576\nactive_file 524288\nslab_reclaimable 524288\n"
+            ),
+            Some((8 << 20, 2 << 20)),
+            "file pages and their records are cache, busy or not"
+        );
+        assert_eq!(
+            cgroup_memory("10\n", "active_file 4096\n"),
+            Some((0, 10)),
+            "read a moment apart, the two files can disagree"
         );
 
         let docker = serde_json::json!({
             "cpu_stats": {"cpu_usage": {"total_usage": 123456789}},
-            "memory_stats": {"usage": 10485760, "stats": {"inactive_file": 2097152}}
+            "memory_stats": {"usage": 10485760, "stats": {"inactive_file": 1048576, "active_file": 1048576}}
         });
         assert_eq!(
             parse_docker_stats(&docker),
@@ -696,10 +831,10 @@ mod tests {
     }
 
     #[test]
-    fn dockers_own_memory_is_its_two_services_without_their_page_cache() {
+    fn dockers_own_memory_and_the_builds_are_read_apart_from_the_containers() {
         let root = std::env::temp_dir().join(format!("crabploy-engine-mem-{}", std::process::id()));
         let unit = |name: &str, current: &str, stat: &str| {
-            let d = root.join("system.slice").join(name);
+            let d = root.join(name);
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("memory.current"), current).unwrap();
             std::fs::write(d.join("memory.stat"), stat).unwrap();
@@ -709,14 +844,46 @@ mod tests {
             None,
             "no systemd services: unknown, not zero"
         );
+        // after a build Docker's cgroup is mostly files it read and wrote, still "active"
         unit(
-            "docker.service",
-            "104857600\n",
-            "anon 1\ninactive_file 4194304\n",
+            "system.slice/docker.service",
+            "2147483648\n",
+            "anon 1\ninactive_file 1073741824\nactive_file 969932800\n",
         );
-        assert_eq!(engine_memory(&root), Some(96 * 1024 * 1024));
-        unit("containerd.service", "52428800\n", "inactive_file 0\n");
-        assert_eq!(engine_memory(&root), Some(146 * 1024 * 1024));
+        unit(
+            "system.slice/containerd.service",
+            "52428800\n",
+            "inactive_file 0\n",
+        );
+        assert_eq!(engine_memory(&root), Some((149 << 20, 1949 << 20)));
+
+        // one helper per published port, apart from Docker's main program
+        for (pid, name) in [(1, "dockerd"), (2, "docker-proxy"), (3, "docker-proxy")] {
+            let d = root.join("proc").join(pid.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            let status = format!(
+                "Name:\t{name}\nRssAnon:\t    3000 kB\nRssFile:\t 900 kB\nVmPTE:\t 72 kB\n"
+            );
+            std::fs::write(d.join("status"), status).unwrap();
+        }
+        let service = root.join("system.slice/docker.service");
+        std::fs::write(service.join("cgroup.procs"), "1\n2\n3\n").unwrap();
+        assert_eq!(
+            port_helpers(&service, &root.join("proc")),
+            (2 * 3072 * 1024, 2)
+        );
+
+        let known = HashSet::from(["c0ffee".to_owned()]);
+        unit("system.slice/docker-c0ffee.scope", "1000\n", "");
+        assert_eq!(
+            builds_memory(&root, &known),
+            None,
+            "a container is no build"
+        );
+        unit("system.slice/docker-f00d.scope", "30\n", "");
+        unit("system.slice/buildkit-beef.scope", "4\n", "");
+        unit("docker/buildkit", "500\n", "");
+        assert_eq!(builds_memory(&root, &known), Some(534));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

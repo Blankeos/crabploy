@@ -120,6 +120,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     tokio::spawn(crate::previews::scheduler(state.clone()));
     tokio::spawn(crate::backup::scheduler(state.clone()));
     tokio::spawn(crate::upgrade::checker(state.clone()));
+    tokio::spawn(crate::clean::scheduler(state.clone()));
     if cfg.ui && cfg.metrics {
         tokio::spawn(crate::metrics::sampler(
             state.clone(),

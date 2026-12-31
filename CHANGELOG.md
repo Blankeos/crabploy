@@ -15,10 +15,13 @@ All notable changes to this project will be documented in this file.
 - **feat: `crabploy history <app>` lists an app's deploys**: who made each one, why a failed one failed, and the id `crabploy rollback --to` takes.
 - **fix: a warning when `DOMAIN=auto` would end up inside an app's own settings.** Many templates also put the domain in a public URL, where it has to be a real hostname.
 - **feat: `crabploy logs`, `rollback` and `restart` need no app name** in the folder of a `crabploy.toml`, like `deploy` and `env`.
+- **feat: `crabploy server clean` frees disk space** on the server: `--dry-run` shows what would go, `--daily on` does it every night. `crabploy server usage` shows what uses its memory.
 - **feat: Google and GitHub logos on the approval page.** The buttons `crabploy login` leads to now look like the dashboard's.
 
 ### Dashboard
 
+- **feat: clean up a full server.** Server → Clean up shows how much disk space old images and build cache take, removes what you pick, and can run every day (off until you turn it on). Volumes, running containers and images a rollback needs always stay.
+- **feat: open "Docker" in the memory breakdown** to see what is inside: containers Crabploy did not make, the helpers Docker runs for published ports, builds, and Docker itself.
 - **feat: Setup shows the callback address that Google and GitHub sign-in ask for**, ready to copy, with a link to the page to paste it on.
 
 ### Fixes

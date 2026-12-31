@@ -77,6 +77,7 @@ What we didn't pick, and why.
 | 0044 | Templates generate their secrets | ✅ |
 | 0045 | Renaming an app: a stable id, the name is a label | ✅ |
 | 0046 | Use one template without cloning the repository | ✅ |
+| 0047 | Clean up old images and build cache, and show what Docker's memory is | ✅ |
 
 ## 🔎 Fact check log (verified 2026-12-17)
 
