@@ -101,7 +101,7 @@ fn verified(state: &State) -> SetupItem {
     }
     if state.cfg.verified_emails_only {
         item.status = "No way to verify".into();
-        item.why = "Set up email, Google or GitHub sign-in first.".into();
+        item.why = "Set up SMTP, Google or GitHub sign-in first.".into();
     } else {
         item.status = "Off".into();
         item.why = "Add verified_emails_only = true to server.toml, then restart.".into();
@@ -119,8 +119,8 @@ fn verified(state: &State) -> SetupItem {
 fn email(state: &State) -> SetupItem {
     let mut item = SetupItem {
         id: "email".into(),
-        title: "Email".into(),
-        why: "Invites, password resets and alerts.".into(),
+        title: "Send emails (SMTP)".into(),
+        why: "Lets Crabploy send invites, password resets and alerts.".into(),
         tag: "Recommended if you use verified emails".into(),
         docs: docs("/email#-set-it-up"),
         ..Default::default()
