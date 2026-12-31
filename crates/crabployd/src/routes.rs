@@ -252,6 +252,9 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
             let commit = deploy
                 .as_ref()
                 .and_then(|d| state.store.deploy_commit(&d.id).ok().flatten());
+            // the running version's: the app's own definition may be one that failed
+            let running = deploy.as_ref().map_or(&app.spec, |d| &d.spec);
+            let (ports, network) = (running.ports.clone(), running.network);
             let mut hosts: Vec<String> = Vec::new();
             for c in app.spec.claims() {
                 if !hosts.contains(&c.host) {
@@ -274,7 +277,8 @@ async fn status(state: &Arc<State>) -> Response<ApiBody> {
                     .unwrap_or_default(),
                 preview: app.spec.preview.clone(),
                 expires_at: app.preview_expiry().map(rfc3339).unwrap_or_default(),
-                ports: app.spec.ports.clone(),
+                ports,
+                network,
                 needs,
                 hosts,
                 latest: newest.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
@@ -352,6 +356,27 @@ fn deploys(state: &Arc<State>, app: &str) -> Response<ApiBody> {
     }
 }
 
+/// An app gets onto the server's network only through an Admin (ADR 0048).
+fn may_enter_host_network(
+    state: &State,
+    spec: &crabploy_types::AppSpec,
+    who: Option<&crate::accounts::Identity>,
+    ip: &crate::accounts::PeerIp,
+    audit_name: &str,
+) -> Result<(), Response<ApiBody>> {
+    let action = crabploy_types::Action::HostNetwork;
+    match who {
+        Some(w)
+            if !crabploy_types::can(w.role, action) && engine::enters_host_network(state, spec) =>
+        {
+            Err(crate::api::refuse(
+                state, w, ip, audit_name, &spec.name, action,
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
     let who = req.extensions().get::<crate::accounts::Identity>().cloned();
     let ip = req
@@ -423,6 +448,9 @@ async fn deploy(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respons
     // HTTP errors instead of a 200 stream that ends in an error line.
     if let Err(m) = body.app.validate() {
         return error_for(ErrorBody::new(code::BAD_REQUEST, m));
+    }
+    if let Err(r) = may_enter_host_network(&state, &body.app, who.as_ref(), &ip, "deploy") {
+        return r;
     }
     // A name belongs either to a preview or to an ordinary app, never both: deploying with a
     // preview label over a production app (or the reverse) would turn one into the other, and
@@ -554,6 +582,11 @@ async fn redeploy(state: Arc<State>, app: &str, req: &Request<Incoming>) -> Resp
 
 async fn rollback(state: Arc<State>, app: &str, req: Request<Incoming>) -> Response<ApiBody> {
     let who = req.extensions().get::<crate::accounts::Identity>().cloned();
+    let ip = req
+        .extensions()
+        .get::<crate::accounts::PeerIp>()
+        .cloned()
+        .unwrap_or_default();
     let body: RollbackRequest = match read_json(req).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -562,6 +595,12 @@ async fn rollback(state: Arc<State>, app: &str, req: Request<Incoming>) -> Respo
         Ok(Some(_)) => {}
         Ok(None) => return not_found(app),
         Err(e) => return internal(e),
+    }
+    if let Ok(target) = engine::rollback_target(&state, app, body.to.clone()) {
+        if let Err(r) = may_enter_host_network(&state, &target.spec, who.as_ref(), &ip, "rollback")
+        {
+            return r;
+        }
     }
     let app = app.to_owned();
     stream_job(state, move |state, tx| async move {

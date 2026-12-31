@@ -45,7 +45,7 @@ Each entry is `[IP:]HOST[-END][:CONTAINER[-END]][/tcp|udp]`. TCP is the default.
 - ➖ UDP and raw TCP traffic is not proxied, rate limited or logged by Crabploy.
 
 ## Alternatives considered
-- 🅐 **`network_mode: host`** (Haloy's earlier workaround). Simple, but gives up isolation, hides the ports from Crabploy (conflicts show up as bind errors inside the app) and takes the service off the app's private network.
+- 🅐 **`network_mode: host`** (Haloy's earlier workaround). Simple, but gives up isolation, hides the ports from Crabploy (conflicts show up as bind errors inside the app) and takes the service off the app's private network. Added later as an option, with checks for those conflicts ([ADR 0048](0048-host-networking.md)).
 - 🅑 **Proxy TCP and UDP in Crabploy's own proxy.** A real option for TCP with TLS passthrough and SNI routing, much more work for UDP, and the proxy would sit in the data path of latency-sensitive game traffic. Not needed for the use case.
 - 🅒 **Start the new version first on other host ports and swap.** Impossible for a fixed public port without a forwarding layer.
 - 🅓 **Remove the old container immediately** (what `recreate` does for databases). Simpler, but a bad update would leave the service down. Keeping the stopped container for the duration of the deploy costs nothing and gives a real rollback.

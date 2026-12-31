@@ -518,6 +518,7 @@ pub fn spec(app: &str, domain: &str) -> AppSpec {
         backup: None,
         routes: vec![],
         ports: vec![],
+        network: None,
         build: None,
         required_env: Vec::new(),
         wanted_host: String::new(),

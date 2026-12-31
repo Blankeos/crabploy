@@ -632,6 +632,15 @@ async fn deploy_commit(
         let _held = lock.lock().await;
         let dir = checkout(state, row, token, &commit.sha).await?;
         let plan = plan_at(state, row, &dir, target, &commit.sha)?;
+        // whoever can push is not an Admin of this server (ADR 0048)
+        for svc in &plan.services {
+            if engine::enters_host_network(state, &svc.spec) {
+                return Err(format!(
+                    "{} asks for `network = \"host\"`, which an Admin turns on: deploy it once with `crabploy deploy`. After that a push is enough",
+                    svc.spec.name
+                ));
+            }
+        }
         // pack every build now, so the next push may move the checkout while these build
         let mut contexts = Vec::new();
         for svc in &plan.services {

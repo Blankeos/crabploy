@@ -83,11 +83,15 @@ pub struct ContainerSpec {
     pub binds: Vec<String>,
     /// Extra names other containers on the network can use to reach this one.
     pub aliases: Vec<String>,
-    /// The network to join (`crabploy` or `crabploy_<group>`).
+    /// The network to join (`crabploy` or `crabploy_<group>`), or [`HOST_NETWORK`]: then the
+    /// port, `ports` and `aliases` mean nothing to Docker.
     pub network: String,
     /// Raw TCP/UDP ports to open on the host (ADR 0027).
     pub ports: Vec<PortSpec>,
 }
+
+/// Docker's name for the server's own network (ADR 0048).
+pub const HOST_NETWORK: &str = "host";
 
 /// A short-lived helper container (ADR 0026): run once, then removed.
 #[derive(Debug, Clone)]
@@ -676,6 +680,11 @@ impl Docker {
                 "EndpointsConfig": { spec.network.clone(): { "Aliases": spec.aliases } }
             },
         });
+        if spec.network == HOST_NETWORK {
+            body.as_object_mut().map(|b| b.remove("NetworkingConfig"));
+            body["ExposedPorts"] = json!({});
+            body["HostConfig"]["PortBindings"] = json!({});
+        }
         if let Some(cmd) = &spec.cmd {
             body["Cmd"] = json!(cmd);
         }
@@ -913,9 +922,16 @@ impl Docker {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        // on the server's network it has no address of its own: it answers on the server's
+        let running = v["State"]["Running"].as_bool().unwrap_or(false);
+        let ip = if v["HostConfig"]["NetworkMode"].as_str() == Some(HOST_NETWORK) {
+            running.then(|| "127.0.0.1".to_owned())
+        } else {
+            ip
+        };
         Ok(Some(Inspect {
             id: v["Id"].as_str().unwrap_or(id).to_owned(),
-            running: v["State"]["Running"].as_bool().unwrap_or(false),
+            running,
             restarting: v["State"]["Restarting"].as_bool().unwrap_or(false),
             exit_code: v["State"]["ExitCode"].as_i64().unwrap_or(0),
             restart_count: v["RestartCount"].as_i64().unwrap_or(0),

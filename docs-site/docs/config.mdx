@@ -46,6 +46,7 @@ Details, the exact line each deploy prints and the tags it pushes: [Where builds
 | `health` | A path that returns 2xx (default `/up`), `tcp` (the port accepts connections) or `running` (the container stays up for a few seconds; a service that only speaks UDP). |
 | `health_timeout` | Seconds a new version may take to become healthy, when longer than the server's default (60). For apps with a slow first start, such as database migrations. |
 | `publish` | Raw TCP and UDP ports to open on the server, like `["8890", "8809/udp"]`. For [game servers and relays](/game-servers). The service uses `recreate` and checks `tcp` unless told otherwise. |
+| `network` | `"host"` puts the service on the server's own network, for one with very many ports. [What that means](/game-servers#-host-networking). |
 | `env`, `forward` | Values and forwarded names, see [Environment](#-environment) below. |
 | `volumes` | `name:/path[:ro]` for a named volume, or `./file-or-dir:/path` to ship files from next to the file. |
 | `protected` | Refuses `destroy` without `--force-protected`. Databases are protected by default. |

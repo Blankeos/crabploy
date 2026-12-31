@@ -1295,3 +1295,31 @@ async fn developers_read_the_activity_feed_without_where_people_signed_in_from()
         "an Owner still sees where each sign-in came from"
     );
 }
+
+#[tokio::test]
+async fn only_an_admin_puts_an_app_on_the_servers_network() {
+    let r = rig().await;
+    let mut host = spec("relay", "");
+    host.network = Some(crabploy_types::Network::Host);
+    host.strategy = crabploy_types::Strategy::Recreate;
+    let deploy = |token: String, s: crabploy_types::AppSpec| async move {
+        let body = serde_json::json!({ "app": s, "env": {} });
+        let path = format!("/v1/apps/{}/deploys", s.name);
+        call_as(r.addr, Method::POST, &path, &token, Some(body)).await
+    };
+    let refused = deploy(r.dev.clone(), host.clone()).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert!(message_of(&refused).contains("server's network"));
+    // an Admin's attempt gets past the check (there is no Docker here, so it fails later)
+    assert_eq!(deploy(r.admin.clone(), host.clone()).await.status, 200);
+    // that attempt never went live, so it granted nothing
+    assert_eq!(deploy(r.dev.clone(), host.clone()).await.status, 403);
+    // once such a version is live, a Developer deploys the next one
+    let store = &r.state.store;
+    store.upsert_app(&host).unwrap();
+    store
+        .create_deploy("d_live", &host, &host.image, &Default::default())
+        .unwrap();
+    store.mark_live("d_live").unwrap();
+    assert_eq!(deploy(r.dev.clone(), host).await.status, 200);
+}

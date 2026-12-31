@@ -654,8 +654,8 @@ async fn a_backend_marked_down_is_never_forwarded_to_even_when_its_address_answe
     assert_eq!(get(&c, p.http, "a.test", "/").await.unwrap().1, "A");
 
     // A's container stops: the daemon marks it down ...
-    assert_eq!(p.router.set_down("a.test", a.addr.ip(), true), 1);
-    assert!(p.router.is_down("a.test", a.addr.ip()));
+    assert_eq!(p.router.set_down("a.test", a.addr, true), 1);
+    assert!(p.router.is_down("a.test", a.addr));
     let old = a.addr;
     a.kill();
     // ... and another app's container takes over the very same address

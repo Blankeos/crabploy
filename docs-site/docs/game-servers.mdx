@@ -47,11 +47,39 @@ A port has one owner, so the old version stops before the new one starts (`strat
 - If the new version cannot start, or never passes its check, it is removed and **the old version starts again**. The error says so.
 - `crabploy rollback` works the same way.
 
+## 🛰️ Host networking
+
+Docker keeps a helper program running for **every published port, once for IPv4 and once for IPv6**. A relay with 200 ports has 400 of them. They took 0.5 GB of memory right after a deploy in a test and over 1 GB on a real server, while nobody played. One line turns them all off:
+
+```toml
+name  = "noray"
+image = "ghcr.io/blankeos/noray-go"
+port  = 8890
+publish = ["8890", "8809/udp", "49152-49351/udp"]
+network = "host"
+```
+
+The app now uses the server's own network, with no Docker in between. Deploy it like before. Remove the line and deploy again, or run `crabploy rollback`, to go back.
+
+- **`publish` lists the ports the app itself opens.** Crabploy uses the list to find conflicts, including with programs outside Docker, such as SSH. Nothing can be mapped (`"25565:25566"`) or limited to one address: change that in the app's own settings.
+- **An Owner or Admin deploys it the first time.** After that, Developers and pushes to GitHub can deploy it too.
+- **A domain and health checks work** as they do for any app.
+- **Updates have the same short gap**, and the old version comes back when the new one fails.
+
+What you give up:
+
+- **Isolation.** The app can reach everything that listens on the server's `localhost`. Use it only for images you trust.
+- **Every port the app opens is open on the server**, also the ones missing from `publish` (noray-go's metrics on 8891, unless you set `NORAY_HTTP_HOST = "127.0.0.1"`). Your firewall decides who reaches them. Unlike published ports, `ufw` does apply: `sudo ufw allow 49152:49351/udp`.
+- **Private names.** The app's other services cannot reach it by name, and it cannot reach them.
+- **Linux may lend a relay port to another program for a moment**, because it hands out 32768 to 60999 for outgoing traffic. Reserve your range: `sudo sysctl -w net.ipv4.ip_local_reserved_ports=49152-49351` (put it in `/etc/sysctl.d/` to keep it).
+
+Databases and preview deployments cannot use it. A preview of such an app runs on a private network, without its `publish` ports.
+
 ## 🧱 Good to know
 
 - **Open the ports in your cloud firewall.** Crabploy does not.
 - **Docker bypasses `ufw`.** A published port is open to the internet even if `ufw` says otherwise. Use `"127.0.0.1:PORT:PORT"` for anything private.
-- **Big ranges are slow to start.** Docker runs one helper per published port. A container with 2049 UDP ports took about 23 s to start and 29 s to stop in a test, against 1.4 s and 0.6 s for 201 ports. Keep ranges as small as the game needs, or run Docker with `"userland-proxy": false`.
+- **Big ranges are slow to start.** Docker runs one helper per published port. A container with 2049 UDP ports took about 23 s to start and 29 s to stop in a test, against 1.4 s and 0.6 s for 201 ports. Keep ranges as small as the game needs, or use [host networking](#-host-networking).
 - **Crabploy does not proxy these ports.** Traffic goes straight to the container: no HTTPS, no logs, no rate limits.
 - **Preview deployments** of a service run without its `publish` ports, because the real service owns them.
 

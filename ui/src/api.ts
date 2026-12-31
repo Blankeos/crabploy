@@ -24,6 +24,8 @@ export interface AppStatus {
   preview?: string;
   expires_at?: string;
   ports?: string[];
+  /** "host": on the server's own network (ADR 0048). */
+  network?: string;
   build?: string;
   needs?: string;
   hosts?: string[];

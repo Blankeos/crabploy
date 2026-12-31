@@ -777,15 +777,15 @@ impl Router {
         changed
     }
 
-    /// Mark the backend at `ip` of every route of `host` down (`true`) or up again (`false`).
+    /// Mark the backend at `addr` of every route of `host` down (`true`) or up again (`false`).
     /// While down, requests get a 503 "restarting" answer and are never forwarded: the address
     /// may already belong to another container. Returns how many routes changed state.
-    pub fn set_down(&self, host: &str, ip: std::net::IpAddr, down: bool) -> usize {
+    pub fn set_down(&self, host: &str, addr: SocketAddr, down: bool) -> usize {
         let Some(hr) = self.routes.load().get(&host.to_ascii_lowercase()).cloned() else {
             return 0;
         };
         let mut n = 0;
-        for e in hr.entries.iter().filter(|e| e.target.addr.ip() == ip) {
+        for e in hr.entries.iter().filter(|e| e.target.addr == addr) {
             if e.target.down.swap(down, Ordering::SeqCst) != down {
                 n += 1;
             }
@@ -793,15 +793,15 @@ impl Router {
         n
     }
 
-    /// Whether any route of `host` sends to `ip` while it is marked down.
-    pub fn is_down(&self, host: &str, ip: std::net::IpAddr) -> bool {
+    /// Whether any route of `host` sends to `addr` while it is marked down.
+    pub fn is_down(&self, host: &str, addr: SocketAddr) -> bool {
         self.routes
             .load()
             .get(&host.to_ascii_lowercase())
             .is_some_and(|hr| {
                 hr.entries
                     .iter()
-                    .any(|e| e.target.addr.ip() == ip && e.target.is_down())
+                    .any(|e| e.target.addr == addr && e.target.is_down())
             })
     }
 

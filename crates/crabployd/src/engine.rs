@@ -15,8 +15,8 @@ use crabploy_types::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::docker::{
-    ContainerEvent, ContainerSpec, DockerError, LABEL_APP, LABEL_APP_ID, LABEL_DEPLOY, LABEL_GROUP,
-    LABEL_KIND, LABEL_SERVER,
+    ContainerEvent, ContainerSpec, DockerError, HOST_NETWORK, LABEL_APP, LABEL_APP_ID,
+    LABEL_DEPLOY, LABEL_GROUP, LABEL_KIND, LABEL_SERVER,
 };
 use crate::state::State;
 use crate::store::{AppRow, DeployRow, StoreError};
@@ -413,17 +413,13 @@ async fn restart_parked(state: &Arc<State>, app: &str, container: &str) -> Resul
 /// listeners, another app's ports, or any other running container. The error says who holds it.
 /// Nothing has been stopped yet, so a refusal leaves the running version alone.
 async fn check_host_ports(state: &Arc<State>, spec: &AppSpec) -> Result<(), ErrorBody> {
-    if spec.ports.is_empty() {
+    let mine = spec.host_ports();
+    if mine.is_empty() {
         return Ok(());
     }
-    let mine: Vec<PortSpec> = spec
-        .ports
-        .iter()
-        .filter_map(|p| PortSpec::parse(p).ok())
-        .collect();
     let refuse = |what: String| {
         ErrorBody::new(code::START_FAILED, what).hint(
-            "Pick another host port in `ports`, or stop the app that holds it. The previous version is still serving.",
+            "Pick another host port in `publish`, or stop the app that holds it. The previous version is still serving.",
         )
     };
     // Crabploy's own listeners.
@@ -451,15 +447,10 @@ async fn check_host_ports(state: &Arc<State>, spec: &AppSpec) -> Result<(), Erro
         if app.spec.name == spec.name || app.live_deploy.is_none() {
             continue;
         }
-        for theirs in app
-            .spec
-            .ports
-            .iter()
-            .filter_map(|p| PortSpec::parse(p).ok())
-        {
+        for theirs in app.spec.host_ports() {
             if let Some(p) = mine.iter().find(|p| p.overlaps(&theirs)) {
                 return Err(refuse(format!(
-                    "host port {} (your entry {p}) is already published by the app {} (entry {theirs})",
+                    "host port {} (your entry {p}) is already used by the app {} (entry {theirs})",
                     p.host.max(theirs.host),
                     app.spec.name
                 )));
@@ -499,7 +490,38 @@ async fn check_host_ports(state: &Arc<State>, spec: &AppSpec) -> Result<(), Erro
             )));
         }
     }
+    // On the server's network a taken port is no Docker error but an app that fails to start, so
+    // look at the ports themselves: SSH, a database installed by hand, anything. Not when the
+    // running version is on that network too: it may be the one that holds the port, listed in
+    // its `publish` or not. Then the look after it stopped has to do.
+    if spec.network.is_some() {
+        let live = live_spec(state, spec);
+        if live.as_ref().is_none_or(|l| l.network.is_none()) {
+            let old = live.map(|l| l.host_ports()).unwrap_or_default();
+            if let Some(taken) = crate::hostports::first_taken(mine, old).await {
+                return Err(refuse(format!(
+                    "port {taken} is already in use on this server"
+                )));
+            }
+        }
+    }
     Ok(())
+}
+
+/// The definition of the version of this app that is live now, if any.
+fn live_spec(state: &State, spec: &AppSpec) -> Option<AppSpec> {
+    let by_id = (!spec.id.is_empty())
+        .then(|| crabploy_types::app_row_id(&spec.id, &spec.service, &spec.preview))
+        .and_then(|id| state.store.get_app_by_id(&id).ok().flatten());
+    let row = by_id.or_else(|| state.store.get_app(&spec.name).ok().flatten())?;
+    let live = state.store.get_deploy(row.live_deploy.as_ref()?).ok()??;
+    Some(live.spec)
+}
+
+/// Would deploying `spec` put an app on the server's network that is not there now? That takes
+/// `Action::HostNetwork`; later deploys of an app that is there do not (ADR 0048).
+pub fn enters_host_network(state: &State, spec: &AppSpec) -> bool {
+    spec.network.is_some() && live_spec(state, spec).is_none_or(|live| live.network.is_none())
 }
 
 /// For `kind = "database"`: the live deploy already has this exact image, definition and
@@ -529,6 +551,7 @@ async fn unchanged_database(state: &Arc<State>, input: &DeployInput) -> Option<D
             url: None,
             previous: None,
             ports: spec.ports.clone(),
+            network: spec.network,
             dns_hint: crate::wildcard_dns::dns_hint(spec, state.cfg.public_ip),
         },
     )
@@ -655,7 +678,7 @@ async fn attempt(
                     .message("strategy recreate: the old version stops first"),
             );
             let _ = state.docker.stop(&old, 30).await;
-            if spec.ports.is_empty() {
+            if !spec.holds_host_ports() {
                 let _ = state.docker.remove(&old).await;
             } else {
                 // Keep it, stopped: if the new version cannot start or never gets healthy, this
@@ -663,6 +686,15 @@ async fn attempt(
                 *parked = Some(old);
             }
             emit(tx, Event::new("stop", "ok"));
+        }
+    }
+    if spec.network.is_some() {
+        if let Some(taken) = crate::hostports::first_taken(spec.host_ports(), vec![]).await {
+            return Err(ErrorBody::new(
+                code::START_FAILED,
+                format!("port {taken} is already in use on this server."),
+            )
+            .hint("Stop what uses it, or give the app another port."));
         }
     }
 
@@ -696,7 +728,10 @@ async fn attempt(
     if !spec.group.is_empty() {
         labels.insert(LABEL_GROUP.to_owned(), spec.group.clone());
     }
-    let network = app_network_name(spec);
+    let network = match spec.network {
+        Some(crabploy_types::Network::Host) => HOST_NETWORK.to_owned(),
+        None => app_network_name(spec),
+    };
     let mut aliases = vec![spec.name.clone()];
     if !spec.service.is_empty() && spec.service != spec.name {
         aliases.push(spec.service.clone());
@@ -716,11 +751,7 @@ async fn attempt(
             binds,
             aliases,
             network: network.clone(),
-            ports: spec
-                .ports
-                .iter()
-                .filter_map(|p| PortSpec::parse(p).ok())
-                .collect(),
+            ports: spec.host_ports(),
         })
         .await
         .map_err(|e| match e {
@@ -894,6 +925,7 @@ async fn attempt(
         url: spec.public_host().map(|h| state.url_for(&h)),
         previous,
         ports: spec.ports.clone(),
+        network: spec.network,
         dns_hint: crate::wildcard_dns::dns_hint(spec, state.cfg.public_ip),
     })
 }
@@ -902,7 +934,7 @@ async fn unhealthy(state: &Arc<State>, cid: &str, why: &str, spec: &AppSpec) -> 
     let logs = state.docker.logs_tail(cid, 20).await.unwrap_or_default();
     ErrorBody::new(
         code::HEALTH_CHECK_FAILED,
-        if !spec.ports.is_empty() {
+        if spec.holds_host_ports() {
             // The caller starts the previous version again and says so.
             why.to_owned() + "."
         } else if spec.strategy == Strategy::Recreate {
@@ -918,20 +950,13 @@ async fn unhealthy(state: &Arc<State>, cid: &str, why: &str, spec: &AppSpec) -> 
     .logs(logs)
 }
 
-/// Roll back: run the same health-checked swap with an older deploy's image, config and env.
-pub async fn run_rollback(
-    state: &Arc<State>,
+/// The deploy a rollback goes to: the one named, or the previous one.
+pub fn rollback_target(
+    state: &State,
     app: &str,
     to: Option<String>,
-    registry: Option<RegistryAuth>,
-    tx: &Events,
-) -> Result<DeployOk, ErrorBody> {
-    let row = state
-        .store
-        .get_app(app)
-        .map_err(store_err)?
-        .ok_or_else(|| ErrorBody::new(code::NOT_FOUND, format!("no app named {app}")))?;
-    let target: DeployRow = match to {
+) -> Result<DeployRow, ErrorBody> {
+    Ok(match to {
         Some(id) => {
             let d = state
                 .store
@@ -959,7 +984,23 @@ pub async fn run_rollback(
                     format!("{app} has no earlier version to go back to"),
                 )
             })?,
-    };
+    })
+}
+
+/// Roll back: run the same health-checked swap with an older deploy's image, config and env.
+pub async fn run_rollback(
+    state: &Arc<State>,
+    app: &str,
+    to: Option<String>,
+    registry: Option<RegistryAuth>,
+    tx: &Events,
+) -> Result<DeployOk, ErrorBody> {
+    let row = state
+        .store
+        .get_app(app)
+        .map_err(store_err)?
+        .ok_or_else(|| ErrorBody::new(code::NOT_FOUND, format!("no app named {app}")))?;
+    let target = rollback_target(state, app, to)?;
     if row.live_deploy.as_deref() == Some(target.id.as_str()) {
         return Err(ErrorBody::new(
             code::BAD_REQUEST,
@@ -1213,7 +1254,7 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
                         addr: SocketAddr::new(old.ip(), c.port),
                     };
                     let _ = state.router.restore_route(&c.host, &route);
-                    state.router.set_down(&c.host, old.ip(), true);
+                    state.router.set_down(&c.host, route.addr, true);
                 }
             }
         }
@@ -1222,12 +1263,11 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
     if mode == Refresh::Running && old == Some(addr) {
         // Same address. If it was marked down (it stopped and came back), check it answers,
         // then let traffic in again.
-        if app
-            .spec
-            .claims()
-            .iter()
-            .any(|c| state.router.is_down(&c.host, addr.ip()))
-        {
+        if app.spec.claims().iter().any(|c| {
+            state
+                .router
+                .is_down(&c.host, SocketAddr::new(addr.ip(), c.port))
+        }) {
             confirm_up(state, app, name, addr);
         }
         return;
@@ -1246,7 +1286,9 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
             (Refresh::Running, Some(old)) => {
                 if state.router.retarget(&c.host, old.ip(), addr.ip()) > 0 {
                     // held back until it answers its health check (it may still be booting)
-                    state.router.set_down(&c.host, addr.ip(), true);
+                    state
+                        .router
+                        .set_down(&c.host, SocketAddr::new(addr.ip(), c.port), true);
                     notes.push(format!(
                         "{}{}: container moved {} -> {}",
                         c.host,
@@ -1264,7 +1306,7 @@ async fn refresh_one(state: &Arc<State>, app: &AppRow, mode: Refresh, notes: &mu
                 };
                 let _ = state.router.restore_route(&c.host, &route);
                 // held back until it answers its health check (it may still be booting)
-                state.router.set_down(&c.host, addr.ip(), true);
+                state.router.set_down(&c.host, route.addr, true);
                 notes.push(format!("restored {}{} -> {addr}", c.host, c.prefix));
             }
         }
@@ -1277,7 +1319,11 @@ fn mark_app(state: &State, app: &AppRow, ip: std::net::IpAddr, down: bool) -> us
     app.spec
         .claims()
         .iter()
-        .map(|c| state.router.set_down(&c.host, ip, down))
+        .map(|c| {
+            state
+                .router
+                .set_down(&c.host, SocketAddr::new(ip, c.port), down)
+        })
         .sum()
 }
 

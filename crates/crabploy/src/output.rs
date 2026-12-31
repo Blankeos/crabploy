@@ -99,6 +99,10 @@ impl Out {
             ("build", "ok") => "-> built the image".to_owned(),
             ("pull", "started") => format!("-> pulling {msg}"),
             ("pull", "skipped") => "-> image already on the server".to_owned(),
+            ("stop", "started") => {
+                "-> stopping the old version first: a short gap until the new one is up".to_owned()
+            }
+            ("restore", "started") => "-> starting the previous version again".to_owned(),
             ("start", "ok") => "-> started the new version".to_owned(),
             ("health", "waiting") => match e.attempt {
                 Some(n) if n == 1 || n % 5 == 0 => {
