@@ -41,6 +41,7 @@ Crabploy has accounts and API keys with two roles. As soon as server envs exist 
 | Manage API keys | ✅ | ✅ | ❌ |
 | Read the audit log | ✅ | ✅ | ❌ |
 | Invite and manage Developers | ✅ | ✅ | ❌ |
+| Clean up images and build cache ([ADR 0047](0047-clean-up-old-images-and-build-cache.md)) | ✅ | ✅ | ❌ |
 | Manage Admins and Owners, change roles | ✅ | ❌ | ❌ |
 | Backups, restore, server settings | ✅ | ❌ | ❌ |
 

@@ -46,6 +46,8 @@ Crabploy is a small part of a server's memory. On the same VPS:
 > [!NOTE]
 > Docker, the operating system and your apps cost the same whichever deploy tool you use. The memory a tool can save is only its own control plane: its server program plus any database, cache or proxy it runs next to it. For Crabploy that is the single 9.5 MB process above.
 
+To see this for your own server, run `crabploy server usage` or tap **Docker** on the dashboard's Server screen ([what the lines mean](/clean-up#what-uses-the-memory)).
+
 ## 🔁 Check it yourself
 
 The idle numbers come from `scripts/measure-idle-memory.sh` in the repository:

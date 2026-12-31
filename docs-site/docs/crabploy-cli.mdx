@@ -1051,7 +1051,7 @@ The server itself: its version, and upgrading it (Owner).
 crabploy server [OPTIONS] <COMMAND>
 ```
 
-**Subcommands:** [`version`](#server-version), [`upgrade`](#server-upgrade), [`github-token`](#server-github-token)
+**Subcommands:** [`version`](#server-version), [`upgrade`](#server-upgrade), [`usage`](#server-usage), [`clean`](#server-clean), [`github-token`](#server-github-token)
 
 ##### server version
 
@@ -1078,6 +1078,29 @@ crabploy server upgrade [OPTIONS]
 - `--force`: Install it even when it is not newer (to repair, or to go back to an older release).
 - `--no-wait`: Ask for it and return at once, without following it.
 - `--status`: Show the last or current upgrade instead of starting one.
+
+##### server usage
+
+Where the server's memory and disk go: your apps, containers Crabploy did not make, Docker itself, and what is free.
+
+```sh
+crabploy server usage [OPTIONS]
+```
+
+##### server clean
+
+Free disk space (Owner and Admins): old app images, untagged leftovers and build cache. Shows what would go and asks first. Volumes, running containers and the images a rollback needs are never removed.
+
+```sh
+crabploy server clean [OPTIONS]
+```
+
+**Options**
+
+- `--dry-run`: Only show what would go.
+- `--unused-images`: Also images nothing uses that no app here ever had.
+- `--containers`: Also stopped containers Crabploy did not make. Their volumes stay; files they wrote outside a volume go.
+- `--daily <ON|OFF>`: Clean up by itself every day at 04:00 server time, or stop doing that. It removes old app images, untagged leftovers and build cache nothing used for a week. One of `on`, `off`.
 
 ##### server github-token
 

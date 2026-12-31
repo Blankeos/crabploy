@@ -1,0 +1,60 @@
+---
+title: Clean up a full server
+description: Free disk space from old images and build cache, by hand or every day, and see what uses the memory.
+---
+
+Builds and pulled versions pile up on a server's disk. Crabploy keeps only the three newest images it built for each app. Old pulled versions, failed builds and the build cache go when you ask, or every day if you turn that on.
+
+```sh
+crabploy server clean --dry-run   # what can go; removes nothing
+crabploy server clean             # the same list, then asks
+crabploy server clean --daily on  # every day at 04:00, server time
+```
+
+On the [dashboard](/dashboard): **Server**, then **Clean up**. It needs the Owner or an Admin.
+
+> [!NOTE]
+> This frees **disk space, not memory**. An image that nothing runs uses no memory.
+
+## 🧹 What can go
+
+| | By hand | Every day |
+| --- | --- | --- |
+| **Old app images**: versions no rollback can go back to, builds that never went live, untagged leftovers | ✅ | ✅ |
+| **Build cache** | ✅ all of it; the next build is slower | ✅ what was not used for 7 days |
+| **Other unused images**, not from your apps | only if you add `--unused-images` | never |
+| **Stopped containers** Crabploy did not make | only if you add `--containers` | never |
+
+A stopped container's own files go with it. Its volumes stay.
+
+## 🛟 What always stays
+
+- Volumes, so databases and uploads
+- Running containers
+- Every image a container uses, also a stopped one
+- The images of the versions `crabploy rollback` can go back to
+
+It never runs next to a deploy, a build, a backup or an upgrade. If one is running, a clean-up by hand is refused and the daily one tries again later. A deploy that starts during a clean-up waits for it.
+
+## 🌙 Every day
+
+**Off until you turn it on**, also after an upgrade. Turn it off with `crabploy server clean --daily off`. The Server screen shows the last run and how much it freed, and each run that removed something is in **Activity**.
+
+<a id="what-uses-the-memory"></a>
+
+## 🧠 What uses the memory
+
+```sh
+crabploy server usage
+```
+
+The dashboard shows the same on the Server screen; tap **Docker** to open it.
+
+| Line | What it is | To make it smaller |
+| --- | --- | --- |
+| A container's name | A container Crabploy did not make. It is never stopped for you | Stop it yourself if you do not need it |
+| **Port helpers** | Docker runs one small program for every published port | [Publish fewer ports](/game-servers#-good-to-know) |
+| **Builds** | Image builds that run right now | Wait, or [build somewhere else](/build-on-the-server) |
+| **Docker itself** | Docker's own programs | |
+
+Files the system keeps in spare memory (disk cache) count as **free**, because Linux gives that memory back when a program needs it. `docker stats` counts part of it as used, so its numbers can be a little higher.
