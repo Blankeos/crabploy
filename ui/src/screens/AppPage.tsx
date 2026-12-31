@@ -372,6 +372,7 @@ function Overview({
             ["Image", app.image],
             [app.hosts && app.hosts.length > 1 ? "Addresses" : "Address", (app.hosts && app.hosts.length ? app.hosts : [address(app)]).join("\n")],
             !!app.ports?.length && ["Ports", app.ports.join(", ")],
+            !!app.network && ["Network", "Host: shares the server's network"],
             !!app.group && [
               "Part of",
               <Link key="part" to={`/apps/${encodeURIComponent(app.group)}`} className="link">{`${app.group} (service ${app.service})`}</Link>,
@@ -443,24 +444,26 @@ function ActionSheet({
   const p = pending ?? kept;
   const open = pending !== null;
 
+  // it holds ports of the server, so the old version stops before the new one starts
+  const gap = !!app.network || !!app.ports?.length;
   const copy = !p
     ? { title: "", desc: "", go: "" }
     : p.kind === "rollback"
       ? {
           title: `Roll back to ${imageTag(p.to.image)}?`,
-          desc: `Switches to ${shortId(p.to.deploy_id)} once it is healthy. The current version serves until then.`,
+          desc: `Switches to ${shortId(p.to.deploy_id)} ${gap ? "with a short gap" : "once it is healthy. The current version serves until then"}.`,
           go: "Roll back",
         }
       : p.kind === "restart"
         ? {
             title: `Restart ${app.name}?`,
-            desc: "Same image, current envs. Traffic switches once it is healthy.",
+            desc: `Same image, current envs. ${gap ? "There is a short gap" : "Traffic switches once it is healthy"}.`,
             go: "Restart",
           }
         : p.kind === "redeploy"
           ? {
               title: `Redeploy ${app.name}?`,
-              desc: "Pulls the image again. The running version serves until the new one is healthy.",
+              desc: `Pulls the image again. ${gap ? "There is a short gap" : "The running version serves until the new one is healthy"}.`,
               go: "Redeploy",
             }
           : {
