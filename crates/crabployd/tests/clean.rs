@@ -34,6 +34,8 @@ fn answer(path: &str) -> Value {
             image("old", &["ghcr.io/x/shop:1"], &[]),
             image("old-pull", &[], &["ghcr.io/x/shop@sha256:1"]),
             image("untagged", &[], &[]),
+            // built for a deploy that never went live: no rollback goes there
+            image("never-live", &["crabploy-build/shop:d1"], &[]),
             // an app's old version that someone also gave a name of their own
             image("shared", &["ghcr.io/x/shop:0", "keep/me:1"], &[]),
             image("running", &["postgres:16"], &[]),
@@ -54,12 +56,13 @@ fn answer(path: &str) -> Value {
         // the store writes names its own way: only Docker knows which image they mean
         "/images/docker.io/x/shop:3/json" => json!({"Id": "live"}),
         "/images/ghcr.io/x/shop:2/json" => json!({"Id": "rollback"}),
+        "/images/crabploy-build/shop:d1/json" => json!({"Id": "never-live"}),
         "/system/df" => json!({"LayersSize": 0, "BuildCache": [
             {"Size": 1 << 20, "InUse": true, "LastUsedAt": days_ago(30)},
             {"Size": 2 << 20, "InUse": false, "LastUsedAt": days_ago(1)},
             {"Size": 4 << 20, "InUse": false, "LastUsedAt": days_ago(30)},
         ]}),
-        "/build/prune" => json!({"SpaceReclaimed": 5}),
+        "/build/prune" => json!({"SpaceReclaimed": 1 << 30}),
         _ => Value::Null,
     }
 }
@@ -107,6 +110,14 @@ async fn server() -> (std::net::SocketAddr, Arc<State>, Changes) {
     Arc::get_mut(&mut state).unwrap().docker = docker;
     let app = spec("shop", "shop.test");
     state.store.upsert_app(&app).unwrap();
+    state
+        .store
+        .create_deploy("d1", &app, "crabploy-build/shop:d1", &Default::default())
+        .unwrap();
+    state
+        .store
+        .mark_failed("d1", "it never became healthy")
+        .unwrap();
     for (id, image) in [("d2", "ghcr.io/x/shop:2"), ("d3", "docker.io/x/shop:3")] {
         state
             .store
@@ -143,7 +154,10 @@ async fn asked_for_everything_it_still_keeps_what_something_needs() {
             .map(|i| i["id"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(ids("app_images"), ["old", "old-pull", "untagged"]);
+    assert_eq!(
+        ids("app_images"),
+        ["never-live", "old", "old-pull", "untagged"]
+    );
     assert_eq!(ids("other_images"), ["shared", "stranger"]);
     assert_eq!(ids("containers"), ["job"]);
     assert_eq!(v["plan"]["build_cache"], 6 << 20);
@@ -156,7 +170,7 @@ async fn asked_for_everything_it_still_keeps_what_something_needs() {
 
     // every id there is, needed or not
     let everything = json!({
-        "images": ["live", "rollback", "old", "old-pull", "untagged", "shared", "running", "of-stopped", "stranger"],
+        "images": ["live", "rollback", "old", "old-pull", "untagged", "never-live", "shared", "running", "of-stopped", "stranger"],
         "containers": ["db", "job", "paused", "mine"],
         "build_cache": true,
     });
@@ -171,6 +185,8 @@ async fn asked_for_everything_it_still_keeps_what_something_needs() {
     assert_eq!(r.status, 202, "{}", r.body);
     let last = finished(api).await;
     assert_eq!(last["kept"], 7, "{last}");
+    // not the gigabyte Docker claims, which counts layers the kept images still hold
+    assert_eq!(last["build_cache"], 6 << 20, "{last}");
     let mut got = changes.lock().unwrap().clone();
     got.sort();
     assert_eq!(
@@ -178,6 +194,7 @@ async fn asked_for_everything_it_still_keeps_what_something_needs() {
         [
             // not forced, and its volumes stay (v=false)
             "DELETE /containers/job?force=false&v=false",
+            "DELETE /images/crabploy-build%2Fshop%3Ad1?noprune=false",
             "DELETE /images/ghcr.io%2Fx%2Fshop%3A0?noprune=false",
             "DELETE /images/ghcr.io%2Fx%2Fshop%3A1?noprune=false",
             "DELETE /images/keep%2Fme%3A1?noprune=false",
@@ -202,6 +219,7 @@ async fn the_daily_run_takes_only_app_leftovers_and_old_cache_and_only_when_on()
     assert_eq!(
         *changes.lock().unwrap(),
         [
+            "DELETE /images/crabploy-build%2Fshop%3Ad1?noprune=false",
             "DELETE /images/ghcr.io%2Fx%2Fshop%3A1?noprune=false",
             "DELETE /images/old-pull?noprune=false",
             "DELETE /images/untagged?noprune=false",

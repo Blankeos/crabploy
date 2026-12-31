@@ -1,11 +1,12 @@
 // The Server screen (ADR 0035, v3): the machine (CPU and memory over 24 hours, disk), memory by
-// app, the daemon itself, backups, and the Crabploy version with "update available" and Upgrade.
+// app, freeing disk space, the daemon itself, backups, and the Crabploy version with "update available" and Upgrade.
 // The numbers come from the daemon's minute sampler (GET /v1/metrics); upgrades go through the
 // server's one upgrade feature (ADR 0036), never a path of the dashboard's own.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, HttpError, type AppStatus, type BackupList, type Job, type Me, type Metrics, type ServerVersion, type UpgradeStatus } from "@/api";
 import { Banner, Button, Facts, Figure, Section, TopBar } from "@/components/ui-kit";
 import { Sheet } from "@/components/Sheet";
+import { CleanUp } from "@/components/CleanUp";
 import { SetupAccordion, seesSetup, useSetup } from "@/components/Setup";
 import { Sparkline } from "@/components/Sparkline";
 import { MarkedMeter, MemoryRing, PartsMeter, memoryParts } from "@/components/Usage";
@@ -104,9 +105,11 @@ export function Server({ me, apps }: { me: Me; apps: AppStatus[] | null }) {
 
       {split && (
         <Section id="bymem" title="Memory by app" note={`of ${bytes(split.total)}`}>
-          <MemoryRing parts={split.parts} used={split.used} total={split.total} free={split.free} listLabel="Memory by app" />
+          <MemoryRing parts={split.parts} used={split.used} total={split.total} free={split.free} cache={h?.cache ?? 0} listLabel="Memory by app" />
         </Section>
       )}
+
+      {me.role !== "developer" && <CleanUp done={load} />}
 
       <Section id="backups" title="Backups">
         {!owner ? (

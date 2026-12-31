@@ -154,7 +154,11 @@ async fn facts(state: &State) -> Result<Facts, DockerError> {
         app_repos.insert(format!("{BUILD_IMAGE_REPO}/{}", app.spec.name));
         for d in state.store.list_deploys(&app.spec.name).map_err(store)? {
             app_repos.insert(repo(&d.image));
-            refs.insert(d.image);
+            // what a rollback can go back to is what was live once (`engine::run_rollback`); the
+            // images of deploys that failed on the way are nobody's and pile up
+            if d.live_since.is_some() || d.status == "deploying" {
+                refs.insert(d.image);
+            }
         }
     }
     app_repos.remove("");
@@ -235,6 +239,10 @@ async fn run(state: &Arc<State>, pick: &Pick, by: &str, _alone: Alone) -> CleanR
 async fn remove(state: &State, pick: &Pick, done: &mut CleanRun) -> Result<(), DockerError> {
     let f = facts(state).await?;
     let p = plan(&f, state.now());
+    let cache_bytes = match pick {
+        Pick::Daily => p.build_cache_old,
+        Pick::Chosen(_) => p.build_cache,
+    };
     let (images, containers, cache, unused_hours) = match pick {
         Pick::Daily => (p.app_images, vec![], true, Some(CACHE_KEEP_HOURS)),
         Pick::Chosen(want) => {
@@ -295,7 +303,9 @@ async fn remove(state: &State, pick: &Pick, done: &mut CleanRun) -> Result<(), D
     };
 
     if cache {
-        done.build_cache = state.docker.prune_build_cache(unused_hours).await?;
+        // Docker also counts what the cache shares with images that stay, which frees nothing
+        let said = state.docker.prune_build_cache(unused_hours).await?;
+        done.build_cache = said.min(cache_bytes);
         done.freed += done.build_cache;
     }
     Ok(())

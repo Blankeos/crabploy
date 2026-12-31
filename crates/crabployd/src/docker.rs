@@ -596,7 +596,8 @@ impl Docker {
     }
 
     /// Remove build cache nothing uses, all of it or only what was not used for `unused_hours`.
-    /// Docker never removes a record a build is using. Returns the bytes it freed.
+    /// Docker never removes a record a build is using. Returns the bytes
+    /// Docker says it freed, which counts layers that images still hold.
     pub async fn prune_build_cache(&self, unused_hours: Option<u64>) -> Result<u64> {
         let mut path = "/build/prune?all=true".to_owned();
         if let Some(h) = unused_hours {

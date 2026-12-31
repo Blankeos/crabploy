@@ -153,6 +153,12 @@ pub struct DockerMem {
     /// Docker's own programs (dockerd, containerd and its per-container shims); `null` where
     /// their cgroups cannot be read.
     pub engine: Option<u64>,
+    /// Its port helpers: Docker runs one small `docker-proxy` program (two with IPv6) for every
+    /// published port, so an app that publishes a range of ports pays for each one. Not part of
+    /// `engine`.
+    pub ports: Option<u64>,
+    /// How many of them run.
+    pub port_helpers: usize,
     /// The disk cache its programs filled. Linux takes it back when needed: not part of
     /// `engine`, nor of the machine's memory in use.
     pub engine_cache: Option<u64>,
@@ -389,6 +395,24 @@ pub fn engine_memory(root: &std::path::Path) -> Option<(u64, u64)> {
         .reduce(|a, b| (a.0 + b.0, a.1 + b.1))
 }
 
+/// Memory of Docker's `docker-proxy` programs, and how many run: what each holds itself (its
+/// anonymous pages and page tables), not the program file they all share.
+fn port_helpers(service: &std::path::Path, proc: &std::path::Path) -> (u64, usize) {
+    let pids = std::fs::read_to_string(service.join("cgroup.procs")).unwrap_or_default();
+    pids.lines()
+        .filter_map(|pid| std::fs::read_to_string(proc.join(pid.trim()).join("status")).ok())
+        .filter(|s| s.lines().next() == Some("Name:\tdocker-proxy"))
+        .fold((0, 0), |(sum, n), s| {
+            let own: u64 = s
+                .lines()
+                .filter_map(|l| l.split_once(':'))
+                .filter(|(k, _)| ["RssAnon", "VmPTE"].contains(k))
+                .filter_map(|(_, v)| v.split_whitespace().next()?.parse::<u64>().ok())
+                .sum();
+            (sum + own * 1024, n + 1)
+        })
+}
+
 /// Memory of the image builds that run now. BuildKit runs each step in a cgroup next to the
 /// containers', with an id no container has: `system.slice/docker-<id>.scope` (or `buildkit-`)
 /// under systemd, `docker/buildkit/<id>` without it. `containers` are the ids Docker lists.
@@ -445,7 +469,13 @@ async fn sample(state: &State, prev: &mut Previous, ncpu: u32) -> Sample {
     s.daemon_rss = read("/proc/self/status").and_then(|t| parse_vmrss(&t));
     let cgroups = std::path::Path::new("/sys/fs/cgroup");
     if let Some((used, cache)) = engine_memory(cgroups) {
-        s.docker.engine = Some(used);
+        let (ports, helpers) = port_helpers(
+            &cgroups.join("system.slice/docker.service"),
+            std::path::Path::new("/proc"),
+        );
+        s.docker.engine = Some(used.saturating_sub(ports));
+        s.docker.ports = (helpers > 0).then_some(ports.min(used));
+        s.docker.port_helpers = helpers;
         s.docker.engine_cache = Some(cache);
     }
     let ncpu = s.cpus.unwrap_or(ncpu).max(1) as u64;
@@ -826,6 +856,22 @@ mod tests {
             "inactive_file 0\n",
         );
         assert_eq!(engine_memory(&root), Some((149 << 20, 1949 << 20)));
+
+        // one helper per published port, apart from Docker's main program
+        for (pid, name) in [(1, "dockerd"), (2, "docker-proxy"), (3, "docker-proxy")] {
+            let d = root.join("proc").join(pid.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            let status = format!(
+                "Name:\t{name}\nRssAnon:\t    3000 kB\nRssFile:\t 900 kB\nVmPTE:\t 72 kB\n"
+            );
+            std::fs::write(d.join("status"), status).unwrap();
+        }
+        let service = root.join("system.slice/docker.service");
+        std::fs::write(service.join("cgroup.procs"), "1\n2\n3\n").unwrap();
+        assert_eq!(
+            port_helpers(&service, &root.join("proc")),
+            (2 * 3072 * 1024, 2)
+        );
 
         let known = HashSet::from(["c0ffee".to_owned()]);
         unit("system.slice/docker-c0ffee.scope", "1000\n", "");

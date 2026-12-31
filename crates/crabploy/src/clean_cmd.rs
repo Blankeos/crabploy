@@ -62,14 +62,22 @@ pub async fn usage(out: &Out, api: &Api, server: &str) -> i32 {
         .flatten()
         .map(|o| (o["name"].as_str().unwrap_or("a container"), n(&o["mem"])))
         .collect();
-    let in_docker = n(&d["engine"]) + n(&d["builds"]) + others.iter().map(|o| o.1).sum::<u64>();
+    let in_docker = n(&d["engine"])
+        + n(&d["ports"])
+        + n(&d["builds"])
+        + others.iter().map(|o| o.1).sum::<u64>();
     counted += in_docker;
     if in_docker > 0 {
         row(2, "Docker, besides your apps", in_docker);
         for (name, mem) in &others {
             row(4, name, *mem);
         }
-        for (name, key) in [("Docker itself", "engine"), ("Builds", "builds")] {
+        let ports = format!("Port helpers ({})", n(&d["port_helpers"]));
+        for (name, key) in [
+            (ports.as_str(), "ports"),
+            ("Builds", "builds"),
+            ("Docker itself", "engine"),
+        ] {
             if n(&d[key]) > 0 {
                 row(4, name, n(&d[key]));
             }
@@ -204,7 +212,7 @@ pub async fn clean(yes: bool, out: &Out, api: &Api, a: &CleanArgs) -> i32 {
                 );
             }
         }
-        println!("Volumes, running containers and images a rollback needs always stay.");
+        println!("This frees disk space, not memory. Volumes, running containers and images a rollback needs always stay.");
     }
     if a.dry_run || nothing {
         if out.json {

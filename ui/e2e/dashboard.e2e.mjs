@@ -170,9 +170,45 @@ const expect = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
 
+// The test daemon uses the Docker of the machine it runs on, with everything else that is there.
+// So the clean-up never reaches it: every page gets this stand-in, and a run removes nothing.
+// What the server itself refuses to remove is proven in Rust (tests/clean.rs).
+async function standInClean(context) {
+  const GB = 2 ** 30;
+  const img = (id, name, detail, gb) => ({ id, name, detail, bytes: Math.round(gb * GB) });
+  const state = {
+    asked: null,
+    polls: 0,
+    status: { auto: false, running: false },
+    plan: {
+      app_images: [img("i1", "ghcr.io/example/shop:1.4.0", "built 12 days ago", 0.8), img("i2", "ghcr.io/example/shop:1.3.9", "built 20 days ago", 0.6), img("i3", "untagged", "built 31 days ago", 0.3)],
+      build_cache: Math.round(4.5 * GB),
+      build_cache_old: 2 * GB,
+      other_images: [img("i4", "example/one-off-tool:2", "built 5 months ago", 1.1)],
+      containers: [img("c1", "old-wiki", "Exited (0) 3 weeks ago", 0.01)],
+    },
+  };
+  await context.route("**/v1/server/clean**", async (r) => {
+    const q = r.request();
+    if (q.url().endsWith("/plan")) return r.fulfill({ json: { plan: state.plan, status: state.status } });
+    if (q.method() === "PUT") Object.assign(state.status, q.postDataJSON().auto ? { auto: true, next_at: 1800000000 } : { auto: false, next_at: undefined });
+    if (q.method() === "POST") {
+      state.asked = q.postDataJSON();
+      state.status.running = true;
+    } else if (q.method() === "GET" && state.status.running && ++state.polls > 1) {
+      state.status.running = false;
+      state.status.last = { at: Math.floor(Date.now() / 1000), by: "carlo@example.com", images: 3, containers: 1, freed: 6 * GB, build_cache: Math.round(4.5 * GB), kept: 0 };
+      state.plan = { app_images: [], build_cache: 0, build_cache_old: 0, other_images: state.plan.other_images, containers: [] };
+    }
+    return r.fulfill({ status: q.method() === "POST" ? 202 : 200, json: state.status });
+  });
+  return state;
+}
+
 async function session(browserType, opts, label) {
   const browser = await browserType.launch();
   const context = await browser.newContext(opts);
+  const clean = await standInClean(context);
   const page = await context.newPage();
   // say exactly what a CSP violation was, next to the browser's own console message
   await page.addInitScript(() =>
@@ -193,7 +229,7 @@ async function session(browserType, opts, label) {
     problems.push(`console: ${m.text()} (${m.location().url})`);
   });
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
-  return { browser, context, page, problems, label };
+  return { browser, context, page, problems, label, clean };
 }
 
 async function signIn(page, user) {
@@ -937,6 +973,11 @@ async function runBrowser([browserType, opts, label, b]) {
       m.host.cpu = pad(m.host.cpu);
       m.host.mem = pad(m.host.mem);
       for (const a of Object.values(m.apps)) Object.assign(a, { cpu: pad(a.cpu), mem: pad(a.mem) });
+      // not what else happens to run on this machine
+      m.host.mem_total = 8 * 2 ** 30;
+      m.host.mem_used = 5 * 2 ** 30;
+      m.host.cache = 2 * 2 ** 30;
+      m.host.docker = { engine: 180 * 2 ** 20, ports: 610 * 2 ** 20, port_helpers: 200, engine_cache: 1.7 * 2 ** 30, builds: 240 * 2 ** 20, others: [{ name: "old-wiki", mem: 700 * 2 ** 20 }, { name: "uptime-checker-with-a-rather-long-name-1", mem: 160 * 2 ** 20 }] };
       await route.fulfill({ response: r, json: m });
     });
     await page.goto(`${BASE}/server`);
@@ -950,6 +991,15 @@ async function runBrowser([browserType, opts, label, b]) {
     const byApp = page.getByRole("list", { name: "Memory by app" });
     await byApp.getByText(`blog-${b}`, { exact: true }).waitFor();
     expect((await byApp.getByText(`blog-${b}-web`).count()) === 0, "a service of blog as an app of its own");
+    // "Docker" opens to say what is inside: other containers by name, builds, Docker itself
+    const docker = byApp.getByRole("button", { name: /^Docker 2 other containers/ });
+    const inside = page.getByRole("list", { name: "Inside Docker" });
+    expect(!(await inside.isVisible()), "Docker's parts show before a tap");
+    await docker.click();
+    await inside.getByText("old-wiki", { exact: true }).waitFor();
+    await axe(page, "server, Docker open");
+    await docker.scrollIntoViewIfNeeded();
+    await shot("server-docker");
     // the crosshair answers the keyboard
     await cpu.focus();
     await page.keyboard.press("ArrowLeft");
@@ -962,6 +1012,31 @@ async function runBrowser([browserType, opts, label, b]) {
     await row(shop).getByText(/^\d+(\.\d)? (KB|MB)$/).waitFor();
     await axe(page, "apps with usage");
     await page.unroute("**/v1/metrics*");
+  });
+
+  await check(`${label}: the Server clean-up shows what goes, removes only that, and runs daily when turned on`, async () => {
+    await page.goto(`${BASE}/server`);
+    const section = page.getByRole("list", { name: "Clean up" });
+    await section.getByRole("button", { name: "Turn on the daily clean-up" }).click();
+    await section.getByRole("button", { name: "Turn off the daily clean-up" }).waitFor();
+    await section.scrollIntoViewIfNeeded();
+    await axe(page, "clean up");
+    await shot("clean");
+    await section.getByRole("button", { name: "Clean up", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    expect(!(await dialog.getByRole("checkbox", { name: /^Stopped containers/ }).isChecked()), "stopped containers are picked before anyone asks");
+    await dialog.getByText(/^Show all 3/).click();
+    await dialog.getByText("ghcr.io/example/shop:1.4.0").waitFor();
+    await axe(page, "clean up, the sheet");
+    await shot("clean-sheet");
+    await dialog.getByRole("checkbox", { name: /^Stopped containers/ }).check();
+    await dialog.getByRole("button", { name: /^Free about/ }).click();
+    await dialog.getByText("Freed 6.0 GB").waitFor();
+    expect(JSON.stringify(s.clean.asked) === JSON.stringify({ images: ["i1", "i2", "i3"], containers: ["c1"], build_cache: true }), `asked for ${JSON.stringify(s.clean.asked)}`);
+    await axe(page, "clean up, done");
+    await shot("clean-done");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await section.getByText("1 to look at").waitFor();
   });
 
   await check(`${label}: the main pane scrolls on its own while the nav stays put`, async () => {
@@ -1082,6 +1157,7 @@ async function runBrowser([browserType, opts, label, b]) {
     // the worst real shapes (a Backblaze bucket host, long app names and domains, long emails,
     // many apps), answered in place of the server's own data; the screens are the real ones
     const narrow = await s.browser.newContext({ ...opts, viewport: { width, height: 844 } });
+    await standInClean(narrow);
     const p = await narrow.newPage();
     const now = new Date().toISOString();
     const long = (i) => `customer-portal-backend-${i}-production-eu-west`;
@@ -1183,6 +1259,7 @@ if (!BROWSER || BROWSER === "chromium") await check("a preview needs a sign-in, 
   const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP *.test 127.0.0.1"] });
   const { defaultBrowserType: _, ...iphone } = devices["iPhone 15"];
   const context = await browser.newContext(iphone);
+  await standInClean(context);
   const p = await context.newPage();
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
