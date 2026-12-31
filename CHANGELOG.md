@@ -2,11 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.1.6] - 2027-01-01
 
 ### Features
 
+- **feat: host networking with one line.** `network = "host"` puts a service on the server's own network, for game relays and others with very many ports. Docker keeps two helper programs per published port, so 200 ports cost 0.5 GB of memory or more. This way there are none. Off unless you write it, and an Owner or Admin deploys it the first time. [What you give up](https://crabploy.carloantonioct.workers.dev/game-servers#-host-networking).
+- **feat: `crabploy deploy` suggests it** for a service that publishes 100 ports or more.
 - **feat: a clean-up shows how far it is**, in the dashboard and in `crabploy server clean`: which step, how many of how many, and a clock while Docker clears the build cache. Close the page or start a second CLI and it is still followed. If the server restarts halfway, both say so.
+
+### Dashboard
+
+- **feat: an app's details show its network**, and Restart, Redeploy and Roll back say when there is a short gap.
+- **Setup says "Send emails (SMTP)"** where it said "Email".
+
+### Fixes
+
+- **fix: status shows the ports of the version that runs**, not of a deploy that failed.
+- **fix: security updates** for `zbus` and `zvariant`, which the CLI uses to keep your login in the Linux keyring.
 
 ## [0.1.5] - 2027-01-01
 
