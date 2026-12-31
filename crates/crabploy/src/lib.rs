@@ -7,6 +7,7 @@ pub mod account;
 pub use crabploy_appfile::appfile;
 pub mod backup_cmd;
 pub mod cfg;
+pub mod clean_cmd;
 pub mod cli;
 pub use crabploy_appfile::context;
 pub mod envs;
