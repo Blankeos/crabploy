@@ -4521,7 +4521,7 @@ SOFTWARE.
 
 ## MIT License
 
-Used by: `zbus 5.19.0`, `zbus_macros 5.19.0`, `zbus_names 4.3.5`, `zvariant 5.15.1`, `zvariant_derive 5.15.1`
+Used by: `zbus 5.19.2`, `zbus_macros 5.19.2`, `zbus_names 4.3.5`, `zvariant 5.15.2`, `zvariant_derive 5.15.1`
 
 ```
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -5439,7 +5439,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## MIT License
 
-Used by: `adler2 2.0.1`, `async-channel 2.5.0`, `async-executor 1.14.1`, `async-io 2.6.0`, `async-lock 3.5.0`, `async-process 2.6.0`, `async-signal 0.2.15`, `async-task 4.8.0`, `async-trait 0.1.92`, `atomic-waker 1.1.2`, `basic-toml 0.1.10`, `blocking 1.7.0`, `concurrent-queue 2.5.0`, `curve25519-dalek-derive 0.1.1`, `displaydoc 0.2.7`, `endi 1.1.1`, `event-listener-strategy 0.5.4`, `event-listener 5.4.2`, `fastrand 2.5.0`, `find-crate 0.6.3`, `futures-lite 2.7.0`, `group 0.14.0`, `itoa 1.0.19`, `lazy_static 1.5.1`, `linux-raw-sys 0.12.1`, `minimal-lexical 0.2.1`, `once_cell 1.21.4`, `ordered-stream 0.2.0`, `parking 2.2.1`, `pin-project-internal 1.2.0`, `pin-project-lite 0.2.19`, `pin-project 1.2.0`, `piper 0.2.5`, `polling 3.12.0`, `proc-macro-crate 3.5.0`, `proc-macro2 1.0.107`, `quote 1.0.47`, `rustix 1.1.6`, `rustversion 1.0.23`, `serde 1.0.230`, `serde_core 1.0.230`, `serde_derive 1.0.230`, `serde_json 1.0.157`, `serde_repr 0.1.21`, `syn 2.0.119`, `syn 3.0.10`, `thiserror-impl 1.0.69`, `thiserror-impl 2.0.21`, `thiserror 1.0.69`, `thiserror 2.0.21`, `unic-langid-impl 0.9.6`, `unic-langid 0.9.6`, `unicode-ident 1.0.27`, `zmij 1.0.23`, `zvariant_utils 4.2.0`
+Used by: `adler2 2.0.1`, `async-channel 2.5.0`, `async-executor 1.14.1`, `async-io 2.6.0`, `async-lock 3.5.0`, `async-process 2.6.0`, `async-signal 0.2.15`, `async-task 4.8.0`, `async-trait 0.1.92`, `atomic-waker 1.1.2`, `basic-toml 0.1.10`, `blocking 1.7.0`, `concurrent-queue 2.5.0`, `curve25519-dalek-derive 0.1.1`, `displaydoc 0.2.7`, `endi 1.1.1`, `event-listener-strategy 0.5.4`, `event-listener 5.4.2`, `fastrand 2.5.0`, `find-crate 0.6.3`, `futures-lite 2.7.0`, `group 0.14.0`, `itoa 1.0.19`, `lazy_static 1.5.1`, `linux-raw-sys 0.12.1`, `minimal-lexical 0.2.1`, `once_cell 1.21.4`, `ordered-stream 0.2.0`, `parking 2.2.1`, `pin-project-internal 1.2.0`, `pin-project-lite 0.2.19`, `pin-project 1.2.0`, `piper 0.2.5`, `polling 3.12.0`, `proc-macro-crate 3.5.0`, `proc-macro2 1.0.107`, `quote 1.0.47`, `rustix 1.1.6`, `rustversion 1.0.23`, `serde 1.0.230`, `serde_core 1.0.230`, `serde_derive 1.0.230`, `serde_json 1.0.157`, `serde_repr 0.1.21`, `syn 2.0.119`, `syn 3.0.10`, `thiserror-impl 1.0.69`, `thiserror-impl 2.0.21`, `thiserror 1.0.69`, `thiserror 2.0.21`, `unic-langid-impl 0.9.6`, `unic-langid 0.9.6`, `unicode-ident 1.0.27`, `zmij 1.0.23`, `zvariant_utils 4.2.1`
 
 ```
 Permission is hereby granted, free of charge, to any
