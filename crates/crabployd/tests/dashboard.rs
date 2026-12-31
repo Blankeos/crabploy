@@ -785,6 +785,10 @@ async fn every_role_reads_the_last_day_of_cpu_and_memory_in_compact_arrays() {
             ..Default::default()
         };
         s.apps.insert("shop".into(), (Some(25), Some(96 << 20)));
+        s.docker.others.push(crabployd::metrics::OtherContainer {
+            name: "old-wiki".into(),
+            mem: 7,
+        });
         state.metrics.record(&s);
     }
     let r = send(
@@ -818,6 +822,11 @@ async fn every_role_reads_the_last_day_of_cpu_and_memory_in_compact_arrays() {
         "before the daemon started there is nothing"
     );
     assert_eq!(v["host"]["mem"][i], 250, "512 MB of 2 GB is 25.0%");
+    assert_eq!(
+        v["host"]["docker"]["others"],
+        serde_json::json!([{"mem": 7}]),
+        "a Developer sees that another container is there, not its name"
+    );
     assert_eq!(v["host"]["disk_total"], serde_json::json!(40u64 << 30));
     assert_eq!(v["apps"]["shop"]["mem"][i], 96, "MiB");
     assert_eq!(v["apps"]["shop"]["mem_now"], serde_json::json!(96u64 << 20));

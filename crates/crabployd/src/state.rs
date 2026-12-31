@@ -29,7 +29,7 @@ pub struct State {
     /// Woken when the backup settings change, so the backup timer re-arms.
     pub backup_wake: tokio::sync::Notify,
     /// One backup, verify or restore at a time.
-    pub backup_lock: tokio::sync::Mutex<()>,
+    pub backup_lock: Arc<tokio::sync::Mutex<()>>,
     /// Seconds added to the system clock. Always 0 in production; tests move it to check expiry
     /// and grace periods without waiting.
     clock_offset: std::sync::atomic::AtomicI64,
@@ -38,6 +38,12 @@ pub struct State {
     pub build_slot: tokio::sync::Semaphore,
     /// Which apps are building or waiting for the build slot (`building`, `queued`).
     pub build_state: Mutex<std::collections::BTreeMap<String, &'static str>>,
+    /// The clean-up (ADR 0047) holds this alone while it removes things; every deploy holds a
+    /// share from its pull to its last step. So an image is never removed under a deploy, and a
+    /// deploy that starts meanwhile waits.
+    pub clean_gate: Arc<tokio::sync::RwLock<()>>,
+    /// Woken when the daily clean-up is turned on or off.
+    pub clean_wake: tokio::sync::Notify,
     /// The latest long-running job (a backup run, a verify or a restore).
     pub job: Mutex<Option<JobState>>,
     /// What the server last heard about the newest release (ADR 0036).
@@ -103,10 +109,12 @@ impl State {
             deploying: Mutex::new(HashSet::new()),
             preview_wake: tokio::sync::Notify::new(),
             backup_wake: tokio::sync::Notify::new(),
-            backup_lock: tokio::sync::Mutex::new(()),
+            backup_lock: Default::default(),
             job: Mutex::new(None),
             build_slot: tokio::sync::Semaphore::new(1),
             build_state: Mutex::new(std::collections::BTreeMap::new()),
+            clean_gate: Default::default(),
+            clean_wake: tokio::sync::Notify::new(),
             clock_offset: std::sync::atomic::AtomicI64::new(0),
             release: Mutex::new(Default::default()),
             metrics: Default::default(),

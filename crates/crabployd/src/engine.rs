@@ -287,6 +287,17 @@ async fn run_deploy_inner(
         )
         .hint("Wait for it to finish, then deploy again.")
     })?;
+    // the clean-up never runs under a deploy (ADR 0047)
+    let _no_clean = match state.clean_gate.try_read() {
+        Ok(g) => g,
+        Err(_) => {
+            emit(
+                tx,
+                Event::new("wait", "started").message("a clean-up is finishing"),
+            );
+            state.clean_gate.read().await
+        }
+    };
     state.docker.ping().await.map_err(docker_err)?;
 
     // A database that has not changed is left alone: restarting it on every deploy of the app

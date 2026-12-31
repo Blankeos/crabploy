@@ -122,6 +122,46 @@ pub struct ContainerInfo {
     pub labels: BTreeMap<String, String>,
 }
 
+/// One image on the machine, for the clean-up (ADR 0047).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImageInfo {
+    pub id: String,
+    pub tags: Vec<String>,
+    /// `name@sha256:...`, for images that were pulled (or pushed).
+    pub digests: Vec<String>,
+    pub created: i64,
+    /// Bytes of its own: layers other images share are left out where Docker says how many.
+    pub own_bytes: u64,
+}
+
+/// One container, whoever made it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnyContainer {
+    pub id: String,
+    pub name: String,
+    /// What it was started from, as it was written (`postgres:16`, or an id).
+    pub image: String,
+    pub image_id: String,
+    pub state: String,
+    /// `Exited (0) 3 weeks ago`
+    pub status: String,
+    pub labels: BTreeMap<String, String>,
+    /// What it wrote outside its volumes; 0 unless asked for.
+    pub bytes: u64,
+}
+
+/// One record of Docker's build cache.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CacheRecord {
+    pub bytes: u64,
+    pub in_use: bool,
+    /// Its bytes are also an image's: removing it frees nothing.
+    pub shared: bool,
+    /// RFC 3339; empty when it was never used after it was made.
+    pub last_used: String,
+    pub created: String,
+}
+
 #[derive(Clone)]
 pub struct Docker {
     socket: PathBuf,
@@ -438,6 +478,144 @@ impl Docker {
             .call(
                 Method::DELETE,
                 &format!("/images/{}?noprune=false", urlencode(image_ref)),
+                None,
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(DockerError::Api {
+                status: 404 | 409, ..
+            }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn get_json(&self, path: &str) -> Result<Value> {
+        let raw = self.call(Method::GET, path, None).await?;
+        serde_json::from_slice(&raw).map_err(|e| DockerError::Other(format!("{path}: {e}")))
+    }
+
+    /// Every image on the machine (without the hidden layers of old-style builds).
+    pub async fn list_images(&self) -> Result<Vec<ImageInfo>> {
+        let v = self.get_json("/images/json?shared-size=true").await?;
+        // Docker writes `<none>:<none>` for a missing name in some versions
+        let names = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.starts_with("<none>"))
+                .map(str::to_owned)
+                .collect()
+        };
+        let list = v
+            .as_array()
+            .ok_or_else(|| DockerError::Other("unreadable image list".into()))?;
+        Ok(list
+            .iter()
+            .map(|i| ImageInfo {
+                id: i["Id"].as_str().unwrap_or("").to_owned(),
+                tags: names(&i["RepoTags"]),
+                digests: names(&i["RepoDigests"]),
+                created: i["Created"].as_i64().unwrap_or(0),
+                own_bytes: (i["Size"].as_i64().unwrap_or(0)
+                    - i["SharedSize"].as_i64().unwrap_or(0).max(0))
+                .max(0) as u64,
+            })
+            .collect())
+    }
+
+    /// The id a reference means right now; `None` when there is no such image.
+    pub async fn image_id(&self, image_ref: &str) -> Result<Option<String>> {
+        match self.get_json(&format!("/images/{image_ref}/json")).await {
+            Ok(v) => Ok(v["Id"].as_str().map(str::to_owned)),
+            Err(DockerError::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Every container, running or not. `sizes` makes Docker measure each one's own files,
+    /// which reads the disk.
+    pub async fn list_all(&self, sizes: bool) -> Result<Vec<AnyContainer>> {
+        let v = self
+            .get_json(&format!("/containers/json?all=true&size={sizes}"))
+            .await?;
+        let list = v
+            .as_array()
+            .ok_or_else(|| DockerError::Other("unreadable container list".into()))?;
+        let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
+        Ok(list
+            .iter()
+            .map(|c| AnyContainer {
+                id: text(&c["Id"]),
+                name: text(&c["Names"][0]).trim_start_matches('/').to_owned(),
+                image: text(&c["Image"]),
+                image_id: text(&c["ImageID"]),
+                state: text(&c["State"]),
+                status: text(&c["Status"]),
+                labels: c["Labels"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| (k.clone(), text(v)))
+                    .collect(),
+                bytes: c["SizeRw"].as_u64().unwrap_or(0),
+            })
+            .collect())
+    }
+
+    /// The build cache, record by record. `verbose` is how newer versions are asked for the
+    /// records; they also nest them in `BuildCacheUsage`.
+    pub async fn build_cache(&self) -> Result<Vec<CacheRecord>> {
+        let v = self
+            .get_json("/system/df?type=build-cache&verbose=true")
+            .await?;
+        let list = v["BuildCache"]
+            .as_array()
+            .or_else(|| v["BuildCacheUsage"]["Items"].as_array());
+        Ok(list
+            .into_iter()
+            .flatten()
+            .map(|r| CacheRecord {
+                bytes: r["Size"].as_u64().unwrap_or(0),
+                in_use: r["InUse"].as_bool().unwrap_or(true),
+                shared: r["Shared"].as_bool().unwrap_or(false),
+                last_used: r["LastUsedAt"].as_str().unwrap_or("").to_owned(),
+                created: r["CreatedAt"].as_str().unwrap_or("").to_owned(),
+            })
+            .collect())
+    }
+
+    /// Bytes all images take together, each shared layer once.
+    pub async fn images_bytes(&self) -> Result<u64> {
+        let v = self.get_json("/system/df?type=image").await?;
+        v["LayersSize"]
+            .as_u64()
+            .or_else(|| v["ImageUsage"]["TotalSize"].as_u64())
+            .ok_or_else(|| DockerError::Other("no size of the images".into()))
+    }
+
+    /// Remove build cache nothing uses, all of it or only what was not used for `unused_hours`.
+    /// Docker never removes a record a build is using. Returns the bytes it freed.
+    pub async fn prune_build_cache(&self, unused_hours: Option<u64>) -> Result<u64> {
+        let mut path = "/build/prune?all=true".to_owned();
+        if let Some(h) = unused_hours {
+            let filters = json!({"until": [format!("{h}h")]}).to_string();
+            path.push_str(&format!("&filters={}", urlencode(&filters)));
+        }
+        let raw = self.call(Method::POST, &path, None).await?;
+        let v: Value =
+            serde_json::from_slice(&raw).map_err(|e| DockerError::Other(e.to_string()))?;
+        Ok(v["SpaceReclaimed"].as_u64().unwrap_or(0))
+    }
+
+    /// Remove a container that is not running, and nothing else: no `force`, so Docker refuses a
+    /// running one, and its volumes stay, unnamed ones too. `false` when Docker kept it.
+    pub async fn remove_stopped(&self, id: &str) -> Result<bool> {
+        match self
+            .call(
+                Method::DELETE,
+                &format!("/containers/{id}?force=false&v=false"),
                 None,
             )
             .await

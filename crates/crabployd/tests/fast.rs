@@ -9,6 +9,7 @@ mod oidc_support;
 mod accounts;
 mod api_skeleton;
 mod backups_api;
+mod clean;
 mod dashboard;
 mod e2e_accounts;
 mod email;

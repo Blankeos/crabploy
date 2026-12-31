@@ -448,7 +448,7 @@ fn check_disk(state: &Arc<State>) {
             Kind::DiskFull,
             "The disk is almost full",
             &format!(
-                "{} of {} is used ({:.0}%). Deploys and backups fail when it is full. `crabploy cleanup` removes old previews; old images and build caches can go too.",
+                "{} of {} is used ({:.0}%). Deploys and backups fail when it is full. Clean up on the dashboard's Server screen, or with `crabploy server clean`.",
                 gb(used),
                 gb(total),
                 share * 100.0

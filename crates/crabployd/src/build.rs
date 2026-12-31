@@ -328,7 +328,7 @@ async fn upload_refusal(
         error(
             StatusCode::INSUFFICIENT_STORAGE,
             ErrorBody::new(code::TOO_LARGE, m)
-                .hint("Free space on the server (`docker system prune` removes unused images), or lower `build_max_context_mb` / `build_max_image_mb` in server.toml."),
+                .hint("Free space on the server (`crabploy server clean`), or lower `build_max_context_mb` / `build_max_image_mb` in server.toml."),
         )
     })
 }
@@ -1147,7 +1147,7 @@ pub async fn load(
         if let Some(free) = free_bytes(&root).await {
             if let Some(m) = disk_refusal(free, inspected.unpacked_bytes) {
                 return Err(ErrorBody::new(code::BUILD_FAILED, m).hint(
-                    "Free space on the server (`docker system prune` removes unused images), or deploy a smaller image. The previous version is still serving.",
+                    "Free space on the server (`crabploy server clean`), or deploy a smaller image. The previous version is still serving.",
                 ));
             }
         }
